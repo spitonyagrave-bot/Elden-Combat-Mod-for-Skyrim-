@@ -259,10 +259,10 @@ index 9d0c690..7d8edf0 100644
  					}
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
 new file mode 100644
-index 0000000..f431903
+index 0000000..d2729eb
 --- /dev/null
 +++ b/code/game/wp_saber_mb2.cpp
-@@ -0,0 +1,1565 @@
+@@ -0,0 +1,1592 @@
 +/*
 +===========================================================================
 +MB2-style saber blocking layer for Movie Duels (SP).
@@ -1692,6 +1692,7 @@ index 0000000..f431903
 +// g_MB2BodyLockMs = how long the blade keeps cutting in before the rebound.
 +static int mb2_body_lock_at[MAX_GENTITIES];
 +static int mb2_body_chain_at[MAX_GENTITIES];
++static int mb2_body_paused_anim[MAX_GENTITIES]; // torso anim frozen in the body (0 = none)
 +static cvar_t* mb2_body_lock_ms;
 +
 +void MB2_BodyHitBounce(gentity_t* attacker, const gentity_t* victim)
@@ -1715,7 +1716,7 @@ index 0000000..f431903
 +	}
 +	if (!mb2_body_lock_ms)
 +	{
-+		mb2_body_lock_ms = gi.cvar("g_MB2BodyLockMs", "70", CVAR_ARCHIVE);
++		mb2_body_lock_ms = gi.cvar("g_MB2BodyLockMs", "130", CVAR_ARCHIVE); // v20: measured in an MB2 1.10 duel video, the blade rests ~4 frames at 30 fps
 +	}
 +	const int n = attacker->s.number;
 +	if (mb2_body_lock_at[n] > level.time - 1000 && mb2_body_lock_at[n] >= level.time)
@@ -1723,6 +1724,16 @@ index 0000000..f431903
 +		return; // already pending
 +	}
 +	mb2_body_lock_at[n] = level.time + (mb2_body_lock_ms->integer > 0 ? mb2_body_lock_ms->integer : 0);
++	// v20: the blade stops in the body (torso animation frozen) until the rebound
++	if (mb2_body_lock_ms->integer > 0 && attacker->playerModel >= 0 && attacker->lowerLumbarBone >= 0
++		&& !mb2_body_paused_anim[n])
++	{
++		if (gi.G2API_PauseBoneAnimIndex(&attacker->ghoul2[attacker->playerModel], attacker->lowerLumbarBone,
++			cg.time ? cg.time : level.time))
++		{
++			mb2_body_paused_anim[n] = ps->torsoAnim ? ps->torsoAnim : -1;
++		}
++	}
 +	if (MB2_IsPlayer(attacker) || MB2_IsPlayer(victim))
 +	{
 +		MB2_Log(va("BODYLOCK %s -> %s, move %d", MB2_Name(attacker), MB2_Name(victim), ps->saberMove));
@@ -1740,11 +1751,27 @@ index 0000000..f431903
 +	{
 +		if (mb2_body_lock_at[ent_num] - level.time > 2000)
 +		{
-+			mb2_body_lock_at[ent_num] = 0; // stale (map change / loaded game)
++			mb2_body_lock_at[ent_num] = level.time; // stale (map change / loaded game): end it now
 +		}
-+		return; // still cutting in
++		else
++		{
++			return; // the blade rests in the body
++		}
 +	}
 +	mb2_body_lock_at[ent_num] = 0;
++	if (mb2_body_paused_anim[ent_num])
++	{
++		// unfreeze, unless a new animation already replaced the frozen one
++		gentity_t* ent = &g_entities[ent_num];
++		const int frozen = mb2_body_paused_anim[ent_num];
++		mb2_body_paused_anim[ent_num] = 0;
++		if (ent->client && ent->playerModel >= 0 && ent->lowerLumbarBone >= 0
++			&& (frozen == ps->torsoAnim || frozen == -1 && !ps->torsoAnim))
++		{
++			gi.G2API_PauseBoneAnimIndex(&ent->ghoul2[ent->playerModel], ent->lowerLumbarBone,
++				cg.time ? cg.time : level.time);
++		}
++	}
 +	if (ps->weapon != WP_SABER || !PM_SaberInAttack(ps->saberMove) || ps->saberBlocked != BLOCKED_NONE)
 +	{
 +		return; // the swing already ended or something else happened
