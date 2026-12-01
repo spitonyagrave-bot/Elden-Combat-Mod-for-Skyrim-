@@ -330,11 +330,34 @@ index ef68241..84d943c 100644
  						newmove = PM_SaberAnimTransitionMove(
  							static_cast<saberMoveName_t>(curmove),
  							static_cast<saberMoveName_t>(newmove));
+diff --git a/code/game/g_active.cpp b/code/game/g_active.cpp
+index f568a2c..365698d 100644
+--- a/code/game/g_active.cpp
++++ b/code/game/g_active.cpp
+@@ -126,6 +126,7 @@ extern qboolean G_JediInNormalAI(const gentity_t* ent);
+ qboolean G_NPCCinematicNoBlock(const gentity_t* ent);
+ extern void WP_ForcePowerDrain(const gentity_t* self, forcePowers_t force_power, int override_amt);
+ extern qboolean manual_saberblocking(const gentity_t* defender);
++extern qboolean MB2_SwingBlocking(const gentity_t* ent);
+ extern qboolean manual_running_and_saberblocking(const gentity_t* defender);
+ extern qboolean Manual_NPCSaberblocking(const gentity_t* defender);
+ extern qboolean NPC_Should_Block(const gentity_t* npc);
+@@ -11214,6 +11215,10 @@ static void ClientThink_real(gentity_t* ent, usercmd_t* ucmd)
+ 
+ 	pm.gent = ent;
+ 	pm.ps = &client->ps;
++	if (MB2_SwingBlocking(ent))
++	{
++		ucmd->buttons |= BUTTON_WALKING; // v31: MB2 swing block slows you to walking speed
++	}
+ 	pm.cmd = *ucmd;
+ 	//	pm.tracemask = MASK_PLAYERSOLID;	// used differently for navgen
+ 	pm.tracemask = ent->clipmask;
 diff --git a/code/game/wp_saber.cpp b/code/game/wp_saber.cpp
-index 9d0c690..7e7e99c 100644
+index 9d0c690..5292c7c 100644
 --- a/code/game/wp_saber.cpp
 +++ b/code/game/wp_saber.cpp
-@@ -283,6 +283,14 @@ qboolean WP_BlockMasterClass(const gentity_t* self);
+@@ -283,6 +283,15 @@ qboolean WP_BlockMasterClass(const gentity_t* self);
  int WP_ClassBlockPointCost(const gentity_t* blocker, int cost, qboolean vs_blaster);
  extern qboolean sab_beh_attack_vs_block(gentity_t* attacker, gentity_t* blocker, int saberNum, int bladeNum, vec3_t hit_loc);
  extern qboolean sab_beh_block_vs_attack(gentity_t* blocker, gentity_t* attacker, int saberNum, int bladeNum, vec3_t hit_loc);
@@ -343,13 +366,14 @@ index 9d0c690..7e7e99c 100644
 +extern int MB2_TrueDismemberLoc(const gentity_t* victim, int hit_loc, int dismember_loc);
 +extern qboolean MB2_SmallClashFx();
 +extern qboolean MB2_PlainRebound();
++extern qboolean MB2_SwingBlocking(const gentity_t* ent);
 +extern float MB2_HitExtrapolate(float dist);
 +extern void MB2_BodyHitBounce(gentity_t* attacker, const gentity_t* victim);
 +extern int MB2_BodyHitDamage(const gentity_t* attacker, const gentity_t* victim, int damage, int* d_flags);
  extern void g_fatigue_bp_knockaway(gentity_t* blocker);
  void G_Beskar_Attack_Bounce(const gentity_t* self, gentity_t* other);
  extern qboolean Mandalorian_Character(const gentity_t* self);
-@@ -4210,6 +4218,22 @@ static qboolean WP_SaberApplyDamageMD(gentity_t* ent, const float base_damage, c
+@@ -4210,6 +4219,22 @@ static qboolean WP_SaberApplyDamageMD(gentity_t* ent, const float base_damage, c
  							WP_SwingAddHit(ent, victim);
  						}
  					}
@@ -372,7 +396,7 @@ index 9d0c690..7e7e99c 100644
  					const int vic_health_before = victim->health;
  					if (thrown_saber && vic_was_alive && WP_SaberBodyCanStick(ent, victim))
  					{// the throw sticks in the body if this hit kills: a normal death, no saber cut / dismemberment, no ragdoll (DH 2026-11-01)
-@@ -4217,6 +4241,10 @@ static qboolean WP_SaberApplyDamageMD(gentity_t* ent, const float base_damage, c
+@@ -4217,6 +4242,10 @@ static qboolean WP_SaberApplyDamageMD(gentity_t* ent, const float base_damage, c
  					}
  					G_Damage(victim, inflictor, ent, dmgDir[i], dmgSpot[i], damage, dflags, MOD_SABER,
  						hitDismemberLoc[i]);
@@ -383,7 +407,7 @@ index 9d0c690..7e7e99c 100644
  					if (thrown_saber && g_DebugSaberCombat->integer)
  					{
  						Com_Printf("SABER BODY STICK: thrown hit %s for %d, health now %d%s\n", victim->classname, damage,
-@@ -5110,7 +5138,11 @@ static void WP_SaberBlockEffect(const gentity_t* attacker, const int saberNum, c
+@@ -5110,7 +5139,11 @@ static void WP_SaberBlockEffect(const gentity_t* attacker, const int saberNum, c
  		{
  			if (g_SerenityJediEngineMode->integer)
  			{
@@ -396,7 +420,7 @@ index 9d0c690..7e7e99c 100644
  				{
  					G_PlayEffect("saber/saber_block_AMD", position, normal);
  				}
-@@ -5128,7 +5160,11 @@ static void WP_SaberBlockEffect(const gentity_t* attacker, const int saberNum, c
+@@ -5128,7 +5161,11 @@ static void WP_SaberBlockEffect(const gentity_t* attacker, const int saberNum, c
  		{
  			if (g_SerenityJediEngineMode->integer)
  			{
@@ -409,7 +433,7 @@ index 9d0c690..7e7e99c 100644
  				{
  					G_PlayEffect("saber/saber_block_AMD", position);
  				}
-@@ -5380,7 +5416,7 @@ static qboolean WP_SaberDamageForTrace(const int ignore,
+@@ -5380,7 +5417,7 @@ static qboolean WP_SaberDamageForTrace(const int ignore,
  		VectorSubtract(end, start, diff);
  		if (VectorNormalize(diff) > 0.0f)
  		{
@@ -418,7 +442,23 @@ index 9d0c690..7e7e99c 100644
  		}
  	}
  
-@@ -10787,11 +10823,14 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
+@@ -10624,6 +10661,7 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
+ 					|| ent->client->ps.ManualBlockingFlags & 1 << MBF_NPCBLOCKING && ent->NPC && !
+ 					G_ControlledByPlayer(ent)
+ 					|| ent->client->ps.saberBlockingTime > level.time
++					|| MB2_SwingBlocking(ent) // v31: MB2 swing block
+ 					|| ent->client->ps.saberMove == LS_READY)
+ 				{
+ 					ent_defending = qtrue;
+@@ -10684,6 +10722,7 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
+ 					|| hit_owner->client->ps.ManualBlockingFlags & 1 << MBF_NPCBLOCKING && hit_owner->NPC && !
+ 					G_ControlledByPlayer(hit_owner)
+ 					|| hit_owner->client->ps.saberBlockingTime > level.time
++					|| MB2_SwingBlocking(hit_owner) // v31: MB2 swing block
+ 					|| hit_owner->client->ps.saberMove == LS_READY)
+ 				{
+ 					hit_owner_defending = qtrue;
+@@ -10787,11 +10826,14 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
  					//I'm attacking hit, they're parrying
  					if (saberHitFraction < 1.0f)
  					{
@@ -437,7 +477,7 @@ index 9d0c690..7e7e99c 100644
  
  						collision_resolved = qtrue;
  					}
-@@ -10904,7 +10943,7 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
+@@ -10904,7 +10946,7 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
  					else
  					{
  						//saber collided when not attacking, parry it
@@ -446,7 +486,7 @@ index 9d0c690..7e7e99c 100644
  						{
  							if (!WP_SaberParry(hit_owner, ent, saberNum, bladeNum))
  							{
-@@ -10941,7 +10980,16 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
+@@ -10941,7 +10983,16 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
  				if (ent->client->ps.saberBlocked != BLOCKED_PARRY_BROKEN)
  				{
  					ent->client->ps.saberBlocked = BLOCKED_ATK_BOUNCE;
@@ -464,7 +504,23 @@ index 9d0c690..7e7e99c 100644
  				}
  			}
  		}
-@@ -12199,11 +12247,14 @@ static void WP_SaberDamageTrace_MD(gentity_t* ent, int saberNum, int bladeNum)
+@@ -12036,6 +12087,7 @@ static void WP_SaberDamageTrace_MD(gentity_t* ent, int saberNum, int bladeNum)
+ 					|| ent->client->ps.ManualBlockingFlags & 1 << MBF_NPCBLOCKING && ent->NPC && !
+ 					G_ControlledByPlayer(ent)
+ 					|| ent->client->ps.saberBlockingTime > level.time
++					|| MB2_SwingBlocking(ent) // v31: MB2 swing block
+ 					|| ent->client->ps.saberMove == LS_READY)
+ 				{
+ 					ent_defending = qtrue;
+@@ -12096,6 +12148,7 @@ static void WP_SaberDamageTrace_MD(gentity_t* ent, int saberNum, int bladeNum)
+ 					|| hit_owner->client->ps.ManualBlockingFlags & 1 << MBF_NPCBLOCKING && hit_owner->NPC && !
+ 					G_ControlledByPlayer(hit_owner)
+ 					|| hit_owner->client->ps.saberBlockingTime > level.time
++					|| MB2_SwingBlocking(hit_owner) // v31: MB2 swing block
+ 					|| hit_owner->client->ps.saberMove == LS_READY)
+ 				{
+ 					hit_owner_defending = qtrue;
+@@ -12199,11 +12252,14 @@ static void WP_SaberDamageTrace_MD(gentity_t* ent, int saberNum, int bladeNum)
  					//I'm attacking hit, they're parrying
  					if (saberHitFraction < 1.0f)
  					{
@@ -483,7 +539,7 @@ index 9d0c690..7e7e99c 100644
  
  						collision_resolved = qtrue;
  					}
-@@ -12353,7 +12404,16 @@ static void WP_SaberDamageTrace_MD(gentity_t* ent, int saberNum, int bladeNum)
+@@ -12353,7 +12409,16 @@ static void WP_SaberDamageTrace_MD(gentity_t* ent, int saberNum, int bladeNum)
  				if (ent->client->ps.saberBlocked != BLOCKED_PARRY_BROKEN)
  				{
  					ent->client->ps.saberBlocked = BLOCKED_ATK_BOUNCE;
@@ -503,10 +559,10 @@ index 9d0c690..7e7e99c 100644
  		}
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
 new file mode 100644
-index 0000000..58d41dc
+index 0000000..fc4fa6e
 --- /dev/null
 +++ b/code/game/wp_saber_mb2.cpp
-@@ -0,0 +1,2062 @@
+@@ -0,0 +1,2084 @@
 +/*
 +===========================================================================
 +MB2-style saber blocking layer for Movie Duels (SP).
@@ -553,10 +609,13 @@ index 0000000..58d41dc
 +extern void G_Stagger(gentity_t* hit_ent);
 +extern void SabBeh_SaberShouldBeDisarmedBlocker(gentity_t* blocker, int saber_num);
 +extern void sab_beh_saber_should_be_disarmed_attacker(gentity_t* attacker, int saber_num);
++qboolean MB2_SwingBlocking(const gentity_t* ent);
 +extern qboolean PM_SaberInnonblockableAttack(int anim);
 +extern qboolean PM_SaberInParry(int move);
 +extern void CGCam_BlockShakeSP(float intensity, int duration);
 +extern qboolean PM_SaberInStart(int move);
++extern qboolean PM_SaberInReturn(int move);
++extern qboolean PM_SaberInBounce(int move);
 +extern qboolean PM_SaberInSpecialAttack(int anim);
 +extern qboolean PM_SaberInAttack(int move);
 +extern qboolean PM_SaberInTransition(int move);
@@ -1553,7 +1612,7 @@ index 0000000..58d41dc
 +	}
 +
 +	const qboolean player_blocker = MB2_IsPlayer(blocker);
-+	const qboolean holding_block = blocker->client->ps.ManualBlockingFlags & 1 << MBF_HOLDINGBLOCK ? qtrue : qfalse;
++	const qboolean holding_block = blocker->client->ps.ManualBlockingFlags & 1 << MBF_HOLDINGBLOCK || MB2_SwingBlocking(blocker) ? qtrue : qfalse; // v31: swing block counts
 +	const qboolean npc_blocking = blocker->client->ps.ManualBlockingFlags & 1 << MBF_NPCBLOCKING ? qtrue : qfalse;
 +
 +	if (player_blocker && !holding_block)
@@ -1614,8 +1673,11 @@ index 0000000..58d41dc
 +			{
 +				mb2_mblock_ready[blocker->s.number] = level.time + 200; // MB2 R20+: 200 ms
 +				MB2_PerfectBlockEffects(blocker, attacker, hit_loc, saber_num, blade_num);
-+				sab_beh_saber_should_be_disarmed_attacker(attacker, saber_num);
-+				mb2_hud_disarm_time = level.time;
++				if (!MB2_SwingBlocking(attacker)) // v31: MB2 swing block = no disarm during your swing
++				{
++					sab_beh_saber_should_be_disarmed_attacker(attacker, saber_num);
++					mb2_hud_disarm_time = level.time;
++				}
 +				if (d_slowmoaction->integer)
 +				{
 +					G_StartStasisEffect_FORCE_LEVEL_1(blocker, MEF_NO_SPIN, 250, 0.3f, 0);
@@ -1669,7 +1731,7 @@ index 0000000..58d41dc
 +		MB2_PerfectBlockEffects(blocker, attacker, hit_loc, saber_num, blade_num);
 +
 +		if (level.time >= mb2_npc_disarm_ready[blocker->s.number]
-+			&& Q_irand(0, 99) < MB2_NPCDisarmChance(blocker))
++			&& Q_irand(0, 99) < MB2_NPCDisarmChance(blocker) && !MB2_SwingBlocking(attacker))
 +		{
 +			mb2_npc_disarm_ready[blocker->s.number] = level.time + 6000;
 +			sab_beh_saber_should_be_disarmed_attacker(attacker, saber_num);
@@ -2568,4 +2630,20 @@ index 0000000..58d41dc
 +	if (!key) key = gi.cvar("g_MB2SprintKey", "1", CVAR_ARCHIVE);
 +	if (!key->integer) return md_wants;
 +	return buttons & BUTTON_20 ? qtrue : qfalse;
++}
++
++// v31: MB2 swing block (MB2 tip text: "immediately holding the block button after starting a slash";
++// Joel: it slows you to walking speed, the swing goes on). The player swings and holds block:
++// counts as blocking, cannot be disarmed, and moves at walk speed.
++qboolean MB2_SwingBlocking(const gentity_t* ent)
++{
++	if (!MB2_Active() || !ent || !ent->client || !MB2_IsPlayer(ent)) return qfalse;
++	static cvar_t* sb = nullptr;
++	if (!sb) sb = gi.cvar("g_MB2SwingBlock", "1", CVAR_ARCHIVE);
++	if (!sb->integer) return qfalse;
++	const playerState_t* ps = &ent->client->ps;
++	if (ps->weapon != WP_SABER || ps->saberInFlight || !(ent->client->buttons & BUTTON_BLOCK)) return qfalse;
++	const int move = ps->saberMove;
++	return PM_SaberInStart(move) || PM_SaberInAttack(move) || PM_SaberInTransition(move) || PM_SaberInReturn(move)
++		|| PM_SaberInBounce(move) ? qtrue : qfalse;
 +}
