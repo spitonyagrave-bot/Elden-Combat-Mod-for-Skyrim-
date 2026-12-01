@@ -1,3 +1,22 @@
+diff --git a/code/cgame/cg_camera.cpp b/code/cgame/cg_camera.cpp
+index f44d00c..59de618 100644
+--- a/code/cgame/cg_camera.cpp
++++ b/code/cgame/cg_camera.cpp
+@@ -1330,8 +1330,14 @@ void CGCam_Shake(float intensity, const int duration)
+ 	client_camera.shake_start = cg.time;
+ }
+ 
++extern qboolean MB2_NoBlockShake();
++
+ void CGCam_BlockShakeSP(float intensity, const int duration)
+ {
++	if (MB2_NoBlockShake())
++	{
++		return; // MB2 combat: no camera shake on saber blocks (MB2 1.10 video: camera stays still)
++	}
+ 	if (intensity > MAX_BLOCKSHAKE_INTENSITY)
+ 	{
+ 		intensity = MAX_BLOCKSHAKE_INTENSITY;
 diff --git a/code/cgame/cg_draw.cpp b/code/cgame/cg_draw.cpp
 index 3309d56..855d1a4 100644
 --- a/code/cgame/cg_draw.cpp
@@ -187,22 +206,23 @@ index ef68241..6c8f994 100644
  					// NPCs never stop attacking mid-attack, just follow through.
  					newmove = saberMoveData[curmove].chain_attack;
 diff --git a/code/game/wp_saber.cpp b/code/game/wp_saber.cpp
-index 9d0c690..f93b381 100644
+index 9d0c690..15cc773 100644
 --- a/code/game/wp_saber.cpp
 +++ b/code/game/wp_saber.cpp
-@@ -283,6 +283,11 @@ qboolean WP_BlockMasterClass(const gentity_t* self);
+@@ -283,6 +283,12 @@ qboolean WP_BlockMasterClass(const gentity_t* self);
  int WP_ClassBlockPointCost(const gentity_t* blocker, int cost, qboolean vs_blaster);
  extern qboolean sab_beh_attack_vs_block(gentity_t* attacker, gentity_t* blocker, int saberNum, int bladeNum, vec3_t hit_loc);
  extern qboolean sab_beh_block_vs_attack(gentity_t* blocker, gentity_t* attacker, int saberNum, int bladeNum, vec3_t hit_loc);
 +extern qboolean MB2_ResolveBlock(gentity_t* blocker, gentity_t* attacker, int saber_num, int blade_num, vec3_t hit_loc);
 +extern qboolean MB2_SkipIdleParry(const gentity_t* defender);
 +extern int MB2_TrueDismemberLoc(const gentity_t* victim, int hit_loc, int dismember_loc);
++extern qboolean MB2_SmallClashFx();
 +extern void MB2_BodyHitBounce(gentity_t* attacker, const gentity_t* victim);
 +extern int MB2_BodyHitDamage(const gentity_t* attacker, const gentity_t* victim, int damage, int* d_flags);
  extern void g_fatigue_bp_knockaway(gentity_t* blocker);
  void G_Beskar_Attack_Bounce(const gentity_t* self, gentity_t* other);
  extern qboolean Mandalorian_Character(const gentity_t* self);
-@@ -4210,6 +4215,22 @@ static qboolean WP_SaberApplyDamageMD(gentity_t* ent, const float base_damage, c
+@@ -4210,6 +4216,22 @@ static qboolean WP_SaberApplyDamageMD(gentity_t* ent, const float base_damage, c
  							WP_SwingAddHit(ent, victim);
  						}
  					}
@@ -225,7 +245,7 @@ index 9d0c690..f93b381 100644
  					const int vic_health_before = victim->health;
  					if (thrown_saber && vic_was_alive && WP_SaberBodyCanStick(ent, victim))
  					{// the throw sticks in the body if this hit kills: a normal death, no saber cut / dismemberment, no ragdoll (DH 2026-11-01)
-@@ -4217,6 +4238,10 @@ static qboolean WP_SaberApplyDamageMD(gentity_t* ent, const float base_damage, c
+@@ -4217,6 +4239,10 @@ static qboolean WP_SaberApplyDamageMD(gentity_t* ent, const float base_damage, c
  					}
  					G_Damage(victim, inflictor, ent, dmgDir[i], dmgSpot[i], damage, dflags, MOD_SABER,
  						hitDismemberLoc[i]);
@@ -236,7 +256,33 @@ index 9d0c690..f93b381 100644
  					if (thrown_saber && g_DebugSaberCombat->integer)
  					{
  						Com_Printf("SABER BODY STICK: thrown hit %s for %d, health now %d%s\n", victim->classname, damage,
-@@ -10787,11 +10812,14 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
+@@ -5110,7 +5136,11 @@ static void WP_SaberBlockEffect(const gentity_t* attacker, const int saberNum, c
+ 		{
+ 			if (g_SerenityJediEngineMode->integer)
+ 			{
+-				if (g_SerenityJediEngineMode->integer == 2)
++				if (g_SerenityJediEngineMode->integer == 2 && MB2_SmallClashFx())
++				{
++					G_PlayEffect("saber/saber_block", position, normal); // MB2: small JKA clash spark
++				}
++				else if (g_SerenityJediEngineMode->integer == 2)
+ 				{
+ 					G_PlayEffect("saber/saber_block_AMD", position, normal);
+ 				}
+@@ -5128,7 +5158,11 @@ static void WP_SaberBlockEffect(const gentity_t* attacker, const int saberNum, c
+ 		{
+ 			if (g_SerenityJediEngineMode->integer)
+ 			{
+-				if (g_SerenityJediEngineMode->integer == 2)
++				if (g_SerenityJediEngineMode->integer == 2 && MB2_SmallClashFx())
++				{
++					G_PlayEffect("saber/saber_block", position); // MB2: small JKA clash spark
++				}
++				else if (g_SerenityJediEngineMode->integer == 2)
+ 				{
+ 					G_PlayEffect("saber/saber_block_AMD", position);
+ 				}
+@@ -10787,11 +10821,14 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
  					//I'm attacking hit, they're parrying
  					if (saberHitFraction < 1.0f)
  					{
@@ -255,7 +301,7 @@ index 9d0c690..f93b381 100644
  
  						collision_resolved = qtrue;
  					}
-@@ -10904,7 +10932,7 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
+@@ -10904,7 +10941,7 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
  					else
  					{
  						//saber collided when not attacking, parry it
@@ -264,7 +310,7 @@ index 9d0c690..f93b381 100644
  						{
  							if (!WP_SaberParry(hit_owner, ent, saberNum, bladeNum))
  							{
-@@ -12199,11 +12227,14 @@ static void WP_SaberDamageTrace_MD(gentity_t* ent, int saberNum, int bladeNum)
+@@ -12199,11 +12236,14 @@ static void WP_SaberDamageTrace_MD(gentity_t* ent, int saberNum, int bladeNum)
  					//I'm attacking hit, they're parrying
  					if (saberHitFraction < 1.0f)
  					{
@@ -285,10 +331,10 @@ index 9d0c690..f93b381 100644
  					}
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
 new file mode 100644
-index 0000000..e27038b
+index 0000000..a8a03f9
 --- /dev/null
 +++ b/code/game/wp_saber_mb2.cpp
-@@ -0,0 +1,1741 @@
+@@ -0,0 +1,1785 @@
 +/*
 +===========================================================================
 +MB2-style saber blocking layer for Movie Duels (SP).
@@ -388,6 +434,9 @@ index 0000000..e27038b
 +	gi.cvar("g_MB2Tempo", "1", CVAR_ARCHIVE); // v21: MB2 R20.1 swing tempo (menu row)
 +	gi.cvar("g_MB2SwingSpeed", "1", CVAR_ARCHIVE); // v22: menu slider
 +	gi.cvar("g_MB2TrueDismember", "1", CVAR_ARCHIVE); // v22: menu row
++	gi.cvar("g_MB2BounceSpeed", "2.5", CVAR_ARCHIVE); // v23: menu row
++	gi.cvar("g_MB2ClashFx", "0", CVAR_ARCHIVE); // v23: menu row
++	gi.cvar("g_MB2BlockShake", "0", CVAR_ARCHIVE); // v23
 +}
 +
 +// ---------------------------------------------------------------------------
@@ -920,7 +969,18 @@ index 0000000..e27038b
 +	case 2: f = 1.15f; break;                         // transition into the next swing
 +	case 3: f = level == 3 ? 1.25f : 1.35f; break;    // startup
 +	case 4: f = 1.15f; break;                         // return to ready
-+	default: f = 1.0f; break;                         // rebound / bounce
++	default:                                          // rebound after a block
++	{
++		// v23: measured in Joel's MB2 video (60 fps): the blocked swing flies back in ~5-8 frames (~85-130 ms);
++		// Movie Duels' bounce anims are 3 frames at 10 fps = 300 ms, so they play 2.5x faster here
++		static cvar_t* bounce_speed = nullptr;
++		if (!bounce_speed)
++		{
++			bounce_speed = gi.cvar("g_MB2BounceSpeed", "2.5", CVAR_ARCHIVE);
++		}
++		f = bounce_speed->value > 0.2f ? bounce_speed->value : 1.0f;
++		return f; // not scaled by g_MB2SwingSpeed
++	}
 +	}
 +	f *= mb2_swing_speed->value > 0.2f ? mb2_swing_speed->value : 1.0f;
 +	return f;
@@ -2029,4 +2089,34 @@ index 0000000..e27038b
 +		return HL_NONE;
 +	}
 +	return loc;
++}
++
++// v23: MB2 has no camera shake on blocks (Joel's MB2 video). g_MB2BlockShake 1 = keep Movie Duels' shake.
++qboolean MB2_NoBlockShake()
++{
++	if (!MB2_Active())
++	{
++		return qfalse;
++	}
++	static cvar_t* shake = nullptr;
++	if (!shake)
++	{
++		shake = gi.cvar("g_MB2BlockShake", "0", CVAR_ARCHIVE);
++	}
++	return shake->integer ? qfalse : qtrue;
++}
++
++// v23 test option: g_MB2ClashFx 1 = small JKA clash effect instead of Movie Duels' big Advanced one.
++qboolean MB2_SmallClashFx()
++{
++	if (!MB2_Active())
++	{
++		return qfalse;
++	}
++	static cvar_t* fx = nullptr;
++	if (!fx)
++	{
++		fx = gi.cvar("g_MB2ClashFx", "0", CVAR_ARCHIVE);
++	}
++	return fx->integer ? qtrue : qfalse;
 +}
