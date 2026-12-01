@@ -206,10 +206,10 @@ index ef68241..6c8f994 100644
  					// NPCs never stop attacking mid-attack, just follow through.
  					newmove = saberMoveData[curmove].chain_attack;
 diff --git a/code/game/wp_saber.cpp b/code/game/wp_saber.cpp
-index 9d0c690..15cc773 100644
+index 9d0c690..e6c70ce 100644
 --- a/code/game/wp_saber.cpp
 +++ b/code/game/wp_saber.cpp
-@@ -283,6 +283,12 @@ qboolean WP_BlockMasterClass(const gentity_t* self);
+@@ -283,6 +283,13 @@ qboolean WP_BlockMasterClass(const gentity_t* self);
  int WP_ClassBlockPointCost(const gentity_t* blocker, int cost, qboolean vs_blaster);
  extern qboolean sab_beh_attack_vs_block(gentity_t* attacker, gentity_t* blocker, int saberNum, int bladeNum, vec3_t hit_loc);
  extern qboolean sab_beh_block_vs_attack(gentity_t* blocker, gentity_t* attacker, int saberNum, int bladeNum, vec3_t hit_loc);
@@ -217,12 +217,13 @@ index 9d0c690..15cc773 100644
 +extern qboolean MB2_SkipIdleParry(const gentity_t* defender);
 +extern int MB2_TrueDismemberLoc(const gentity_t* victim, int hit_loc, int dismember_loc);
 +extern qboolean MB2_SmallClashFx();
++extern qboolean MB2_PlainRebound();
 +extern void MB2_BodyHitBounce(gentity_t* attacker, const gentity_t* victim);
 +extern int MB2_BodyHitDamage(const gentity_t* attacker, const gentity_t* victim, int damage, int* d_flags);
  extern void g_fatigue_bp_knockaway(gentity_t* blocker);
  void G_Beskar_Attack_Bounce(const gentity_t* self, gentity_t* other);
  extern qboolean Mandalorian_Character(const gentity_t* self);
-@@ -4210,6 +4216,22 @@ static qboolean WP_SaberApplyDamageMD(gentity_t* ent, const float base_damage, c
+@@ -4210,6 +4217,22 @@ static qboolean WP_SaberApplyDamageMD(gentity_t* ent, const float base_damage, c
  							WP_SwingAddHit(ent, victim);
  						}
  					}
@@ -245,7 +246,7 @@ index 9d0c690..15cc773 100644
  					const int vic_health_before = victim->health;
  					if (thrown_saber && vic_was_alive && WP_SaberBodyCanStick(ent, victim))
  					{// the throw sticks in the body if this hit kills: a normal death, no saber cut / dismemberment, no ragdoll (DH 2026-11-01)
-@@ -4217,6 +4239,10 @@ static qboolean WP_SaberApplyDamageMD(gentity_t* ent, const float base_damage, c
+@@ -4217,6 +4240,10 @@ static qboolean WP_SaberApplyDamageMD(gentity_t* ent, const float base_damage, c
  					}
  					G_Damage(victim, inflictor, ent, dmgDir[i], dmgSpot[i], damage, dflags, MOD_SABER,
  						hitDismemberLoc[i]);
@@ -256,7 +257,7 @@ index 9d0c690..15cc773 100644
  					if (thrown_saber && g_DebugSaberCombat->integer)
  					{
  						Com_Printf("SABER BODY STICK: thrown hit %s for %d, health now %d%s\n", victim->classname, damage,
-@@ -5110,7 +5136,11 @@ static void WP_SaberBlockEffect(const gentity_t* attacker, const int saberNum, c
+@@ -5110,7 +5137,11 @@ static void WP_SaberBlockEffect(const gentity_t* attacker, const int saberNum, c
  		{
  			if (g_SerenityJediEngineMode->integer)
  			{
@@ -269,7 +270,7 @@ index 9d0c690..15cc773 100644
  				{
  					G_PlayEffect("saber/saber_block_AMD", position, normal);
  				}
-@@ -5128,7 +5158,11 @@ static void WP_SaberBlockEffect(const gentity_t* attacker, const int saberNum, c
+@@ -5128,7 +5159,11 @@ static void WP_SaberBlockEffect(const gentity_t* attacker, const int saberNum, c
  		{
  			if (g_SerenityJediEngineMode->integer)
  			{
@@ -282,7 +283,7 @@ index 9d0c690..15cc773 100644
  				{
  					G_PlayEffect("saber/saber_block_AMD", position);
  				}
-@@ -10787,11 +10821,14 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
+@@ -10787,11 +10822,14 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
  					//I'm attacking hit, they're parrying
  					if (saberHitFraction < 1.0f)
  					{
@@ -301,7 +302,7 @@ index 9d0c690..15cc773 100644
  
  						collision_resolved = qtrue;
  					}
-@@ -10904,7 +10941,7 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
+@@ -10904,7 +10942,7 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
  					else
  					{
  						//saber collided when not attacking, parry it
@@ -310,7 +311,25 @@ index 9d0c690..15cc773 100644
  						{
  							if (!WP_SaberParry(hit_owner, ent, saberNum, bladeNum))
  							{
-@@ -12199,11 +12236,14 @@ static void WP_SaberDamageTrace_MD(gentity_t* ent, int saberNum, int bladeNum)
+@@ -10941,7 +10979,16 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
+ 				if (ent->client->ps.saberBlocked != BLOCKED_PARRY_BROKEN)
+ 				{
+ 					ent->client->ps.saberBlocked = BLOCKED_ATK_BOUNCE;
+-					ent->client->ps.userInt3 |= 1 << FLAG_SLOWBOUNCE;
++					if (MB2_PlainRebound())
++					{
++						// MB2 (demo 2026-12-01): a blocked swing always plays the 240 ms rebound, nothing else
++						ent->client->ps.saberBounceMove = LS_NONE;
++						ent->client->ps.userInt3 &= ~(1 << FLAG_SLOWBOUNCE | 1 << FLAG_OLDSLOWBOUNCE);
++					}
++					else
++					{
++						ent->client->ps.userInt3 |= 1 << FLAG_SLOWBOUNCE;
++					}
+ 				}
+ 			}
+ 		}
+@@ -12199,11 +12246,14 @@ static void WP_SaberDamageTrace_MD(gentity_t* ent, int saberNum, int bladeNum)
  					//I'm attacking hit, they're parrying
  					if (saberHitFraction < 1.0f)
  					{
@@ -329,12 +348,30 @@ index 9d0c690..15cc773 100644
  
  						collision_resolved = qtrue;
  					}
+@@ -12353,7 +12403,16 @@ static void WP_SaberDamageTrace_MD(gentity_t* ent, int saberNum, int bladeNum)
+ 				if (ent->client->ps.saberBlocked != BLOCKED_PARRY_BROKEN)
+ 				{
+ 					ent->client->ps.saberBlocked = BLOCKED_ATK_BOUNCE;
+-					ent->client->ps.userInt3 |= 1 << FLAG_SLOWBOUNCE;
++					if (MB2_PlainRebound())
++					{
++						// MB2 (demo 2026-12-01): a blocked swing always plays the 240 ms rebound, nothing else
++						ent->client->ps.saberBounceMove = LS_NONE;
++						ent->client->ps.userInt3 &= ~(1 << FLAG_SLOWBOUNCE | 1 << FLAG_OLDSLOWBOUNCE);
++					}
++					else
++					{
++						ent->client->ps.userInt3 |= 1 << FLAG_SLOWBOUNCE;
++					}
+ 				}
+ 			}
+ 		}
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
 new file mode 100644
-index 0000000..9873895
+index 0000000..2b9d998
 --- /dev/null
 +++ b/code/game/wp_saber_mb2.cpp
-@@ -0,0 +1,1841 @@
+@@ -0,0 +1,1864 @@
 +/*
 +===========================================================================
 +MB2-style saber blocking layer for Movie Duels (SP).
@@ -1135,10 +1172,17 @@ index 0000000..9873895
 +	G_Damage(blocker, attacker, attacker, dir, hit_loc, mb2_back_damage->integer, DAMAGE_NO_KNOCKBACK, MOD_SABER);
 +}
 +
++qboolean MB2_PlainRebound();
++
 +static void MB2_PerfectBlockEffects(gentity_t* blocker, gentity_t* attacker, vec3_t hit_loc, const int saber_num, const int blade_num)
 +{
 +	WP_SaberMBlock(blocker, attacker, saber_num, blade_num, hit_loc);
-+	SabBeh_AnimateSlowBounce(attacker);
++	if (!MB2_PlainRebound())
++	{
++		SabBeh_AnimateSlowBounce(attacker); // Movie Duels: attacker pushed away and stunned (broken parry)
++	}
++	// else MB2 (demo: 9 bot perfect blocks against Joel, his swing only ever played the normal 240 ms
++	// rebound, never a stagger or knock-away): MB2_MarkBlocked below gives the plain rebound
 +	wp_block_points_regenerate_over_ride(blocker, 2); // MB2 R21: +2 BP
 +	blocker->client->ps.saberFatigueChainCount = MISHAPLEVEL_NONE;
 +	blocker->client->ps.userInt3 |= 1 << FLAG_PERFECTBLOCK;
@@ -2175,4 +2219,20 @@ index 0000000..9873895
 +		fx = gi.cvar("g_MB2ClashFx", "0", CVAR_ARCHIVE);
 +	}
 +	return fx->integer ? qtrue : qfalse;
++}
++
++// v26: MB2 blocks - the attacker only rebounds (240 ms), no push, no stun (broken parry), no slow bounce.
++// g_MB2PlainRebound 0 = Movie Duels behaviour.
++qboolean MB2_PlainRebound()
++{
++	if (!MB2_Active())
++	{
++		return qfalse;
++	}
++	static cvar_t* plain = nullptr;
++	if (!plain)
++	{
++		plain = gi.cvar("g_MB2PlainRebound", "1", CVAR_ARCHIVE);
++	}
++	return plain->integer ? qtrue : qfalse;
 +}
