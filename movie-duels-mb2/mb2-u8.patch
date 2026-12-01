@@ -187,29 +187,45 @@ index ef68241..6c8f994 100644
  					// NPCs never stop attacking mid-attack, just follow through.
  					newmove = saberMoveData[curmove].chain_attack;
 diff --git a/code/game/wp_saber.cpp b/code/game/wp_saber.cpp
-index 9d0c690..7d8edf0 100644
+index 9d0c690..f93b381 100644
 --- a/code/game/wp_saber.cpp
 +++ b/code/game/wp_saber.cpp
-@@ -283,6 +283,10 @@ qboolean WP_BlockMasterClass(const gentity_t* self);
+@@ -283,6 +283,11 @@ qboolean WP_BlockMasterClass(const gentity_t* self);
  int WP_ClassBlockPointCost(const gentity_t* blocker, int cost, qboolean vs_blaster);
  extern qboolean sab_beh_attack_vs_block(gentity_t* attacker, gentity_t* blocker, int saberNum, int bladeNum, vec3_t hit_loc);
  extern qboolean sab_beh_block_vs_attack(gentity_t* blocker, gentity_t* attacker, int saberNum, int bladeNum, vec3_t hit_loc);
 +extern qboolean MB2_ResolveBlock(gentity_t* blocker, gentity_t* attacker, int saber_num, int blade_num, vec3_t hit_loc);
 +extern qboolean MB2_SkipIdleParry(const gentity_t* defender);
++extern int MB2_TrueDismemberLoc(const gentity_t* victim, int hit_loc, int dismember_loc);
 +extern void MB2_BodyHitBounce(gentity_t* attacker, const gentity_t* victim);
 +extern int MB2_BodyHitDamage(const gentity_t* attacker, const gentity_t* victim, int damage, int* d_flags);
  extern void g_fatigue_bp_knockaway(gentity_t* blocker);
  void G_Beskar_Attack_Bounce(const gentity_t* self, gentity_t* other);
  extern qboolean Mandalorian_Character(const gentity_t* self);
-@@ -4210,6 +4214,7 @@ static qboolean WP_SaberApplyDamageMD(gentity_t* ent, const float base_damage, c
+@@ -4210,6 +4215,22 @@ static qboolean WP_SaberApplyDamageMD(gentity_t* ent, const float base_damage, c
  							WP_SwingAddHit(ent, victim);
  						}
  					}
 +					damage = MB2_BodyHitDamage(ent, victim, damage, &dflags); // MB2 rules for body hits
++					if (!thrown_saber
++						&& !(!WP_SaberBladeUseSecondBladeStyle(&ent->client->ps.saber[saberNum], bladeNum)
++							&& ent->client->ps.saber[saberNum].saberFlags2 & SFL2_NO_DISMEMBERMENT)
++						&& !(WP_SaberBladeUseSecondBladeStyle(&ent->client->ps.saber[saberNum], bladeNum)
++							&& ent->client->ps.saber[saberNum].saberFlags2 & SFL2_NO_DISMEMBERMENT2))
++					{
++						// MB2 true dismemberment: a killing hit cuts off the body part the blade hit
++						const int cut_loc = MB2_TrueDismemberLoc(victim, hit_loc[i], hitDismemberLoc[i]);
++						if (cut_loc != HL_NONE)
++						{
++							hitDismemberLoc[i] = cut_loc;
++							hitDismember[i] = qtrue;
++							dflags |= DAMAGE_DISMEMBER;
++						}
++					}
  					const int vic_health_before = victim->health;
  					if (thrown_saber && vic_was_alive && WP_SaberBodyCanStick(ent, victim))
  					{// the throw sticks in the body if this hit kills: a normal death, no saber cut / dismemberment, no ragdoll (DH 2026-11-01)
-@@ -4217,6 +4222,10 @@ static qboolean WP_SaberApplyDamageMD(gentity_t* ent, const float base_damage, c
+@@ -4217,6 +4238,10 @@ static qboolean WP_SaberApplyDamageMD(gentity_t* ent, const float base_damage, c
  					}
  					G_Damage(victim, inflictor, ent, dmgDir[i], dmgSpot[i], damage, dflags, MOD_SABER,
  						hitDismemberLoc[i]);
@@ -220,7 +236,7 @@ index 9d0c690..7d8edf0 100644
  					if (thrown_saber && g_DebugSaberCombat->integer)
  					{
  						Com_Printf("SABER BODY STICK: thrown hit %s for %d, health now %d%s\n", victim->classname, damage,
-@@ -10787,11 +10796,14 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
+@@ -10787,11 +10812,14 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
  					//I'm attacking hit, they're parrying
  					if (saberHitFraction < 1.0f)
  					{
@@ -239,7 +255,7 @@ index 9d0c690..7d8edf0 100644
  
  						collision_resolved = qtrue;
  					}
-@@ -10904,7 +10916,7 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
+@@ -10904,7 +10932,7 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
  					else
  					{
  						//saber collided when not attacking, parry it
@@ -248,7 +264,7 @@ index 9d0c690..7d8edf0 100644
  						{
  							if (!WP_SaberParry(hit_owner, ent, saberNum, bladeNum))
  							{
-@@ -12199,11 +12211,14 @@ static void WP_SaberDamageTrace_MD(gentity_t* ent, int saberNum, int bladeNum)
+@@ -12199,11 +12227,14 @@ static void WP_SaberDamageTrace_MD(gentity_t* ent, int saberNum, int bladeNum)
  					//I'm attacking hit, they're parrying
  					if (saberHitFraction < 1.0f)
  					{
@@ -269,10 +285,10 @@ index 9d0c690..7d8edf0 100644
  					}
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
 new file mode 100644
-index 0000000..9f3e7e8
+index 0000000..e27038b
 --- /dev/null
 +++ b/code/game/wp_saber_mb2.cpp
-@@ -0,0 +1,1651 @@
+@@ -0,0 +1,1741 @@
 +/*
 +===========================================================================
 +MB2-style saber blocking layer for Movie Duels (SP).
@@ -370,6 +386,8 @@ index 0000000..9f3e7e8
 +	mb2_body_bounce = gi.cvar("g_MB2BodyBounce", "1", CVAR_ARCHIVE);
 +	mb2_hilt_disarm = gi.cvar("g_MB2HiltDisarm", "1", CVAR_ARCHIVE);
 +	gi.cvar("g_MB2Tempo", "1", CVAR_ARCHIVE); // v21: MB2 R20.1 swing tempo (menu row)
++	gi.cvar("g_MB2SwingSpeed", "1", CVAR_ARCHIVE); // v22: menu slider
++	gi.cvar("g_MB2TrueDismember", "1", CVAR_ARCHIVE); // v22: menu row
 +}
 +
 +// ---------------------------------------------------------------------------
@@ -1758,6 +1776,9 @@ index 0000000..9f3e7e8
 +static int mb2_body_lock_at[MAX_GENTITIES];
 +static int mb2_body_chain_at[MAX_GENTITIES];
 +static int mb2_body_paused_anim[MAX_GENTITIES]; // torso anim frozen in the body (0 = none)
++static int mb2_body_slowed_anim[MAX_GENTITIES]; // v22 soft mode: torso anim slowed in the body (0 = none)
++static float mb2_body_slowed_speed[MAX_GENTITIES];
++#define MB2_BODY_SOFT_SPEED 0.2f
 +static cvar_t* mb2_body_lock_ms;
 +
 +void MB2_BodyHitBounce(gentity_t* attacker, const gentity_t* victim)
@@ -1790,11 +1811,26 @@ index 0000000..9f3e7e8
 +	}
 +	mb2_body_lock_at[n] = level.time + (mb2_body_lock_ms->integer > 0 ? mb2_body_lock_ms->integer : 0);
 +	// v20: the blade stops in the body (torso animation frozen) until the rebound
++	// v22: g_MB2BodyBounce 2 = soft: the swing only slows down hard in the body (hit-stop) instead of freezing
 +	if (mb2_body_lock_ms->integer > 0 && attacker->playerModel >= 0 && attacker->lowerLumbarBone >= 0
-+		&& !mb2_body_paused_anim[n])
++		&& !mb2_body_paused_anim[n] && !mb2_body_slowed_anim[n])
 +	{
-+		if (gi.G2API_PauseBoneAnimIndex(&attacker->ghoul2[attacker->playerModel], attacker->lowerLumbarBone,
-+			cg.time ? cg.time : level.time))
++		const int g2_time = cg.time ? cg.time : level.time;
++		CGhoul2Info* g2 = &attacker->ghoul2[attacker->playerModel];
++		if (mb2_body_bounce->integer == 2)
++		{
++			float cur = 0.0f, speed = 0.0f;
++			int start = 0, end = 0, flags = 0;
++			if (gi.G2API_GetBoneAnimIndex(g2, attacker->lowerLumbarBone, g2_time, &cur, &start, &end, &flags, &speed,
++				nullptr) && speed != 0.0f)
++			{
++				gi.G2API_SetBoneAnimIndex(g2, attacker->lowerLumbarBone, start, end, flags, speed * MB2_BODY_SOFT_SPEED,
++					g2_time, cur, 0);
++				mb2_body_slowed_anim[n] = ps->torsoAnim ? ps->torsoAnim : -1;
++				mb2_body_slowed_speed[n] = speed;
++			}
++		}
++		else if (gi.G2API_PauseBoneAnimIndex(g2, attacker->lowerLumbarBone, g2_time))
 +		{
 +			mb2_body_paused_anim[n] = ps->torsoAnim ? ps->torsoAnim : -1;
 +		}
@@ -1835,6 +1871,26 @@ index 0000000..9f3e7e8
 +		{
 +			gi.G2API_PauseBoneAnimIndex(&ent->ghoul2[ent->playerModel], ent->lowerLumbarBone,
 +				cg.time ? cg.time : level.time);
++		}
++	}
++	if (mb2_body_slowed_anim[ent_num])
++	{
++		// soft mode: back to normal speed, unless a new animation already replaced the slowed one
++		gentity_t* ent = &g_entities[ent_num];
++		const int slowed = mb2_body_slowed_anim[ent_num];
++		mb2_body_slowed_anim[ent_num] = 0;
++		if (ent->client && ent->playerModel >= 0 && ent->lowerLumbarBone >= 0
++			&& (slowed == ps->torsoAnim || slowed == -1 && !ps->torsoAnim))
++		{
++			const int g2_time = cg.time ? cg.time : level.time;
++			CGhoul2Info* g2 = &ent->ghoul2[ent->playerModel];
++			float cur = 0.0f, speed = 0.0f;
++			int start = 0, end = 0, flags = 0;
++			if (gi.G2API_GetBoneAnimIndex(g2, ent->lowerLumbarBone, g2_time, &cur, &start, &end, &flags, &speed, nullptr))
++			{
++				gi.G2API_SetBoneAnimIndex(g2, ent->lowerLumbarBone, start, end, flags, mb2_body_slowed_speed[ent_num],
++					g2_time, cur, 0);
++			}
 +		}
 +	}
 +	if (ps->weapon != WP_SABER || !PM_SaberInAttack(ps->saberMove) || ps->saberBlocked != BLOCKED_NONE)
@@ -1923,4 +1979,54 @@ index 0000000..9f3e7e8
 +	G_Sound(defender, G_SoundIndex(va("sound/weapons/saber/bounce%d.wav", Q_irand(1, 3))));
 +	MB2_Debug(defender, attacker, "hilt hit - disarmed");
 +	return qtrue;
++}
++
++// ---------------------------------------------------------------------------
++// v22 (Joel): true dismemberment. A killing saber hit always cuts off the body
++// part the blade touched (Movie Duels only does it by chance and only when
++// the blade angle fits). The models only have fixed cut points (head, arms,
++// hands, legs, waist), so a hit on the chest or back cuts at the waist and a
++// hit on a foot cuts the leg. g_MB2TrueDismember 0 = Movie Duels behaviour.
++// ---------------------------------------------------------------------------
++int MB2_TrueDismemberLoc(const gentity_t* victim, const int hit_loc, const int dismember_loc)
++{
++	static cvar_t* true_dismember = nullptr;
++	if (!true_dismember)
++	{
++		true_dismember = gi.cvar("g_MB2TrueDismember", "1", CVAR_ARCHIVE);
++	}
++	if (!true_dismember->integer || !MB2_Active() || !victim || !victim->client)
++	{
++		return HL_NONE;
++	}
++	int loc = hit_loc != HL_NONE ? hit_loc : dismember_loc;
++	switch (loc)
++	{
++	case HL_CHEST:
++	case HL_BACK:
++		loc = HL_WAIST;
++		break;
++	case HL_FOOT_RT:
++		loc = HL_LEG_RT;
++		break;
++	case HL_FOOT_LT:
++		loc = HL_LEG_LT;
++		break;
++	case HL_LEG_RT:
++	case HL_LEG_LT:
++	case HL_WAIST:
++	case HL_CHEST_RT:
++	case HL_CHEST_LT:
++	case HL_BACK_RT:
++	case HL_BACK_LT:
++	case HL_ARM_RT:
++	case HL_ARM_LT:
++	case HL_HAND_RT:
++	case HL_HAND_LT:
++	case HL_HEAD:
++		break;
++	default:
++		return HL_NONE;
++	}
++	return loc;
 +}
