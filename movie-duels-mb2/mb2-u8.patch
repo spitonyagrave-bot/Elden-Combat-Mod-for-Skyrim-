@@ -85,24 +85,34 @@ index e0c7a90..6b97b4d 100644
  	"${SPDir}/game/wp_stun_baton.cpp"
  	"${SPDir}/game/wp_thermal.cpp"
 diff --git a/code/game/bg_panimate.cpp b/code/game/bg_panimate.cpp
-index 97f7dfc..7877efe 100644
+index 97f7dfc..d5b31ac 100644
 --- a/code/game/bg_panimate.cpp
 +++ b/code/game/bg_panimate.cpp
-@@ -6355,6 +6355,8 @@ extern qboolean PM_InSaberAnim(int anim);
+@@ -6355,6 +6355,9 @@ extern qboolean PM_InSaberAnim(int anim);
  // 1) The invalid bitwise-OR anim exclusion check
  // 2) Parentheses around fatigue flag tests
  //======================================================================
 +extern float MB2_SwingSpeedFactor(const gentity_t* gent, int saber_anim_level, int anim);
++extern qboolean MB2_OwnsSwingSpeed(const gentity_t* gent, int anim);
 +
  void PM_SaberStartTransAnim(const int saberAnimLevel,
  	const int anim_in,
  	float* animSpeed,
-@@ -6381,6 +6383,9 @@ void PM_SaberStartTransAnim(const int saberAnimLevel,
+@@ -6381,6 +6384,18 @@ void PM_SaberStartTransAnim(const int saberAnimLevel,
  		return;
  	}
  
 +	// MB2 combat: swing tempo per style
 +	*animSpeed *= MB2_SwingSpeedFactor(gent, saberAnimLevel, anim);
++	if (MB2_OwnsSwingSpeed(gent, anim))
++	{
++		// v21: MB2 tempo replaces all Movie Duels speed rules below (only Force Speed still counts)
++		if (gent->client->ps.forceUpperAnimSpeed)
++		{
++			*animSpeed *= gent->client->ps.forceUpperAnimSpeed;
++		}
++		return;
++	}
 +
  	//======================================================================
  	// 1. Base JKA speeds for all modes
@@ -259,10 +269,10 @@ index 9d0c690..7d8edf0 100644
  					}
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
 new file mode 100644
-index 0000000..d2729eb
+index 0000000..9f3e7e8
 --- /dev/null
 +++ b/code/game/wp_saber_mb2.cpp
-@@ -0,0 +1,1592 @@
+@@ -0,0 +1,1651 @@
 +/*
 +===========================================================================
 +MB2-style saber blocking layer for Movie Duels (SP).
@@ -359,6 +369,7 @@ index 0000000..d2729eb
 +	mb2_npc_retreat_bp = gi.cvar("g_MB2NPCRetreatBP", "30", CVAR_ARCHIVE);
 +	mb2_body_bounce = gi.cvar("g_MB2BodyBounce", "1", CVAR_ARCHIVE);
 +	mb2_hilt_disarm = gi.cvar("g_MB2HiltDisarm", "1", CVAR_ARCHIVE);
++	gi.cvar("g_MB2Tempo", "1", CVAR_ARCHIVE); // v21: MB2 R20.1 swing tempo (menu row)
 +}
 +
 +// ---------------------------------------------------------------------------
@@ -811,25 +822,69 @@ index 0000000..d2729eb
 +// ---------------------------------------------------------------------------
 +static cvar_t* mb2_swing_speed;
 +
-+static qboolean MB2_IsSwingAnim(const int anim)
++
++// v21: MB2 tempo. Source: MB2 R20.1 forum post (hera, 2025-03-12, "take with a
++// grain of salt"): every style uses the base JKA animations with a flat
++// multiplier: blue 0.95, cyan 0.9, yellow 0.8, purple 1.1, duals 0.9,
++// staff 0.8 (red: not readable, 1.0 here). Startups 1.35x (red 1.25x, from
++// the 2023 open beta notes), transitions and returns 1.15x, the rebound off
++// a body 1.0x. MB2 and Movie Duels use the same animation files (compared
++// 2026-12-01), so the feel comes from these multipliers.
++// Phase of a saber anim: 0 none, 1 attack, 2 transition, 3 start, 4 return, 5 bounce
++static int MB2_SaberAnimPhase(const int anim, int* level)
 +{
-+	static const int first[7] = { BOTH_A1_T__B_, BOTH_A2_T__B_, BOTH_A3_T__B_, BOTH_A4_T__B_, BOTH_A5_T__B_, BOTH_A6_T__B_, BOTH_A7_T__B_ };
-+	static const int end[7] = { BOTH_B1_BR___, BOTH_B2_BR___, BOTH_B3_BR___, BOTH_B4_BR___, BOTH_B5_BR___, BOTH_B6_BR___, BOTH_B7_BR___ };
++	static const int a[7] = { BOTH_A1_T__B_, BOTH_A2_T__B_, BOTH_A3_T__B_, BOTH_A4_T__B_, BOTH_A5_T__B_, BOTH_A6_T__B_, BOTH_A7_T__B_ };
++	static const int t[7] = { BOTH_T1_BR__R, BOTH_T2_BR__R, BOTH_T3_BR__R, BOTH_T4_BR__R, BOTH_T5_BR__R, BOTH_T6_BR__R, BOTH_T7_BR__R };
++	static const int st[7] = { BOTH_S1_S1_T_, BOTH_S2_S1_T_, BOTH_S3_S1_T_, BOTH_S4_S1_T_, BOTH_S5_S1_T_, BOTH_S6_S6_T_, BOTH_S7_S7_T_ };
++	static const int r[7] = { BOTH_R1_B__S1, BOTH_R2_B__S1, BOTH_R3_B__S1, BOTH_R4_B__S1, BOTH_R5_B__S1, BOTH_R6_B__S6, BOTH_R7_B__S7 };
++	static const int b[7] = { BOTH_B1_BR___, BOTH_B2_BR___, BOTH_B3_BR___, BOTH_B4_BR___, BOTH_B5_BR___, BOTH_B6_BR___, BOTH_B7_BR___ };
++	static const int d[7] = { BOTH_D1_BR___, BOTH_D2_BR___, BOTH_D3_BR___, BOTH_D4_BR___, BOTH_D5_BR___, BOTH_D6_BR___, BOTH_D7_BR___ };
 +	for (int i = 0; i < 7; i++)
 +	{
-+		if (anim >= first[i] && anim < end[i])
++		if (anim < a[i] || anim >= d[i])
 +		{
-+			return qtrue;
++			continue;
 +		}
++		*level = i + 1;
++		if (anim < t[i]) return 1;
++		if (anim < st[i]) return 2;
++		if (anim < r[i]) return 3;
++		if (anim < b[i]) return 4;
++		return 5;
 +	}
-+	return qfalse;
++	return 0;
++}
++
++static qboolean MB2_IsSwingAnim(const int anim)
++{
++	int level = 0;
++	const int phase = MB2_SaberAnimPhase(anim, &level);
++	return phase >= 1 && phase <= 4 ? qtrue : qfalse;
++}
++
++static cvar_t* mb2_tempo;
++
++// qtrue: the MB2 tempo replaces the Movie Duels speed rules for this anim
++qboolean MB2_OwnsSwingSpeed(const gentity_t* gent, const int anim)
++{
++	MB2_RegisterCvars();
++	if (!mb2_tempo)
++	{
++		mb2_tempo = gi.cvar("g_MB2Tempo", "1", CVAR_ARCHIVE);
++	}
++	if (!mb2_tempo->integer || !mb2_on->integer || g_SerenityJediEngineMode->integer != 2 || !gent || !gent->client
++		|| gent->client->ps.weapon != WP_SABER)
++	{
++		return qfalse;
++	}
++	int level = 0;
++	return MB2_SaberAnimPhase(anim, &level) ? qtrue : qfalse;
 +}
 +
 +float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, const int anim)
 +{
-+	MB2_RegisterCvars();
-+	if (!mb2_on->integer || g_SerenityJediEngineMode->integer != 2 || !gent || !gent->client
-+		|| gent->client->ps.weapon != WP_SABER || !MB2_IsSwingAnim(anim))
++	(void)saber_anim_level;
++	if (!MB2_OwnsSwingSpeed(gent, anim))
 +	{
 +		return 1.0f;
 +	}
@@ -837,8 +892,18 @@ index 0000000..d2729eb
 +	{
 +		mb2_swing_speed = gi.cvar("g_MB2SwingSpeed", "1", CVAR_ARCHIVE);
 +	}
-+	float f = 1.0f; // Joel (v15): back to the standard Movie Duels Advanced tempo
-+	(void)saber_anim_level;
++	int level = 0;
++	const int phase = MB2_SaberAnimPhase(anim, &level);
++	static const float style_mult[8] = { 1.0f, 0.95f, 0.8f, 1.0f, 1.1f, 0.9f, 0.9f, 0.8f }; // -, blue, yellow, red, purple, cyan, dual, staff
++	float f = 1.0f;
++	switch (phase)
++	{
++	case 1: f = style_mult[level]; break;            // the swing itself
++	case 2: f = 1.15f; break;                         // transition into the next swing
++	case 3: f = level == 3 ? 1.25f : 1.35f; break;    // startup
++	case 4: f = 1.15f; break;                         // return to ready
++	default: f = 1.0f; break;                         // rebound / bounce
++	}
 +	f *= mb2_swing_speed->value > 0.2f ? mb2_swing_speed->value : 1.0f;
 +	return f;
 +}
@@ -1776,9 +1841,13 @@ index 0000000..d2729eb
 +	{
 +		return; // the swing already ended or something else happened
 +	}
-+	ps->saberBlocked = BLOCKED_ATK_BOUNCE;
-+	ps->saberBounceMove = LS_NONE;
-+	mb2_body_chain_at[ent_num] = level.time;
++	// v21: the swing simply ends here, in the body. Pmove then continues
++	// exactly like after a finished swing (same combo chain from the swing's
++	// end, or the normal return to ready). v20 sent a bounce instead, which
++	// picked the next move from the swing's START corner: the blade jumped
++	// back there first (the "choppy" look).
++	ps->weaponTime = 0;
++	ps->torsoAnimTimer = 0;
 +}
 +
 +// The bounce handling in pmove asks: is this our body rebound? Then it goes
