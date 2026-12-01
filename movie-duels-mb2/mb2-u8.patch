@@ -378,10 +378,10 @@ index 9d0c690..7e7e99c 100644
  		}
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
 new file mode 100644
-index 0000000..d155260
+index 0000000..c7917aa
 --- /dev/null
 +++ b/code/game/wp_saber_mb2.cpp
-@@ -0,0 +1,1874 @@
+@@ -0,0 +1,2021 @@
 +/*
 +===========================================================================
 +MB2-style saber blocking layer for Movie Duels (SP).
@@ -1184,6 +1184,88 @@ index 0000000..d155260
 +
 +qboolean MB2_PlainRebound();
 +
++
++// ---------------------------------------------------------------------------
++// v28: MB2 original perfect-block zones, read from MB2's own game files
++// (server WP_CheckPerfectBlock tables and the cgame pbindicator function).
++// R = how far the attacker is to the right of your view, U = how far up
++// (dot products of the direction between both body centres, z - 0.07).
++// ---------------------------------------------------------------------------
++static cvar_t* mb2_pb_style; // 1 = MB2 original zones and arcs, 0 = old 4-field wheel
++
++static qboolean MB2_OriginalPB()
++{
++	if (!mb2_pb_style) mb2_pb_style = gi.cvar("g_MB2PBStyle", "1", CVAR_ARCHIVE);
++	return mb2_pb_style->integer ? qtrue : qfalse;
++}
++
++static void MB2_PBDots(const gentity_t* viewer, const gentity_t* other, float* r, float* u)
++{
++	vec3_t a, b, dir, fwd, right, up;
++	for (int k = 0; k < 3; k++)
++	{
++		a[k] = (viewer->absmin[k] + viewer->absmax[k]) * 0.5f;
++		b[k] = (other->absmin[k] + other->absmax[k]) * 0.5f;
++	}
++	VectorSubtract(b, a, dir);
++	VectorNormalize(dir);
++	dir[2] -= 0.07f;
++	AngleVectors(viewer->client->ps.viewangles, fwd, right, up);
++	*r = DotProduct(dir, right);
++	*u = DotProduct(dir, up);
++}
++
++// MB2 server: the swing's start quad must fall in these bounds (Q_BR..Q_BL, Q_B always passes)
++static qboolean MB2_PBQuadMatches(const gentity_t* blocker, const gentity_t* attacker, const int quad)
++{
++	static const float r_min[7] = { 0.11f, 0.11f, 0.11f, -0.38f, -0.8f, -0.8f, -0.8f };
++	static const float r_max[7] = { 0.8f, 0.8f, 0.8f, 0.38f, -0.11f, -0.11f, -0.11f };
++	static const float u_min[7] = { 0.16f, -0.22f, -0.8f, -0.8f, -0.8f, -0.22f, 0.16f };
++	static const float u_max[7] = { 0.8f, 0.4f, 0.15f, 0.05f, 0.15f, 0.4f, 0.8f };
++	if (quad < 0 || quad > 6)
++	{
++		return qtrue;
++	}
++	float r, u;
++	MB2_PBDots(blocker, attacker, &r, &u);
++	return r > r_min[quad] && r < r_max[quad] && u > u_min[quad] && u < u_max[quad] ? qtrue : qfalse;
++}
++
++// MB2 cgame: which arc graphic (4..16) the indicator shows, 0 = none
++static int MB2_PBArcIndex(const gentity_t* viewer, const gentity_t* other)
++{
++	float r, u;
++	MB2_PBDots(viewer, other, &r, &u);
++	int bits = 0;
++	if (r > -0.8f && r < -0.11f)
++	{
++		if (u > -0.8f && u < 0.15f) bits |= 0x10;
++		if (u > -0.22f && u < 0.4f) bits |= 0x20;
++		if (u > 0.16f && u < 0.8f) bits |= 0x40;
++	}
++	else if (r > 0.11f && r < 0.8f)
++	{
++		if (u > -0.8f && u < 0.15f) bits |= 0x200;
++		if (u > -0.22f && u < 0.4f) bits |= 0x100;
++		if (u > 0.16f && u < 0.8f) bits |= 0x80;
++	}
++	if (r > -0.38f && r < 0.38f && u > -0.8f && u < 0.05f) bits |= 0x400;
++	if ((bits & 0x10) && (bits & 0x20)) return 11;
++	if ((bits & 0x20) && (bits & 0x40)) return 12;
++	if ((bits & 0x80) && (bits & 0x100)) return 13;
++	if ((bits & 0x100) && (bits & 0x200)) return 14;
++	if ((bits & 0x200) && (bits & 0x400)) return 15;
++	if ((bits & 0x400) && (bits & 0x10)) return 16;
++	if (bits & 0x10) return 4;
++	if (bits & 0x20) return 5;
++	if (bits & 0x40) return 6;
++	if (bits & 0x80) return 7;
++	if (bits & 0x100) return 8;
++	if (bits & 0x200) return 9;
++	if (bits & 0x400) return 10;
++	return 0;
++}
++
 +static void MB2_PerfectBlockEffects(gentity_t* blocker, gentity_t* attacker, vec3_t hit_loc, const int saber_num, const int blade_num)
 +{
 +	WP_SaberMBlock(blocker, attacker, saber_num, blade_num, hit_loc);
@@ -1382,9 +1464,17 @@ index 0000000..d155260
 +		}
 +		else
 +		{
-+			const int res = MB2_FieldResult(incoming, MB2_AimField(blocker, attacker));
-+			perfect = res == 2 ? qtrue : qfalse;
-+			semi = res == 1 ? qtrue : qfalse;
++			if (MB2_OriginalPB())
++			{
++				// v28: MB2 original rule (no semi block in MB2)
++				perfect = MB2_PBQuadMatches(blocker, attacker, saberMoveData[attacker->client->ps.saberMove].startQuad);
++			}
++			else
++			{
++				const int res = MB2_FieldResult(incoming, MB2_AimField(blocker, attacker));
++				perfect = res == 2 ? qtrue : qfalse;
++				semi = res == 1 ? qtrue : qfalse;
++			}
 +		}
 +
 +		// 3. MBlock: tapped attack while blocking, right before the hit
@@ -1573,6 +1663,57 @@ index 0000000..d155260
 +	}
 +}
 +
++
++// v28: MB2 pbindicator look: one soft green arc (alpha 0.35) for the zone you cover,
++// shapes measured from MB2's gfx/hud/perfectblock4..16, plus a full ring flash that
++// fades over 500 ms (MB2 colours: red, green, yellow, blue).
++static void MB2_DrawOriginalPB(const gentity_t* player, const gentity_t* enemy, const float cx, const float cy)
++{
++	// arc start/end in degrees (0 = 3 o'clock, counter-clockwise) for index 4..16
++	static const float arc_deg[13][2] = {
++		{ 0, 90 }, { -42, 42 }, { -90, 0 }, { 180, 270 }, { 138, 222 }, { 90, 180 }, { 45, 135 },
++		{ -45, 90 }, { -90, 45 }, { 135, 270 }, { 90, 225 }, { 45, 180 }, { 0, 135 } };
++	const float radius = mb2_wheel_size->value > 4.0f ? mb2_wheel_size->value : 11.0f;
++	const float thick = radius * 0.4f;
++	const int idx = MB2_PBArcIndex(player, enemy);
++	if (idx >= 4 && idx <= 16)
++	{
++		const float a0 = DEG2RAD(arc_deg[idx - 4][0]);
++		const float a1 = DEG2RAD(arc_deg[idx - 4][1]);
++		// bright outer edge fading inwards, like the MB2 texture
++		const int bands = 5;
++		for (int b = 0; b < bands; b++)
++		{
++			const float f = static_cast<float>(b) / (bands - 1); // 0 = outer
++			vec4_t col = { 0.0f, 1.0f, 0.0f, 0.35f * (1.0f - f * 0.8f) };
++			MB2_Arc(cx, cy, a0, a1, radius - thick * f, thick / bands + 0.3f, col);
++		}
++	}
++
++	// result flash: full ring, 500 ms fade
++	struct flash_t { int time; float r, g, b; };
++	const flash_t flashes[4] = {
++		{ mb2_hud_perfect_time, 0.0f, 1.0f, 0.0f },
++		{ mb2_hud_hit_time, 1.0f, 0.0f, 0.1f },
++		{ mb2_hud_mbdef_time, 0.8f, 0.8f, 0.0f },
++		{ mb2_hud_disarm_time, 0.0f, 0.0f, 0.6f } };
++	int best = -1;
++	for (int i = 0; i < 4; i++)
++	{
++		const int age = level.time - flashes[i].time;
++		if (flashes[i].time && age >= 0 && age < 500 && (best < 0 || flashes[i].time > flashes[best].time))
++		{
++			best = i;
++		}
++	}
++	if (best >= 0)
++	{
++		vec4_t col = { flashes[best].r, flashes[best].g, flashes[best].b,
++			1.0f - (level.time - flashes[best].time) / 500.0f };
++		MB2_Arc(cx, cy, 0.0f, 2.0f * M_PI, radius, 1.2f, col);
++	}
++}
++
 +void MB2_DrawWheel(const float aspect, const float wheel_x, const float wheel_y, const float crosshair_size)
 +{
 +	// Stretched exactly like the Movie Duels crosshair (which is not aspect
@@ -1602,6 +1743,12 @@ index 0000000..d155260
 +	const gentity_t* enemy = MB2_HudEnemy(player);
 +	if (!enemy)
 +	{
++		return;
++	}
++
++	if (MB2_OriginalPB())
++	{
++		MB2_DrawOriginalPB(player, enemy, wheel_x, wheel_y);
 +		return;
 +	}
 +
