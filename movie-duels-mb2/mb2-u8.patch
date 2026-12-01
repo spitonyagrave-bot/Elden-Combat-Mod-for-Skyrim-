@@ -331,10 +331,10 @@ index 9d0c690..15cc773 100644
  					}
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
 new file mode 100644
-index 0000000..5a258e9
+index 0000000..9873895
 --- /dev/null
 +++ b/code/game/wp_saber_mb2.cpp
-@@ -0,0 +1,1798 @@
+@@ -0,0 +1,1841 @@
 +/*
 +===========================================================================
 +MB2-style saber blocking layer for Movie Duels (SP).
@@ -429,9 +429,9 @@ index 0000000..5a258e9
 +	mb2_block_arc = gi.cvar("g_MB2BlockArc", "150", CVAR_ARCHIVE);
 +	mb2_npc_arc_bonus = gi.cvar("g_MB2NPCBlockArcBonus", "60", CVAR_ARCHIVE);
 +	mb2_npc_retreat_bp = gi.cvar("g_MB2NPCRetreatBP", "30", CVAR_ARCHIVE);
-+	mb2_body_bounce = gi.cvar("g_MB2BodyBounce", "3", CVAR_ARCHIVE);
++	mb2_body_bounce = gi.cvar("g_MB2BodyHit", "3", CVAR_ARCHIVE); // v25: new name so the MB2 rebound is on for everyone
 +	mb2_hilt_disarm = gi.cvar("g_MB2HiltDisarm", "1", CVAR_ARCHIVE);
-+	gi.cvar("g_MB2Tempo", "1", CVAR_ARCHIVE); // v21: MB2 R20.1 swing tempo (menu row)
++	gi.cvar("g_MB2TempoMode", "2", CVAR_ARCHIVE); // v25: 0 Movie Duels, 1 R20.1 forum multipliers, 2 MB2 demo timings (menu row)
 +	gi.cvar("g_MB2SwingSpeed", "1", CVAR_ARCHIVE); // v22: menu slider
 +	gi.cvar("g_MB2TrueDismember", "1", CVAR_ARCHIVE); // v22: menu row
 +	gi.cvar("g_MB2BounceSpeed", "2.5", CVAR_ARCHIVE); // v23: menu row
@@ -937,7 +937,7 @@ index 0000000..5a258e9
 +	MB2_RegisterCvars();
 +	if (!mb2_tempo)
 +	{
-+		mb2_tempo = gi.cvar("g_MB2Tempo", "1", CVAR_ARCHIVE);
++		mb2_tempo = gi.cvar("g_MB2TempoMode", "2", CVAR_ARCHIVE);
 +	}
 +	if (!mb2_tempo->integer || !mb2_on->integer || g_SerenityJediEngineMode->integer != 2 || !gent || !gent->client
 +		|| gent->client->ps.weapon != WP_SABER)
@@ -961,6 +961,34 @@ index 0000000..5a258e9
 +	}
 +	int level = 0;
 +	const int phase = MB2_SaberAnimPhase(anim, &level);
++	if (mb2_tempo->integer == 2)
++	{
++		// v25: real MB2 timings, read from Joel's MB2 demo (2026-12-01, duel vs bots, server snapshots every
++		// 20 ms; torsoTimer at the start of each saber move = how long MB2 plays it):
++		//   yellow: attack 373 ms, start 305, transition 299, return 294, rebound 240
++		//   staff:  attack 365 ms, start 306, transition 249, return 341, rebound 240
++		// Rebound (block AND unblocked body hit) was 240 ms in every case for both styles.
++		// Styles not in the demo yet use the yellow values (Vermutung until measured).
++		static const int target[8][5] = {
++			// attack, transition, start, return, rebound
++			{ 373, 299, 305, 294, 240 }, // -
++			{ 373, 299, 305, 294, 240 }, // blue (not measured yet)
++			{ 373, 299, 305, 294, 240 }, // yellow (measured)
++			{ 373, 299, 305, 294, 240 }, // red (not measured yet)
++			{ 373, 299, 305, 294, 240 }, // purple (not measured yet)
++			{ 373, 299, 305, 294, 240 }, // cyan (not measured yet)
++			{ 365, 249, 306, 341, 240 }, // duals (not measured yet, staff values)
++			{ 365, 249, 306, 341, 240 }, // staff (measured)
++		};
++		const int len = PM_AnimLength(gent->client->clientInfo.animFileIndex, static_cast<animNumber_t>(anim));
++		const int want = target[level >= 0 && level < 8 ? level : 0][phase - 1];
++		float f2 = len > 0 && want > 0 ? static_cast<float>(len) / static_cast<float>(want) : 1.0f;
++		if (phase != 5)
++		{
++			f2 *= mb2_swing_speed->value > 0.2f ? mb2_swing_speed->value : 1.0f;
++		}
++		return f2;
++	}
 +	static const float style_mult[8] = { 1.0f, 0.95f, 0.8f, 1.0f, 1.1f, 0.9f, 0.9f, 0.8f }; // -, blue, yellow, red, purple, cyan, dual, staff
 +	float f = 1.0f;
 +	switch (phase)
@@ -1869,8 +1897,23 @@ index 0000000..5a258e9
 +	{
 +		return; // already pending
 +	}
-+	// v24: mode 3 = MB2 (measured in Joel's MB2 video, 117.6 s): the blade rests ~7 frames (~115 ms) in the
-+	// body, then flies BACK with the normal rebound animation (like a block) at g_MB2BounceSpeed
++	// v25: mode 3 = MB2. The demo shows the rebound starts right away (next 20 ms snapshot), no freeze:
++	// what looked like "resting in the body" in the video is the rebound animation itself (it plays backwards).
++	if (mb2_body_bounce->integer == 3)
++	{
++		playerState_t* aps = &attacker->client->ps;
++		if (aps->saberBlocked == BLOCKED_NONE)
++		{
++			aps->saberBlocked = BLOCKED_ATK_BOUNCE;
++			aps->saberBounceMove = LS_NONE;
++			aps->userInt3 &= ~(1 << FLAG_SLOWBOUNCE);
++		}
++		if (MB2_IsPlayer(attacker) || MB2_IsPlayer(victim))
++		{
++			MB2_Log(va("BODYBOUNCE %s -> %s, move %d", MB2_Name(attacker), MB2_Name(victim), ps->saberMove));
++		}
++		return;
++	}
 +
 +	mb2_body_lock_at[n] = level.time + (mb2_body_lock_ms->integer > 0 ? mb2_body_lock_ms->integer : 0);
 +	// v20: the blade stops in the body (torso animation frozen) until the rebound
