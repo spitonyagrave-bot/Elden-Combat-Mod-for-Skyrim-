@@ -137,7 +137,7 @@ index 97f7dfc..d5b31ac 100644
  	// 1. Base JKA speeds for all modes
  	//======================================================================
 diff --git a/code/game/bg_pmove.cpp b/code/game/bg_pmove.cpp
-index ef68241..6c8f994 100644
+index ef68241..8067513 100644
 --- a/code/game/bg_pmove.cpp
 +++ b/code/game/bg_pmove.cpp
 @@ -27205,6 +27205,9 @@ static qboolean InSaberDelayAnimation(const int move)
@@ -170,16 +170,17 @@ index ef68241..6c8f994 100644
  					{
  						//already in the bounce, go into an attack or transition to ready.. should never get here since can't be blocked in a bounce!
  						int next_move = 0;
-@@ -28238,6 +28243,8 @@ While this is a little different than the Quake 3 code, there is no clean way of
+@@ -28238,6 +28243,9 @@ While this is a little different than the Quake 3 code, there is no clean way of
  // Ultimate goal is to set the sabermove to the proper next location
  // Note that if the resultant animation is NONE, then the animation is essentially "idle", and is set in WP_TorsoAnim
  
 +extern qboolean MB2_TapFeint();
++extern qboolean MB2_DirectAfterBounce(int bounce_end_quad, int attack_start_quad);
 +
  int PM_ReturnforQuad(const int quad)
  {
  	switch (quad)
-@@ -29129,6 +29136,7 @@ static void PM_KataAnimationStyle(void)
+@@ -29129,6 +29137,7 @@ static void PM_KataAnimationStyle(void)
  
  static void PM_WeaponLightsaber(void)
  {
@@ -187,7 +188,7 @@ index ef68241..6c8f994 100644
  	// ----------------------------------------------------------------------
  	// Local state and precomputed flags
  	// ----------------------------------------------------------------------
-@@ -30026,7 +30034,7 @@ static void PM_WeaponLightsaber(void)
+@@ -30026,7 +30035,7 @@ static void PM_WeaponLightsaber(void)
  			if (curmove >= LS_S_TL2BR && curmove <= LS_S_T2B)
  			{
  				// NPCs never do attack fakes, they always follow through.
@@ -196,7 +197,7 @@ index ef68241..6c8f994 100644
  				{
  					// NPC: convert start-swing to actual attack swing.
  					newmove = LS_A_TL2BR + (curmove - LS_S_TL2BR);
-@@ -30047,7 +30055,7 @@ static void PM_WeaponLightsaber(void)
+@@ -30047,7 +30056,7 @@ static void PM_WeaponLightsaber(void)
  			else if (PM_SaberInTransition(curmove))
  			{
  				// In a transition, must play sequential attack or exit.
@@ -205,6 +206,35 @@ index ef68241..6c8f994 100644
  				{
  					// NPCs never stop attacking mid-attack, just follow through.
  					newmove = saberMoveData[curmove].chain_attack;
+@@ -30385,7 +30394,13 @@ static void PM_WeaponLightsaber(void)
+ 						// ------------------------------------------------------------------
+ 						// Prevent repeating blocked attacks when fatigue is low.
+ 						// ------------------------------------------------------------------
+-						if (pm->ps->saberFatigueChainCount < MISHAPLEVEL_TEN)
++						const qboolean mb2_direct = PM_SaberInBounce(curmove) && newmove >= LS_A_TL2BR && newmove <= LS_A_T2B
++							&& MB2_DirectAfterBounce(saberMoveData[curmove].endQuad, saberMoveData[newmove].startQuad) ? qtrue : qfalse;
++						if (mb2_direct)
++						{
++							// v29 MB2: after a rebound the next swing starts right away, even in the same direction
++						}
++						else if (pm->ps->saberFatigueChainCount < MISHAPLEVEL_TEN)
+ 						{
+ 							if ((PM_SaberInBounce(curmove) || PM_SaberInBrokenParry(curmove)) &&
+ 								saberMoveData[newmove].startQuad == saberMoveData[curmove].endQuad)
+@@ -30431,9 +30446,12 @@ static void PM_WeaponLightsaber(void)
+ 				// ----------------------------------------------------------------------
+ 				if (newmove != LS_NONE)
+ 				{
+-					if (!PM_InCartwheel(pm->ps->legsAnim))
++					if (!PM_InCartwheel(pm->ps->legsAnim)
++						&& !(PM_SaberInBounce(curmove) && newmove >= LS_A_TL2BR && newmove <= LS_A_T2B
++							&& MB2_DirectAfterBounce(saberMoveData[curmove].endQuad, saberMoveData[newmove].startQuad)))
+ 					{
+ 						// Don't do transitions when cartwheeling - could make you spin!
++						// v29 MB2: no transition between a rebound and the next swing (MB2 demo)
+ 						newmove = PM_SaberAnimTransitionMove(
+ 							static_cast<saberMoveName_t>(curmove),
+ 							static_cast<saberMoveName_t>(newmove));
 diff --git a/code/game/wp_saber.cpp b/code/game/wp_saber.cpp
 index 9d0c690..7e7e99c 100644
 --- a/code/game/wp_saber.cpp
@@ -378,10 +408,10 @@ index 9d0c690..7e7e99c 100644
  		}
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
 new file mode 100644
-index 0000000..c7917aa
+index 0000000..02ed0d2
 --- /dev/null
 +++ b/code/game/wp_saber_mb2.cpp
-@@ -0,0 +1,2021 @@
+@@ -0,0 +1,2034 @@
 +/*
 +===========================================================================
 +MB2-style saber blocking layer for Movie Duels (SP).
@@ -2402,4 +2432,17 @@ index 0000000..c7917aa
 +	static cvar_t* reach = nullptr;
 +	if (!reach) reach = gi.cvar("g_MB2HitReach", "0", CVAR_ARCHIVE);
 +	return reach->value < 0.0f ? 0.0f : reach->value;
++}
++
++// v29: MB2 demo: after a rebound the next attack starts directly (no transition) when it
++// begins in the rebound's quad or a neighbour (41 of 74 rebounds; farther starts used a transition).
++qboolean MB2_DirectAfterBounce(const int bounce_end_quad, const int attack_start_quad)
++{
++	if (!MB2_Active()) return qfalse;
++	static cvar_t* direct = nullptr;
++	if (!direct) direct = gi.cvar("g_MB2DirectChain", "1", CVAR_ARCHIVE);
++	if (!direct->integer || bounce_end_quad < 0 || attack_start_quad < 0) return qfalse;
++	int d = (attack_start_quad - bounce_end_quad + Q_NUM_QUADS) % Q_NUM_QUADS;
++	if (d > Q_NUM_QUADS / 2) d -= Q_NUM_QUADS;
++	return d >= -1 && d <= 1 ? qtrue : qfalse;
 +}
