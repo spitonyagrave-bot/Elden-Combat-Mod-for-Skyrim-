@@ -723,10 +723,10 @@ index 9d13a6b..b686c11 100644
  		if (ent->client->ps.saber[0].Active()
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
 new file mode 100644
-index 0000000..9477bb1
+index 0000000..c6c970c
 --- /dev/null
 +++ b/code/game/wp_saber_mb2.cpp
-@@ -0,0 +1,2284 @@
+@@ -0,0 +1,2299 @@
 +/*
 +===========================================================================
 +MB2-style saber blocking layer for Movie Duels (SP).
@@ -1327,6 +1327,19 @@ index 0000000..9477bb1
 +
 +static cvar_t* mb2_tempo;
 +
++// How long the engine really plays an anim at speed 1.0: (numFrames - 1) * frameLerp, like PM_SetAnimFinal.
++static int MB2_PlayLength(const gentity_t* gent, const int anim)
++{
++	const int idx = gent->client->clientInfo.animFileIndex;
++	const int full = PM_AnimLength(idx, static_cast<animNumber_t>(anim));
++	if (full <= 0 || anim < 0 || anim >= MAX_ANIMATIONS)
++	{
++		return full;
++	}
++	const int lerp = abs(level.knownAnimFileSets[idx].animations[anim].frameLerp);
++	return full > lerp ? full - lerp : full;
++}
++
 +// qtrue: the MB2 tempo replaces the Movie Duels speed rules for this anim
 +qboolean MB2_OwnsSwingSpeed(const gentity_t* gent, const int anim)
 +{
@@ -1376,7 +1389,10 @@ index 0000000..9477bb1
 +			{ 365, 249, 306, 341, 240 }, // duals (not measured yet, staff values)
 +			{ 365, 249, 306, 341, 240 }, // staff (measured)
 +		};
-+		const int len = PM_AnimLength(gent->client->clientInfo.animFileIndex, static_cast<animNumber_t>(anim));
++		// v37: the engine plays (numFrames - 1) frames (PM_SetAnimFinal anim_dur_m_sec, MB2 torsoTimer too), not
++		// numFrames: comparing the target with the full length made every anim one frame too fast. At 20 fps (staff
++		// A7, 7 frames) that was 312 ms instead of 365 ms, measured in Joel's mb2_schlaglog.txt 2026-12-03.
++		const int len = MB2_PlayLength(gent, anim);
 +		const int want = target[level >= 0 && level < 8 ? level : 0][phase - 1];
 +		float f2 = len > 0 && want > 0 ? static_cast<float>(len) / static_cast<float>(want) : 1.0f;
 +		if (phase != 5)
@@ -1413,8 +1429,7 @@ index 0000000..9477bb1
 +// How long the attacker's current swing has been running, in ms.
 +static int MB2_SwingElapsedMs(const gentity_t* attacker)
 +{
-+	const int len = PM_AnimLength(attacker->client->clientInfo.animFileIndex,
-+		static_cast<animNumber_t>(attacker->client->ps.torsoAnim));
++	const int len = MB2_PlayLength(attacker, attacker->client->ps.torsoAnim); // v37: same length the timer uses
 +	const float f = MB2_SwingSpeedFactor(attacker, attacker->client->ps.saberAnimLevel, attacker->client->ps.torsoAnim);
 +	const int real_len = static_cast<int>(len / (f > 0.1f ? f : 1.0f)); // slowed swings last longer
 +	const int elapsed = real_len - attacker->client->ps.torsoAnimTimer;
