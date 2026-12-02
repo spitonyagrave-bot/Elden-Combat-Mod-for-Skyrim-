@@ -1,0 +1,634 @@
+diff --git a/code/game/CMakeLists.txt b/code/game/CMakeLists.txt
+index 6b97b4d..1530c80 100644
+--- a/code/game/CMakeLists.txt
++++ b/code/game/CMakeLists.txt
+@@ -96,6 +96,7 @@ set(SPGameGameFiles
+ 	"${SPDir}/game/g_session.cpp"
+ 	"${SPDir}/game/g_spawn.cpp"
+ 	"${SPDir}/game/g_svcmds.cpp"
++	"${SPDir}/game/g_openworld.cpp"
+ 	"${SPDir}/game/g_target.cpp"
+ 	"${SPDir}/game/G_Timer.cpp"
+ 	"${SPDir}/game/g_trigger.cpp"
+diff --git a/code/game/g_main.cpp b/code/game/g_main.cpp
+index a9fa1dd..a59b19d 100644
+--- a/code/game/g_main.cpp
++++ b/code/game/g_main.cpp
+@@ -1130,6 +1130,8 @@ static void InitGame(const char* mapname, const char* spawntarget, const int che
+ 	Troop_Initialize();
+ 	extern void G_FighterRoute_Load();
+ 	G_FighterRoute_Load(); // the ships' route on an MP space map (AI_Fighter.cpp)
++	extern void OW_Init();
++	OW_Init(); // open world NPC spawner (g_openworld.cpp)
+ 
+ 	player = &g_entities[0];
+ 
+@@ -2652,6 +2654,8 @@ void G_RunFrame(const int level_time)
+ 	Pilot_Update();
+ 	extern void G_FighterRoute_Frame();
+ 	G_FighterRoute_Frame(); // ship_wp_show
++	extern void OW_RunFrame();
++	OW_RunFrame(); // open world NPC spawner
+ 
+ 	if (player && gi.WE_IsShaking(player->currentOrigin))
+ 	{
+diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
+new file mode 100644
+index 0000000..8de7cf0
+--- /dev/null
++++ b/code/game/g_openworld.cpp
+@@ -0,0 +1,594 @@
++/*
++===========================================================================
++Open-World mod for Movie Duels SP: living cities (phase 2, v1)
++
++- Finds good spawn spots on any map by itself (walkable floor, room for an NPC,
++  not in water/lava), starting from the map's own entities.
++- Spawns NPCs from a per-map list (openworld/<mapname>.txt; maps without a
++  list stay untouched), always out of the player's sight.
++- Keeps the city at a set number of NPCs: dead ones are replaced after a delay.
++- Citizens ("buerger") stroll between nearby spots, guards ("wache") stand,
++  enemies ("gegner") use the normal enemy AI.
++
++Our NPCs carry targetname "ow_npc", so they are counted correctly after a
++savegame is loaded.
++
++Cvars: ow_aktiv (1/0), ow_max (overrides the list's max when > 0),
++       ow_respawn (seconds), ow_debug (1 = print what happens)
++===========================================================================
++*/
++
++#include "g_local.h"
++#include "b_local.h"
++
++extern gentity_t* NPC_Spawn_Do(gentity_t* ent, qboolean fullSpawnNow);
++extern void NPC_PrecacheByClassName(const char* type);
++
++namespace
++{
++	constexpr int OW_MAX_TYPES = 32;
++	constexpr int OW_MAX_SPOTS = 512;
++	constexpr const char* OW_TAG = "ow_npc";
++
++	enum ow_role_t
++	{
++		OW_BUERGER,
++		OW_WACHE,
++		OW_GEGNER
++	};
++
++	struct ow_type_t
++	{
++		char name[64];
++		int weight;
++		ow_role_t role;
++	};
++
++	ow_type_t ow_types[OW_MAX_TYPES];
++	int ow_num_types = 0;
++	int ow_total_weight = 0;
++	int ow_list_max = 12;
++
++	vec3_t ow_spots[OW_MAX_SPOTS];
++	int ow_num_spots = 0;
++
++	int ow_next_think = 0;
++	int ow_next_spawn = 0;
++	int ow_level_start = 0;
++	int ow_dead_seen[MAX_GENTITIES]; // 1 = we already counted this NPC's death
++	constexpr int OW_MAX_DEATHS = 64;
++	int ow_deaths[OW_MAX_DEATHS]; // level.time of recent deaths, each one blocks a respawn for ow_respawn seconds
++	int ow_num_deaths = 0;
++	int ow_next_roam[MAX_GENTITIES];
++	ow_role_t ow_role_of[MAX_GENTITIES];
++
++	cvar_t* ow_aktiv = nullptr;
++	cvar_t* ow_max = nullptr;
++	cvar_t* ow_respawn = nullptr;
++	cvar_t* ow_debug = nullptr;
++
++	const vec3_t ow_mins = { -16, -16, -24 };
++	const vec3_t ow_maxs = { 16, 16, 40 };
++
++	void OW_Debug(const char* fmt, ...)
++	{
++		if (!ow_debug || !ow_debug->integer)
++		{
++			return;
++		}
++		va_list args;
++		char text[1024];
++		va_start(args, fmt);
++		Q_vsnprintf(text, sizeof text, fmt, args);
++		va_end(args);
++		gi.Printf(S_COLOR_CYAN "[OpenWorld] %s\n", text);
++	}
++
++	// ------------------------------------------------------------------
++	// List file
++	// ------------------------------------------------------------------
++
++	bool OW_LoadListFile(const char* path)
++	{
++		char* buf = nullptr;
++		const long len = gi.FS_ReadFile(path, reinterpret_cast<void**>(&buf));
++		if (len <= 0 || !buf)
++		{
++			return false;
++		}
++
++		ow_num_types = 0;
++		ow_total_weight = 0;
++
++		const char* p = buf;
++		while (*p)
++		{
++			char line[256];
++			int n = 0;
++			while (*p && *p != '\n' && *p != '\r' && n < static_cast<int>(sizeof line) - 1)
++			{
++				line[n++] = *p++;
++			}
++			line[n] = 0;
++			while (*p == '\n' || *p == '\r')
++			{
++				p++;
++			}
++
++			char* s = line;
++			while (*s == ' ' || *s == '\t')
++			{
++				s++;
++			}
++			if (!*s || *s == '#' || (s[0] == '/' && s[1] == '/'))
++			{
++				continue;
++			}
++
++			char word[64] = { 0 }, name[64] = { 0 }, role[64] = { 0 };
++			int weight = 1;
++			const int got = sscanf(s, "%63s %63s %d %63s", word, name, &weight, role);
++
++			if (!Q_stricmp(word, "max") && got >= 2)
++			{
++				ow_list_max = atoi(name);
++			}
++			else if (!Q_stricmp(word, "npc") && got >= 2 && ow_num_types < OW_MAX_TYPES)
++			{
++				ow_type_t& t = ow_types[ow_num_types];
++				Q_strncpyz(t.name, name, sizeof t.name);
++				t.weight = got >= 3 && weight > 0 ? weight : 1;
++				t.role = OW_BUERGER;
++				if (!Q_stricmp(role, "wache"))
++				{
++					t.role = OW_WACHE;
++				}
++				else if (!Q_stricmp(role, "gegner"))
++				{
++					t.role = OW_GEGNER;
++				}
++				ow_total_weight += t.weight;
++				ow_num_types++;
++			}
++		}
++
++		gi.FS_FreeFile(buf);
++		return ow_num_types > 0;
++	}
++
++	// ------------------------------------------------------------------
++	// Spawn spots
++	// ------------------------------------------------------------------
++
++	bool OW_SpotFits(const vec3_t pos)
++	{
++		trace_t tr;
++		gi.trace(&tr, pos, ow_mins, ow_maxs, pos, ENTITYNUM_NONE, MASK_NPCSOLID, static_cast<EG2_Collision>(0), 0);
++		if (tr.startsolid || tr.allsolid)
++		{
++			return false;
++		}
++		const int contents = gi.pointcontents(pos, ENTITYNUM_NONE);
++		if (contents & (CONTENTS_WATER | CONTENTS_SLIME | CONTENTS_LAVA))
++		{
++			return false;
++		}
++		return true;
++	}
++
++	// Drops a point to the floor below it. Returns false if there is no good floor.
++	bool OW_DropToFloor(const vec3_t from, vec3_t out)
++	{
++		vec3_t down;
++		VectorCopy(from, down);
++		down[2] -= 512;
++
++		trace_t tr;
++		gi.trace(&tr, from, ow_mins, ow_maxs, down, ENTITYNUM_NONE, MASK_NPCSOLID, static_cast<EG2_Collision>(0), 0);
++		if (tr.startsolid || tr.allsolid || tr.fraction >= 1.0f)
++		{
++			return false;
++		}
++		if (tr.plane.normal[2] < 0.7f)
++		{
++			return false; // too steep
++		}
++		if (tr.surfaceFlags & SURF_SKY)
++		{
++			return false;
++		}
++		VectorCopy(tr.endpos, out);
++		out[2] += 1;
++		return OW_SpotFits(out);
++	}
++
++	bool OW_TooCloseToSpot(const vec3_t pos)
++	{
++		for (int i = 0; i < ow_num_spots; i++)
++		{
++			if (DistanceSquared(pos, ow_spots[i]) < 96 * 96)
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
++	void OW_AddSpot(const vec3_t pos)
++	{
++		if (ow_num_spots < OW_MAX_SPOTS && !OW_TooCloseToSpot(pos))
++		{
++			VectorCopy(pos, ow_spots[ow_num_spots++]);
++		}
++	}
++
++	void OW_CollectSpots()
++	{
++		ow_num_spots = 0;
++
++		// anchors = every point-sized entity the map placed (spawn points, items, lights with origin, ...)
++		vec3_t anchors[1024];
++		int num_anchors = 0;
++		for (int i = MAX_CLIENTS; i < globals.num_entities && num_anchors < 1024; i++)
++		{
++			const gentity_t* e = &g_entities[i];
++			if (!e->inuse || e->client || e->s.solid == SOLID_BMODEL || e->bmodel)
++			{
++				continue;
++			}
++			if (VectorCompare(e->currentOrigin, vec3_origin))
++			{
++				continue;
++			}
++			VectorCopy(e->currentOrigin, anchors[num_anchors++]);
++		}
++
++		// first the anchors themselves, then points around them that a straight walk can reach
++		for (int pass = 0; pass < 2; pass++)
++		{
++			for (int a = 0; a < num_anchors && ow_num_spots < OW_MAX_SPOTS; a++)
++			{
++				vec3_t start;
++				VectorCopy(anchors[a], start);
++				start[2] += 32;
++				if (!OW_SpotFits(start))
++				{
++					continue;
++				}
++
++				const int tries = pass == 0 ? 1 : 6;
++				for (int t = 0; t < tries; t++)
++				{
++					vec3_t target;
++					VectorCopy(start, target);
++					if (pass == 1)
++					{
++						const float ang = Q_flrand(0.0f, 2.0f * M_PI);
++						const float dist = Q_flrand(160.0f, 900.0f);
++						target[0] += cos(ang) * dist;
++						target[1] += sin(ang) * dist;
++
++						trace_t tr;
++						gi.trace(&tr, start, ow_mins, ow_maxs, target, ENTITYNUM_NONE, MASK_NPCSOLID,
++							static_cast<EG2_Collision>(0), 0);
++						if (tr.startsolid || tr.fraction < 0.25f)
++						{
++							continue;
++						}
++						VectorCopy(tr.endpos, target);
++					}
++
++					vec3_t floor;
++					if (OW_DropToFloor(target, floor))
++					{
++						OW_AddSpot(floor);
++					}
++				}
++			}
++		}
++	}
++
++	// ------------------------------------------------------------------
++	// Helpers
++	// ------------------------------------------------------------------
++
++	bool OW_PlayerCanSee(const gentity_t* player, const vec3_t pos)
++	{
++		vec3_t eye;
++		VectorCopy(player->currentOrigin, eye);
++		eye[2] += player->client->ps.viewheight;
++
++		vec3_t head;
++		VectorCopy(pos, head);
++		head[2] += 40;
++
++		if (!gi.inPVS(eye, head))
++		{
++			return false;
++		}
++		trace_t tr;
++		gi.trace(&tr, eye, nullptr, nullptr, head, player->s.number, MASK_OPAQUE, static_cast<EG2_Collision>(0), 0);
++		return tr.fraction >= 1.0f;
++	}
++
++	bool OW_IsOurs(const gentity_t* e)
++	{
++		return e->inuse && e->client && e->NPC && e->targetname && !Q_stricmp(e->targetname, OW_TAG);
++	}
++
++	const ow_type_t* OW_PickType()
++	{
++		if (ow_num_types <= 0 || ow_total_weight <= 0)
++		{
++			return nullptr;
++		}
++		int r = Q_irand(1, ow_total_weight);
++		for (int i = 0; i < ow_num_types; i++)
++		{
++			r -= ow_types[i].weight;
++			if (r <= 0)
++			{
++				return &ow_types[i];
++			}
++		}
++		return &ow_types[ow_num_types - 1];
++	}
++
++	int OW_WantedCount()
++	{
++		if (ow_max && ow_max->integer > 0)
++		{
++			return ow_max->integer;
++		}
++		return ow_list_max;
++	}
++
++	// ------------------------------------------------------------------
++	// Spawning and behaviour
++	// ------------------------------------------------------------------
++
++	bool OW_SpawnOne(const gentity_t* player)
++	{
++		if (ow_num_spots <= 0)
++		{
++			return false;
++		}
++
++		const ow_type_t* type = OW_PickType();
++		if (!type)
++		{
++			return false;
++		}
++
++		for (int attempt = 0; attempt < 16; attempt++)
++		{
++			const vec3_t& spot = ow_spots[Q_irand(0, ow_num_spots - 1)];
++			const float dist = Distance(spot, player->currentOrigin);
++			if (dist < 600.0f || dist > 3500.0f)
++			{
++				continue;
++			}
++			if (OW_PlayerCanSee(player, spot))
++			{
++				continue;
++			}
++			if (!OW_SpotFits(spot))
++			{
++				continue; // something stands there now
++			}
++
++			gentity_t* spawner = G_Spawn();
++			if (!spawner)
++			{
++				return false;
++			}
++			G_SetOrigin(spawner, spot);
++			spawner->s.angles[YAW] = Q_flrand(0.0f, 360.0f);
++			spawner->NPC_type = G_NewString(type->name);
++			spawner->NPC_targetname = G_NewString(OW_TAG);
++			spawner->count = 1;
++			spawner->delay = 0;
++			spawner->wait = 500;
++			if (type->role == OW_GEGNER)
++			{
++				spawner->NPC_overrideTeam = TEAM_ENEMY;
++			}
++			else
++			{
++				spawner->NPC_overrideTeam = TEAM_NEUTRAL;
++			}
++
++			gentity_t* npc = NPC_Spawn_Do(spawner, qtrue);
++			if (!npc)
++			{
++				// failed before the spawner was used up: remove it ourselves
++				if (spawner->inuse)
++				{
++					G_FreeEntity(spawner);
++				}
++			}
++			// on success NPC_Spawn_Do already removed the spawner (count 1)
++			if (!npc || !npc->client || !npc->NPC)
++			{
++				OW_Debug("NPC-Typ '%s' konnte nicht erscheinen (Name falsch?)", type->name);
++				return false;
++			}
++
++			ow_role_of[npc->s.number] = type->role;
++			ow_dead_seen[npc->s.number] = 0;
++			ow_next_roam[npc->s.number] = level.time + Q_irand(2000, 8000);
++
++			if (type->role != OW_GEGNER)
++			{
++				npc->NPC->scriptFlags |= SCF_WALKING;
++				npc->NPC->scriptFlags &= ~SCF_LOOK_FOR_ENEMIES;
++				npc->NPC->behaviorState = npc->NPC->defaultBehavior = BS_DEFAULT;
++			}
++
++			OW_Debug("%s (%s) erscheint, %.0f Einheiten weg", type->name,
++				type->role == OW_GEGNER ? "gegner" : type->role == OW_WACHE ? "wache" : "buerger", dist);
++			return true;
++		}
++		return false;
++	}
++
++	void OW_Roam(gentity_t* npc)
++	{
++		if (npc->enemy || npc->health <= 0)
++		{
++			return;
++		}
++		const int num = npc->s.number;
++		if (level.time < ow_next_roam[num])
++		{
++			return;
++		}
++		ow_next_roam[num] = level.time + Q_irand(8000, 20000);
++
++		// pick a nearby spot the citizen can walk to in a straight line
++		for (int attempt = 0; attempt < 8; attempt++)
++		{
++			const vec3_t& spot = ow_spots[Q_irand(0, ow_num_spots - 1)];
++			const float d = Distance(spot, npc->currentOrigin);
++			if (d < 128.0f || d > 1000.0f)
++			{
++				continue;
++			}
++			trace_t tr;
++			gi.trace(&tr, npc->currentOrigin, ow_mins, ow_maxs, spot, npc->s.number, MASK_NPCSOLID,
++				static_cast<EG2_Collision>(0), 0);
++			if (tr.fraction < 1.0f)
++			{
++				continue;
++			}
++			vec3_t goal;
++			VectorCopy(spot, goal);
++			NPC_SetMoveGoal(npc, goal, 32, qfalse);
++			return;
++		}
++	}
++}
++
++// ----------------------------------------------------------------------
++// Called from G_InitGame after the map's entities are spawned
++// ----------------------------------------------------------------------
++void OW_Init()
++{
++	ow_aktiv = gi.cvar("ow_aktiv", "1", CVAR_ARCHIVE);
++	ow_max = gi.cvar("ow_max", "0", CVAR_ARCHIVE);
++	ow_respawn = gi.cvar("ow_respawn", "20", CVAR_ARCHIVE);
++	ow_debug = gi.cvar("ow_debug", "0", 0);
++
++	ow_num_types = 0;
++	ow_num_spots = 0;
++	ow_list_max = 12;
++	ow_level_start = level.time;
++	ow_next_think = level.time + 3000;
++	ow_next_spawn = level.time + 3000;
++	memset(ow_dead_seen, 0, sizeof ow_dead_seen);
++	ow_num_deaths = 0;
++	memset(ow_next_roam, 0, sizeof ow_next_roam);
++	for (auto& r : ow_role_of)
++	{
++		r = OW_BUERGER;
++	}
++
++	if (!ow_aktiv->integer)
++	{
++		return;
++	}
++
++	// only maps with their own list get life (duel maps stay as they are)
++	if (!OW_LoadListFile(va("openworld/%s.txt", level.mapname)))
++	{
++		return;
++	}
++
++	for (int i = 0; i < ow_num_types; i++)
++	{
++		NPC_PrecacheByClassName(ow_types[i].name);
++	}
++
++	OW_CollectSpots();
++	gi.Printf("[OpenWorld] %s: %d NPC-Typen, %d Plaetze, max %d\n", level.mapname, ow_num_types, ow_num_spots,
++		OW_WantedCount());
++}
++
++// ----------------------------------------------------------------------
++// Called every frame from G_RunFrame
++// ----------------------------------------------------------------------
++void OW_RunFrame()
++{
++	if (!ow_aktiv || !ow_aktiv->integer || ow_num_types <= 0 || ow_num_spots <= 0)
++	{
++		return;
++	}
++	if (level.time < ow_next_think)
++	{
++		return;
++	}
++	ow_next_think = level.time + 500;
++
++	gentity_t* player = &g_entities[0];
++	if (!player->inuse || !player->client || player->health <= 0)
++	{
++		return;
++	}
++
++	int alive = 0;
++	int waiting_dead = 0;
++	const int respawn_ms = (ow_respawn ? ow_respawn->integer : 20) * 1000;
++
++	for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++	{
++		gentity_t* e = &g_entities[i];
++		if (!OW_IsOurs(e))
++		{
++			continue;
++		}
++		if (e->health <= 0)
++		{
++			if (!ow_dead_seen[i])
++			{
++				ow_dead_seen[i] = 1;
++				if (ow_num_deaths < OW_MAX_DEATHS)
++				{
++					ow_deaths[ow_num_deaths++] = level.time;
++				}
++				OW_Debug("NPC gestorben, Ersatz in %d s", respawn_ms / 1000);
++			}
++			continue;
++		}
++		ow_dead_seen[i] = 0;
++		alive++;
++		if (ow_role_of[i] == OW_BUERGER)
++		{
++			OW_Roam(e);
++		}
++	}
++
++	// deaths younger than the respawn delay still hold their place
++	for (int d = 0; d < ow_num_deaths;)
++	{
++		if (level.time - ow_deaths[d] >= respawn_ms)
++		{
++			ow_deaths[d] = ow_deaths[--ow_num_deaths];
++			continue;
++		}
++		waiting_dead++;
++		d++;
++	}
++
++	if (alive + waiting_dead < OW_WantedCount() && level.time >= ow_next_spawn)
++	{
++		if (OW_SpawnOne(player))
++		{
++			// fill the city quickly at the start, then one by one
++			ow_next_spawn = level.time + (level.time - ow_level_start < 20000 ? 300 : 1500);
++		}
++		else
++		{
++			ow_next_spawn = level.time + 1000;
++		}
++	}
++}
