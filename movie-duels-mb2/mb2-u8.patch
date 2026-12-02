@@ -353,18 +353,31 @@ index ef68241..ed07bc4 100644
  							static_cast<saberMoveName_t>(curmove),
  							static_cast<saberMoveName_t>(newmove));
 diff --git a/code/game/g_active.cpp b/code/game/g_active.cpp
-index f568a2c..365698d 100644
+index f568a2c..e39286a 100644
 --- a/code/game/g_active.cpp
 +++ b/code/game/g_active.cpp
-@@ -126,6 +126,7 @@ extern qboolean G_JediInNormalAI(const gentity_t* ent);
+@@ -126,6 +126,8 @@ extern qboolean G_JediInNormalAI(const gentity_t* ent);
  qboolean G_NPCCinematicNoBlock(const gentity_t* ent);
  extern void WP_ForcePowerDrain(const gentity_t* self, forcePowers_t force_power, int override_amt);
  extern qboolean manual_saberblocking(const gentity_t* defender);
 +extern qboolean MB2_SwingBlocking(const gentity_t* ent);
++extern qboolean MB2_BlockWalk(const gentity_t* ent, int buttons);
  extern qboolean manual_running_and_saberblocking(const gentity_t* defender);
  extern qboolean Manual_NPCSaberblocking(const gentity_t* defender);
  extern qboolean NPC_Should_Block(const gentity_t* npc);
-@@ -11214,6 +11215,10 @@ static void ClientThink_real(gentity_t* ent, usercmd_t* ucmd)
+@@ -9755,6 +9757,11 @@ static void ClientThink_real(gentity_t* ent, usercmd_t* ucmd)
+ 
+ 	qboolean holding_stun = ent->client->ps.communicatingflags & 1 << CF_STUNNING ? qtrue : qfalse;
+ 
++	if (MB2_BlockWalk(ent, ucmd->buttons))
++	{
++		ucmd->buttons |= BUTTON_WALKING; // v33: MB2 forces walking while block is held (G_ShouldForceWalk), also running
++	}
++
+ 	if (ent->client->NPC_class == CLASS_VEHICLE)
+ 	{
+ 		p_veh = ent->m_pVehicle;
+@@ -11214,6 +11221,10 @@ static void ClientThink_real(gentity_t* ent, usercmd_t* ucmd)
  
  	pm.gent = ent;
  	pm.ps = &client->ps;
@@ -581,10 +594,10 @@ index 9d0c690..5292c7c 100644
  		}
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
 new file mode 100644
-index 0000000..3ac9f86
+index 0000000..40c0204
 --- /dev/null
 +++ b/code/game/wp_saber_mb2.cpp
-@@ -0,0 +1,2093 @@
+@@ -0,0 +1,2105 @@
 +/*
 +===========================================================================
 +MB2-style saber blocking layer for Movie Duels (SP).
@@ -2677,4 +2690,16 @@ index 0000000..3ac9f86
 +	static cvar_t* on = nullptr;
 +	if (!on) on = gi.cvar("g_MB2AirStab", "1", CVAR_ARCHIVE);
 +	return on->integer ? qtrue : qfalse;
++}
++
++// v33: MB2 forces walking while the block button is held (MB2 G_ShouldForceWalk / PM_ForceWalkButton),
++// so running + block becomes MD's walking block, and swing block no longer gets the run/sprint boost.
++qboolean MB2_BlockWalk(const gentity_t* ent, const int buttons)
++{
++	if (!MB2_Active() || !ent || !ent->client || !MB2_IsPlayer(ent) || !(buttons & BUTTON_BLOCK)) return qfalse;
++	static cvar_t* bw = nullptr;
++	if (!bw) bw = gi.cvar("g_MB2BlockWalk", "1", CVAR_ARCHIVE);
++	if (!bw->integer) return qfalse;
++	const playerState_t* ps = &ent->client->ps;
++	return ps->weapon == WP_SABER && !ps->saberInFlight && ps->groundEntityNum != ENTITYNUM_NONE ? qtrue : qfalse;
 +}
