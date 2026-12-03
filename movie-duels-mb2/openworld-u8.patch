@@ -65,10 +65,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..af3a022
+index 0000000..ce067d3
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,1415 @@
+@@ -0,0 +1,1560 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -100,7 +100,7 @@ index 0000000..af3a022
 +
 +namespace
 +{
-+	constexpr int OW_MAX_TYPES = 32;
++	constexpr int OW_MAX_TYPES = 64;
 +	constexpr int OW_MAX_SPOTS = 3072;
 +	constexpr const char* OW_TAG = "ow_npc";
 +
@@ -131,6 +131,17 @@ index 0000000..af3a022
 +		bool unique_dead; // died on this map
 +	};
 +	int ow_type_of[MAX_GENTITIES]; // index into ow_types of each of our NPCs, -1 = none
++
++	// guard posts: pairs of places left and right of doors and gates, facing away from the door
++	constexpr int OW_MAX_POSTS = 256;
++	struct ow_post_t
++	{
++		vec3_t pos;
++		float yaw;
++		int pair; // the post on the other side of the same door opening, -1 = none
++	};
++	ow_post_t ow_posts[OW_MAX_POSTS];
++	int ow_num_posts = 0;
 +
 +	ow_type_t ow_types[OW_MAX_TYPES];
 +	int ow_num_types = 0;
@@ -794,6 +805,96 @@ index 0000000..af3a022
 +		return 0;
 +	}
 +
++	bool OW_PostFree(const int p)
++	{
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			const gentity_t* e = &g_entities[i];
++			if (e->inuse && e->client && e->health > 0 && DistanceSquared(e->currentOrigin, ow_posts[p].pos) < 48.0f * 48.0f)
++			{
++				return false;
++			}
++		}
++		return true;
++	}
++
++	// Doors and gates of the map get guard posts: two places beside the opening on each side
++	void OW_CollectPosts()
++	{
++		ow_num_posts = 0;
++		for (int i = MAX_CLIENTS; i < globals.num_entities && ow_num_posts < OW_MAX_POSTS - 4; i++)
++		{
++			const gentity_t* e = &g_entities[i];
++			if (!e->inuse || !e->classname || Q_stricmpn(e->classname, "func_door", 9))
++			{
++				continue;
++			}
++			vec3_t center, size;
++			VectorAdd(e->absmin, e->absmax, center);
++			VectorScale(center, 0.5f, center);
++			VectorSubtract(e->absmax, e->absmin, size);
++			if (size[2] < 64.0f || size[0] > 600.0f || size[1] > 600.0f)
++			{
++				continue; // lifts, floor hatches, huge hangar gates
++			}
++			// the thin side of the door is the way through it
++			vec3_t n = { 0, 0, 0 }, t = { 0, 0, 0 };
++			float half;
++			if (size[0] < size[1])
++			{
++				n[0] = 1;
++				t[1] = 1;
++				half = size[1] * 0.5f;
++			}
++			else
++			{
++				n[1] = 1;
++				t[0] = 1;
++				half = size[0] * 0.5f;
++			}
++			vec3_t base;
++			VectorCopy(center, base);
++			base[2] = e->absmin[2] + 32.0f;
++			for (int side = -1; side <= 1; side += 2)
++			{
++				int first = -1;
++				for (int lat = -1; lat <= 1; lat += 2)
++				{
++					vec3_t in_front, pos, floor;
++					VectorMA(base, side * 80.0f, n, in_front);
++					VectorMA(in_front, lat * (half + 34.0f), t, pos);
++					trace_t tr;
++					gi.trace(&tr, in_front, ow_mins, ow_maxs, pos, ENTITYNUM_NONE, MASK_NPCSOLID,
++						static_cast<EG2_Collision>(0), 0);
++					if (tr.startsolid || tr.fraction < 1.0f || !OW_DropToFloor(pos, floor) ||
++						fabs(floor[2] - e->absmin[2]) > 64.0f)
++					{
++						continue;
++					}
++					ow_post_t& p = ow_posts[ow_num_posts];
++					VectorCopy(floor, p.pos);
++					vec3_t away;
++					VectorScale(n, static_cast<float>(side), away);
++					p.yaw = vectoyaw(away);
++					p.pair = -1;
++					if (first >= 0)
++					{
++						p.pair = first;
++						ow_posts[first].pair = ow_num_posts;
++					}
++					else
++					{
++						first = ow_num_posts;
++					}
++					ow_num_posts++;
++				}
++			}
++		}
++	}
++
++	// Finds indoor rooms (roof above, walls around) and makes the biggest ones busy places by itself:
++	// cantinas, bars, shops. Rooms are groups of connected floor spots with a ceiling over them.
++
 +	// Spawns one NPC, or a whole squad. Returns how many appeared.
 +	int OW_SpawnOne(const gentity_t* player, const int room)
 +	{
@@ -806,6 +907,47 @@ index 0000000..af3a022
 +		if (!type)
 +		{
 +			return 0;
++		}
++		if (type->role == OW_WACHE && ow_num_posts > 0 && Q_irand(1, 100) <= 75)
++		{
++			// guards stand at doors and gates, in pairs where there is room
++			for (int attempt = 0; attempt < 24; attempt++)
++			{
++				const int pi = Q_irand(0, ow_num_posts - 1);
++				const ow_post_t& post = ow_posts[pi];
++				const float dist = Distance(post.pos, player->currentOrigin);
++				if (dist < 400.0f || dist > 3200.0f || OW_PlayerCanSee(player, post.pos) || !OW_PostFree(pi) ||
++					!OW_SpotFits(post.pos))
++				{
++					continue;
++				}
++				gentity_t* g1 = OW_SpawnAt(type, post.pos, post.yaw);
++				if (!g1)
++				{
++					if (type->weight <= 0)
++					{
++						return 0;
++					}
++					continue;
++				}
++				g1->NPC->desiredYaw = post.yaw;
++				ow_next_roam[g1->s.number] = 0x7fffffff; // stays at the door
++				int count = 1;
++				const int pj = post.pair;
++				if (pj >= 0 && room > 1 && !type->unique && OW_PostFree(pj) && !OW_PlayerCanSee(player, ow_posts[pj].pos) &&
++					OW_SpotFits(ow_posts[pj].pos))
++				{
++					gentity_t* g2 = OW_SpawnAt(type, ow_posts[pj].pos, ow_posts[pj].yaw);
++					if (g2)
++					{
++						g2->NPC->desiredYaw = ow_posts[pj].yaw;
++						ow_next_roam[g2->s.number] = 0x7fffffff;
++						count++;
++					}
++				}
++				OW_Debug("%s bewacht eine Tuer (%d), %.0f Einheiten weg", type->name, count, dist);
++				return count;
++			}
 +		}
 +		if (type->role == OW_BUERGER && room >= 3 && Q_irand(1, 100) <= ow_gruppen->integer)
 +		{
@@ -1051,8 +1193,6 @@ index 0000000..af3a022
 +		return false;
 +	}
 +
-+	// Finds indoor rooms (roof above, walls around) and makes the biggest ones busy places by itself:
-+	// cantinas, bars, shops. Rooms are groups of connected floor spots with a ceiling over them.
 +	void OW_AutoOrte(const int how_many)
 +	{
 +		static bool indoor[OW_MAX_SPOTS];
@@ -1232,6 +1372,8 @@ index 0000000..af3a022
 +	}
 +
 +	OW_CollectSpots();
++	OW_CollectPosts();
++	OW_Debug("%d Wachposten an Tueren gefunden", ow_num_posts);
 +	if (ow_auto_orte->integer > 0)
 +	{
 +		OW_AutoOrte(ow_auto_orte->integer);
@@ -1481,12 +1623,15 @@ index 0000000..af3a022
 +{
 +	if (entnum >= 0 && entnum < MAX_GENTITIES)
 +	{
-+		ow_next_roam[entnum] = level.time + 4000;
++		if (ow_next_roam[entnum] < level.time + 4000)
++		{
++			ow_next_roam[entnum] = level.time + 4000;
++		}
 +	}
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..ee8e89e
+index 0000000..a6d3874
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
 @@ -0,0 +1,841 @@
@@ -2326,7 +2471,7 @@ index 0000000..ee8e89e
 +		cy += line_h;
 +	}
 +
-+	const char* help = "W/S waehlen   E oder Klick: antworten   Springen: gehen";
++	const char* help = "W/S waehlen   Benutzen oder Klick: antworten   Springen: gehen";
 +	const int hw = cgi_R_Font_StrLenPixels(help, font, scale * 0.65f);
 +	cgi_R_Font_DrawString(static_cast<int>(x + w - 12 - hw), static_cast<int>(y + h - 20), help, grey, font, -1,
 +		scale * 0.65f);
