@@ -65,10 +65,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..4908000
+index 0000000..b3a8f64
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,2118 @@
+@@ -0,0 +1,2140 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -858,14 +858,32 @@ index 0000000..4908000
 +		}
 +		const int rel = OW_Relation(t.seite, player_side);
 +		const team_t want = rel < 0 ? TEAM_ENEMY : rel > 0 ? TEAM_PLAYER : TEAM_NEUTRAL;
-+		if (npc->client->playerTeam == want)
++		const gentity_t* pl = &g_entities[0];
++		const bool enemy_is_player = npc->enemy && npc->enemy->s.number == 0;
++		if (npc->client->playerTeam != want)
 +		{
-+			return;
++			OW_SetTeam(npc, want, want != TEAM_NEUTRAL);
++			if (want != TEAM_ENEMY && enemy_is_player)
++			{
++				G_ClearEnemy(npc); // the player changed sides: this one stops shooting at him
++			}
 +		}
-+		OW_SetTeam(npc, want, want != TEAM_NEUTRAL);
-+		if (want == TEAM_NEUTRAL && npc->enemy && npc->enemy->s.number == 0)
++		if (want == TEAM_ENEMY && pl->inuse && pl->client)
 +		{
-+			G_ClearEnemy(npc);
++			// hostile troops only notice the player close by, and give up when he is far away
++			const float d = Distance(npc->currentOrigin, pl->currentOrigin);
++			if (d < 1200.0f)
++			{
++				npc->NPC->scriptFlags |= SCF_LOOK_FOR_ENEMIES;
++			}
++			else
++			{
++				npc->NPC->scriptFlags &= ~SCF_LOOK_FOR_ENEMIES;
++				if (enemy_is_player && d > 1800.0f)
++				{
++					G_ClearEnemy(npc);
++				}
++			}
 +		}
 +	}
 +
@@ -947,6 +965,10 @@ index 0000000..4908000
 +			npc->NPC->scriptFlags |= SCF_WALKING;
 +			npc->NPC->scriptFlags &= ~SCF_LOOK_FOR_ENEMIES;
 +			npc->NPC->behaviorState = npc->NPC->defaultBehavior = BS_DEFAULT;
++		}
++		if (npc->NPC->stats.visrange > 1500.0f)
++		{
++			npc->NPC->stats.visrange = 1500.0f; // nobody spots the player from the other end of the city
 +		}
 +		OW_ApplyTeam(npc, OW_PlayerSide());
 +		return npc;
