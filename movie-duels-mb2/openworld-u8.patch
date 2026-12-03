@@ -65,10 +65,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..ce067d3
+index 0000000..711e252
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,1560 @@
+@@ -0,0 +1,2111 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -129,7 +129,55 @@ index 0000000..ce067d3
 +		int group; // how many spawn together (squads)
 +		bool unique;      // a known character (Fox, Cad Bane...): at most one, never again after death
 +		bool unique_dead; // died on this map
++		int seite;        // faction (ow_seite_t): decides who attacks the player
++		bool hidden;      // only used by encounters ("begegnung"), never picked by the normal spawner
 +	};
++
++	// factions. Light side friends: Republik, Jedi, Rebellen. Dark side friends: Imperium, Separatisten, Sith.
++	// Hutten and Banden never care about the player's side.
++	enum ow_seite_t
++	{
++		OW_SEITE_KEINE,
++		OW_SEITE_REPUBLIK,
++		OW_SEITE_SEPARATISTEN,
++		OW_SEITE_IMPERIUM,
++		OW_SEITE_REBELLEN,
++		OW_SEITE_JEDI,
++		OW_SEITE_SITH,
++		OW_SEITE_HUTTEN,
++		OW_SEITE_BANDE
++	};
++
++	int OW_SeiteFromWord(const char* w)
++	{
++		static const char* names[] = { "keine", "republik", "separatisten", "imperium", "rebellen", "jedi", "sith",
++			"hutten", "bande" };
++		for (int i = 1; i < static_cast<int>(sizeof names / sizeof names[0]); i++)
++		{
++			if (!Q_stricmp(w, names[i]))
++			{
++				return i;
++			}
++		}
++		return -1;
++	}
++
++	// random encounters: one group (or a lone Jedi/Sith) or two groups fighting each other
++	struct ow_kampf_t
++	{
++		int a, na; // type index and how many
++		int b, nb; // b = -1: nobody to fight
++		int weight;
++	};
++	constexpr int OW_MAX_KAMPFE = 24;
++	ow_kampf_t ow_kampfe[OW_MAX_KAMPFE];
++	int ow_num_kampfe = 0;
++	int ow_kampf_side[MAX_GENTITIES]; // 0 = no fight, 1/2 = side in an encounter fight
++	int ow_kampf_id[MAX_GENTITIES];
++	int ow_kampf_counter = 0;
++	int ow_next_kampf = 0;
++	int ow_next_side_check = 0;
++	int ow_last_side = -1;
 +	int ow_type_of[MAX_GENTITIES]; // index into ow_types of each of our NPCs, -1 = none
 +
 +	// guard posts: pairs of places left and right of doors and gates, facing away from the door
@@ -186,6 +234,9 @@ index 0000000..ce067d3
 +	cvar_t* ow_aera = nullptr;
 +	cvar_t* ow_auto_orte = nullptr;
 +	cvar_t* ow_gruppen = nullptr;
++	cvar_t* ow_seite = nullptr;       // 0 = automatic, 1 = light side, 2 = dark side, 3 = neutral
++	cvar_t* ow_begegnung = nullptr;   // seconds between random encounters, 0 = off
++	cvar_t* ow_moral_cv = nullptr;
 +
 +	bool OW_EraMatches(const int era)
 +	{
@@ -280,6 +331,73 @@ index 0000000..ce067d3
 +			{
 +				ow_list_max = atoi(name);
 +			}
++			else if (!Q_stricmp(word, "begegnung") && got >= 2)
++			{
++				// begegnung GEWICHT TYP ANZAHL SEITE [gegen TYP ANZAHL SEITE] [einzig]
++				char copy[256];
++				Q_strncpyz(copy, s, sizeof copy);
++				char* tok[16];
++				int nt = 0;
++				for (char* t2 = strtok(copy, " \t"); t2 && nt < 16; t2 = strtok(nullptr, " \t"))
++				{
++					tok[nt++] = t2;
++				}
++				if (nt < 5 || ow_num_kampfe >= OW_MAX_KAMPFE || !OW_EraMatches(section_era))
++				{
++					continue;
++				}
++				const bool uniq = Q_stristr(s, " einzig") != nullptr;
++				ow_kampf_t& k = ow_kampfe[ow_num_kampfe];
++				k.weight = atoi(tok[1]) > 0 ? atoi(tok[1]) : 1;
++				k.b = -1;
++				k.nb = 0;
++				int side_idx[2] = { -1, -1 };
++				int counts[2] = { 0, 0 };
++				const char* names2[2] = { tok[2], nullptr };
++				counts[0] = atoi(tok[3]);
++				side_idx[0] = OW_SeiteFromWord(tok[4]);
++				if (nt >= 9 && !Q_stricmp(tok[5], "gegen"))
++				{
++					names2[1] = tok[6];
++					counts[1] = atoi(tok[7]);
++					side_idx[1] = OW_SeiteFromWord(tok[8]);
++				}
++				int idx[2] = { -1, -1 };
++				for (int g = 0; g < 2 && names2[g]; g++)
++				{
++					if (ow_num_types >= OW_MAX_TYPES)
++					{
++						break;
++					}
++					ow_type_t& t = ow_types[ow_num_types];
++					Q_strncpyz(t.name, names2[g], sizeof t.name);
++					t.weight = 1;
++					t.role = OW_TRUPP;
++					t.era = section_era;
++					t.group = 1;
++					t.unique = uniq && g == 0;
++					t.unique_dead = false;
++					t.seite = side_idx[g] > 0 ? side_idx[g] : OW_SEITE_KEINE;
++					t.hidden = true;
++					idx[g] = ow_num_types++;
++				}
++				if (idx[0] < 0 || (names2[1] && idx[1] < 0))
++				{
++					continue;
++				}
++				k.a = idx[0];
++				k.na = counts[0] < 1 ? 1 : (counts[0] > 6 ? 6 : counts[0]);
++				if (ow_types[k.a].unique)
++				{
++					k.na = 1;
++				}
++				if (idx[1] >= 0)
++				{
++					k.b = idx[1];
++					k.nb = counts[1] < 1 ? 1 : (counts[1] > 6 ? 6 : counts[1]);
++				}
++				ow_num_kampfe++;
++			}
 +			else if (!Q_stricmp(word, "npc") && got >= 2 && ow_num_types < OW_MAX_TYPES)
 +			{
 +				ow_type_t& t = ow_types[ow_num_types];
@@ -302,6 +420,20 @@ index 0000000..ce067d3
 +				t.group = got >= 5 && group > 1 ? (group > 8 ? 8 : group) : 1;
 +				t.unique = Q_stristr(s, " einzig") != nullptr;
 +				t.unique_dead = false;
++				t.hidden = false;
++				t.seite = OW_SEITE_KEINE;
++				{
++					char copy[256];
++					Q_strncpyz(copy, s, sizeof copy);
++					for (char* t2 = strtok(copy, " \t"); t2; t2 = strtok(nullptr, " \t"))
++					{
++						const int sd = OW_SeiteFromWord(t2);
++						if (sd > 0)
++						{
++							t.seite = sd;
++						}
++					}
++				}
 +				if (t.unique)
 +				{
 +					t.group = 1;
@@ -558,7 +690,8 @@ index 0000000..ce067d3
 +		int total = 0;
 +		for (int i = 0; i < ow_num_types; i++)
 +		{
-+			if ((!for_ort || ow_types[i].role == OW_BUERGER || ow_types[i].role == OW_WACHE) && OW_TypeAvailable(i))
++			if (!ow_types[i].hidden && (!for_ort || ow_types[i].role == OW_BUERGER || ow_types[i].role == OW_WACHE) &&
++				OW_TypeAvailable(i))
 +			{
 +				total += ow_types[i].weight;
 +			}
@@ -570,7 +703,8 @@ index 0000000..ce067d3
 +		int r = Q_irand(1, total);
 +		for (int i = 0; i < ow_num_types; i++)
 +		{
-+			if ((!for_ort || ow_types[i].role == OW_BUERGER || ow_types[i].role == OW_WACHE) && OW_TypeAvailable(i))
++			if (!ow_types[i].hidden && (!for_ort || ow_types[i].role == OW_BUERGER || ow_types[i].role == OW_WACHE) &&
++				OW_TypeAvailable(i))
 +			{
 +				r -= ow_types[i].weight;
 +				if (r <= 0)
@@ -607,6 +741,134 @@ index 0000000..ce067d3
 +		}
 +	}
 +
++	// ------------------------------------------------------------------
++	// Sides: who is friend or foe of the player
++	// ------------------------------------------------------------------
++
++	// 0 = neutral, 1 = light side, 2 = dark side.
++	// Automatic: dialogue morality, the player's force powers and the colour of his lightsaber.
++	int OW_PlayerSide()
++	{
++		if (ow_seite && ow_seite->integer >= 1 && ow_seite->integer <= 3)
++		{
++			return ow_seite->integer == 3 ? 0 : ow_seite->integer;
++		}
++		const gentity_t* pl = &g_entities[0];
++		if (!pl->inuse || !pl->client)
++		{
++			return 0;
++		}
++		const playerState_t& ps = pl->client->ps;
++		int light = 0, dark = 0;
++		static const int lp[] = { FP_HEAL, FP_PROTECT, FP_ABSORB, FP_TELEPATHY };
++		static const int dp[] = { FP_GRIP, FP_LIGHTNING, FP_RAGE, FP_DRAIN };
++		for (int i = 0; i < 4; i++)
++		{
++			if (ps.forcePowersKnown & 1 << lp[i])
++			{
++				light += ps.forcePowerLevel[lp[i]];
++			}
++			if (ps.forcePowersKnown & 1 << dp[i])
++			{
++				dark += ps.forcePowerLevel[dp[i]];
++			}
++		}
++		if (ps.weapon == WP_SABER && ps.saber[0].numBlades > 0)
++		{
++			if (ps.saber[0].blade[0].color == SABER_RED)
++			{
++				dark += 3;
++			}
++			else
++			{
++				light += 1;
++			}
++		}
++		const int moral = ow_moral_cv ? ow_moral_cv->integer : 0;
++		if (moral >= 25)
++		{
++			light += 10;
++		}
++		else if (moral <= -25)
++		{
++			dark += 10;
++		}
++		if (light > dark)
++		{
++			return 1;
++		}
++		if (dark > light)
++		{
++			return 2;
++		}
++		return 0;
++	}
++
++	// +1 friend of the player, -1 attacks the player, 0 does not care
++	int OW_Relation(const int seite, const int player_side)
++	{
++		if (player_side == 0)
++		{
++			return 0;
++		}
++		switch (seite)
++		{
++		case OW_SEITE_REPUBLIK:
++		case OW_SEITE_JEDI:
++		case OW_SEITE_REBELLEN:
++			return player_side == 1 ? 1 : -1;
++		case OW_SEITE_IMPERIUM:
++		case OW_SEITE_SEPARATISTEN:
++		case OW_SEITE_SITH:
++			return player_side == 2 ? 1 : -1;
++		default:
++			return 0;
++		}
++	}
++
++	void OW_SetTeam(gentity_t* npc, const team_t team, const bool look)
++	{
++		npc->client->playerTeam = team;
++		npc->client->enemyTeam = team == TEAM_ENEMY ? TEAM_PLAYER : team == TEAM_PLAYER ? TEAM_ENEMY : TEAM_NEUTRAL;
++		if (look)
++		{
++			npc->NPC->scriptFlags |= SCF_LOOK_FOR_ENEMIES;
++			npc->NPC->scriptFlags &= ~SCF_WALKING;
++		}
++		else
++		{
++			npc->NPC->scriptFlags &= ~SCF_LOOK_FOR_ENEMIES;
++			npc->NPC->scriptFlags |= SCF_WALKING;
++		}
++	}
++
++	// Troops of a faction turn on the player when he is on the other side (clones vs. Sith, stormtroopers vs. Jedi)
++	void OW_ApplyTeam(gentity_t* npc, const int player_side)
++	{
++		const int n = npc->s.number;
++		const int idx = ow_type_of[n];
++		if (idx < 0 || idx >= ow_num_types || ow_kampf_side[n] || !npc->client || !npc->NPC)
++		{
++			return;
++		}
++		const ow_type_t& t = ow_types[idx];
++		if (t.role == OW_GEGNER || t.seite == OW_SEITE_KEINE)
++		{
++			return;
++		}
++		const int rel = OW_Relation(t.seite, player_side);
++		const team_t want = rel < 0 ? TEAM_ENEMY : rel > 0 ? TEAM_PLAYER : TEAM_NEUTRAL;
++		if (npc->client->playerTeam == want)
++		{
++			return;
++		}
++		OW_SetTeam(npc, want, want != TEAM_NEUTRAL);
++		if (want == TEAM_NEUTRAL && npc->enemy && npc->enemy->s.number == 0)
++		{
++			G_ClearEnemy(npc);
++		}
++	}
++
 +	// Spawns one NPC of this type at pos. Returns nullptr if it did not work.
 +	gentity_t* OW_SpawnAt(ow_type_t* type, const vec3_t pos, const float yaw)
 +	{
@@ -635,7 +897,10 @@ index 0000000..ce067d3
 +			}
 +			// a wrong name would leak one entity (the NPC's goal) per try, so drop the type for this map
 +			gi.Printf(S_COLOR_YELLOW "[OpenWorld] NPC-Typ '%s' gibt es nicht, wird ignoriert\n", type->name);
-+			ow_total_weight -= type->weight;
++			if (!type->hidden)
++			{
++				ow_total_weight -= type->weight;
++			}
 +			type->weight = 0;
 +			return nullptr;
 +		}
@@ -673,6 +938,8 @@ index 0000000..ce067d3
 +			G_SetWeapon(npc, wp);
 +		}
 +		ow_dead_seen[npc->s.number] = 0;
++		ow_kampf_side[npc->s.number] = 0;
++		ow_kampf_id[npc->s.number] = 0;
 +		ow_next_roam[npc->s.number] = level.time + Q_irand(2000, 8000);
 +
 +		if (type->role != OW_GEGNER)
@@ -681,6 +948,7 @@ index 0000000..ce067d3
 +			npc->NPC->scriptFlags &= ~SCF_LOOK_FOR_ENEMIES;
 +			npc->NPC->behaviorState = npc->NPC->defaultBehavior = BS_DEFAULT;
 +		}
++		OW_ApplyTeam(npc, OW_PlayerSide());
 +		return npc;
 +	}
 +
@@ -1021,6 +1289,244 @@ index 0000000..ce067d3
 +		return 0;
 +	}
 +
++
++	// ------------------------------------------------------------------
++	// Random encounters
++	// ------------------------------------------------------------------
++
++	int OW_SpawnKampfGroup(const gentity_t* player, const int type_idx, const vec3_t center, const int n, const float yaw,
++		gentity_t** out, const int out_max)
++	{
++		int count = 0;
++		ow_type_t* type = &ow_types[type_idx];
++		for (int m = 0; m < n && count < out_max; m++)
++		{
++			vec3_t pos;
++			if (m == 0)
++			{
++				VectorCopy(center, pos);
++			}
++			else if (!OW_FindMemberSpot(player, center, pos))
++			{
++				continue;
++			}
++			gentity_t* npc = OW_SpawnAt(type, pos, yaw);
++			if (!npc)
++			{
++				if (type->weight <= 0)
++				{
++					break; // wrong name
++				}
++				continue;
++			}
++			npc->NPC->desiredYaw = yaw;
++			ow_role_of[npc->s.number] = OW_WACHE;
++			ow_next_roam[npc->s.number] = 0x7fffffff;
++			out[count++] = npc;
++		}
++		return count;
++	}
++
++	gentity_t* OW_NearestFoe(const gentity_t* e)
++	{
++		const int id = ow_kampf_id[e->s.number];
++		const int side = ow_kampf_side[e->s.number];
++		gentity_t* best = nullptr;
++		float best_d = 3000.0f;
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			gentity_t* o = &g_entities[i];
++			if (!OW_IsOurs(o) || o->health <= 0 || ow_kampf_id[i] != id || !ow_kampf_side[i] || ow_kampf_side[i] == side)
++			{
++				continue;
++			}
++			const float d = Distance(o->currentOrigin, e->currentOrigin);
++			if (d < best_d)
++			{
++				best_d = d;
++				best = o;
++			}
++		}
++		return best;
++	}
++
++	bool OW_SpawnKampf(const gentity_t* player)
++	{
++		int total = 0;
++		for (int k = 0; k < ow_num_kampfe; k++)
++		{
++			const ow_kampf_t& c = ow_kampfe[k];
++			if (OW_TypeAvailable(c.a) && (c.b < 0 || OW_TypeAvailable(c.b)))
++			{
++				total += c.weight;
++			}
++		}
++		if (total <= 0)
++		{
++			return false;
++		}
++		int r = Q_irand(1, total);
++		const ow_kampf_t* pick = nullptr;
++		for (int k = 0; k < ow_num_kampfe && !pick; k++)
++		{
++			const ow_kampf_t& c = ow_kampfe[k];
++			if (OW_TypeAvailable(c.a) && (c.b < 0 || OW_TypeAvailable(c.b)))
++			{
++				r -= c.weight;
++				if (r <= 0)
++				{
++					pick = &c;
++				}
++			}
++		}
++		if (!pick)
++		{
++			return false;
++		}
++
++		for (int attempt = 0; attempt < 64; attempt++)
++		{
++			const int si = Q_irand(0, ow_num_spots - 1);
++			vec3_t ca;
++			VectorCopy(ow_spots[si], ca);
++			const float dist = Distance(ca, player->currentOrigin);
++			if (dist < 900.0f || dist > 2400.0f || ow_spot_open[si] < 5 || OW_PlayerCanSee(player, ca) ||
++				!OW_SpotFits(ca))
++			{
++				continue;
++			}
++			vec3_t cb;
++			bool have_b = pick->b < 0;
++			for (int tries = 0; tries < 16 && !have_b; tries++)
++			{
++				const float ang = Q_flrand(0.0f, 2.0f * M_PI);
++				const float d = Q_flrand(320.0f, 520.0f);
++				vec3_t target;
++				VectorCopy(ca, target);
++				target[0] += cos(ang) * d;
++				target[1] += sin(ang) * d;
++				target[2] += 16;
++				trace_t tr;
++				gi.trace(&tr, ca, ow_mins, ow_maxs, target, ENTITYNUM_NONE, MASK_NPCSOLID,
++					static_cast<EG2_Collision>(0), 0);
++				if (tr.startsolid || tr.fraction < 1.0f || !OW_DropToFloor(target, cb) || fabs(cb[2] - ca[2]) > 64.0f ||
++					OW_PlayerCanSee(player, cb) || !OW_SpotFits(cb))
++				{
++					continue;
++				}
++				have_b = true;
++			}
++			if (!have_b)
++			{
++				continue;
++			}
++
++			gentity_t* ga[8];
++			gentity_t* gb[8];
++			float yaw_a = Q_flrand(0.0f, 360.0f);
++			if (pick->b >= 0)
++			{
++				vec3_t dir;
++				VectorSubtract(cb, ca, dir);
++				yaw_a = vectoyaw(dir);
++			}
++			const int na = OW_SpawnKampfGroup(player, pick->a, ca, pick->na, yaw_a, ga, 8);
++			if (na <= 0)
++			{
++				return false;
++			}
++			if (pick->b < 0)
++			{
++				// a lone Jedi or Sith, or a patrol: stands there, friend or foe depending on the player's side
++				OW_Debug("Begegnung: %s (%d), %.0f Einheiten weg", ow_types[pick->a].name, na, dist);
++				return true;
++			}
++			const int nb = OW_SpawnKampfGroup(player, pick->b, cb, pick->nb, AngleNormalize360(yaw_a + 180.0f), gb, 8);
++			if (nb <= 0)
++			{
++				return true; // the first group stays as a normal patrol
++			}
++
++			// the side the player likes more fights on the player's team, the other one against it.
++			// Sides that don't care about the player only fight each other (no looking for other enemies).
++			const int side = OW_PlayerSide();
++			int rel_a = OW_Relation(ow_types[pick->a].seite, side);
++			int rel_b = OW_Relation(ow_types[pick->b].seite, side);
++			gentity_t** friends = ga;
++			gentity_t** foes = gb;
++			int nf = na, nf2 = nb;
++			if (rel_a < rel_b)
++			{
++				friends = gb;
++				foes = ga;
++				nf = nb;
++				nf2 = na;
++				const int t = rel_a;
++				rel_a = rel_b;
++				rel_b = t;
++			}
++			const int id = ++ow_kampf_counter;
++			for (int i = 0; i < nf; i++)
++			{
++				OW_SetTeam(friends[i], TEAM_PLAYER, rel_a > 0);
++				friends[i]->NPC->scriptFlags &= ~SCF_WALKING;
++				ow_kampf_side[friends[i]->s.number] = 1;
++				ow_kampf_id[friends[i]->s.number] = id;
++			}
++			for (int i = 0; i < nf2; i++)
++			{
++				OW_SetTeam(foes[i], TEAM_ENEMY, rel_b < 0);
++				foes[i]->NPC->scriptFlags &= ~SCF_WALKING;
++				ow_kampf_side[foes[i]->s.number] = 2;
++				ow_kampf_id[foes[i]->s.number] = id;
++			}
++			for (int i = 0; i < nf; i++)
++			{
++				if (gentity_t* f = OW_NearestFoe(friends[i]))
++				{
++					G_SetEnemy(friends[i], f);
++				}
++			}
++			for (int i = 0; i < nf2; i++)
++			{
++				if (gentity_t* f = OW_NearestFoe(foes[i]))
++				{
++					G_SetEnemy(foes[i], f);
++				}
++			}
++			OW_Debug("Begegnung: %s (%d) gegen %s (%d), %.0f Einheiten weg", ow_types[pick->a].name, na,
++				ow_types[pick->b].name, nb, dist);
++			return true;
++		}
++		return false;
++	}
++
++	// keeps the two groups of an encounter fighting each other; when one side is gone the rest goes back to normal
++	void OW_KampfThink(gentity_t* e, const int player_side)
++	{
++		const int n = e->s.number;
++		if (e->enemy && e->enemy->inuse && e->enemy->health > 0)
++		{
++			return;
++		}
++		if (gentity_t* f = OW_NearestFoe(e))
++		{
++			G_SetEnemy(e, f);
++			return;
++		}
++		if (e->enemy)
++		{
++			G_ClearEnemy(e);
++		}
++		ow_kampf_side[n] = 0;
++		ow_kampf_id[n] = 0;
++		OW_SetTeam(e, TEAM_NEUTRAL, false);
++		ow_role_of[n] = OW_BUERGER;
++		ow_leader_of[n] = -1;
++		ow_next_roam[n] = level.time + Q_irand(3000, 8000);
++		OW_ApplyTeam(e, player_side);
++	}
++
 +	void OW_Roam(gentity_t* npc)
 +	{
 +		if (npc->enemy || npc->health <= 0)
@@ -1320,7 +1826,10 @@ index 0000000..ce067d3
 +	ow_debug = gi.cvar("ow_debug", "0", 0);
 +	ow_aera = gi.cvar("ow_aera", "1", CVAR_ARCHIVE);
 +	ow_auto_orte = gi.cvar("ow_raeume", "4", CVAR_ARCHIVE);
-+	ow_gruppen = gi.cvar("ow_gruppen", "40", CVAR_ARCHIVE); // percent of citizen spawns that become a standing group // how many indoor rooms get filled by themselves // 1 = Klonkriege, 2 = Imperium (original trilogy)
++	ow_gruppen = gi.cvar("ow_gruppen", "40", CVAR_ARCHIVE);
++	ow_seite = gi.cvar("ow_seite", "0", CVAR_ARCHIVE);
++	ow_begegnung = gi.cvar("ow_begegnung", "60", CVAR_ARCHIVE);
++	ow_moral_cv = gi.cvar("ow_moral", "0", CVAR_ARCHIVE); // percent of citizen spawns that become a standing group // how many indoor rooms get filled by themselves // 1 = Klonkriege, 2 = Imperium (original trilogy)
 +
 +	ow_num_types = 0;
 +	ow_num_spots = 0;
@@ -1331,6 +1840,13 @@ index 0000000..ce067d3
 +	memset(ow_dead_seen, 0, sizeof ow_dead_seen);
 +	ow_num_deaths = 0;
 +	memset(ow_next_roam, 0, sizeof ow_next_roam);
++	memset(ow_kampf_side, 0, sizeof ow_kampf_side);
++	memset(ow_kampf_id, 0, sizeof ow_kampf_id);
++	ow_num_kampfe = 0;
++	ow_kampf_counter = 0;
++	ow_next_kampf = level.time + 25000;
++	ow_next_side_check = 0;
++	ow_last_side = -1;
 +	for (auto& l : ow_leader_of)
 +	{
 +		l = -1;
@@ -1414,6 +1930,18 @@ index 0000000..ce067d3
 +
 +	int alive = 0;
 +	int waiting_dead = 0;
++	int kampf_alive = 0;
++	const int player_side = OW_PlayerSide();
++	const bool side_check = level.time >= ow_next_side_check;
++	if (side_check)
++	{
++		ow_next_side_check = level.time + 1000;
++		if (player_side != ow_last_side)
++		{
++			gi.Printf("[OpenWorld] Deine Seite: %s\n", player_side == 1 ? "Helle Seite" : player_side == 2 ? "Dunkle Seite" : "Neutral");
++			ow_last_side = player_side;
++		}
++	}
 +	const int respawn_ms = (ow_respawn ? ow_respawn->integer : 20) * 1000;
 +
 +	for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
@@ -1448,6 +1976,15 @@ index 0000000..ce067d3
 +		if (ow_ort_of[i] < 0)
 +		{
 +			alive++;
++		}
++		if (ow_kampf_side[i])
++		{
++			kampf_alive++;
++			OW_KampfThink(e, player_side);
++		}
++		else if (side_check)
++		{
++			OW_ApplyTeam(e, player_side);
 +		}
 +		if (ow_role_of[i] == OW_TRUPP && ow_leader_of[i] >= 0)
 +		{
@@ -1514,6 +2051,20 @@ index 0000000..ce067d3
 +		if (level.time >= ow_orte[o].blocked_until && OW_CountInOrt(o) < ow_orte[o].count)
 +		{
 +			OW_FillOrt(player, o);
++		}
++	}
++
++	// random encounters: a lone Jedi or Sith, or two groups in a fight, somewhere near but out of sight
++	if (ow_num_kampfe > 0 && ow_begegnung && ow_begegnung->integer > 0 && level.time >= ow_next_kampf)
++	{
++		const int gap = ow_begegnung->integer * 1000;
++		if (kampf_alive < 8 && OW_SpawnKampf(player))
++		{
++			ow_next_kampf = level.time + Q_irand(gap * 2 / 3, gap * 4 / 3);
++		}
++		else
++		{
++			ow_next_kampf = level.time + 5000;
 +		}
 +	}
 +
