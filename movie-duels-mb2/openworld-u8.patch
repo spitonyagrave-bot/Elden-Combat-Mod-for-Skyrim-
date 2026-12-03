@@ -1,15 +1,46 @@
+diff --git a/code/cgame/cg_draw.cpp b/code/cgame/cg_draw.cpp
+index 855d1a4..8c85886 100644
+--- a/code/cgame/cg_draw.cpp
++++ b/code/cgame/cg_draw.cpp
+@@ -10307,6 +10307,9 @@ static void CG_Draw2D()
+ 
+ 	// the radial weapon / force wheel, while its key is held (cg_main.cpp)
+ 	CG_DrawMDWheel();
++
++	extern void OW_DrawDialog();
++	OW_DrawDialog(); // open world: dialogue box (g_openworld_dialog.cpp)
+ }
+ 
+ /*
 diff --git a/code/game/CMakeLists.txt b/code/game/CMakeLists.txt
-index 6b97b4d..1530c80 100644
+index 6b97b4d..47acf4b 100644
 --- a/code/game/CMakeLists.txt
 +++ b/code/game/CMakeLists.txt
-@@ -96,6 +96,7 @@ set(SPGameGameFiles
+@@ -96,6 +96,8 @@ set(SPGameGameFiles
  	"${SPDir}/game/g_session.cpp"
  	"${SPDir}/game/g_spawn.cpp"
  	"${SPDir}/game/g_svcmds.cpp"
 +	"${SPDir}/game/g_openworld.cpp"
++	"${SPDir}/game/g_openworld_dialog.cpp"
  	"${SPDir}/game/g_target.cpp"
  	"${SPDir}/game/G_Timer.cpp"
  	"${SPDir}/game/g_trigger.cpp"
+diff --git a/code/game/g_active.cpp b/code/game/g_active.cpp
+index 7a7ef9b..65303a3 100644
+--- a/code/game/g_active.cpp
++++ b/code/game/g_active.cpp
+@@ -11726,6 +11726,11 @@ void ClientThink(const int clientNum, usercmd_t* ucmd)
+ 	{
+ 		ucmd->buttons &= ~(BUTTON_ATTACK | BUTTON_ALT_ATTACK);
+ 	}
++	if (clientNum == 0)
++	{
++		extern void OW_DialogInput(gentity_t* ent, usercmd_t* ucmd);
++		OW_DialogInput(ent, ucmd); // open world: talk to NPCs (g_openworld_dialog.cpp)
++	}
+ 
+ 	qboolean restore_ucmd = qfalse;
+ 	usercmd_t sav_ucmd = { 0 };
 diff --git a/code/game/g_main.cpp b/code/game/g_main.cpp
 index a9fa1dd..a59b19d 100644
 --- a/code/game/g_main.cpp
@@ -34,10 +65,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..7bd51a3
+index 0000000..af3a022
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,1358 @@
+@@ -0,0 +1,1415 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -96,7 +127,10 @@ index 0000000..7bd51a3
 +		ow_role_t role;
 +		int era;
 +		int group; // how many spawn together (squads)
++		bool unique;      // a known character (Fox, Cad Bane...): at most one, never again after death
++		bool unique_dead; // died on this map
 +	};
++	int ow_type_of[MAX_GENTITIES]; // index into ow_types of each of our NPCs, -1 = none
 +
 +	ow_type_t ow_types[OW_MAX_TYPES];
 +	int ow_num_types = 0;
@@ -255,6 +289,12 @@ index 0000000..7bd51a3
 +				}
 +				t.era = section_era;
 +				t.group = got >= 5 && group > 1 ? (group > 8 ? 8 : group) : 1;
++				t.unique = Q_stristr(s, " einzig") != nullptr;
++				t.unique_dead = false;
++				if (t.unique)
++				{
++					t.group = 1;
++				}
 +				if (!OW_EraMatches(t.era))
 +				{
 +					continue; // other era: not used on this run
@@ -474,51 +514,61 @@ index 0000000..7bd51a3
 +		return e->inuse && e->client && e->NPC && e->targetname && !Q_stricmp(e->targetname, OW_TAG);
 +	}
 +
++	bool OW_TypeAvailable(const int idx)
++	{
++		const ow_type_t& t = ow_types[idx];
++		if (t.weight <= 0)
++		{
++			return false;
++		}
++		if (!t.unique)
++		{
++			return true;
++		}
++		if (t.unique_dead)
++		{
++			return false;
++		}
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			const gentity_t* e = &g_entities[i];
++			if (e->inuse && e->client && e->health > 0 && ow_type_of[i] == idx && e->targetname &&
++				!Q_stricmp(e->targetname, OW_TAG))
++			{
++				return false; // already walking around somewhere
++			}
++		}
++		return true;
++	}
++
++	// weighted random type. for_ort: only citizens and guards (cantina guests, standing groups)
 +	const ow_type_t* OW_PickType(const bool for_ort = false)
 +	{
-+		if (for_ort)
++		int total = 0;
++		for (int i = 0; i < ow_num_types; i++)
 +		{
-+			int total = 0;
-+			for (int i = 0; i < ow_num_types; i++)
++			if ((!for_ort || ow_types[i].role == OW_BUERGER || ow_types[i].role == OW_WACHE) && OW_TypeAvailable(i))
 +			{
-+				if (ow_types[i].role == OW_BUERGER || ow_types[i].role == OW_WACHE)
-+				{
-+					total += ow_types[i].weight;
-+				}
++				total += ow_types[i].weight;
 +			}
-+			if (total <= 0)
++		}
++		if (total <= 0)
++		{
++			return nullptr;
++		}
++		int r = Q_irand(1, total);
++		for (int i = 0; i < ow_num_types; i++)
++		{
++			if ((!for_ort || ow_types[i].role == OW_BUERGER || ow_types[i].role == OW_WACHE) && OW_TypeAvailable(i))
 +			{
-+				return nullptr;
-+			}
-+			int r = Q_irand(1, total);
-+			for (int i = 0; i < ow_num_types; i++)
-+			{
-+				if (ow_types[i].role != OW_BUERGER && ow_types[i].role != OW_WACHE)
-+				{
-+					continue;
-+				}
 +				r -= ow_types[i].weight;
-+				if (r <= 0 && ow_types[i].weight > 0)
++				if (r <= 0)
 +				{
 +					return &ow_types[i];
 +				}
 +			}
-+			return nullptr;
 +		}
-+		if (ow_num_types <= 0 || ow_total_weight <= 0)
-+		{
-+			return nullptr;
-+		}
-+		int r = Q_irand(1, ow_total_weight);
-+		for (int i = 0; i < ow_num_types; i++)
-+		{
-+			r -= ow_types[i].weight;
-+			if (r <= 0)
-+			{
-+				return &ow_types[i];
-+			}
-+		}
-+		return &ow_types[ow_num_types - 1];
++		return nullptr;
 +	}
 +
 +	int OW_WantedCount()
@@ -597,6 +647,7 @@ index 0000000..7bd51a3
 +		}
 +
 +		ow_role_of[npc->s.number] = type->role;
++		ow_type_of[npc->s.number] = static_cast<int>(type - ow_types);
 +		ow_leader_of[npc->s.number] = -1;
 +		ow_ort_of[npc->s.number] = -1;
 +
@@ -1121,6 +1172,8 @@ index 0000000..7bd51a3
 +// ----------------------------------------------------------------------
 +void OW_Init()
 +{
++	extern void OW_DialogInit();
++	OW_DialogInit();
 +	ow_aktiv = gi.cvar("ow_aktiv", "1", CVAR_ARCHIVE);
 +	ow_max = gi.cvar("ow_max", "0", CVAR_ARCHIVE);
 +	ow_respawn = gi.cvar("ow_respawn", "20", CVAR_ARCHIVE);
@@ -1145,6 +1198,10 @@ index 0000000..7bd51a3
 +	for (auto& o : ow_ort_of)
 +	{
 +		o = -1;
++	}
++	for (auto& t : ow_type_of)
++	{
++		t = -1;
 +	}
 +	for (auto& r : ow_role_of)
 +	{
@@ -1229,6 +1286,10 @@ index 0000000..7bd51a3
 +			if (!ow_dead_seen[i])
 +			{
 +				ow_dead_seen[i] = 1;
++				if (ow_type_of[i] >= 0 && ow_type_of[i] < ow_num_types && ow_types[ow_type_of[i]].unique)
++				{
++					ow_types[ow_type_of[i]].unique_dead = true; // a known character stays dead
++				}
 +				if (ow_ort_of[i] >= 0)
 +				{
 +					ow_orte[ow_ort_of[i]].blocked_until = level.time + respawn_ms;
@@ -1395,6 +1456,880 @@ index 0000000..7bd51a3
 +		return true;
 +	}
 +	return false;
++}
++
++// ----------------------------------------------------------------------
++// For the dialogue system (g_openworld_dialog.cpp)
++// ----------------------------------------------------------------------
++// role name of one of our living NPCs ("buerger", "wache", "gegner", "trupp", "gruppe"), nullptr if not ours
++const char* OW_NpcRoleName(const int entnum)
++{
++	if (entnum < MAX_CLIENTS || entnum >= MAX_GENTITIES)
++	{
++		return nullptr;
++	}
++	const gentity_t* e = &g_entities[entnum];
++	if (!OW_IsOurs(e) || e->health <= 0)
++	{
++		return nullptr;
++	}
++	return OW_RoleName(ow_role_of[entnum]);
++}
++
++// keeps an NPC from walking off while the player talks to him
++void OW_HoldNpc(const int entnum)
++{
++	if (entnum >= 0 && entnum < MAX_GENTITIES)
++	{
++		ow_next_roam[entnum] = level.time + 4000;
++	}
++}
+diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
+new file mode 100644
+index 0000000..ee8e89e
+--- /dev/null
++++ b/code/game/g_openworld_dialog.cpp
+@@ -0,0 +1,841 @@
++/*
++===========================================================================
++Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
++
++Talk to the open world NPCs with the use key. A box shows what the NPC says and
++the answers; W/S (forward/back) picks an answer, use or attack confirms, jump leaves.
++While talking the player and the NPC stand still.
++
++Everything comes from a plain text file, openworld/dialoge.txt:
++
++  dialog buerger,gruppe          which NPC roles use this dialogue (alle = everybody)
++  knoten start                   a screen; every dialogue begins at "start"
++  text Was willst du?            what the NPC says (several lines are joined)
++  zufall Hm?                     alternatives: one of them is picked at random
++  antwort ZIEL | Text | Befehle  an answer: ZIEL = next knoten or "ende"
++
++Commands (separated by ;):
++  credits +50 / credits -20      give / take credits (needs enough credits to take)
++  moral +5 / moral -5            towards light / dark side (-100..100)
++  item bacta 1 / nimm bacta 1    give / take an item
++  waffe blaster                  give a weapon
++  heilen 50                      heal the player
++  kampf                          the NPC attacks
++  braucht credits 100            answer only selectable with 100 credits
++  braucht moral 20 / -20         only light side >= 20 / dark side <= -20
++  braucht item bacta             only with that item
++  einmal                         this answer works once per NPC
++
++Credits and moral live in the archived cvars ow_credits and ow_moral.
++===========================================================================
++*/
++
++#include "../cgame/cg_local.h"
++#include "../cgame/cg_media.h"
++#include "Q3_Interface.h"
++#include "b_local.h"
++#include "g_functions.h"
++
++extern void G_SetWeapon(gentity_t* self, int wp);
++extern const char* OW_NpcRoleName(int entnum);
++extern void OW_HoldNpc(int entnum);
++extern stringID_table_t WPTable[];
++
++namespace
++{
++	constexpr int OWD_MAX_DIALOGS = 16;
++	constexpr int OWD_MAX_NODES = 256;
++	constexpr int OWD_MAX_ANSWERS = 1024;
++	constexpr int OWD_MAX_RAND = 6;
++	constexpr int OWD_SHOW = 8; // answers on screen
++
++	struct owd_answer_t
++	{
++		char target[32];
++		char text[160];
++		char cmds[200];
++	};
++
++	struct owd_node_t
++	{
++		char name[32];
++		char text[600];
++		char rand[OWD_MAX_RAND][200];
++		int num_rand;
++		int first_answer;
++		int num_answers;
++	};
++
++	struct owd_dialog_t
++	{
++		char roles[96];
++		int first_node;
++		int num_nodes;
++	};
++
++	owd_dialog_t owd_dialogs[OWD_MAX_DIALOGS];
++	int owd_num_dialogs = 0;
++	owd_node_t owd_nodes[OWD_MAX_NODES];
++	int owd_num_nodes = 0;
++	owd_answer_t owd_answers[OWD_MAX_ANSWERS];
++	int owd_num_answers = 0;
++	bool owd_loaded = false;
++
++	// the open conversation
++	bool owd_active = false;
++	int owd_npc = -1;
++	int owd_dialog = -1;
++	int owd_node = -1;
++	int owd_sel = 0;
++	char owd_said[700]; // what the NPC says on this screen (random part already picked)
++	char owd_feedback[160]; // "+50 Credits" etc., shown under the text
++	int owd_prev_buttons = 0;
++	int owd_prev_fwd = 0;
++	int owd_prev_up = 0;
++	int owd_closed_time = 0;
++
++	// answers marked "einmal" that an NPC already used
++	constexpr int OWD_USED_PER_NPC = 16;
++	int owd_used[MAX_GENTITIES][OWD_USED_PER_NPC];
++	int owd_used_count[MAX_GENTITIES];
++
++	cvar_t* ow_credits = nullptr;
++	cvar_t* ow_moral = nullptr;
++
++	void OWD_Trim(char* s)
++	{
++		int n = static_cast<int>(strlen(s));
++		while (n > 0 && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '\r'))
++		{
++			s[--n] = 0;
++		}
++		int i = 0;
++		while (s[i] == ' ' || s[i] == '\t')
++		{
++			i++;
++		}
++		if (i)
++		{
++			memmove(s, s + i, strlen(s + i) + 1);
++		}
++	}
++
++	// ------------------------------------------------------------------
++	// Loading
++	// ------------------------------------------------------------------
++
++	void OWD_Load()
++	{
++		owd_num_dialogs = owd_num_nodes = owd_num_answers = 0;
++		owd_loaded = true;
++
++		char* buf = nullptr;
++		const long len = gi.FS_ReadFile("openworld/dialoge.txt", reinterpret_cast<void**>(&buf));
++		if (len <= 0 || !buf)
++		{
++			gi.Printf(S_COLOR_YELLOW "[OpenWorld] openworld/dialoge.txt fehlt, keine Dialoge\n");
++			return;
++		}
++
++		owd_dialog_t* dlg = nullptr;
++		owd_node_t* node = nullptr;
++		const char* p = buf;
++		while (*p)
++		{
++			char line[512];
++			int n = 0;
++			while (*p && *p != '\n' && n < static_cast<int>(sizeof line) - 1)
++			{
++				line[n++] = *p++;
++			}
++			line[n] = 0;
++			while (*p == '\n')
++			{
++				p++;
++			}
++			OWD_Trim(line);
++			if (!line[0] || line[0] == '#')
++			{
++				continue;
++			}
++
++			char* rest = line;
++			while (*rest && *rest != ' ' && *rest != '\t')
++			{
++				rest++;
++			}
++			if (*rest)
++			{
++				*rest++ = 0;
++			}
++			OWD_Trim(rest);
++			const char* word = line;
++
++			if (!Q_stricmp(word, "dialog") && owd_num_dialogs < OWD_MAX_DIALOGS)
++			{
++				dlg = &owd_dialogs[owd_num_dialogs++];
++				Q_strncpyz(dlg->roles, rest, sizeof dlg->roles);
++				dlg->first_node = owd_num_nodes;
++				dlg->num_nodes = 0;
++				node = nullptr;
++			}
++			else if (!Q_stricmp(word, "knoten") && dlg && owd_num_nodes < OWD_MAX_NODES)
++			{
++				node = &owd_nodes[owd_num_nodes++];
++				memset(node, 0, sizeof * node);
++				Q_strncpyz(node->name, rest, sizeof node->name);
++				node->first_answer = owd_num_answers;
++				dlg->num_nodes++;
++			}
++			else if (!Q_stricmp(word, "text") && node)
++			{
++				if (node->text[0])
++				{
++					Q_strcat(node->text, sizeof node->text, " ");
++				}
++				Q_strcat(node->text, sizeof node->text, rest);
++			}
++			else if (!Q_stricmp(word, "zufall") && node && node->num_rand < OWD_MAX_RAND)
++			{
++				Q_strncpyz(node->rand[node->num_rand++], rest, sizeof node->rand[0]);
++			}
++			else if (!Q_stricmp(word, "antwort") && node && owd_num_answers < OWD_MAX_ANSWERS)
++			{
++				owd_answer_t& a = owd_answers[owd_num_answers++];
++				memset(&a, 0, sizeof a);
++				char* bar1 = strchr(rest, '|');
++				if (!bar1)
++				{
++					owd_num_answers--;
++					continue;
++				}
++				*bar1++ = 0;
++				char* bar2 = strchr(bar1, '|');
++				if (bar2)
++				{
++					*bar2++ = 0;
++					Q_strncpyz(a.cmds, bar2, sizeof a.cmds);
++					OWD_Trim(a.cmds);
++				}
++				Q_strncpyz(a.target, rest, sizeof a.target);
++				OWD_Trim(a.target);
++				Q_strncpyz(a.text, bar1, sizeof a.text);
++				OWD_Trim(a.text);
++				node->num_answers++;
++			}
++		}
++		gi.FS_FreeFile(buf);
++		gi.Printf("[OpenWorld] Dialoge: %d Dialoge, %d Knoten, %d Antworten\n", owd_num_dialogs, owd_num_nodes,
++			owd_num_answers);
++	}
++
++	bool OWD_RoleListHas(const char* roles, const char* role)
++	{
++		char buf[96];
++		Q_strncpyz(buf, roles, sizeof buf);
++		for (char* tok = strtok(buf, ", "); tok; tok = strtok(nullptr, ", "))
++		{
++			if (!Q_stricmp(tok, role))
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
++	int OWD_FindDialog(const char* role)
++	{
++		for (int i = 0; i < owd_num_dialogs; i++)
++		{
++			if (OWD_RoleListHas(owd_dialogs[i].roles, role))
++			{
++				return i;
++			}
++		}
++		if (!Q_stricmp(role, "gruppe"))
++		{
++			return OWD_FindDialog("buerger");
++		}
++		for (int i = 0; i < owd_num_dialogs; i++)
++		{
++			if (OWD_RoleListHas(owd_dialogs[i].roles, "alle"))
++			{
++				return i;
++			}
++		}
++		return -1;
++	}
++
++	int OWD_FindNode(const int dialog, const char* name)
++	{
++		const owd_dialog_t& d = owd_dialogs[dialog];
++		for (int i = d.first_node; i < d.first_node + d.num_nodes; i++)
++		{
++			if (!Q_stricmp(owd_nodes[i].name, name))
++			{
++				return i;
++			}
++		}
++		return -1;
++	}
++
++	// ------------------------------------------------------------------
++	// Items, weapons
++	// ------------------------------------------------------------------
++
++	int OWD_ItemId(const char* name)
++	{
++		static const struct
++		{
++			const char* name;
++			int id;
++		} items[] = {
++			{ "bacta", INV_BACTA_CANISTER }, { "medipack", INV_BACTA_CANISTER }, { "seeker", INV_SEEKER },
++			{ "sentry", INV_SENTRY }, { "fernglas", INV_ELECTROBINOCULARS }, { "nachtsicht", INV_LIGHTAMP_GOGGLES },
++			{ "tarnung", INV_CLOAK }, { "enterhaken", INV_GRAPPLEHOOK },
++		};
++		for (const auto& it : items)
++		{
++			if (!Q_stricmp(name, it.name))
++			{
++				return it.id;
++			}
++		}
++		return -1;
++	}
++
++	int OWD_WeaponId(const char* name)
++	{
++		static const struct
++		{
++			const char* name;
++			int id;
++		} weapons[] = {
++			{ "pistole", WP_BLASTER_PISTOL }, { "blaster", WP_BLASTER }, { "disruptor", WP_DISRUPTOR },
++			{ "bowcaster", WP_BOWCASTER }, { "repeater", WP_REPEATER }, { "flechette", WP_FLECHETTE },
++			{ "raketenwerfer", WP_ROCKET_LAUNCHER }, { "thermal", WP_THERMAL }, { "demp2", WP_DEMP2 },
++			{ "concussion", WP_CONCUSSION },
++		};
++		for (const auto& w : weapons)
++		{
++			if (!Q_stricmp(name, w.name))
++			{
++				return w.id;
++			}
++		}
++		const int id = GetIDForString(WPTable, name); // also WP_... names
++		return id > WP_NONE ? id : -1;
++	}
++
++	// ------------------------------------------------------------------
++	// Commands
++	// ------------------------------------------------------------------
++
++	bool OWD_UsedOnce(const int npc, const int answer)
++	{
++		for (int i = 0; i < owd_used_count[npc]; i++)
++		{
++			if (owd_used[npc][i] == answer)
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
++	// can the player pick this answer? reason gets a short German text if not
++	bool OWD_CanPick(const owd_answer_t& a, const int answer_index, char* reason, const int reason_size)
++	{
++		reason[0] = 0;
++		const gentity_t* player = &g_entities[0];
++		char buf[200];
++		Q_strncpyz(buf, a.cmds, sizeof buf);
++		for (char* cmd = strtok(buf, ";"); cmd; cmd = strtok(nullptr, ";"))
++		{
++			char w1[32] = { 0 }, w2[32] = { 0 }, w3[32] = { 0 };
++			sscanf(cmd, "%31s %31s %31s", w1, w2, w3);
++			if (!Q_stricmp(w1, "einmal") && OWD_UsedOnce(owd_npc, answer_index))
++			{
++				Q_strncpyz(reason, "schon erledigt", reason_size);
++				return false;
++			}
++			if (!Q_stricmp(w1, "credits") && w2[0] == '-' && ow_credits->integer < -atoi(w2))
++			{
++				Q_strncpyz(reason, va("%d Credits noetig", -atoi(w2)), reason_size);
++				return false;
++			}
++			if (!Q_stricmp(w1, "nimm"))
++			{
++				const int id = OWD_ItemId(w2);
++				const int n = w3[0] ? atoi(w3) : 1;
++				if (id >= 0 && player->client->ps.inventory[id] < n)
++				{
++					Q_strncpyz(reason, va("%s fehlt", w2), reason_size);
++					return false;
++				}
++			}
++			if (!Q_stricmp(w1, "braucht"))
++			{
++				if (!Q_stricmp(w2, "credits") && ow_credits->integer < atoi(w3))
++				{
++					Q_strncpyz(reason, va("%d Credits noetig", atoi(w3)), reason_size);
++					return false;
++				}
++				if (!Q_stricmp(w2, "moral"))
++				{
++					const int need = atoi(w3);
++					if (need >= 0 && ow_moral->integer < need)
++					{
++						Q_strncpyz(reason, "helle Seite noetig", reason_size);
++						return false;
++					}
++					if (need < 0 && ow_moral->integer > need)
++					{
++						Q_strncpyz(reason, "dunkle Seite noetig", reason_size);
++						return false;
++					}
++				}
++				if (!Q_stricmp(w2, "item"))
++				{
++					const int id = OWD_ItemId(w3);
++					if (id >= 0 && player->client->ps.inventory[id] <= 0)
++					{
++						Q_strncpyz(reason, va("%s fehlt", w3), reason_size);
++						return false;
++					}
++				}
++			}
++		}
++		return true;
++	}
++
++	void OWD_Feedback(const char* text)
++	{
++		if (owd_feedback[0])
++		{
++			Q_strcat(owd_feedback, sizeof owd_feedback, ", ");
++		}
++		Q_strcat(owd_feedback, sizeof owd_feedback, text);
++	}
++
++	void OWD_Run(const owd_answer_t& a, const int answer_index)
++	{
++		gentity_t* player = &g_entities[0];
++		gentity_t* npc = &g_entities[owd_npc];
++		char buf[200];
++		Q_strncpyz(buf, a.cmds, sizeof buf);
++		for (char* cmd = strtok(buf, ";"); cmd; cmd = strtok(nullptr, ";"))
++		{
++			char w1[32] = { 0 }, w2[32] = { 0 }, w3[32] = { 0 };
++			sscanf(cmd, "%31s %31s %31s", w1, w2, w3);
++			if (!Q_stricmp(w1, "credits"))
++			{
++				const int n = atoi(w2);
++				gi.cvar_set("ow_credits", va("%d", ow_credits->integer + n));
++				OWD_Feedback(va("%+d Credits", n));
++			}
++			else if (!Q_stricmp(w1, "moral"))
++			{
++				int m = ow_moral->integer + atoi(w2);
++				m = m > 100 ? 100 : m < -100 ? -100 : m;
++				gi.cvar_set("ow_moral", va("%d", m));
++				OWD_Feedback(atoi(w2) >= 0 ? "Helle Seite" : "Dunkle Seite");
++			}
++			else if (!Q_stricmp(w1, "item") || !Q_stricmp(w1, "nimm"))
++			{
++				const int id = OWD_ItemId(w2);
++				const int n = w3[0] ? atoi(w3) : 1;
++				if (id < 0)
++				{
++					gi.Printf(S_COLOR_YELLOW "[OpenWorld] Item '%s' unbekannt\n", w2);
++					continue;
++				}
++				if (!Q_stricmp(w1, "item"))
++				{
++					player->client->ps.stats[STAT_ITEMS] |= 1 << id;
++					player->client->ps.inventory[id] += n;
++					OWD_Feedback(va("+%d %s", n, w2));
++				}
++				else
++				{
++					player->client->ps.inventory[id] -= n;
++					if (player->client->ps.inventory[id] <= 0)
++					{
++						player->client->ps.inventory[id] = 0;
++						player->client->ps.stats[STAT_ITEMS] &= ~(1 << id);
++					}
++					OWD_Feedback(va("-%d %s", n, w2));
++				}
++			}
++			else if (!Q_stricmp(w1, "waffe"))
++			{
++				const int wp = OWD_WeaponId(w2);
++				if (wp < 0)
++				{
++					gi.Printf(S_COLOR_YELLOW "[OpenWorld] Waffe '%s' unbekannt\n", w2);
++					continue;
++				}
++				G_SetWeapon(player, wp);
++				OWD_Feedback(va("Waffe: %s", w2));
++			}
++			else if (!Q_stricmp(w1, "heilen"))
++			{
++				const int n = atoi(w2) > 0 ? atoi(w2) : 25;
++				player->health += n;
++				if (player->health > player->client->ps.stats[STAT_MAX_HEALTH])
++				{
++					player->health = player->client->ps.stats[STAT_MAX_HEALTH];
++				}
++				player->client->ps.stats[STAT_HEALTH] = player->health;
++				OWD_Feedback(va("+%d Gesundheit", n));
++			}
++			else if (!Q_stricmp(w1, "kampf"))
++			{
++				npc->client->playerTeam = TEAM_ENEMY;
++				npc->client->enemyTeam = TEAM_PLAYER;
++				npc->NPC->scriptFlags |= SCF_LOOK_FOR_ENEMIES;
++				npc->NPC->scriptFlags &= ~SCF_WALKING;
++				G_SetEnemy(npc, player);
++			}
++			else if (!Q_stricmp(w1, "einmal"))
++			{
++				if (owd_used_count[owd_npc] < OWD_USED_PER_NPC)
++				{
++					owd_used[owd_npc][owd_used_count[owd_npc]++] = answer_index;
++				}
++			}
++		}
++	}
++
++	// ------------------------------------------------------------------
++	// Conversation
++	// ------------------------------------------------------------------
++
++	void OWD_Close()
++	{
++		owd_active = false;
++		owd_npc = -1;
++		owd_closed_time = level.time;
++	}
++
++	void OWD_EnterNode(const int node)
++	{
++		owd_node = node;
++		owd_sel = 0;
++		const owd_node_t& n = owd_nodes[node];
++		owd_said[0] = 0;
++		if (n.num_rand > 0)
++		{
++			Q_strncpyz(owd_said, n.rand[Q_irand(0, n.num_rand - 1)], sizeof owd_said);
++		}
++		if (n.text[0])
++		{
++			if (owd_said[0])
++			{
++				Q_strcat(owd_said, sizeof owd_said, " ");
++			}
++			Q_strcat(owd_said, sizeof owd_said, n.text);
++		}
++		// first selectable answer
++		for (int i = 0; i < n.num_answers; i++)
++		{
++			char reason[64];
++			if (OWD_CanPick(owd_answers[n.first_answer + i], n.first_answer + i, reason, sizeof reason))
++			{
++				owd_sel = i;
++				break;
++			}
++		}
++	}
++
++	bool OWD_TryOpen(const gentity_t* player)
++	{
++		if (level.time - owd_closed_time < 400)
++		{
++			return false;
++		}
++		if (!owd_loaded)
++		{
++			OWD_Load();
++		}
++		if (owd_num_dialogs <= 0)
++		{
++			return false;
++		}
++		vec3_t eye, fwd, end;
++		VectorCopy(player->currentOrigin, eye);
++		eye[2] += player->client->ps.viewheight;
++		AngleVectors(player->client->ps.viewangles, fwd, nullptr, nullptr);
++		VectorMA(eye, 140.0f, fwd, end);
++		trace_t tr;
++		gi.trace(&tr, eye, nullptr, nullptr, end, player->s.number, MASK_SHOT, static_cast<EG2_Collision>(0), 0);
++		if (tr.entityNum <= 0 || tr.entityNum >= ENTITYNUM_WORLD)
++		{
++			return false;
++		}
++		const gentity_t* npc = &g_entities[tr.entityNum];
++		const char* role = OW_NpcRoleName(tr.entityNum);
++		if (!role || npc->enemy == player || npc->client->playerTeam == TEAM_ENEMY)
++		{
++			return false;
++		}
++		const int dialog = OWD_FindDialog(role);
++		if (dialog < 0)
++		{
++			return false;
++		}
++		const int start = OWD_FindNode(dialog, "start");
++		if (start < 0)
++		{
++			return false;
++		}
++		owd_active = true;
++		owd_npc = tr.entityNum;
++		owd_dialog = dialog;
++		owd_feedback[0] = 0;
++		OWD_EnterNode(start);
++		return true;
++	}
++
++	void OWD_Pick()
++	{
++		const owd_node_t& n = owd_nodes[owd_node];
++		if (n.num_answers <= 0)
++		{
++			OWD_Close();
++			return;
++		}
++		const int ai = n.first_answer + owd_sel;
++		const owd_answer_t& a = owd_answers[ai];
++		char reason[64];
++		if (!OWD_CanPick(a, ai, reason, sizeof reason))
++		{
++			return;
++		}
++		owd_feedback[0] = 0;
++		OWD_Run(a, ai);
++		if (!owd_active)
++		{
++			return;
++		}
++		if (!Q_stricmp(a.target, "ende") || g_entities[owd_npc].client->playerTeam == TEAM_ENEMY)
++		{
++			OWD_Close();
++			return;
++		}
++		const int next = OWD_FindNode(owd_dialog, a.target);
++		if (next < 0)
++		{
++			gi.Printf(S_COLOR_YELLOW "[OpenWorld] Dialog-Knoten '%s' fehlt\n", a.target);
++			OWD_Close();
++			return;
++		}
++		OWD_EnterNode(next);
++	}
++
++	void OWD_MoveSel(const int dir)
++	{
++		const owd_node_t& n = owd_nodes[owd_node];
++		if (n.num_answers <= 0)
++		{
++			return;
++		}
++		owd_sel = (owd_sel + dir + n.num_answers) % n.num_answers;
++	}
++}
++
++// ----------------------------------------------------------------------
++// Called from ClientThink for the player before the move is done.
++// Opens a conversation on a use press at one of our NPCs, and while one is open
++// it takes the keys for the answer list and keeps the player still.
++// ----------------------------------------------------------------------
++void OW_DialogInput(gentity_t* ent, usercmd_t* ucmd)
++{
++	if (!ow_credits)
++	{
++		ow_credits = gi.cvar("ow_credits", "0", CVAR_ARCHIVE);
++		ow_moral = gi.cvar("ow_moral", "0", CVAR_ARCHIVE);
++	}
++	const int buttons = ucmd->buttons;
++	const int pressed = buttons & ~owd_prev_buttons;
++	const int fwd = ucmd->forwardmove > 64 ? 1 : ucmd->forwardmove < -64 ? -1 : 0;
++	const int up = ucmd->upmove > 64 ? 1 : 0;
++
++	if (!owd_active)
++	{
++		if (pressed & BUTTON_USE && ent->health > 0 && OWD_TryOpen(ent))
++		{
++			ucmd->buttons &= ~BUTTON_USE; // don't also "use" him
++		}
++	}
++	else
++	{
++		gentity_t* npc = &g_entities[owd_npc];
++		if (ent->health <= 0 || !OW_NpcRoleName(owd_npc) || npc->enemy == ent ||
++			Distance(npc->currentOrigin, ent->currentOrigin) > 260.0f)
++		{
++			OWD_Close();
++		}
++		else
++		{
++			if (fwd != owd_prev_fwd && fwd != 0)
++			{
++				OWD_MoveSel(fwd > 0 ? -1 : 1); // forward = up the list
++			}
++			if (up && !owd_prev_up)
++			{
++				OWD_Close();
++			}
++			else if (pressed & (BUTTON_USE | BUTTON_ATTACK))
++			{
++				OWD_Pick();
++			}
++
++			if (owd_active)
++			{
++				// the NPC stays and looks at the player
++				OW_HoldNpc(owd_npc);
++				npc->NPC->goalEntity = nullptr;
++				vec3_t dir;
++				VectorSubtract(ent->currentOrigin, npc->currentOrigin, dir);
++				npc->NPC->desiredYaw = vectoyaw(dir);
++				NPC_SetLookTarget(npc, 0, level.time + 1000);
++			}
++			// the player stands still while talking (looking around is fine)
++			ucmd->forwardmove = 0;
++			ucmd->rightmove = 0;
++			ucmd->upmove = 0;
++			ucmd->buttons &= ~(BUTTON_ATTACK | BUTTON_ALT_ATTACK | BUTTON_USE | BUTTON_USE_FORCE | BUTTON_FORCEGRIP |
++				BUTTON_FORCE_LIGHTNING | BUTTON_FORCE_DRAIN | BUTTON_KICK);
++		}
++	}
++	owd_prev_buttons = buttons;
++	owd_prev_fwd = fwd;
++	owd_prev_up = up;
++}
++
++// new map: forget the open conversation and per-NPC memory, reload the file (it may have been edited)
++void OW_DialogInit()
++{
++	owd_active = false;
++	owd_npc = -1;
++	owd_loaded = false;
++	owd_closed_time = 0;
++	memset(owd_used_count, 0, sizeof owd_used_count);
++}
++
++// ----------------------------------------------------------------------
++// Drawing (cgame side, same DLL), called at the end of CG_Draw2D
++// ----------------------------------------------------------------------
++void OW_DrawDialog()
++{
++	if (!owd_active || owd_node < 0 || owd_npc < 0)
++	{
++		return;
++	}
++	const owd_node_t& n = owd_nodes[owd_node];
++	const gentity_t* npc = &g_entities[owd_npc];
++
++	const float x = 60.0f, w = 520.0f;
++	const float scale = 0.8f;
++	const int font = cgs.media.qhFontMedium;
++	const int line_h = static_cast<int>(cgi_R_Font_HeightPixels(font, scale)) + 3;
++
++	// wrap the NPC text into lines
++	char lines[10][160];
++	int num_lines = 0;
++	{
++		const char* s = owd_said;
++		while (*s && num_lines < 10)
++		{
++			char line[160] = { 0 };
++			int len = 0, last_space = -1;
++			const char* start = s;
++			while (*s && len < 159)
++			{
++				line[len] = *s;
++				line[len + 1] = 0;
++				if (*s == ' ')
++				{
++					last_space = len;
++				}
++				if (cgi_R_Font_StrLenPixels(line, font, scale) > w - 24.0f)
++				{
++					if (last_space > 0)
++					{
++						line[last_space] = 0;
++						s = start + last_space + 1;
++					}
++					else
++					{
++						line[len] = 0;
++					}
++					break;
++				}
++				len++;
++				s++;
++			}
++			Q_strncpyz(lines[num_lines++], line, sizeof lines[0]);
++		}
++	}
++
++	const int shown = n.num_answers < OWD_SHOW ? n.num_answers : OWD_SHOW;
++	const float h = 34.0f + num_lines * line_h + (owd_feedback[0] ? line_h + 4 : 0) + 10.0f + shown * line_h + 26.0f;
++	const float y = 470.0f - h;
++
++	const vec4_t bg = { 0.02f, 0.03f, 0.06f, 0.82f };
++	const vec4_t border = { 0.85f, 0.65f, 0.25f, 0.9f };
++	const vec4_t white = { 1, 1, 1, 1 };
++	const vec4_t gold = { 1.0f, 0.82f, 0.35f, 1 };
++	const vec4_t grey = { 0.55f, 0.55f, 0.55f, 1 };
++	const vec4_t sel_bg = { 0.85f, 0.65f, 0.25f, 0.25f };
++	const vec4_t green = { 0.5f, 1.0f, 0.5f, 1 };
++
++	CG_FillRect(x, y, w, h, bg);
++	CG_DrawRect(x, y, w, h, 1.0f, border);
++
++	// header: who talks, credits and moral
++	const char* who = npc->fullName && npc->fullName[0] ? npc->fullName : npc->NPC_type;
++	cgi_R_Font_DrawString(static_cast<int>(x + 12), static_cast<int>(y + 8), who ? who : "", gold, font, -1, scale);
++	const int moral = ow_moral ? ow_moral->integer : 0;
++	const char* status = va("%d Credits   %s %d", ow_credits ? ow_credits->integer : 0,
++		moral > 0 ? "Hell" : moral < 0 ? "Dunkel" : "Neutral", moral < 0 ? -moral : moral);
++	const int sw = cgi_R_Font_StrLenPixels(status, font, scale * 0.8f);
++	cgi_R_Font_DrawString(static_cast<int>(x + w - 12 - sw), static_cast<int>(y + 10), status, grey, font, -1,
++		scale * 0.8f);
++
++	float cy = y + 34.0f;
++	for (int i = 0; i < num_lines; i++)
++	{
++		cgi_R_Font_DrawString(static_cast<int>(x + 12), static_cast<int>(cy), lines[i], white, font, -1, scale);
++		cy += line_h;
++	}
++	if (owd_feedback[0])
++	{
++		cgi_R_Font_DrawString(static_cast<int>(x + 12), static_cast<int>(cy + 2), owd_feedback, green, font, -1,
++			scale * 0.85f);
++		cy += line_h + 4;
++	}
++	cy += 10.0f;
++
++	for (int i = 0; i < shown; i++)
++	{
++		const int ai = n.first_answer + i;
++		const owd_answer_t& a = owd_answers[ai];
++		char reason[64];
++		const bool ok = OWD_CanPick(a, ai, reason, sizeof reason);
++		if (i == owd_sel)
++		{
++			CG_FillRect(x + 6, cy - 2, w - 12, static_cast<float>(line_h), sel_bg);
++		}
++		const char* label = ok ? va("%d. %s", i + 1, a.text) : va("%d. %s  (%s)", i + 1, a.text, reason);
++		cgi_R_Font_DrawString(static_cast<int>(x + 16), static_cast<int>(cy), label,
++			ok ? (i == owd_sel ? gold : white) : grey, font, -1, scale);
++		cy += line_h;
++	}
++
++	const char* help = "W/S waehlen   E oder Klick: antworten   Springen: gehen";
++	const int hw = cgi_R_Font_StrLenPixels(help, font, scale * 0.65f);
++	cgi_R_Font_DrawString(static_cast<int>(x + w - 12 - hw), static_cast<int>(y + h - 20), help, grey, font, -1,
++		scale * 0.65f);
 +}
 diff --git a/code/game/g_svcmds.cpp b/code/game/g_svcmds.cpp
 index 6b60c70..5604486 100644
