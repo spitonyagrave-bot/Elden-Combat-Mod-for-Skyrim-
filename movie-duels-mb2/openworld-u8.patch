@@ -34,10 +34,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..418520e
+index 0000000..f7bc8b1
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,742 @@
+@@ -0,0 +1,1047 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -65,6 +65,7 @@ index 0000000..418520e
 +
 +extern gentity_t* NPC_Spawn_Do(gentity_t* ent, qboolean fullSpawnNow);
 +extern void NPC_PrecacheByClassName(const char* type);
++extern void G_SetWeapon(gentity_t* self, int wp);
 +
 +namespace
 +{
@@ -114,6 +115,22 @@ index 0000000..418520e
 +	int ow_next_roam[MAX_GENTITIES];
 +	ow_role_t ow_role_of[MAX_GENTITIES];
 +	int ow_leader_of[MAX_GENTITIES]; // squad member: entity number of the leader, -1 = none / is leader
++	int ow_ort_of[MAX_GENTITIES];    // NPC belongs to this busy place (cantina, bar), -1 = city NPC
++
++	// busy places ("orte"): a point with its own NPC count, e.g. a cantina with 12 guests
++	constexpr int OW_MAX_ORTE = 32;
++	constexpr int OW_ORT_SPOTS = 48;
++	constexpr float OW_ORT_RADIUS = 350.0f;
++	struct ow_ort_t
++	{
++		vec3_t pos;
++		int count;
++		vec3_t spots[OW_ORT_SPOTS];
++		int num_spots;
++		int blocked_until; // after a death: wait ow_respawn before a replacement
++	};
++	ow_ort_t ow_orte[OW_MAX_ORTE];
++	int ow_num_orte = 0;
 +
 +	cvar_t* ow_aktiv = nullptr;
 +	cvar_t* ow_max = nullptr;
@@ -161,9 +178,6 @@ index 0000000..418520e
 +			return false;
 +		}
 +
-+		ow_num_types = 0;
-+		ow_total_weight = 0;
-+
 +		int section_era = OW_ERA_ALLE;
 +		const char* p = buf;
 +		while (*p)
@@ -199,6 +213,19 @@ index 0000000..418520e
 +			{
 +				section_era = !Q_stricmp(name, "klon") ? OW_ERA_KLON
 +					: !Q_stricmp(name, "imperium") ? OW_ERA_IMPERIUM : OW_ERA_ALLE;
++			}
++			else if (!Q_stricmp(word, "ort"))
++			{
++				float x, y, z;
++				int n2 = 8;
++				if (sscanf(s, "%*s %f %f %f %d", &x, &y, &z, &n2) >= 3 && ow_num_orte < OW_MAX_ORTE)
++				{
++					ow_ort_t& o = ow_orte[ow_num_orte++];
++					VectorSet(o.pos, x, y, z);
++					o.count = n2 > 0 ? (n2 > OW_ORT_SPOTS ? OW_ORT_SPOTS : n2) : 8;
++					o.num_spots = 0;
++					o.blocked_until = 0;
++				}
 +			}
 +			else if (!Q_stricmp(word, "max") && got >= 2)
 +			{
@@ -397,8 +424,37 @@ index 0000000..418520e
 +		return e->inuse && e->client && e->NPC && e->targetname && !Q_stricmp(e->targetname, OW_TAG);
 +	}
 +
-+	const ow_type_t* OW_PickType()
++	const ow_type_t* OW_PickType(const bool for_ort = false)
 +	{
++		if (for_ort)
++		{
++			int total = 0;
++			for (int i = 0; i < ow_num_types; i++)
++			{
++				if (ow_types[i].role == OW_BUERGER || ow_types[i].role == OW_WACHE)
++				{
++					total += ow_types[i].weight;
++				}
++			}
++			if (total <= 0)
++			{
++				return nullptr;
++			}
++			int r = Q_irand(1, total);
++			for (int i = 0; i < ow_num_types; i++)
++			{
++				if (ow_types[i].role != OW_BUERGER && ow_types[i].role != OW_WACHE)
++				{
++					continue;
++				}
++				r -= ow_types[i].weight;
++				if (r <= 0 && ow_types[i].weight > 0)
++				{
++					return &ow_types[i];
++				}
++			}
++			return nullptr;
++		}
 +		if (ow_num_types <= 0 || ow_total_weight <= 0)
 +		{
 +			return nullptr;
@@ -491,6 +547,18 @@ index 0000000..418520e
 +
 +		ow_role_of[npc->s.number] = type->role;
 +		ow_leader_of[npc->s.number] = -1;
++		ow_ort_of[npc->s.number] = -1;
++
++		// nobody walks around unarmed (unarmed neutral NPCs also run the droid AI, which never walks to a goal)
++		if (npc->client->ps.weapon == WP_NONE || npc->client->ps.weapon == WP_MELEE)
++		{
++			int wp = WP_BLASTER_PISTOL;
++			if (type->role == OW_WACHE || type->role == OW_TRUPP || (type->role == OW_GEGNER && Q_irand(0, 1)))
++			{
++				wp = WP_BLASTER;
++			}
++			G_SetWeapon(npc, wp);
++		}
 +		ow_dead_seen[npc->s.number] = 0;
 +		ow_next_roam[npc->s.number] = level.time + Q_irand(2000, 8000);
 +
@@ -617,14 +685,19 @@ index 0000000..418520e
 +		{
 +			return;
 +		}
-+		ow_next_roam[num] = level.time + Q_irand(8000, 20000);
++		const int ort = ow_ort_of[num];
++		ow_next_roam[num] = level.time + (ort >= 0 ? Q_irand(10000, 30000) : Q_irand(5000, 14000));
 +
-+		// pick a nearby spot the citizen can walk to in a straight line
-+		for (int attempt = 0; attempt < 8; attempt++)
++		// pick a nearby spot the NPC can walk to in a straight line.
++		// These maps have no SP waypoints, and without them the engine only steers straight to goals
++		// closer than 400 units (STEER::SafeToGoTo), so every hop stays below that.
++		for (int attempt = 0; attempt < 12; attempt++)
 +		{
-+			const vec3_t& spot = ow_spots[Q_irand(0, ow_num_spots - 1)];
++			const vec3_t& spot = ort >= 0 && ow_orte[ort].num_spots > 0
++				? ow_orte[ort].spots[Q_irand(0, ow_orte[ort].num_spots - 1)]
++				: ow_spots[Q_irand(0, ow_num_spots - 1)];
 +			const float d = Distance(spot, npc->currentOrigin);
-+			if (d < 128.0f || d > 1000.0f)
++			if (d < (ort >= 0 ? 48.0f : 96.0f) || d > 380.0f)
 +			{
 +				continue;
 +			}
@@ -640,6 +713,142 @@ index 0000000..418520e
 +			NPC_SetMoveGoal(npc, goal, 32, qfalse);
 +			return;
 +		}
++
++		// no listed spot close enough: take a few steps in a free direction
++		for (int attempt = 0; attempt < 8; attempt++)
++		{
++			const float ang = Q_flrand(0.0f, 2.0f * M_PI);
++			const float dist = Q_flrand(120.0f, ort >= 0 ? 200.0f : 350.0f);
++			vec3_t target;
++			VectorCopy(npc->currentOrigin, target);
++			target[0] += cos(ang) * dist;
++			target[1] += sin(ang) * dist;
++			trace_t tr;
++			gi.trace(&tr, npc->currentOrigin, ow_mins, ow_maxs, target, npc->s.number, MASK_NPCSOLID,
++				static_cast<EG2_Collision>(0), 0);
++			if (tr.startsolid || tr.fraction < 0.5f)
++			{
++				continue;
++			}
++			vec3_t floor;
++			if (!OW_DropToFloor(tr.endpos, floor) || fabs(floor[2] - npc->currentOrigin[2]) > 40.0f)
++			{
++				continue; // would walk off a ledge
++			}
++			if (ort >= 0 && Distance(floor, ow_orte[ort].pos) > OW_ORT_RADIUS)
++			{
++				continue; // cantina guests stay inside
++			}
++			NPC_SetMoveGoal(npc, floor, 32, qfalse);
++			return;
++		}
++	}
++
++	// ------------------------------------------------------------------
++	// Busy places (cantina, bars)
++	// ------------------------------------------------------------------
++
++	void OW_BuildOrtSpots(ow_ort_t& o)
++	{
++		o.num_spots = 0;
++		vec3_t center;
++		VectorCopy(o.pos, center);
++		center[2] += 8;
++		vec3_t floor;
++		if (OW_DropToFloor(center, floor))
++		{
++			VectorCopy(floor, o.spots[o.num_spots++]);
++			VectorCopy(floor, center);
++		}
++		for (int t = 0; t < 160 && o.num_spots < OW_ORT_SPOTS; t++)
++		{
++			const float ang = Q_flrand(0.0f, 2.0f * M_PI);
++			const float dist = Q_flrand(40.0f, OW_ORT_RADIUS);
++			vec3_t target;
++			VectorCopy(center, target);
++			target[0] += cos(ang) * dist;
++			target[1] += sin(ang) * dist;
++			trace_t tr;
++			gi.trace(&tr, center, ow_mins, ow_maxs, target, ENTITYNUM_NONE, MASK_NPCSOLID,
++				static_cast<EG2_Collision>(0), 0);
++			if (tr.startsolid || tr.fraction < 0.3f)
++			{
++				continue; // behind a wall: not in this room
++			}
++			if (!OW_DropToFloor(tr.endpos, floor) || fabs(floor[2] - center[2]) > 64.0f)
++			{
++				continue;
++			}
++			bool close = false;
++			for (int i = 0; i < o.num_spots; i++)
++			{
++				if (DistanceSquared(floor, o.spots[i]) < 40.0f * 40.0f)
++				{
++					close = true;
++					break;
++				}
++			}
++			if (!close)
++			{
++				VectorCopy(floor, o.spots[o.num_spots++]);
++			}
++		}
++	}
++
++	int OW_CountInOrt(const int ort)
++	{
++		int n = 0;
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			const gentity_t* e = &g_entities[i];
++			if (OW_IsOurs(e) && e->health > 0 && ow_ort_of[i] == ort)
++			{
++				n++;
++			}
++		}
++		return n;
++	}
++
++	// fills one busy place by one NPC, out of the player's sight
++	bool OW_FillOrt(const gentity_t* player, const int ort)
++	{
++		ow_ort_t& o = ow_orte[ort];
++		if (o.num_spots <= 0)
++		{
++			return false;
++		}
++		ow_type_t* type = const_cast<ow_type_t*>(OW_PickType(true));
++		if (!type)
++		{
++			return false;
++		}
++		for (int attempt = 0; attempt < 10; attempt++)
++		{
++			const vec3_t& spot = o.spots[Q_irand(0, o.num_spots - 1)];
++			if (Distance(spot, player->currentOrigin) < 250.0f || OW_PlayerCanSee(player, spot) || !OW_SpotFits(spot))
++			{
++				continue;
++			}
++			gentity_t* npc = OW_SpawnAt(type, spot, Q_flrand(0.0f, 360.0f));
++			if (!npc)
++			{
++				if (type->weight <= 0)
++				{
++					return false;
++				}
++				continue;
++			}
++			ow_ort_of[npc->s.number] = ort;
++			ow_next_roam[npc->s.number] = level.time + Q_irand(5000, 20000);
++			OW_Debug("%s kommt in Ort %d", type->name, ort + 1);
++			return true;
++		}
++		return false;
++	}
++
++	const char* OW_OrteFile()
++	{
++		return va("openworld/%s_orte.txt", level.mapname);
 +	}
 +}
 +
@@ -667,6 +876,10 @@ index 0000000..418520e
 +	{
 +		l = -1;
 +	}
++	for (auto& o : ow_ort_of)
++	{
++		o = -1;
++	}
 +	for (auto& r : ow_role_of)
 +	{
 +		r = OW_BUERGER;
@@ -678,9 +891,16 @@ index 0000000..418520e
 +	}
 +
 +	// only maps with their own list get life (duel maps stay as they are)
++	ow_num_orte = 0;
++	ow_total_weight = 0;
 +	if (!OW_LoadListFile(va("openworld/%s.txt", level.mapname)))
 +	{
 +		return;
++	}
++	OW_LoadListFile(OW_OrteFile()); // places Joel marked in game with ow_hier (only "ort" lines)
++	for (int i = 0; i < ow_num_orte; i++)
++	{
++		OW_BuildOrtSpots(ow_orte[i]);
 +	}
 +
 +	for (int i = 0; i < ow_num_types; i++)
@@ -689,8 +909,8 @@ index 0000000..418520e
 +	}
 +
 +	OW_CollectSpots();
-+	gi.Printf("[OpenWorld] %s: %d NPC-Typen, %d Plaetze, max %d, Aera %s\n", level.mapname, ow_num_types, ow_num_spots,
-+		OW_WantedCount(), ow_aera->integer == 2 ? "Imperium" : "Klonkriege");
++	gi.Printf("[OpenWorld] %s: %d NPC-Typen, %d Plaetze, max %d, %d belebte Orte, Aera %s\n", level.mapname,
++		ow_num_types, ow_num_spots, OW_WantedCount(), ow_num_orte, ow_aera->integer == 2 ? "Imperium" : "Klonkriege");
 +}
 +
 +// ----------------------------------------------------------------------
@@ -730,7 +950,11 @@ index 0000000..418520e
 +			if (!ow_dead_seen[i])
 +			{
 +				ow_dead_seen[i] = 1;
-+				if (ow_num_deaths < OW_MAX_DEATHS)
++				if (ow_ort_of[i] >= 0)
++				{
++					ow_orte[ow_ort_of[i]].blocked_until = level.time + respawn_ms;
++				}
++				else if (ow_num_deaths < OW_MAX_DEATHS)
 +				{
 +					ow_deaths[ow_num_deaths++] = level.time;
 +				}
@@ -739,7 +963,10 @@ index 0000000..418520e
 +			continue;
 +		}
 +		ow_dead_seen[i] = 0;
-+		alive++;
++		if (ow_ort_of[i] < 0)
++		{
++			alive++;
++		}
 +		if (ow_role_of[i] == OW_TRUPP && ow_leader_of[i] >= 0)
 +		{
 +			const gentity_t* l = &g_entities[ow_leader_of[i]];
@@ -767,6 +994,15 @@ index 0000000..418520e
 +		d++;
 +	}
 +
++	// busy places first: one NPC per place and think
++	for (int o = 0; o < ow_num_orte; o++)
++	{
++		if (level.time >= ow_orte[o].blocked_until && OW_CountInOrt(o) < ow_orte[o].count)
++		{
++			OW_FillOrt(player, o);
++		}
++	}
++
 +	if (alive + waiting_dead < OW_WantedCount() && level.time >= ow_next_spawn)
 +	{
 +		if (OW_SpawnOne(player, OW_WantedCount() - alive - waiting_dead) > 0)
@@ -780,3 +1016,88 @@ index 0000000..418520e
 +		}
 +	}
 +}
++
++// ----------------------------------------------------------------------
++// Console: "ow_hier 12" marks a busy place (cantina, bar) where the player stands,
++// "ow_orte_loeschen" removes all marked places of this map.
++// Called from ConsoleCommand (g_svcmds.cpp). Returns true if it was ours.
++// ----------------------------------------------------------------------
++bool OW_ConsoleCommand(const char* cmd)
++{
++	if (!Q_stricmp(cmd, "ow_hier"))
++	{
++		const gentity_t* player = &g_entities[0];
++		if (!player->client)
++		{
++			return true;
++		}
++		int n = gi.argc() > 1 ? atoi(gi.argv(1)) : 10;
++		if (n <= 0)
++		{
++			n = 10;
++		}
++		if (n > OW_ORT_SPOTS)
++		{
++			n = OW_ORT_SPOTS;
++		}
++		const char* line = va("ort %.0f %.0f %.0f %d\r\n", player->currentOrigin[0], player->currentOrigin[1],
++			player->currentOrigin[2], n);
++		fileHandle_t f = 0;
++		gi.FS_FOpenFile(OW_OrteFile(), &f, FS_APPEND);
++		if (!f)
++		{
++			gi.Printf(S_COLOR_RED "[OpenWorld] Konnte %s nicht schreiben\n", OW_OrteFile());
++			return true;
++		}
++		gi.FS_Write(line, strlen(line), f);
++		gi.FS_FCloseFile(f);
++
++		if (ow_num_orte < OW_MAX_ORTE)
++		{
++			ow_ort_t& o = ow_orte[ow_num_orte];
++			VectorCopy(player->currentOrigin, o.pos);
++			o.count = n;
++			o.blocked_until = 0;
++			OW_BuildOrtSpots(o);
++			ow_num_orte++;
++			gi.Printf(S_COLOR_GREEN "[OpenWorld] Belebter Ort %d gespeichert: %d NPCs, %d Plaetze gefunden\n",
++				ow_num_orte, n, o.num_spots);
++		}
++		return true;
++	}
++	if (!Q_stricmp(cmd, "ow_orte_loeschen"))
++	{
++		fileHandle_t f = 0;
++		gi.FS_FOpenFile(OW_OrteFile(), &f, FS_WRITE);
++		if (f)
++		{
++			const char* head = "# belebte Orte, mit ow_hier gesetzt\r\n";
++			gi.FS_Write(head, strlen(head), f);
++			gi.FS_FCloseFile(f);
++		}
++		ow_num_orte = 0;
++		for (auto& o : ow_ort_of)
++		{
++			o = -1;
++		}
++		gi.Printf(S_COLOR_GREEN "[OpenWorld] Alle belebten Orte dieser Karte geloescht\n");
++		return true;
++	}
++	return false;
++}
+diff --git a/code/game/g_svcmds.cpp b/code/game/g_svcmds.cpp
+index 6b60c70..5604486 100644
+--- a/code/game/g_svcmds.cpp
++++ b/code/game/g_svcmds.cpp
+@@ -1454,6 +1454,11 @@ ConsoleCommand
+ qboolean ConsoleCommand()
+ {
+ 	const char* cmd = gi.argv(0);
++	extern bool OW_ConsoleCommand(const char* cmd);
++	if (OW_ConsoleCommand(cmd))
++	{
++		return qtrue; // open world: ow_hier, ow_orte_loeschen (g_openworld.cpp)
++	}
+ 	const auto command = static_cast<const svcmd_t*>(
+ 		Q_LinearSearch(cmd, svcmds, numsvcmds, sizeof svcmds[0], svcmdcmp));
+ 
