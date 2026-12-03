@@ -34,10 +34,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..c313928
+index 0000000..7bd51a3
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,1260 @@
+@@ -0,0 +1,1358 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -78,7 +78,8 @@ index 0000000..c313928
 +		OW_BUERGER,
 +		OW_WACHE,
 +		OW_GEGNER,
-+		OW_TRUPP // a squad: the leader patrols, the others follow him
++		OW_TRUPP, // a squad: the leader patrols, the others follow him
++		OW_GRUPPE // a few people standing together and talking (made by the spawner itself)
 +	};
 +
 +	enum ow_era_t
@@ -139,6 +140,7 @@ index 0000000..c313928
 +	cvar_t* ow_debug = nullptr;
 +	cvar_t* ow_aera = nullptr;
 +	cvar_t* ow_auto_orte = nullptr;
++	cvar_t* ow_gruppen = nullptr;
 +
 +	bool OW_EraMatches(const int era)
 +	{
@@ -539,6 +541,7 @@ index 0000000..c313928
 +		case OW_GEGNER: return "gegner";
 +		case OW_WACHE: return "wache";
 +		case OW_TRUPP: return "trupp";
++		case OW_GRUPPE: return "gruppe";
 +		default: return "buerger";
 +		}
 +	}
@@ -654,6 +657,92 @@ index 0000000..c313928
 +		return false;
 +	}
 +
++	// A circle of 3..6 citizens of mixed kinds standing together, facing each other.
++	int OW_SpawnGroup(const gentity_t* player, const int room)
++	{
++		const int roll = Q_irand(3, 6);
++		const int want = roll < room ? roll : room;
++		if (want < 2)
++		{
++			return 0;
++		}
++		for (int attempt = 0; attempt < 80; attempt++)
++		{
++			const int si = Q_irand(0, ow_num_spots - 1);
++			const vec3_t& center = ow_spots[si];
++			const float dist = Distance(center, player->currentOrigin);
++			if (dist < 500.0f || dist > 2800.0f || ow_spot_open[si] < 5)
++			{
++				continue;
++			}
++			// mostly near busy places (cantina, bars): people hang around outside too
++			if (ow_num_orte > 0 && attempt < 50)
++			{
++				bool near_ort = false;
++				for (int o = 0; o < ow_num_orte; o++)
++				{
++					const float d = Distance(center, ow_orte[o].pos);
++					if (d > 250.0f && d < 1100.0f)
++					{
++						near_ort = true;
++						break;
++					}
++				}
++				if (!near_ort)
++				{
++					continue;
++				}
++			}
++			if (OW_PlayerCanSee(player, center))
++			{
++				continue;
++			}
++
++			int count = 0;
++			const float base = Q_flrand(0.0f, 2.0f * M_PI);
++			for (int m = 0; m < want; m++)
++			{
++				const float ang = base + m * (2.0f * M_PI / want) + Q_flrand(-0.25f, 0.25f);
++				const float r = Q_flrand(46.0f, 64.0f);
++				vec3_t target;
++				VectorCopy(center, target);
++				target[0] += cos(ang) * r;
++				target[1] += sin(ang) * r;
++				target[2] += 16;
++				trace_t tr;
++				gi.trace(&tr, center, ow_mins, ow_maxs, target, ENTITYNUM_NONE, MASK_NPCSOLID,
++					static_cast<EG2_Collision>(0), 0);
++				vec3_t pos;
++				if (tr.startsolid || tr.fraction < 1.0f || !OW_DropToFloor(target, pos) ||
++					fabs(pos[2] - center[2]) > 32.0f || OW_PlayerCanSee(player, pos) || !OW_SpotFits(pos))
++				{
++					continue;
++				}
++				ow_type_t* type = const_cast<ow_type_t*>(OW_PickType(true));
++				if (!type)
++				{
++					break;
++				}
++				// face the middle of the group
++				const float yaw = (ang + M_PI) * (180.0f / M_PI);
++				gentity_t* npc = OW_SpawnAt(type, pos, yaw);
++				if (!npc)
++				{
++					continue;
++				}
++				ow_role_of[npc->s.number] = OW_GRUPPE;
++				npc->NPC->desiredYaw = yaw;
++				count++;
++			}
++			if (count > 0)
++			{
++				OW_Debug("Gruppe mit %d Leuten, %.0f Einheiten weg", count, dist);
++				return count;
++			}
++		}
++		return 0;
++	}
++
 +	// Spawns one NPC, or a whole squad. Returns how many appeared.
 +	int OW_SpawnOne(const gentity_t* player, const int room)
 +	{
@@ -666,6 +755,14 @@ index 0000000..c313928
 +		if (!type)
 +		{
 +			return 0;
++		}
++		if (type->role == OW_BUERGER && room >= 3 && Q_irand(1, 100) <= ow_gruppen->integer)
++		{
++			const int n = OW_SpawnGroup(player, room);
++			if (n > 0)
++			{
++				return n;
++			}
 +		}
 +
 +		for (int attempt = 0; attempt < 96; attempt++)
@@ -1029,7 +1126,8 @@ index 0000000..c313928
 +	ow_respawn = gi.cvar("ow_respawn", "20", CVAR_ARCHIVE);
 +	ow_debug = gi.cvar("ow_debug", "0", 0);
 +	ow_aera = gi.cvar("ow_aera", "1", CVAR_ARCHIVE);
-+	ow_auto_orte = gi.cvar("ow_raeume", "4", CVAR_ARCHIVE); // how many indoor rooms get filled by themselves // 1 = Klonkriege, 2 = Imperium (original trilogy)
++	ow_auto_orte = gi.cvar("ow_raeume", "4", CVAR_ARCHIVE);
++	ow_gruppen = gi.cvar("ow_gruppen", "40", CVAR_ARCHIVE); // percent of citizen spawns that become a standing group // how many indoor rooms get filled by themselves // 1 = Klonkriege, 2 = Imperium (original trilogy)
 +
 +	ow_num_types = 0;
 +	ow_num_spots = 0;
