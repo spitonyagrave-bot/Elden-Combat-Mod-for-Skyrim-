@@ -2182,10 +2182,10 @@ index 0000000..711e252
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..a6d3874
+index 0000000..485bae4
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,841 @@
+@@ -0,0 +1,903 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -2275,6 +2275,14 @@ index 0000000..a6d3874
 +	int owd_dialog = -1;
 +	int owd_node = -1;
 +	int owd_sel = 0;
++	// mouse cursor in the dialog box (640x480 screen units). The mouse moves it instead of the view.
++	float owd_cur_x = 320.0f, owd_cur_y = 400.0f;
++	short owd_prev_ang[2] = { 0, 0 };
++	bool owd_cursor_fresh = true;
++	vec3_t owd_view;
++	// where the answer rows were drawn last frame (for the cursor)
++	float owd_box_x = 0, owd_box_w = 0, owd_row_y0 = 0, owd_row_h = 0;
++	int owd_rows = 0;
 +	char owd_said[700]; // what the NPC says on this screen (random part already picked)
 +	char owd_feedback[160]; // "+50 Credits" etc., shown under the text
 +	int owd_prev_buttons = 0;
@@ -2778,6 +2786,7 @@ index 0000000..a6d3874
 +			return false;
 +		}
 +		owd_active = true;
++		owd_cursor_fresh = true;
 +		owd_npc = tr.entityNum;
 +		owd_dialog = dialog;
 +		owd_feedback[0] = 0;
@@ -2869,6 +2878,40 @@ index 0000000..a6d3874
 +			if (fwd != owd_prev_fwd && fwd != 0)
 +			{
 +				OWD_MoveSel(fwd > 0 ? -1 : 1); // forward = up the list
++			}
++
++			// mouse: moves the cursor, the view stays where it was
++			if (owd_cursor_fresh)
++			{
++				owd_cursor_fresh = false;
++				VectorCopy(ent->client->ps.viewangles, owd_view);
++				owd_prev_ang[0] = ucmd->angles[PITCH];
++				owd_prev_ang[1] = ucmd->angles[YAW];
++				owd_cur_x = owd_box_w > 0 ? owd_box_x + 60.0f : 120.0f;
++				owd_cur_y = owd_rows > 0 ? owd_row_y0 + owd_row_h * (owd_sel + 0.5f) : 400.0f;
++			}
++			else
++			{
++				const float dp = SHORT2ANGLE(static_cast<short>(ucmd->angles[PITCH] - owd_prev_ang[0]));
++				const float dy = SHORT2ANGLE(static_cast<short>(ucmd->angles[YAW] - owd_prev_ang[1]));
++				owd_prev_ang[0] = ucmd->angles[PITCH];
++				owd_prev_ang[1] = ucmd->angles[YAW];
++				if (dp != 0.0f || dy != 0.0f)
++				{
++					owd_cur_x -= dy * 12.0f;
++					owd_cur_y += dp * 12.0f;
++					owd_cur_x = owd_cur_x < 0 ? 0 : owd_cur_x > 636 ? 636 : owd_cur_x;
++					owd_cur_y = owd_cur_y < 0 ? 0 : owd_cur_y > 476 ? 476 : owd_cur_y;
++					if (owd_rows > 0 && owd_cur_x >= owd_box_x && owd_cur_x <= owd_box_x + owd_box_w &&
++						owd_cur_y >= owd_row_y0 && owd_cur_y < owd_row_y0 + owd_rows * owd_row_h)
++					{
++						owd_sel = static_cast<int>((owd_cur_y - owd_row_y0) / owd_row_h);
++					}
++				}
++			}
++			for (int i = 0; i < 3; i++)
++			{
++				ent->client->ps.delta_angles[i] = ANGLE2SHORT(owd_view[i]) - ucmd->angles[i] & 0xffff;
 +			}
 +			if (up && !owd_prev_up)
 +			{
@@ -3022,10 +3065,29 @@ index 0000000..a6d3874
 +		cy += line_h;
 +	}
 +
-+	const char* help = "W/S waehlen   Benutzen oder Klick: antworten   Springen: gehen";
++	owd_box_x = x;
++	owd_box_w = w;
++	owd_row_y0 = cy - shown * line_h - 2;
++	owd_row_h = static_cast<float>(line_h);
++	owd_rows = shown;
++
++	const char* help = "Maus zeigen + Klick: antworten   (oder W/S + Benutzen)   Springen: gehen";
 +	const int hw = cgi_R_Font_StrLenPixels(help, font, scale * 0.65f);
 +	cgi_R_Font_DrawString(static_cast<int>(x + w - 12 - hw), static_cast<int>(y + h - 20), help, grey, font, -1,
 +		scale * 0.65f);
++
++	// the mouse cursor: a small arrow made of rectangles
++	const vec4_t black = { 0, 0, 0, 0.9f };
++	for (int r = 0; r < 12; r++)
++	{
++		const float len = r < 9 ? static_cast<float>(r + 1) : static_cast<float>(12 - r);
++		CG_FillRect(owd_cur_x - 1, owd_cur_y + r - 1, len + 2, 3, black);
++	}
++	for (int r = 0; r < 12; r++)
++	{
++		const float len = r < 9 ? static_cast<float>(r + 1) : static_cast<float>(12 - r);
++		CG_FillRect(owd_cur_x, owd_cur_y + r, len, 1, gold);
++	}
 +}
 diff --git a/code/game/g_svcmds.cpp b/code/game/g_svcmds.cpp
 index 6b60c70..5604486 100644
