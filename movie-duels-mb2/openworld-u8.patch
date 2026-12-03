@@ -34,10 +34,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..f7bc8b1
+index 0000000..3488ea1
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,1047 @@
+@@ -0,0 +1,1134 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -70,7 +70,7 @@ index 0000000..f7bc8b1
 +namespace
 +{
 +	constexpr int OW_MAX_TYPES = 32;
-+	constexpr int OW_MAX_SPOTS = 512;
++	constexpr int OW_MAX_SPOTS = 3072;
 +	constexpr const char* OW_TAG = "ow_npc";
 +
 +	enum ow_role_t
@@ -103,6 +103,7 @@ index 0000000..f7bc8b1
 +	int ow_list_max = 12;
 +
 +	vec3_t ow_spots[OW_MAX_SPOTS];
++	unsigned char ow_spot_open[OW_MAX_SPOTS]; // 0..8 free directions: 7-8 = open street/plaza, low = corner/corridor
 +	int ow_num_spots = 0;
 +
 +	int ow_next_think = 0;
@@ -310,37 +311,81 @@ index 0000000..f7bc8b1
 +		return OW_SpotFits(out);
 +	}
 +
-+	bool OW_TooCloseToSpot(const vec3_t pos)
++	// ---- flood fill over the walkable floor of the whole map ----
++	constexpr float OW_GRID = 128.0f;
++	constexpr int OW_HASH = 16384;
++	int ow_hash_key[OW_HASH];
++	bool ow_hash_used[OW_HASH];
++
++	int OW_CellKey(const vec3_t p)
 +	{
-+		for (int i = 0; i < ow_num_spots; i++)
++		const int x = static_cast<int>(floorf(p[0] / OW_GRID)) & 0x3ff;
++		const int y = static_cast<int>(floorf(p[1] / OW_GRID)) & 0x3ff;
++		const int z = static_cast<int>(floorf(p[2] / 96.0f)) & 0x3ff;
++		return x | y << 10 | z << 20;
++	}
++
++	// returns true if the cell was new
++	bool OW_MarkCell(const vec3_t p)
++	{
++		const int key = OW_CellKey(p);
++		unsigned h = static_cast<unsigned>(key) * 2654435761u % OW_HASH;
++		for (int i = 0; i < OW_HASH; i++)
 +		{
-+			if (DistanceSquared(pos, ow_spots[i]) < 96 * 96)
++			if (!ow_hash_used[h])
 +			{
++				ow_hash_used[h] = true;
++				ow_hash_key[h] = key;
 +				return true;
 +			}
++			if (ow_hash_key[h] == key)
++			{
++				return false;
++			}
++			h = (h + 1) % OW_HASH;
 +		}
 +		return false;
 +	}
 +
-+	void OW_AddSpot(const vec3_t pos)
++	// one step of a walk from 'from' in direction (dx,dy): free, not a drop, not too steep
++	bool OW_Step(const vec3_t from, const float dx, const float dy, vec3_t out)
 +	{
-+		if (ow_num_spots < OW_MAX_SPOTS && !OW_TooCloseToSpot(pos))
++		vec3_t start, target;
++		VectorCopy(from, start);
++		start[2] += 18; // step height
++		VectorCopy(start, target);
++		target[0] += dx;
++		target[1] += dy;
++		trace_t tr;
++		gi.trace(&tr, start, ow_mins, ow_maxs, target, ENTITYNUM_NONE, MASK_NPCSOLID, static_cast<EG2_Collision>(0), 0);
++		if (tr.startsolid || tr.allsolid || tr.fraction < 1.0f)
 +		{
-+			VectorCopy(pos, ow_spots[ow_num_spots++]);
++			return false;
 +		}
++		vec3_t down;
++		VectorCopy(target, down);
++		down[2] -= 18 + 48; // a ramp or stairs, never a ledge
++		gi.trace(&tr, target, ow_mins, ow_maxs, down, ENTITYNUM_NONE, MASK_NPCSOLID, static_cast<EG2_Collision>(0), 0);
++		if (tr.startsolid || tr.fraction >= 1.0f || tr.plane.normal[2] < 0.7f || tr.surfaceFlags & SURF_SKY)
++		{
++			return false;
++		}
++		VectorCopy(tr.endpos, out);
++		out[2] += 1;
++		const int contents = gi.pointcontents(out, ENTITYNUM_NONE);
++		return !(contents & (CONTENTS_WATER | CONTENTS_SLIME | CONTENTS_LAVA));
 +	}
 +
 +	void OW_CollectSpots()
 +	{
 +		ow_num_spots = 0;
++		memset(ow_hash_used, 0, sizeof ow_hash_used);
 +
-+		// anchors = every point-sized entity the map placed (spawn points, items, lights with origin, ...)
-+		vec3_t anchors[1024];
-+		int num_anchors = 0;
-+		for (int i = MAX_CLIENTS; i < globals.num_entities && num_anchors < 1024; i++)
++		// seeds = the player and every point-sized entity the map placed (spawn points, items, ...)
++		for (int i = 0; i < globals.num_entities && ow_num_spots < OW_MAX_SPOTS; i++)
 +		{
 +			const gentity_t* e = &g_entities[i];
-+			if (!e->inuse || e->client || e->s.solid == SOLID_BMODEL || e->bmodel)
++			if (!e->inuse || (e->client && i != 0) || e->s.solid == SOLID_BMODEL || e->bmodel)
 +			{
 +				continue;
 +			}
@@ -348,51 +393,43 @@ index 0000000..f7bc8b1
 +			{
 +				continue;
 +			}
-+			VectorCopy(e->currentOrigin, anchors[num_anchors++]);
++			vec3_t start, floor;
++			VectorCopy(e->currentOrigin, start);
++			start[2] += 32;
++			if (!OW_SpotFits(start) || !OW_DropToFloor(start, floor))
++			{
++				continue;
++			}
++			if (OW_MarkCell(floor))
++			{
++				ow_spot_open[ow_num_spots] = 0;
++				VectorCopy(floor, ow_spots[ow_num_spots++]);
++			}
 +		}
 +
-+		// first the anchors themselves, then points around them that a straight walk can reach
-+		for (int pass = 0; pass < 2; pass++)
++		// walk outwards from every known spot in 8 directions, one grid cell per step (breadth first)
++		static const float dirs[8][2] = {
++			{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {0.7071f, 0.7071f}, {0.7071f, -0.7071f}, {-0.7071f, 0.7071f},
++			{-0.7071f, -0.7071f}
++		};
++		for (int cur = 0; cur < ow_num_spots; cur++)
 +		{
-+			for (int a = 0; a < num_anchors && ow_num_spots < OW_MAX_SPOTS; a++)
++			int open = 0;
++			for (const auto& d : dirs)
 +			{
-+				vec3_t start;
-+				VectorCopy(anchors[a], start);
-+				start[2] += 32;
-+				if (!OW_SpotFits(start))
++				vec3_t next;
++				if (!OW_Step(ow_spots[cur], d[0] * OW_GRID, d[1] * OW_GRID, next))
 +				{
 +					continue;
 +				}
-+
-+				const int tries = pass == 0 ? 1 : 6;
-+				for (int t = 0; t < tries; t++)
++				open++;
++				if (ow_num_spots < OW_MAX_SPOTS && OW_MarkCell(next))
 +				{
-+					vec3_t target;
-+					VectorCopy(start, target);
-+					if (pass == 1)
-+					{
-+						const float ang = Q_flrand(0.0f, 2.0f * M_PI);
-+						const float dist = Q_flrand(160.0f, 900.0f);
-+						target[0] += cos(ang) * dist;
-+						target[1] += sin(ang) * dist;
-+
-+						trace_t tr;
-+						gi.trace(&tr, start, ow_mins, ow_maxs, target, ENTITYNUM_NONE, MASK_NPCSOLID,
-+							static_cast<EG2_Collision>(0), 0);
-+						if (tr.startsolid || tr.fraction < 0.25f)
-+						{
-+							continue;
-+						}
-+						VectorCopy(tr.endpos, target);
-+					}
-+
-+					vec3_t floor;
-+					if (OW_DropToFloor(target, floor))
-+					{
-+						OW_AddSpot(floor);
-+					}
++					ow_spot_open[ow_num_spots] = 0;
++					VectorCopy(next, ow_spots[ow_num_spots++]);
 +				}
 +			}
++			ow_spot_open[cur] = static_cast<unsigned char>(open);
 +		}
 +	}
 +
@@ -620,11 +657,20 @@ index 0000000..f7bc8b1
 +			return 0;
 +		}
 +
-+		for (int attempt = 0; attempt < 16; attempt++)
++		for (int attempt = 0; attempt < 96; attempt++)
 +		{
-+			const vec3_t& spot = ow_spots[Q_irand(0, ow_num_spots - 1)];
++			const bool relax = attempt >= 64; // nothing good found: take any hidden place
++			const int si = Q_irand(0, ow_num_spots - 1);
++			const vec3_t& spot = ow_spots[si];
 +			const float dist = Distance(spot, player->currentOrigin);
-+			if (dist < 600.0f || dist > 3500.0f)
++			// around the player, so the part of the map you are in is busy
++			if (dist < 500.0f || dist > (relax ? 4000.0f : 2800.0f))
++			{
++				continue;
++			}
++			// smart places: walkers and squads on open streets and plazas, guards by walls and in corners
++			const int open = ow_spot_open[si];
++			if (!relax && (type->role == OW_WACHE ? open > 6 : open < 5))
 +			{
 +				continue;
 +			}
@@ -909,6 +955,15 @@ index 0000000..f7bc8b1
 +	}
 +
 +	OW_CollectSpots();
++	int open_spots = 0;
++	for (int i = 0; i < ow_num_spots; i++)
++	{
++		if (ow_spot_open[i] >= 5)
++		{
++			open_spots++;
++		}
++	}
++	OW_Debug("%d von %d Plaetzen sind offene Strassen/Plaetze", open_spots, ow_num_spots);
 +	gi.Printf("[OpenWorld] %s: %d NPC-Typen, %d Plaetze, max %d, %d belebte Orte, Aera %s\n", level.mapname,
 +		ow_num_types, ow_num_spots, OW_WantedCount(), ow_num_orte, ow_aera->integer == 2 ? "Imperium" : "Klonkriege");
 +}
@@ -926,7 +981,7 @@ index 0000000..f7bc8b1
 +	{
 +		return;
 +	}
-+	ow_next_think = level.time + 500;
++	ow_next_think = level.time + 250;
 +
 +	gentity_t* player = &g_entities[0];
 +	if (!player->inuse || !player->client || player->health <= 0)
@@ -994,6 +1049,38 @@ index 0000000..f7bc8b1
 +		d++;
 +	}
 +
++	// NPCs far away and out of sight make room for new ones near the player
++	{
++		int far_one = -1;
++		float far_dist = 4200.0f;
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			const gentity_t* e = &g_entities[i];
++			if (!OW_IsOurs(e) || e->health <= 0 || ow_ort_of[i] >= 0 || e->enemy)
++			{
++				continue;
++			}
++			const float d = Distance(e->currentOrigin, player->currentOrigin);
++			if (d > far_dist && !OW_PlayerCanSee(player, e->currentOrigin))
++			{
++				far_dist = d;
++				far_one = i;
++			}
++		}
++		if (far_one >= 0)
++		{
++			gentity_t* e = &g_entities[far_one];
++			OW_Debug("%s ist weit weg (%.0f), kommt naeher wieder", e->NPC_type, far_dist);
++			if (e->NPC && e->NPC->tempGoal)
++			{
++				G_FreeEntity(e->NPC->tempGoal);
++				e->NPC->tempGoal = nullptr;
++			}
++			G_FreeEntity(e);
++			alive--;
++		}
++	}
++
 +	// busy places first: one NPC per place and think
 +	for (int o = 0; o < ow_num_orte; o++)
 +	{
@@ -1008,11 +1095,11 @@ index 0000000..f7bc8b1
 +		if (OW_SpawnOne(player, OW_WantedCount() - alive - waiting_dead) > 0)
 +		{
 +			// fill the city quickly at the start, then one by one
-+			ow_next_spawn = level.time + (level.time - ow_level_start < 20000 ? 300 : 1500);
++			ow_next_spawn = level.time + (level.time - ow_level_start < 20000 ? 250 : 700);
 +		}
 +		else
 +		{
-+			ow_next_spawn = level.time + 1000;
++			ow_next_spawn = level.time + 500;
 +		}
 +	}
 +}
