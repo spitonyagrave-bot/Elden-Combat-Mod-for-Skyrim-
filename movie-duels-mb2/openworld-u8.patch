@@ -66,10 +66,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..63d41ae
+index 0000000..50cce51
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,4136 @@
+@@ -0,0 +1,4150 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -1233,8 +1233,17 @@ index 0000000..63d41ae
 +		return ow_fahndung / 100;
 +	}
 +
++	int ow_star_lock = 0; // until then the wanted level can't climb past the current star
++
 +	void OW_FahndungAdd(const int n)
 +	{
++		if (n > 0 && level.time < ow_star_lock)
++		{
++			const int cap = ow_fahndung / 100 * 100 + 99;
++			ow_fahndung = ow_fahndung + n > cap ? cap : ow_fahndung + n;
++			ow_law_seen = level.time;
++			return;
++		}
 +		// members of the ruling power are not hunted by their own troops
 +		const int k = OW_Fraktion();
 +		const bool own = (OW_LawSeite() == OW_SEITE_IMPERIUM && (k == 1 || k == 6)) ||
@@ -3015,6 +3024,7 @@ index 0000000..63d41ae
 +			if (st > ow_fahndung_sterne)
 +			{
 +				ow_next_verfolger = level.time + 3000; // a squad comes right away
++				ow_star_lock = level.time + 60000;     // the next star needs at least a minute more
 +				static const char* was[6] = { "", "Eine Patrouille sucht dich.", "Die Truppen kennen jetzt dein Gesicht.",
 +					"Sie suchen dich. Noch kannst du entkommen.", "Truppen der Inquisition sind unterwegs.",
 +					"Die Inquisitoren selbst jagen dich." };
@@ -3030,11 +3040,15 @@ index 0000000..63d41ae
 +		{
 +			return;
 +		}
-+		ow_next_verfolger = level.time + 45000 - st * 5000;
++		ow_next_verfolger = level.time + 60000;
 +		const int lt = OW_LawType();
 +		if (lt >= 0)
 +		{
-+			OW_SpawnTrupp(player, ow_types[lt].name, st >= 3 ? 2 + st : 1 + st, OW_LawSeite());
++			// small squads: 2 / 3 / 4 soldiers; from 4 stars only the Inquisition's troops come
++			if (st <= 3)
++			{
++				OW_SpawnTrupp(player, ow_types[lt].name, 1 + st, OW_LawSeite());
++			}
 +		}
 +		const bool kk = OW_EraBit() == 1;
 +		if (st >= 4)
@@ -3046,7 +3060,7 @@ index 0000000..63d41ae
 +			}
 +			else
 +			{
-+				OW_SpawnTrupp(player, "purge_trooper_comm|purge_trooper|purge_trooper_hammer|purge_trooper_dual", 7, OW_LawSeite());
++				OW_SpawnTrupp(player, "purge_trooper_comm|purge_trooper|purge_trooper_hammer|purge_trooper_dual", 4, OW_LawSeite());
 +			}
 +			// exactly ONE known bounty hunter, once per map load (Joel: never a whole faction)
 +			if (!ow_jaeger_kam)
@@ -3595,7 +3609,7 @@ index 0000000..63d41ae
 +					OW_RufAddSeite(OW_Gegenseite(ks), 2);
 +					if (ks == OW_LawSeite())
 +					{
-+						OW_FahndungAdd(40);
++						OW_FahndungAdd(ow_event_npc[i] == 3 ? 10 : 25); // pursuers count little: no endless chain
 +					}
 +				}
 +				ow_player_hurt[i] = 0;
