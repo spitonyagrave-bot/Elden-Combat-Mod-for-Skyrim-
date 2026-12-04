@@ -66,10 +66,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..6fa3c6f
+index 0000000..2d41663
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,3006 @@
+@@ -0,0 +1,3320 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -106,6 +106,10 @@ index 0000000..6fa3c6f
 +extern void OWQ_FigureDied(const char* fig, bool einzig);
 +extern void OWQ_Reset();
 +extern void OW_OpenJournal();
++extern int OWB_GildenRang();
++extern const char* OWB_Spontan();
++extern void OW_Holonetz(const char* text);
++void OW_MakeHostile(int entnum);
 +
 +namespace
 +{
@@ -195,6 +199,8 @@ index 0000000..6fa3c6f
 +		int ent;         // entity number, -1 = not there
 +		int next_try;
 +		bool broken;     // none of the types exists
++		int near;        // stands next to this figure (index into ow_fix, -1 = no): guards of a bounty target
++		bool placed;     // autopos: place already picked
 +	};
 +	ow_fix_t ow_fix[OW_MAX_FIX];
 +	int ow_num_fix = 0;
@@ -307,6 +313,14 @@ index 0000000..6fa3c6f
 +	cvar_t* ow_seite = nullptr;       // 0 = automatic, 1 = light side, 2 = dark side, 3 = neutral
 +	cvar_t* ow_begegnung = nullptr;   // seconds between random encounters, 0 = off
 +	cvar_t* ow_moral_cv = nullptr;
++	cvar_t* ow_ereignis = nullptr;    // percent: something happens shortly after arriving on a map
++
++	// arrival events
++	int ow_event_time = 0;   // when the dice are rolled (0 = done)
++	int ow_event_npc[MAX_GENTITIES]; // 1 = reward when killed near the player, 2 = rival bounty hunter
++	int ow_event_pay = 0;
++	int ow_event_reward = 0; // credits per kill
++	int ow_last_pick_a = -1, ow_last_pick_b = -1;
 +
 +	bool OW_EraMatches(const int era)
 +	{
@@ -352,9 +366,11 @@ index 0000000..6fa3c6f
 +		return OW_BUERGER;
 +	}
 +
++	void OW_PlaceAutoFix(int i, const gentity_t* player);
++
 +	void OW_AddFixedImpl(const char* alts, const char* name, const char* show, const vec3_t pos, const float yaw,
 +		const bool autopos, const char* role, const char* seite, const bool einzig, const int quest, const int ab,
-+		const int bis)
++		const int bis, const char* near = nullptr)
 +	{
 +		if (ow_num_fix >= OW_MAX_FIX || ow_num_types >= OW_MAX_TYPES)
 +		{
@@ -401,7 +417,24 @@ index 0000000..6fa3c6f
 +		t.seite = OW_SeiteFromWord(seite) > 0 ? OW_SeiteFromWord(seite) : OW_SEITE_KEINE;
 +		t.hidden = true;
 +		f.type = ow_num_types++;
++		f.near = -1;
++		if (near && near[0])
++		{
++			for (int i = 0; i < ow_num_fix; i++)
++			{
++				if (!Q_stricmp(ow_fix[i].name, near))
++				{
++					f.near = i;
++				}
++			}
++		}
 +		ow_num_fix++;
++		NPC_PrecacheByClassName(t.name);
++		// added while the map is already running (a wanted person seen here): place it now
++		if (ow_fix_placed && autopos && g_entities[0].inuse && g_entities[0].client)
++		{
++			OW_PlaceAutoFix(ow_num_fix - 1, &g_entities[0]);
++		}
 +	}
 +
 +	// the key under which a known character is remembered as dead or gone
@@ -1267,6 +1300,7 @@ index 0000000..6fa3c6f
 +		ow_dead_seen[npc->s.number] = 0;
 +		ow_kampf_side[npc->s.number] = 0;
 +		ow_kampf_id[npc->s.number] = 0;
++		ow_event_npc[npc->s.number] = 0;
 +		ow_next_roam[npc->s.number] = level.time + Q_irand(2000, 8000);
 +
 +		if (type->role != OW_GEGNER)
@@ -1744,12 +1778,16 @@ index 0000000..6fa3c6f
 +		}
 +	}
 +
-+	bool OW_SpawnKampf(const gentity_t* player)
++	bool OW_SpawnKampf(const gentity_t* player, const bool only_fights = false)
 +	{
 +		// Inquisitors and other Sith come much more often when the player is a Jedi (light side)
 +		const bool jedi_player = OW_PlayerSide() == 1;
-+		auto kw = [jedi_player](const ow_kampf_t& c)
++		auto kw = [jedi_player, only_fights](const ow_kampf_t& c)
 +		{
++			if (only_fights && c.b < 0)
++			{
++				return 0;
++			}
 +			const bool sith = ow_types[c.a].seite == OW_SEITE_SITH || (c.b >= 0 && ow_types[c.b].seite == OW_SEITE_SITH);
 +			return sith && jedi_player ? c.weight * 4 : c.weight;
 +		};
@@ -1784,6 +1822,8 @@ index 0000000..6fa3c6f
 +		{
 +			return false;
 +		}
++		ow_last_pick_a = pick->a;
++		ow_last_pick_b = pick->b;
 +
 +		for (int attempt = 0; attempt < 64; attempt++)
 +		{
@@ -2252,6 +2292,72 @@ index 0000000..6fa3c6f
 +	int ow_talk_until[MAX_GENTITIES];
 +
 +	// figures without a measured place stand near where the player arrived, always the same spot for the same name
++	void OW_PlaceAutoFix(const int i, const gentity_t* player)
++	{
++		ow_fix_t& f = ow_fix[i];
++		if (!f.autopos || f.placed)
++		{
++			return;
++		}
++		f.placed = true;
++		if (f.near >= 0)
++		{
++			// a guard: right next to the one he guards
++			ow_fix_t& boss = ow_fix[f.near];
++			OW_PlaceAutoFix(f.near, player);
++			int k = 0;
++			for (int j = 0; j < i; j++)
++			{
++				k += ow_fix[j].near == f.near ? 1 : 0;
++			}
++			const float ang = (30.0f + k * 120.0f) * static_cast<float>(M_PI) / 180.0f;
++			vec3_t c, fl;
++			VectorCopy(boss.pos, f.pos);
++			VectorCopy(boss.pos, c);
++			c[0] += 90.0f * cos(ang);
++			c[1] += 90.0f * sin(ang);
++			c[2] += 24;
++			if (OW_SpotFits(c) && OW_DropToFloor(c, fl) && fabs(fl[2] - boss.pos[2]) < 64.0f)
++			{
++				VectorCopy(fl, f.pos);
++			}
++			f.yaw = boss.yaw;
++			f.broken = boss.broken;
++			return;
++		}
++		unsigned h = 5381;
++		for (const char* c = f.name[0] ? f.name : f.alts; *c; c++)
++		{
++			h = h * 33 + static_cast<unsigned char>(tolower(*c));
++		}
++		int cand[256];
++		int nc = 0;
++		for (float maxd = 900.0f; maxd <= 3200.0f && nc < 6; maxd *= 1.6f)
++		{
++			nc = 0;
++			for (int si = 0; si < ow_num_spots && nc < 256; si++)
++			{
++				const float d = Distance(ow_spots[si], player->currentOrigin);
++				if (d > 220.0f && d < maxd && ow_spot_open[si] >= 3)
++				{
++					cand[nc++] = si;
++				}
++			}
++		}
++		if (nc <= 0)
++		{
++			f.broken = true;
++			return;
++		}
++		const int si = cand[h % nc];
++		VectorCopy(ow_spots[si], f.pos);
++		vec3_t dir;
++		VectorSubtract(player->currentOrigin, f.pos, dir);
++		f.yaw = vectoyaw(dir); // looks towards the arrival point
++		OW_Debug("%s steht automatisch bei %.0f %.0f %.0f (mit ow_platz %s verschiebbar)", f.name[0] ? f.name : f.alts,
++			f.pos[0], f.pos[1], f.pos[2], f.name[0] ? f.name : "TYP");
++	}
++
 +	void OW_PlaceAutoFixes(const gentity_t* player)
 +	{
 +		if (ow_fix_placed)
@@ -2261,42 +2367,7 @@ index 0000000..6fa3c6f
 +		ow_fix_placed = true;
 +		for (int i = 0; i < ow_num_fix; i++)
 +		{
-+			ow_fix_t& f = ow_fix[i];
-+			if (!f.autopos)
-+			{
-+				continue;
-+			}
-+			unsigned h = 5381;
-+			for (const char* c = f.name[0] ? f.name : f.alts; *c; c++)
-+			{
-+				h = h * 33 + static_cast<unsigned char>(tolower(*c));
-+			}
-+			int cand[256];
-+			int nc = 0;
-+			for (float maxd = 900.0f; maxd <= 3200.0f && nc < 6; maxd *= 1.6f)
-+			{
-+				nc = 0;
-+				for (int si = 0; si < ow_num_spots && nc < 256; si++)
-+				{
-+					const float d = Distance(ow_spots[si], player->currentOrigin);
-+					if (d > 220.0f && d < maxd && ow_spot_open[si] >= 3)
-+					{
-+						cand[nc++] = si;
-+					}
-+				}
-+			}
-+			if (nc <= 0)
-+			{
-+				f.broken = true;
-+				continue;
-+			}
-+			const int si = cand[h % nc];
-+			VectorCopy(ow_spots[si], f.pos);
-+			vec3_t dir;
-+			VectorSubtract(player->currentOrigin, f.pos, dir);
-+			f.yaw = vectoyaw(dir); // looks towards the arrival point
-+			OW_Debug("%s steht automatisch bei %.0f %.0f %.0f (mit ow_platz %s verschiebbar)", f.name[0] ? f.name : f.alts,
-+				f.pos[0], f.pos[1], f.pos[2], f.name[0] ? f.name : "TYP");
++			OW_PlaceAutoFix(i, player);
 +		}
 +	}
 +
@@ -2470,6 +2541,225 @@ index 0000000..6fa3c6f
 +			}
 +		}
 +	}
++
++	const char* OW_SeiteText(const int seite)
++	{
++		const bool imp = ow_aera && ow_aera->integer == 2;
++		switch (seite)
++		{
++		case OW_SEITE_REPUBLIK: return ow_aera && ow_aera->integer == 3 ? "Klontruppen des Imperiums" : "Klontruppen";
++		case OW_SEITE_SEPARATISTEN: return "Droiden der Separatisten";
++		case OW_SEITE_IMPERIUM: return "imperiale Truppen";
++		case OW_SEITE_REBELLEN: return "Rebellen";
++		case OW_SEITE_JEDI: return "ein Jedi";
++		case OW_SEITE_SITH: return imp ? "Inquisitoren" : "Sith";
++		case OW_SEITE_HUTTEN: return "Soeldner der Hutten";
++		case OW_SEITE_BANDE: return "eine Bande";
++		default: return "Unbekannte";
++		}
++	}
++
++	// somewhere near the player, out of sight
++	bool OW_EventSpot(const gentity_t* player, vec3_t out)
++	{
++		for (int attempt = 0; attempt < 96; attempt++)
++		{
++			const int si = Q_irand(0, ow_num_spots - 1);
++			const float d = Distance(ow_spots[si], player->currentOrigin);
++			if (d < 1000.0f || d > 2200.0f || ow_spot_open[si] < 4 || OW_PlayerCanSee(player, ow_spots[si]) ||
++				!OW_SpotFits(ow_spots[si]))
++			{
++				continue;
++			}
++			VectorCopy(ow_spots[si], out);
++			return true;
++		}
++		return false;
++	}
++
++	int OW_EventType(const char* name, const bool unique)
++	{
++		if (ow_num_types >= OW_MAX_TYPES)
++		{
++			return -1;
++		}
++		ow_type_t& t = ow_types[ow_num_types];
++		memset(&t, 0, sizeof t);
++		Q_strncpyz(t.name, name, sizeof t.name);
++		t.weight = 1;
++		t.role = OW_GEGNER;
++		t.group = 1;
++		t.unique = unique;
++		t.seite = OW_SEITE_KEINE;
++		t.hidden = true;
++		NPC_PrecacheByClassName(t.name);
++		return ow_num_types++;
++	}
++
++	// attackers that come for the player
++	int OW_EventAttack(const gentity_t* player, const char* type, const int n, const bool unique, const int flag)
++	{
++		vec3_t at;
++		if (!OW_EventSpot(player, at))
++		{
++			return 0;
++		}
++		const int ti = OW_EventType(type, unique);
++		if (ti < 0)
++		{
++			return 0;
++		}
++		vec3_t dir;
++		VectorSubtract(player->currentOrigin, at, dir);
++		gentity_t* got[8];
++		const int k = OW_SpawnKampfGroup(player, ti, at, n, vectoyaw(dir), got, 8);
++		for (int i = 0; i < k; i++)
++		{
++			OW_SetTeam(got[i], TEAM_ENEMY, true);
++			OW_MakeHostile(got[i]->s.number);
++			got[i]->NPC->scriptFlags &= ~SCF_WALKING;
++			ow_event_npc[got[i]->s.number] = flag;
++			G_SetEnemy(got[i], const_cast<gentity_t*>(player));
++		}
++		return k;
++	}
++
++	struct ow_rivale_t
++	{
++		const char* type;
++		const char* name;
++		bool klon, imperium;
++	};
++	const ow_rivale_t ow_rivalen[] = {
++		{ "md_cadbane", "Cad Bane", true, true },
++		{ "md_bossk", "Bossk", true, true },
++		{ "md_embo", "Embo", true, false },
++	};
++
++	bool OW_RivalFree(const ow_rivale_t& r)
++	{
++		const bool imp = ow_aera && ow_aera->integer == 2;
++		if ((imp && !r.imperium) || (!imp && !r.klon) || OWS_IsGone(r.type))
++		{
++			return false;
++		}
++		for (int i = 0; i < ow_num_types; i++)
++		{
++			if (!Q_stricmp(ow_types[i].name, r.type))
++			{
++				return false; // lives on this map anyway
++			}
++		}
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			const gentity_t* e = &g_entities[i];
++			if (e->inuse && e->NPC_type && !Q_stricmp(e->NPC_type, r.type))
++			{
++				return false;
++			}
++		}
++		return true;
++	}
++
++	void OW_EventThink(const gentity_t* player)
++	{
++		// reward for an event fight: paid when all attackers / enemies of the event are gone
++		if (ow_event_pay > 0)
++		{
++			bool left = false;
++			for (int i = MAX_CLIENTS; i < globals.num_entities && !left; i++)
++			{
++				left = ow_event_npc[i] == 1 && OW_IsOurs(&g_entities[i]) && g_entities[i].health > 0;
++			}
++			if (!left)
++			{
++				gi.cvar_set("ow_credits", va("%d", gi.cvar("ow_credits", "0", CVAR_ARCHIVE)->integer + ow_event_pay));
++				OW_Holonetz(va("HOLONETZ: Danke fuer dein Eingreifen. Belohnung: %d Credits.", ow_event_pay));
++				ow_event_pay = 0;
++			}
++		}
++		if (!ow_event_time || level.time < ow_event_time)
++		{
++			return;
++		}
++		ow_event_time = 0;
++		if (!ow_ereignis || Q_irand(1, 100) > ow_ereignis->integer || !Q_stricmp(level.mapname, "duel_jabba"))
++		{
++			return;
++		}
++		const bool wueste = !Q_stricmp(level.mapname, "tatooine_rpg") || !Q_stricmp(level.mapname, "duel_tatooine_outpost");
++		const int rang = OWB_GildenRang();
++		bool fight = false;
++		for (int k = 0; k < ow_num_kampfe; k++)
++		{
++			fight = fight || (ow_kampfe[k].b >= 0 && OW_TypeAvailable(ow_kampfe[k].a) && OW_TypeAvailable(ow_kampfe[k].b));
++		}
++		int rivals[4], nr = 0;
++		for (int r = 0; r < static_cast<int>(sizeof ow_rivalen / sizeof ow_rivalen[0]); r++)
++		{
++			if (OW_RivalFree(ow_rivalen[r]))
++			{
++				rivals[nr++] = r;
++			}
++		}
++		// weights: 0 fight, 1 rival, 2 wanted person, 3 Tusken raid
++		int w[4] = { fight ? 3 : 0, rang >= 1 && nr ? 1 + rang / 2 : 0, 3, wueste ? 2 : 0 };
++		int total = w[0] + w[1] + w[2] + w[3];
++		int pick = -1;
++		for (int r = Q_irand(1, total), k = 0; k < 4 && total > 0; k++)
++		{
++			r -= w[k];
++			if (r <= 0)
++			{
++				pick = k;
++				break;
++			}
++		}
++		if (pick == 0 && OW_SpawnKampf(player, true))
++		{
++			ow_event_reward = 30;
++			for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++			{
++				if (ow_kampf_id[i] == ow_kampf_counter && ow_kampf_side[i] == 2 && OW_IsOurs(&g_entities[i]))
++				{
++					ow_event_npc[i] = 1;
++				}
++			}
++			OW_Holonetz(va("HOLONETZ: Schusswechsel ganz in der Naehe: %s gegen %s. Wer eingreift, wird belohnt.",
++				OW_SeiteText(ow_types[ow_last_pick_a].seite), OW_SeiteText(ow_types[ow_last_pick_b].seite)));
++		}
++		else if (pick == 1)
++		{
++			const ow_rivale_t& r = ow_rivalen[rivals[Q_irand(0, nr - 1)]];
++			if (OW_EventAttack(player, r.type, 1, true, 2) > 0)
++			{
++				for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++				{
++					if (ow_event_npc[i] == 2 && OW_IsOurs(&g_entities[i]) && !g_entities[i].fullName)
++					{
++						g_entities[i].fullName = G_NewString(r.name);
++					}
++				}
++				OW_Holonetz(va("HOLONETZ: Die Gilde warnt: %s jagt dieselben Kopfgelder wie du und ist ganz in der Naehe. Er kommt dich holen.",
++					r.name));
++			}
++		}
++		else if (pick == 2)
++		{
++			if (const char* t = OWB_Spontan())
++			{
++				OW_Holonetz(va("HOLONETZ: %s", t));
++			}
++		}
++		else if (pick == 3)
++		{
++			ow_event_reward = 25;
++			if (OW_EventAttack(player, "md_tus1_tc", Q_irand(3, 4), false, 1) > 0)
++			{
++				OW_Holonetz("HOLONETZ: Tusken-Raeuber ueberfallen Reisende ganz in der Naehe. Die Siedler zahlen fuer jeden Tusken, den du vertreibst.");
++			}
++		}
++	}
 +}
 +
 +// ----------------------------------------------------------------------
@@ -2488,6 +2778,7 @@ index 0000000..6fa3c6f
 +	ow_gruppen = gi.cvar("ow_gruppen", "40", CVAR_ARCHIVE);
 +	ow_seite = gi.cvar("ow_seite", "0", CVAR_ARCHIVE);
 +	ow_begegnung = gi.cvar("ow_begegnung", "60", CVAR_ARCHIVE);
++	ow_ereignis = gi.cvar("ow_ereignis", "60", CVAR_ARCHIVE);
 +	ow_moral_cv = gi.cvar("ow_moral", "0", CVAR_ARCHIVE); // percent of citizen spawns that become a standing group // how many indoor rooms get filled by themselves // 1 = Klonkriege, 2 = Imperium (original trilogy)
 +
 +	ow_num_types = 0;
@@ -2515,6 +2806,9 @@ index 0000000..6fa3c6f
 +	memset(ow_next_roam, 0, sizeof ow_next_roam);
 +	memset(ow_kampf_side, 0, sizeof ow_kampf_side);
 +	memset(ow_kampf_id, 0, sizeof ow_kampf_id);
++	memset(ow_event_npc, 0, sizeof ow_event_npc);
++	ow_event_pay = 0;
++	ow_event_time = level.time + Q_irand(15000, 30000);
 +	ow_num_kampfe = 0;
 +	ow_kampf_counter = 0;
 +	ow_next_kampf = level.time + 25000;
@@ -2648,6 +2942,7 @@ index 0000000..6fa3c6f
 +	OW_PlaceAutoFixes(player);
 +	OW_FixThink(player);
 +	OW_EntferneThink();
++	OW_EventThink(player);
 +
 +	for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
 +	{
@@ -2692,6 +2987,17 @@ index 0000000..6fa3c6f
 +					ow_types[ow_type_of[i]].unique_dead = true; // a known character stays dead
 +					OWS_SetGone(ow_types[ow_type_of[i]].name); // ... on every map
 +				}
++				if (ow_event_npc[i] == 1 && Distance(e->currentOrigin, player->currentOrigin) < 1500.0f)
++				{
++					ow_event_pay += ow_event_reward;
++				}
++				else if (ow_event_npc[i] == 2)
++				{
++					gi.cvar_set("ow_credits", va("%d", gi.cvar("ow_credits", "0", CVAR_ARCHIVE)->integer + 250));
++					OW_Holonetz(va("HOLONETZ: Die Gilde meldet: %s ist gefallen. Seine Beute gehoert dir: 250 Credits.",
++						e->fullName ? e->fullName : "Dein Rivale"));
++				}
++				ow_event_npc[i] = 0;
 +				if (ow_fix_of[i] >= 0)
 +				{
 +					ow_fix_t& f = ow_fix[ow_fix_of[i]];
@@ -3008,6 +3314,14 @@ index 0000000..6fa3c6f
 +	OW_AddFixedImpl(types, name, show, pos, yaw, autopos, role, seite, einzig, quest, ab, bis);
 +}
 +
++// bounty targets and their guards (g_openworld_quest.cpp): placed by themselves, never come back after death
++void OW_AddFixedNear(const char* types, const char* name, const char* show, const char* role, const char* seite,
++	const int quest, const int ab, const int bis, const char* near)
++{
++	const vec3_t zero = { 0, 0, 0 };
++	OW_AddFixedImpl(types, name, show, zero, 0, true, role, seite, true, quest, ab, bis, near);
++}
++
 +// short name of a named figure ("" if none), for "dialog figur NAME"
 +const char* OW_FixName(const int entnum)
 +{
@@ -3078,10 +3392,10 @@ index 0000000..6fa3c6f
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..53eff83
+index 0000000..148a353
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,1109 @@
+@@ -0,0 +1,1134 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -3139,6 +3453,9 @@ index 0000000..53eff83
 +extern void OWS_AddDing(const char* name, int n);
 +extern int OWQ_JournalLines(char lines[][200], int max_lines);
 +extern stringID_table_t WPTable[];
++extern void OWB_Command(const char* arg, const char* arg2);
++extern bool OWB_Check(const char* what, const char* arg);
++extern void OWB_Expand(const char* in, char* out, int size, int npc);
 +
 +namespace
 +{
@@ -3349,9 +3666,10 @@ index 0000000..53eff83
 +		Q_strncpyz(buf, roles, sizeof buf);
 +		for (char* tok = strtok(buf, ", "); tok; tok = strtok(nullptr, ", "))
 +		{
-+			if (!Q_stricmp(tok, role))
++			const int tl = static_cast<int>(strlen(tok));
++			if (!Q_stricmp(tok, role) || (tl > 1 && tok[tl - 1] == '*' && !Q_stricmpn(tok, role, tl - 1)))
 +			{
-+				return true;
++				return true; // "auftrag*" = every name that starts with "auftrag"
 +			}
 +		}
 +		return false;
@@ -3483,12 +3801,22 @@ index 0000000..53eff83
 +	bool OWD_Hidden(const owd_answer_t& a)
 +	{
 +		char buf[240];
-+		Q_strncpyz(buf, a.cmds, sizeof buf);
++		OWB_Expand(a.cmds, buf, sizeof buf, owd_npc);
 +		for (char* cmd = strtok(buf, ";"); cmd; cmd = strtok(nullptr, ";"))
 +		{
 +			char w[6][48];
 +			OWD_Words(cmd, w);
 +			if (!Q_stricmp(w[0], "braucht") && !Q_stricmp(w[1], "quest") && !OWQ_Check(w[2], w[3]))
++			{
++				return true;
++			}
++			if (!Q_stricmp(w[0], "braucht") && (!Q_stricmp(w[1], "brett") || !Q_stricmp(w[1], "rang")) &&
++				!OWB_Check(w[1], w[2]))
++			{
++				return true;
++			}
++			if (!Q_stricmp(w[0], "braucht") && !Q_stricmp(w[1], "nicht") &&
++				(!Q_stricmp(w[2], "brett") || !Q_stricmp(w[2], "rang")) && OWB_Check(w[2], w[3]))
 +			{
 +				return true;
 +			}
@@ -3521,7 +3849,7 @@ index 0000000..53eff83
 +		reason[0] = 0;
 +		const gentity_t* player = &g_entities[0];
 +		char buf[240];
-+		Q_strncpyz(buf, a.cmds, sizeof buf);
++		OWB_Expand(a.cmds, buf, sizeof buf, owd_npc);
 +		for (char* cmd = strtok(buf, ";"); cmd; cmd = strtok(nullptr, ";"))
 +		{
 +			char w[6][48];
@@ -3596,7 +3924,7 @@ index 0000000..53eff83
 +		gentity_t* player = &g_entities[0];
 +		gentity_t* npc = npc_num >= 0 ? &g_entities[npc_num] : nullptr;
 +		char buf[240];
-+		Q_strncpyz(buf, cmds, sizeof buf);
++		OWB_Expand(cmds, buf, sizeof buf, npc_num);
 +		// strtok is not re-entrant and quest rewards run commands too: collect the commands first
 +		char list[16][240];
 +		int nl = 0;
@@ -3695,6 +4023,10 @@ index 0000000..53eff83
 +			{
 +				OWQ_Command(w2, w3, w[3]);
 +			}
++			else if (!Q_stricmp(w1, "brett"))
++			{
++				OWB_Command(w2, w3);
++			}
 +			else if (!Q_stricmp(w1, "abgang") && npc_num >= 0)
 +			{
 +				leave = true;
@@ -3753,6 +4085,11 @@ index 0000000..53eff83
 +				Q_strcat(owd_said, sizeof owd_said, " ");
 +			}
 +			Q_strcat(owd_said, sizeof owd_said, n.text);
++		}
++		{
++			char tmp[700];
++			OWB_Expand(owd_said, tmp, sizeof tmp, owd_npc);
++			Q_strncpyz(owd_said, tmp, sizeof owd_said);
 +		}
 +		OWD_BuildVisible();
 +		// first selectable answer
@@ -4161,7 +4498,9 @@ index 0000000..53eff83
 +		{
 +			CG_FillRect(x + 6, cy - 2, w - 12, static_cast<float>(line_h), sel_bg);
 +		}
-+		const char* label = ok ? va("%d. %s", i + 1, a.text) : va("%d. %s  (%s)", i + 1, a.text, reason);
++		char shown_text[200];
++		OWB_Expand(a.text, shown_text, sizeof shown_text, owd_npc);
++		const char* label = ok ? va("%d. %s", i + 1, shown_text) : va("%d. %s  (%s)", i + 1, shown_text, reason);
 +		cgi_R_Font_DrawString(static_cast<int>(x + 16), static_cast<int>(cy), label,
 +			ok ? (i == owd_sel ? gold : white) : grey, font, -1, scale);
 +		cy += line_h;
@@ -4193,10 +4532,10 @@ index 0000000..53eff83
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..433def2
+index 0000000..4265a5d
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,987 @@
+@@ -0,0 +1,1559 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -4224,6 +4563,9 @@ index 0000000..433def2
 +extern void OW_AddFixed(const char* types, const char* name, const char* show, const vec3_t pos, float yaw, bool autopos,
 +	const char* role, const char* seite, bool einzig, int quest, int ab, int bis);
 +extern void OW_RunCommandString(const char* cmds, int npc);
++extern void OW_AddFixedNear(const char* types, const char* name, const char* show, const char* role, const char* seite,
++	int quest, int ab, int bis, const char* near);
++extern const char* OW_FixName(int entnum);
 +
 +namespace
 +{
@@ -4252,6 +4594,29 @@ index 0000000..433def2
 +
 +	char ows_tot[OWS_MAX_TOT][48];
 +	int ows_num_tot = 0;
++
++	// plain numbers: reisen (travels), gilde (finished contracts), naechster (next contract id) ...
++	constexpr int OWS_MAX_WERT = 48;
++	struct ows_wert_t
++	{
++		char name[32];
++		int n;
++	};
++	ows_wert_t ows_wert[OWS_MAX_WERT];
++	int ows_num_wert = 0;
++
++	// accepted bounty board contracts: everything else is rebuilt from the seed
++	constexpr int OWB_MAX = 8;
++	struct owb_auftrag_t
++	{
++		char name[32];
++		unsigned seed;
++		int rang;
++		int start;  // travel count when accepted
++		char map[48]; // "" = picked from the seed
++	};
++	owb_auftrag_t owb[OWB_MAX];
++	int owb_num = 0;
 +
 +	void OWS_Save()
 +	{
@@ -4295,6 +4660,15 @@ index 0000000..433def2
 +		{
 +			put(va("tot %s\r\n", ows_tot[i]));
 +		}
++		for (int i = 0; i < ows_num_wert; i++)
++		{
++			put(va("wert %s %d\r\n", ows_wert[i].name, ows_wert[i].n));
++		}
++		for (int i = 0; i < owb_num; i++)
++		{
++			put(va("auftrag %s %u %d %d %s\r\n", owb[i].name, owb[i].seed, owb[i].rang, owb[i].start,
++				owb[i].map[0] ? owb[i].map : "-"));
++		}
 +		gi.FS_FCloseFile(f);
 +	}
 +
@@ -4319,7 +4693,7 @@ index 0000000..433def2
 +
 +	void OWS_Load()
 +	{
-+		ows_num_q = ows_num_ding = ows_num_tot = 0;
++		ows_num_q = ows_num_ding = ows_num_tot = ows_num_wert = owb_num = 0;
 +		char* buf = nullptr;
 +		const long len = gi.FS_ReadFile(OWS_FILE, reinterpret_cast<void**>(&buf));
 +		if (len <= 0 || !buf)
@@ -4374,8 +4748,54 @@ index 0000000..433def2
 +			{
 +				Q_strncpyz(ows_tot[ows_num_tot++], w2, sizeof ows_tot[0]);
 +			}
++			else if (!Q_stricmp(w1, "wert") && ows_num_wert < OWS_MAX_WERT)
++			{
++				Q_strncpyz(ows_wert[ows_num_wert].name, w2, sizeof ows_wert[0].name);
++				ows_wert[ows_num_wert++].n = atoi(w3);
++			}
++			else if (!Q_stricmp(w1, "auftrag") && owb_num < OWB_MAX)
++			{
++				owb_auftrag_t& a = owb[owb_num++];
++				char w5[48] = { 0 };
++				unsigned seed = 0;
++				sscanf(line, "%*s %*s %u %d %d %47s", &seed, &a.rang, &a.start, w5);
++				Q_strncpyz(a.name, w2, sizeof a.name);
++				a.seed = seed;
++				Q_strncpyz(a.map, Q_stricmp(w5, "-") ? w5 : "", sizeof a.map);
++			}
 +		}
 +		gi.FS_FreeFile(buf);
++	}
++
++	int OWS_Wert(const char* name)
++	{
++		for (int i = 0; i < ows_num_wert; i++)
++		{
++			if (!Q_stricmp(ows_wert[i].name, name))
++			{
++				return ows_wert[i].n;
++			}
++		}
++		return 0;
++	}
++
++	void OWS_SetWert(const char* name, const int n)
++	{
++		for (int i = 0; i < ows_num_wert; i++)
++		{
++			if (!Q_stricmp(ows_wert[i].name, name))
++			{
++				ows_wert[i].n = n;
++				OWS_Save();
++				return;
++			}
++		}
++		if (ows_num_wert < OWS_MAX_WERT)
++		{
++			Q_strncpyz(ows_wert[ows_num_wert].name, name, sizeof ows_wert[0].name);
++			ows_wert[ows_num_wert++].n = n;
++			OWS_Save();
++		}
 +	}
 +
 +	// ---------------- quests ----------------
@@ -4423,6 +4843,9 @@ index 0000000..433def2
 +		char end_text[3][200];
 +		char end_cmds[3][200];
 +		bool has_end[3];
++		bool contract; // generated bounty board contract
++		int frist;     // contract: travels left when accepted (0 = no deadline)
++		int start;
 +	};
 +
 +	owq_quest_t owq[OWQ_MAX];
@@ -4552,6 +4975,23 @@ index 0000000..433def2
 +	}
 +
 +	void OWQ_Finish(owq_quest_t& q, int k);
++	void OWB_Done(owq_quest_t& q, bool ok);
++
++	void OWQ_Fail(owq_quest_t& q)
++	{
++		ows_q_t* s = OWS_Q(q.name, true);
++		if (!s)
++		{
++			return;
++		}
++		s->val = -1;
++		OWS_Save();
++		OWQ_Notify(va("Quest gescheitert: %s", q.title));
++		if (q.contract)
++		{
++			OWB_Done(q, false);
++		}
++	}
 +
 +	void OWQ_Set(owq_quest_t& q, const int goal)
 +	{
@@ -4600,6 +5040,10 @@ index 0000000..433def2
 +		if (q.end_cmds[k][0])
 +		{
 +			OW_RunCommandString(q.end_cmds[k], -1);
++		}
++		if (q.contract)
++		{
++			OWB_Done(q, true);
 +		}
 +	}
 +
@@ -4865,6 +5309,280 @@ index 0000000..433def2
 +		gi.FS_FreeFile(buf);
 +		gi.Printf("[OpenWorld] Quests: %d geladen\n", owq_num);
 +	}
++
++	// ---------------- bounty board (Jabbas Vermittler) ----------------
++	// Contracts are made from a number (seed): target, planet, extras and pay. Only nameless targets,
++	// so known characters stay unique. Guild rank = finished contracts.
++	const int owb_rang_ab[5] = { 0, 3, 8, 15, 25 };
++	const char* owb_rang_name[5] = { "Anfaenger", "Jaeger", "Veteran", "Elite", "Legende" };
++
++	int OWB_Rang()
++	{
++		const int g = OWS_Wert("gilde");
++		int r = 0;
++		while (r < 4 && g >= owb_rang_ab[r + 1])
++		{
++			r++;
++		}
++		return r;
++	}
++
++	struct owb_art_t
++	{
++		const char* types;
++		const char* art;
++		const char* names[6];
++	};
++	const owb_art_t owb_arten[] = {
++		{ "Rodian|Rodian2", "Rodianer", { "Neeto Raal", "Greezo Fel", "Tibo Saak", "Chee Wodo", "Reeka Doon", "Pado Vrel" } },
++		{ "Weequay|Weequay2", "Weequay", { "Skarr Duun", "Kelko Vaash", "Rauko Tess", "Bogg Ammar", "Thrask Venn", "Oruk Malo" } },
++		{ "Trandoshan", "Trandoshaner", { "Krassk", "Gorrsh", "Sslevak", "Tarrok Vass", "Hesskar", "Drossk" } },
++		{ "Gran|Gran2", "Gran", { "Bolok Rhee", "Muuno Tal", "Raaj Pemm", "Gorlo Fenn", "Teeb Annak", "Vosh Narr" } },
++		{ "human_merc|human_merc_key", "Mensch", { "Varen Holt", "Dax Morrow", "Jorr Kade", "Brin Talloway", "Cole Venric", "Tamsin Rook" } },
++		{ "dev_merc1|dev_merc|human_merc", "Devaronianer", { "Vorn Kessk", "Malik Durr", "Raxo Venn", "Tel Shavik", "Kurro Dask", "Brenn Ozaar" } },
++	};
++	const char* owb_taten[] = { "Gewuerzschmuggler", "Schuldner der Hutten", "Waffenschieber", "Dieb", "Betrueger",
++		"Verraeter", "Swoop-Bandit", "Wettbetrueger", "Fluechtiger Pilot", "Erpresser" };
++	const char* owb_karten[] = { "ffa_ns_streets", "ffa_ns_hideout", "duel_mos_espa", "tatooine_rpg", "2010_16", "2010_16a",
++		"corheights2", "duel_tatooine_outpost" };
++	const int owb_karten_ab_rang[] = { 0, 0, 1, 1, 2, 2, 3, 3 };
++
++	struct owb_info_t
++	{
++		const owb_art_t* art;
++		const char* name;
++		const char* tat;
++		char map[48];
++		int lohn;
++		bool bewacht, lebend, frist, gefaehrlich;
++		int wachen;
++		const owb_art_t* wart;
++	};
++
++	void OWB_Make(const unsigned seed, const int rang, const char* force_map, owb_info_t& o)
++	{
++		unsigned s = seed * 2654435761u + 12345u;
++		auto rnd = [&s](const int n)
++		{
++			s = s * 1103515245u + 12345u;
++			return static_cast<int>((s >> 16) % static_cast<unsigned>(n));
++		};
++		constexpr int na = sizeof owb_arten / sizeof owb_arten[0];
++		o.art = &owb_arten[rnd(na)];
++		o.name = o.art->names[rnd(6)];
++		o.tat = owb_taten[rnd(sizeof owb_taten / sizeof owb_taten[0])];
++		int maps[8], nm = 0;
++		for (int i = 0; i < 8; i++)
++		{
++			if (owb_karten_ab_rang[i] <= rang)
++			{
++				maps[nm++] = i;
++			}
++		}
++		Q_strncpyz(o.map, force_map && force_map[0] ? force_map : owb_karten[maps[rnd(nm)]], sizeof o.map);
++		o.bewacht = rnd(100) < 30 + rang * 10;
++		o.lebend = rnd(100) < 25;
++		o.frist = rnd(100) < 25;
++		o.gefaehrlich = !o.lebend && rang >= 2 && rnd(100) < 30;
++		o.wachen = o.bewacht ? (rang >= 3 ? 3 : 2) : 0;
++		o.wart = &owb_arten[rnd(na)];
++		const int base = 150 + rang * 100 + rnd(6) * 10;
++		const int pct = 100 + (o.bewacht ? 50 : 0) + (o.lebend ? 60 : 0) + (o.frist ? 30 : 0) + (o.gefaehrlich ? 40 : 0);
++		o.lohn = base * pct / 1000 * 10;
++	}
++
++	const char* OWB_Extras(const owb_info_t& o)
++	{
++		static char buf[96];
++		buf[0] = 0;
++		auto add = [](const char* t)
++		{
++			Q_strcat(buf, sizeof buf, buf[0] ? ", " : "");
++			Q_strcat(buf, sizeof buf, t);
++		};
++		if (o.bewacht)
++		{
++			add(va("bewacht (%d)", o.wachen));
++		}
++		if (o.lebend)
++		{
++			add("nur lebend");
++		}
++		if (o.frist)
++		{
++			add("Frist 3 Reisen");
++		}
++		if (o.gefaehrlich)
++		{
++			add("gefaehrlich");
++		}
++		return buf;
++	}
++
++	// builds the quest of an accepted contract (and its figures, if they are on this map)
++	owq_quest_t* OWB_Build(const owb_auftrag_t& a)
++	{
++		if (owq_num >= OWQ_MAX)
++		{
++			return nullptr;
++		}
++		owb_info_t o;
++		OWB_Make(a.seed, a.rang, a.map, o);
++		owq_quest_t* q = &owq[owq_num++];
++		memset(q, 0, sizeof * q);
++		Q_strncpyz(q->name, a.name, sizeof q->name);
++		Q_strncpyz(q->title, va("Kopfgeld: %s (%s)", o.name, o.tat), sizeof q->title);
++		q->contract = true;
++		q->frist = o.frist ? 3 : 0;
++		q->start = a.start;
++		const char* ex = OWB_Extras(o);
++		const char* where = OWQ_MapName(o.map);
++		owq_fig_t& f = q->figs[q->num_figs++];
++		Q_strncpyz(f.name, a.name, sizeof f.name);
++		Q_strncpyz(f.show, o.name, sizeof f.show);
++		Q_strncpyz(f.map, o.map, sizeof f.map);
++		const int qi = static_cast<int>(q - owq);
++		if (!Q_stricmp(o.map, level.mapname))
++		{
++			OW_AddFixedNear(o.art->types, a.name, o.name, o.gefaehrlich ? "gegner" : "wache", "bande", qi, 1, 1, nullptr);
++			for (int w = 0; w < o.wachen; w++)
++			{
++				OW_AddFixedNear(o.wart->types, va("w%s_%d", a.name, w + 1), nullptr, o.gefaehrlich ? "gegner" : "wache",
++					"bande", qi, 1, 1, a.name);
++			}
++		}
++		owq_goal_t* g = &q->goals[q->num_goals++];
++		g->n = 1;
++		g->type = o.lebend ? OWQ_REDE : OWQ_TOETE;
++		Q_strncpyz(g->fig, a.name, sizeof g->fig);
++		Q_strncpyz(g->text, va("%s %s, %s, versteckt sich auf %s.%s%s%s %s", o.art->art, o.name, o.tat, where,
++			ex[0] ? " (" : "", ex, ex[0] ? ")" : "", o.lebend ? "Rede mit ihm und bring ihn lebend." :
++			"Tot oder lebend, lebend zahlt mehr."), sizeof g->text);
++		g = &q->goals[q->num_goals++];
++		g->n = 2;
++		g->type = OWQ_REDE;
++		Q_strncpyz(g->fig, "vermittler", sizeof g->fig);
++		Q_strncpyz(g->text, va("%s ist tot. Hol dir in Jabbas Palast die Belohnung.", o.name), sizeof g->text);
++		g = &q->goals[q->num_goals++];
++		g->n = 3;
++		g->type = OWQ_REDE;
++		Q_strncpyz(g->fig, "vermittler", sizeof g->fig);
++		Q_strncpyz(g->text, va("%s ist auf dem Weg zu Jabba. Hol dir in Jabbas Palast die volle Belohnung.", o.name),
++			sizeof g->text);
++		q->has_end[0] = q->has_end[1] = true;
++		Q_strncpyz(q->end_text[0], va("%s wurde lebend abgeliefert.", o.name), sizeof q->end_text[0]);
++		Q_strncpyz(q->end_cmds[0], va("credits +%d", o.lebend ? o.lohn : o.lohn * 5 / 4 / 10 * 10), sizeof q->end_cmds[0]);
++		Q_strncpyz(q->end_text[1], va("%s ist tot.", o.name), sizeof q->end_text[1]);
++		Q_strncpyz(q->end_cmds[1], va("credits +%d", o.lohn), sizeof q->end_cmds[1]);
++		return q;
++	}
++
++	int OWB_Active()
++	{
++		int n = 0;
++		for (int i = 0; i < owb_num; i++)
++		{
++			const int v = OWQ_Val(owb[i].name);
++			if (v >= 0 && v < 100)
++			{
++				n++;
++			}
++		}
++		return n;
++	}
++
++	int OWB_NumOffers()
++	{
++		const int r = OWB_Rang();
++		return r >= 4 ? 5 : r >= 2 ? 4 : 3;
++	}
++
++	unsigned OWB_OfferSeed(const int i)
++	{
++		return static_cast<unsigned>(OWS_Wert("reisen")) * 7919u + static_cast<unsigned>(OWS_Wert("naechster")) * 104729u +
++			static_cast<unsigned>(i) * 31u + 17u;
++	}
++
++	// a contract is over: count it for the guild, forget it
++	void OWB_Done(owq_quest_t& q, const bool ok)
++	{
++		for (int i = 0; i < owb_num; i++)
++		{
++			if (!Q_stricmp(owb[i].name, q.name))
++			{
++				owb[i] = owb[--owb_num];
++				break;
++			}
++		}
++		// the target and its guards don't need to be remembered as dead any more
++		const int len = static_cast<int>(strlen(q.name));
++		for (int i = 0; i < ows_num_tot;)
++		{
++			const char* t = ows_tot[i];
++			if ((!Q_stricmp(t, q.name)) || (t[0] == 'w' && !Q_stricmpn(t + 1, q.name, len) && t[len + 1] == '_'))
++			{
++				Q_strncpyz(ows_tot[i], ows_tot[--ows_num_tot], sizeof ows_tot[0]);
++				continue;
++			}
++			i++;
++		}
++		if (ows_q_t* s = OWS_Q(q.name, false))
++		{
++			s->val = 0; // not saved any more
++		}
++		if (ok)
++		{
++			const int before = OWB_Rang();
++			OWS_SetWert("gilde", OWS_Wert("gilde") + 1);
++			const int after = OWB_Rang();
++			if (after > before)
++			{
++				OWQ_Notify(va("Gildenrang aufgestiegen: %s! Der Vermittler hat jetzt mehr und besser bezahlte Auftraege%s.",
++					owb_rang_name[after], after == 1 || after == 2 || after == 3 ? ", auch auf neuen Planeten" : ""));
++			}
++		}
++		OWS_Save();
++	}
++
++	// takes a contract: board offer (slot >= 0) or a wanted person seen right here (slot -1)
++	owq_quest_t* OWB_Take(const int slot, const bool quiet)
++	{
++		if (owb_num >= OWB_MAX || OWB_Active() >= 3)
++		{
++			return nullptr;
++		}
++		const int id = OWS_Wert("naechster") + 1;
++		owb_auftrag_t& a = owb[owb_num++];
++		memset(&a, 0, sizeof a);
++		Q_strncpyz(a.name, va("auftrag%d", id), sizeof a.name);
++		a.seed = slot >= 0 ? OWB_OfferSeed(slot) : static_cast<unsigned>(Q_irand(1, 0x7fffffff));
++		a.rang = OWB_Rang();
++		a.start = OWS_Wert("reisen");
++		if (slot < 0)
++		{
++			Q_strncpyz(a.map, level.mapname, sizeof a.map);
++		}
++		OWS_SetWert("naechster", id); // also saves the contract
++		owq_quest_t* q = OWB_Build(a);
++		if (!q)
++		{
++			owb_num--;
++			return nullptr;
++		}
++		if (quiet)
++		{
++			if (ows_q_t* s = OWS_Q(q->name, true))
++			{
++				s->val = 1;
++				OWS_Save();
++			}
++		}
++		else
++		{
++			OWQ_Set(*q, 1);
++		}
++		return q;
++	}
 +}
 +
 +// ----------------------------------------------------------------------
@@ -4935,6 +5653,201 @@ index 0000000..433def2
 +	OWS_Load();
 +	OWQ_Load(); // also hands the quest figures of this map to the spawner
 +	owq_next_frame = 0;
++	// every map load is a journey (the bounty board changes, deadlines run out)
++	const int reisen = OWS_Wert("reisen") + 1;
++	OWS_SetWert("reisen", reisen);
++	const int n = owb_num;
++	owb_auftrag_t copy[OWB_MAX];
++	memcpy(copy, owb, sizeof copy);
++	for (int i = 0; i < n; i++)
++	{
++		owq_quest_t* q = OWB_Build(copy[i]);
++		if (!q)
++		{
++			continue;
++		}
++		const int v = OWQ_Val(q->name);
++		if (v == 1 && q->frist && reisen - q->start > q->frist)
++		{
++			OWQ_Fail(*q); // deadline missed
++		}
++	}
++}
++
++// ----------------------------------------------------------------------
++// Bounty board, guild rank (dialogue commands "brett ...", conditions "braucht brett/rang")
++// ----------------------------------------------------------------------
++int OWB_GildenRang()
++{
++	return OWB_Rang();
++}
++
++const char* OWB_RangName()
++{
++	return owb_rang_name[OWB_Rang()];
++}
++
++void OW_Holonetz(const char* text)
++{
++	OWQ_Notify(text);
++}
++
++// "brett nimm N" / "brett abgeben"
++void OWB_Command(const char* arg, const char* arg2)
++{
++	if (!Q_stricmp(arg, "nimm"))
++	{
++		const int slot = atoi(arg2) - 1;
++		if (slot < 0 || slot >= OWB_NumOffers())
++		{
++			return;
++		}
++		if (OWB_Active() >= 3)
++		{
++			OWQ_Notify("Du hast schon 3 offene Auftraege. Erledige erst einen.");
++			return;
++		}
++		OWB_Take(slot, false);
++	}
++	else if (!Q_stricmp(arg, "abgeben"))
++	{
++		for (int i = 0; i < owq_num; i++)
++		{
++			owq_quest_t& q = owq[i];
++			if (!q.contract)
++			{
++				continue;
++			}
++			const int v = OWQ_Val(q.name);
++			if (v == 2)
++			{
++				OWQ_Finish(q, 1);
++			}
++			else if (v == 3)
++			{
++				OWQ_Finish(q, 0);
++			}
++		}
++	}
++}
++
++// "braucht brett N" (offer N is there), "braucht brett fertig" (something to hand in), "braucht rang N"
++bool OWB_Check(const char* what, const char* arg)
++{
++	if (!Q_stricmp(what, "rang"))
++	{
++		return OWB_Rang() >= atoi(arg);
++	}
++	if (!Q_stricmp(arg, "fertig"))
++	{
++		for (int i = 0; i < owq_num; i++)
++		{
++			const int v = OWQ_Val(owq[i].name);
++			if (owq[i].contract && (v == 2 || v == 3))
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++	if (!Q_stricmp(arg, "voll"))
++	{
++		return OWB_Active() >= 3;
++	}
++	const int n = atoi(arg);
++	return n >= 1 && n <= OWB_NumOffers();
++}
++
++// a wanted person was seen on this map (arrival event): returns the contract text or nullptr
++const char* OWB_Spontan()
++{
++	if (OWS_Ding("lizenz") <= 0 || OWB_Active() >= 3)
++	{
++		return nullptr;
++	}
++	bool fits = false;
++	for (const char* m : owb_karten)
++	{
++		fits = fits || !Q_stricmp(m, level.mapname);
++	}
++	if (!fits)
++	{
++		return nullptr;
++	}
++	owq_quest_t* q = OWB_Take(-1, true);
++	if (!q)
++	{
++		return nullptr;
++	}
++	owb_info_t o;
++	OWB_Make(owb[owb_num - 1].seed, owb[owb_num - 1].rang, level.mapname, o);
++	return va("Gesuchter hier gesichtet: %s %s, %s. Kopfgeld %d Credits%s%s%s. Steht in deinem Tagebuch.", o.art->art,
++		o.name, o.tat, o.lohn, OWB_Extras(o)[0] ? " (" : "", OWB_Extras(o), OWB_Extras(o)[0] ? ")" : "");
++}
++
++// text placeholders in dialogues: $brett1..$brett5, $rang, $gilde, $figur (short name of the NPC), $auftraege
++void OWB_Expand(const char* in, char* out, const int size, const int npc)
++{
++	out[0] = 0;
++	int o = 0;
++	for (const char* p = in; *p && o < size - 1;)
++	{
++		if (*p != '$')
++		{
++			out[o++] = *p++;
++			continue;
++		}
++		const char* rep = nullptr;
++		int skip = 1;
++		if (!Q_stricmpn(p, "$brett", 6) && p[6] >= '1' && p[6] <= '9')
++		{
++			const int slot = p[6] - '1';
++			skip = 7;
++			if (slot < OWB_NumOffers())
++			{
++				owb_info_t inf;
++				OWB_Make(OWB_OfferSeed(slot), OWB_Rang(), nullptr, inf);
++				const char* ex = OWB_Extras(inf);
++				rep = va("%s %s, %s - %s - %d Cr%s%s%s", inf.art->art, inf.name, inf.tat, OWQ_MapName(inf.map), inf.lohn,
++					ex[0] ? " [" : "", ex, ex[0] ? "]" : "");
++			}
++			else
++			{
++				rep = "";
++			}
++		}
++		else if (!Q_stricmpn(p, "$rang", 5))
++		{
++			rep = owb_rang_name[OWB_Rang()];
++			skip = 5;
++		}
++		else if (!Q_stricmpn(p, "$gilde", 6))
++		{
++			rep = va("%d", OWS_Wert("gilde"));
++			skip = 6;
++		}
++		else if (!Q_stricmpn(p, "$auftraege", 10))
++		{
++			rep = va("%d", OWB_Active());
++			skip = 10;
++		}
++		else if (!Q_stricmpn(p, "$figur", 6))
++		{
++			rep = npc >= 0 ? OW_FixName(npc) : "";
++			skip = 6;
++		}
++		if (!rep)
++		{
++			out[o++] = *p++;
++			continue;
++		}
++		for (const char* r = rep; *r && o < size - 1; r++)
++		{
++			out[o++] = *r;
++		}
++		p += skip;
++	}
++	out[o] = 0;
 +}
 +
 +// is quest figure 'quest' (with ab/bis) there now?
@@ -4987,10 +5900,7 @@ index 0000000..433def2
 +		}
 +		else if (einzig && (g->type == OWQ_REDE || g->type == OWQ_BRINGE))
 +		{
-+			ows_q_t* s = OWS_Q(q.name, true);
-+			s->val = -1;
-+			OWS_Save();
-+			OWQ_Notify(va("Quest gescheitert: %s", q.title));
++			OWQ_Fail(q);
 +		}
 +	}
 +}
@@ -5043,13 +5953,7 @@ index 0000000..433def2
 +	}
 +	else if (!Q_stricmp(arg, "gescheitert"))
 +	{
-+		ows_q_t* s = OWS_Q(q->name, true);
-+		if (s)
-+		{
-+			s->val = -1;
-+			OWS_Save();
-+			OWQ_Notify(va("Quest gescheitert: %s", q->title));
-+		}
++		OWQ_Fail(*q);
 +	}
 +	else if (!Q_stricmp(arg, "weiter"))
 +	{
@@ -5118,6 +6022,13 @@ index 0000000..433def2
 +			Q_strncpyz(lines[n++], s, 200);
 +		}
 +	};
++	{
++		const int r = OWB_Rang();
++		const int g = OWS_Wert("gilde");
++		add(r < 4 ? va("^3GILDENRANG:^7 %s (%d Auftraege erledigt, naechster Rang ab %d)", owb_rang_name[r], g, owb_rang_ab[r + 1])
++			: va("^3GILDENRANG:^7 %s (%d Auftraege erledigt)", owb_rang_name[r], g));
++		add("");
++	}
 +	add("^3AKTIVE QUESTS");
 +	int active = 0;
 +	for (int i = 0; i < owq_num; i++)
@@ -5181,7 +6092,7 @@ index 0000000..433def2
 +// "ow_neustart": forget all quest progress, dead characters and quest items
 +void OWQ_Reset()
 +{
-+	ows_num_q = ows_num_ding = ows_num_tot = 0;
++	ows_num_q = ows_num_ding = ows_num_tot = ows_num_wert = owb_num = 0;
 +	OWS_Save();
 +}
 diff --git a/code/game/g_svcmds.cpp b/code/game/g_svcmds.cpp
