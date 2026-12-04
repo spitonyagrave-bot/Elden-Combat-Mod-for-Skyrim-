@@ -66,10 +66,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..19b6824
+index 0000000..97c6f46
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,3815 @@
+@@ -0,0 +1,3863 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -111,6 +111,7 @@ index 0000000..19b6824
 +extern void OW_Holonetz(const char* text);
 +extern void OWS_AddDing(const char* name, int n);
 +extern int OWS_GetWert(const char* name);
++extern void OWF_Befehl();
 +extern void OWS_PutWert(const char* name, int n);
 +void OW_MakeHostile(int entnum);
 +
@@ -1063,8 +1064,19 @@ index 0000000..19b6824
 +
 +	// 0 = neutral, 1 = light side, 2 = dark side.
 +	// Automatic: dialogue morality, the player's force powers and the colour of his lightsaber.
++	int OW_Fraktion()
++	{
++		const int k = gi.cvar("ow_fraktion", "0", CVAR_ARCHIVE)->integer;
++		return k >= 1 && k <= 6 ? k : 0;
++	}
++
 +	int OW_PlayerSide()
 +	{
++		// a faction decides the side: Imperium, Sith, Inquisitors dark; Rebels and Jedi light
++		if (const int k = OW_Fraktion())
++		{
++			return k == 1 || k == 5 || k == 6 ? 2 : 1;
++		}
 +		if (ow_seite && ow_seite->integer >= 1 && ow_seite->integer <= 3)
 +		{
 +			return ow_seite->integer == 3 ? 0 : ow_seite->integer;
@@ -1200,6 +1212,15 @@ index 0000000..19b6824
 +
 +	void OW_FahndungAdd(const int n)
 +	{
++		// members of the ruling power are not hunted by their own troops
++		const int k = OW_Fraktion();
++		const bool own = (OW_LawSeite() == OW_SEITE_IMPERIUM && (k == 1 || k == 6)) ||
++			(OW_LawSeite() == OW_SEITE_REPUBLIK && ((ow_aera && ow_aera->integer == 3 && (k == 1 || k == 6)) ||
++				(ow_aera && ow_aera->integer == 1 && k == 4)));
++		if (n > 0 && own)
++		{
++			return;
++		}
 +		ow_fahndung += n;
 +		ow_fahndung = ow_fahndung < 0 ? 0 : ow_fahndung > 599 ? 599 : ow_fahndung;
 +		if (n > 0)
@@ -3242,6 +3263,28 @@ index 0000000..19b6824
 +			gi.Printf("[OpenWorld] Deine Seite: %s\n", player_side == 1 ? "Helle Seite" : player_side == 2 ? "Dunkle Seite" : "Neutral");
 +			ow_last_side = player_side;
 +		}
++		{
++			static int last_fraktion = -1;
++			const int k = OW_Fraktion();
++			if (k != last_fraktion && last_fraktion >= 0 && k > 0)
++			{
++				// joining: your own faction trusts you
++				static const int fs[7] = { 0, OW_SEITE_IMPERIUM, OW_SEITE_REBELLEN, OW_SEITE_JEDI, OW_SEITE_JEDI, OW_SEITE_SITH,
++					OW_SEITE_IMPERIUM };
++				if (OW_Ruf(fs[k]) < 50)
++				{
++					OWS_PutWert(va("ruf_%s", OW_SeiteWort(fs[k])), 50);
++				}
++				gi.Printf("[OpenWorld] Neue Fraktion: %d\n", k);
++			}
++			if (k > 0 && OW_Ruf(k == 2 ? OW_SEITE_REBELLEN : k == 3 || k == 4 ? OW_SEITE_JEDI : k == 5 ? OW_SEITE_SITH : OW_SEITE_IMPERIUM) < 50 && last_fraktion < 0)
++			{
++				// first check after loading: same rule
++				const int fsk = k == 2 ? OW_SEITE_REBELLEN : k == 3 || k == 4 ? OW_SEITE_JEDI : k == 5 ? OW_SEITE_SITH : OW_SEITE_IMPERIUM;
++				OWS_PutWert(va("ruf_%s", OW_SeiteWort(fsk)), 50);
++			}
++			last_fraktion = k;
++		}
 +	}
 +	const int respawn_ms = (ow_respawn ? ow_respawn->integer : 20) * 1000;
 +
@@ -3582,6 +3625,11 @@ index 0000000..19b6824
 +			fx.next_try = level.time + 1500;
 +			gi.Printf("Geh ein paar Schritte weg, dann steht %s hier.\n", fx.name);
 +		}
++		return true;
++	}
++	if (!Q_stricmp(cmd, "ow_befehl"))
++	{
++		OWF_Befehl();
 +		return true;
 +	}
 +	if (!Q_stricmp(cmd, "ow_fahndung_weg"))
@@ -5103,10 +5151,10 @@ index 0000000..e04da01
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..443c753
+index 0000000..94a5935
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,1618 @@
+@@ -0,0 +1,1798 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -5188,6 +5236,7 @@ index 0000000..443c753
 +		int rang;
 +		int start;  // travel count when accepted
 +		char map[48]; // "" = picked from the seed
++		int kind;     // 0 = Jabba's bounty board, 1..6 = order of the player's faction
 +	};
 +	owb_auftrag_t owb[OWB_MAX];
 +	int owb_num = 0;
@@ -5240,8 +5289,8 @@ index 0000000..443c753
 +		}
 +		for (int i = 0; i < owb_num; i++)
 +		{
-+			put(va("auftrag %s %u %d %d %s\r\n", owb[i].name, owb[i].seed, owb[i].rang, owb[i].start,
-+				owb[i].map[0] ? owb[i].map : "-"));
++			put(va("auftrag %s %u %d %d %s %d\r\n", owb[i].name, owb[i].seed, owb[i].rang, owb[i].start,
++				owb[i].map[0] ? owb[i].map : "-", owb[i].kind));
 +		}
 +		gi.FS_FCloseFile(f);
 +	}
@@ -5332,7 +5381,8 @@ index 0000000..443c753
 +				owb_auftrag_t& a = owb[owb_num++];
 +				char w5[48] = { 0 };
 +				unsigned seed = 0;
-+				sscanf(line, "%*s %*s %u %d %d %47s", &seed, &a.rang, &a.start, w5);
++				a.kind = 0;
++				sscanf(line, "%*s %*s %u %d %d %47s %d", &seed, &a.rang, &a.start, w5, &a.kind);
 +				Q_strncpyz(a.name, w2, sizeof a.name);
 +				a.seed = seed;
 +				Q_strncpyz(a.map, Q_stricmp(w5, "-") ? w5 : "", sizeof a.map);
@@ -5993,9 +6043,114 @@ index 0000000..443c753
 +		return buf;
 +	}
 +
++
++	// ---------------- orders of the player's faction (star map: ow_fraktion) ----------------
++	// 1 Imperium, 2 Rebellen, 3 Jedi im Exil, 4 Jedi-Orden, 5 Sith, 6 Inquisitoren
++	const char* owf_name[7] = { "Kopfgeldjaeger", "Imperium", "Rebellen", "Jedi im Exil", "Jedi-Orden", "Sith", "Inquisitorius" };
++	const char* owf_ruf[7] = { "hutten", "imperium", "rebellen", "jedi", "jedi", "sith", "imperium" };
++	// eras: 1 = Klonkriege, 2 = nach Order 66, 4 = Imperium
++	struct owf_ziel_t
++	{
++		int fraktion, eras;
++		const char* types;
++		const char* seite;
++		const char* art;     // what the target is
++		const char* befehl;  // the order
++		const char* wtypes;  // guards
++		int wachen;
++	};
++	const owf_ziel_t owf_ziele[] = {
++		{ 1, 4, "rebel2|rebel", "rebellen", "Rebellen-Anfuehrer", "Hebe eine Rebellenzelle aus. Schalte ihren Anfuehrer aus.", "rebel2|rebel", 3 },
++		{ 1, 4, "human_merc|human_merc_key", "bande", "Waffenschmuggler", "Ein Schmuggler beliefert die Rebellen mit Waffen. Stoppe ihn.", "human_merc", 2 },
++		{ 1, 2, "md_jed9|md_jed8|md_jed4", "jedi", "Jedi-Fluechtling", "Ein Jedi hat Order 66 ueberlebt. Finde und vernichte ihn.", "", 0 },
++		{ 1, 2, "human_merc_key|human_merc", "bande", "Verraeter", "Ein Beamter verkauft Plaene der Garnison. Bring ihn zum Schweigen.", "human_merc", 1 },
++		{ 2, 4, "ST_Officer|Imperial|stormtrooper", "imperium", "Imperialer Offizier", "Ein imperialer Offizier jagt unsere Zellen. Schalte ihn aus.", "stormtrooper", 2 },
++		{ 2, 4, "stormtrooper", "imperium", "Patrouillenfuehrer", "Eine Sturmtruppen-Patrouille terrorisiert die Leute hier. Zerschlage sie.", "stormtrooper", 3 },
++		{ 2, 4, "human_merc_key|human_merc", "imperium", "Imperialer Informant", "Ein Informant verraet unsere Leute ans ISB. Bring ihn zum Schweigen.", "", 0 },
++		{ 3, 6, "purge_trooper|stormtrooper", "imperium", "Spaeher der Inquisitoren", "Ein Spaeher der Inquisitoren sucht nach uns Ueberlebenden. Halte ihn auf.", "purge_trooper|stormtrooper", 2 },
++		{ 3, 6, "human_merc|Weequay", "bande", "Jedi-Jaeger", "Ein Kopfgeldjaeger verkauft Jedi an das Imperium. Beende seine Jagd.", "human_merc", 1 },
++		{ 4, 1, "bxdroid|battledroid", "separatisten", "Kommandodroide", "Ein Separatisten-Kommandotrupp bedroht die Leute hier. Zerstoere ihn.", "battledroid", 3 },
++		{ 4, 1, "human_merc|Weequay", "bande", "Kopfgeldjaeger der Separatisten", "Ein Kopfgeldjaeger soll fuer Dooku einen Senator entfuehren. Halte ihn auf.", "human_merc", 1 },
++		{ 5, 1, "md_jed9|md_jed8|md_jed4", "jedi", "Jedi-Spaeher", "Ein Jedi spioniert fuer den Rat. Mein Meister will ihn tot sehen.", "md_clo_red_player", 2 },
++		{ 5, 4, "rebel2|rebel", "rebellen", "Rebellen-Anfuehrer", "Lord Vader verlangt den Kopf eines Rebellenfuehrers. Enttaeusche ihn nicht.", "rebel2|rebel", 2 },
++		{ 5, 6, "md_jed9|md_jed8|md_jed4", "jedi", "Jedi-Ueberlebender", "Ein Jedi lebt noch. Toete ihn und beweise deine Staerke.", "", 0 },
++		{ 6, 6, "md_jed9|md_jed8|md_jed4", "jedi", "Jedi-Ueberlebender", "Eine Machtsignatur wurde hier gespuert. Finde den Jedi und vernichte ihn.", "", 0 },
++		{ 6, 6, "md_jed4|md_jed8|md_jed9", "jedi", "Jedi-Meister im Versteck", "Ein Jedi-Meister versteckt sich mit Beschuetzern. Kein Jedi entkommt dem Inquisitorius.", "human_merc|rebel2", 2 },
++		{ 6, 6, "human_merc_key|human_merc", "bande", "Jedi-Sympathisant", "Jemand versteckt Jedi. Bring ihn zum Reden oder zum Schweigen.", "", 0 },
++	};
++	const char* owf_karten[] = { "ffa_ns_streets", "ffa_ns_hideout", "2010_16", "2010_16a", "tatooine_rpg", "duel_mos_espa",
++		"corheights2" };
++	const char* owf_namen[] = { "Kael Venn", "Tarsa Vell", "Doran Kest", "Mira Talon", "Joss Arden", "Ilen Draak", "Rhen Sallo",
++		"Vesh Taran", "Corin Dax", "Lyra Senn" };
++
++	int OWF_EraBit()
++	{
++		const int a = gi.cvar("ow_aera", "1", CVAR_ARCHIVE)->integer;
++		return a == 2 ? 4 : a == 3 ? 2 : 1;
++	}
++
++	const owf_ziel_t* OWF_Pick(const unsigned seed, const int fraktion)
++	{
++		const owf_ziel_t* c[16];
++		int n = 0;
++		for (const auto& z : owf_ziele)
++		{
++			if (z.fraktion == fraktion && z.eras & OWF_EraBit() && n < 16)
++			{
++				c[n++] = &z;
++			}
++		}
++		return n ? c[seed % n] : nullptr;
++	}
++
++	owq_quest_t* OWF_Build(const owb_auftrag_t& a)
++	{
++		const owf_ziel_t* z = OWF_Pick(a.seed, a.kind);
++		if (!z || owq_num >= OWQ_MAX)
++		{
++			return nullptr;
++		}
++		unsigned h = a.seed * 2654435761u;
++		const char* map = a.map[0] ? a.map : owf_karten[(h >> 8) % (sizeof owf_karten / sizeof owf_karten[0])];
++		const char* nm = owf_namen[(h >> 16) % (sizeof owf_namen / sizeof owf_namen[0])];
++		const int lohn = 250 + 50 * (a.rang > 10 ? 10 : a.rang);
++		owq_quest_t* q = &owq[owq_num++];
++		memset(q, 0, sizeof * q);
++		Q_strncpyz(q->name, a.name, sizeof q->name);
++		Q_strncpyz(q->title, va("Befehl (%s): %s", owf_name[a.kind], z->art), sizeof q->title);
++		q->contract = true;
++		q->start = a.start;
++		owq_fig_t& f = q->figs[q->num_figs++];
++		Q_strncpyz(f.name, a.name, sizeof f.name);
++		Q_strncpyz(f.show, va("%s %s", z->art, nm), sizeof f.show);
++		Q_strncpyz(f.map, map, sizeof f.map);
++		const int qi = static_cast<int>(q - owq);
++		if (!Q_stricmp(map, level.mapname))
++		{
++			OW_AddFixedNear(z->types, a.name, f.show, "gegner", z->seite, qi, 1, 1, nullptr);
++			for (int w = 0; w < z->wachen; w++)
++			{
++				OW_AddFixedNear(z->wtypes, va("w%s_%d", a.name, w + 1), nullptr, "gegner", z->seite, qi, 1, 1, a.name);
++			}
++		}
++		owq_goal_t* g = &q->goals[q->num_goals++];
++		g->n = 1;
++		g->type = OWQ_TOETE;
++		Q_strncpyz(g->fig, a.name, sizeof g->fig);
++		Q_strncpyz(g->text, va("%s Ziel: %s, auf %s.%s", z->befehl, f.show, OWQ_MapName(map),
++			z->wachen ? va(" Er ist nicht allein (%d).", z->wachen) : ""), sizeof g->text);
++		q->has_end[1] = true;
++		Q_strncpyz(q->end_text[1], va("%s ist erledigt. %s ist zufrieden.", f.show, owf_name[a.kind]), sizeof q->end_text[1]);
++		Q_strncpyz(q->end_cmds[1], va("credits +%d; ruf %s +5", lohn, owf_ruf[a.kind]), sizeof q->end_cmds[1]);
++		return q;
++	}
 +	// builds the quest of an accepted contract (and its figures, if they are on this map)
 +	owq_quest_t* OWB_Build(const owb_auftrag_t& a)
 +	{
++		if (a.kind > 0)
++		{
++			return OWF_Build(a);
++		}
 +		if (owq_num >= OWQ_MAX)
 +		{
 +			return nullptr;
@@ -6057,12 +6212,25 @@ index 0000000..443c753
 +		for (int i = 0; i < owb_num; i++)
 +		{
 +			const int v = OWQ_Val(owb[i].name);
-+			if (v >= 0 && v < 100)
++			if (v >= 0 && v < 100 && owb[i].kind == 0)
 +			{
 +				n++;
 +			}
 +		}
 +		return n;
++	}
++
++	int OWF_Active()
++	{
++		for (int i = 0; i < owb_num; i++)
++		{
++			const int v = OWQ_Val(owb[i].name);
++			if (v >= 0 && v < 100 && owb[i].kind > 0)
++			{
++				return i;
++			}
++		}
++		return -1;
 +	}
 +
 +	int OWB_NumOffers()
@@ -6078,8 +6246,13 @@ index 0000000..443c753
 +	}
 +
 +	// a contract is over: count it for the guild, forget it
-+	void OWB_Done(owq_quest_t& q, const bool ok)
++	void OWB_Done(owq_quest_t& q, bool ok)
 +	{
++		int kind = 0;
++		for (int i = 0; i < owb_num; i++)
++		{
++			kind = !Q_stricmp(owb[i].name, q.name) ? owb[i].kind : kind;
++		}
 +		for (int i = 0; i < owb_num; i++)
 +		{
 +			if (!Q_stricmp(owb[i].name, q.name))
@@ -6103,6 +6276,11 @@ index 0000000..443c753
 +		if (ows_q_t* s = OWS_Q(q.name, false))
 +		{
 +			s->val = 0; // not saved any more
++		}
++		if (ok && kind > 0)
++		{
++			OWS_SetWert(va("frang_%d", kind), OWS_Wert(va("frang_%d", kind)) + 1);
++			ok = false; // not a guild contract
 +		}
 +		if (ok)
 +		{
@@ -6275,6 +6453,51 @@ index 0000000..443c753
 +void OW_Holonetz(const char* text)
 +{
 +	OWQ_Notify(text);
++}
++
++// star map button "Befehl holen" (console ow_befehl): an order of the player's faction
++void OWF_Befehl()
++{
++	const int k = gi.cvar("ow_fraktion", "0", CVAR_ARCHIVE)->integer;
++	if (k <= 0 || k > 6)
++	{
++		OWQ_Notify("Du gehoerst keiner Fraktion an. Waehle eine in der Sternkarte.");
++		return;
++	}
++	const int act = OWF_Active();
++	if (act >= 0)
++	{
++		const owq_quest_t* q = OWQ_Find(owb[act].name);
++		OWQ_Notify(va("Erst den laufenden Befehl erledigen: %s", q ? q->title : "..."));
++		return;
++	}
++	const unsigned seed = static_cast<unsigned>(Q_irand(1, 0x7fffffff));
++	if (!OWF_Pick(seed, k))
++	{
++		OWQ_Notify(va("%s gibt es in dieser Aera nicht. Waehle eine passende Fraktion oder Aera.", owf_name[k]));
++		return;
++	}
++	if (owb_num >= OWB_MAX)
++	{
++		return;
++	}
++	const int id = OWS_Wert("naechster") + 1;
++	owb_auftrag_t& a = owb[owb_num++];
++	memset(&a, 0, sizeof a);
++	Q_strncpyz(a.name, va("befehl%d", id), sizeof a.name);
++	a.seed = seed;
++	a.rang = OWS_Wert(va("frang_%d", k));
++	a.start = OWS_Wert("reisen");
++	a.kind = k;
++	OWS_SetWert("naechster", id);
++	owq_quest_t* q = OWB_Build(a);
++	if (!q)
++	{
++		owb_num--;
++		OWS_Save();
++		return;
++	}
++	OWQ_Set(*q, 1);
 +}
 +
 +// "brett nimm N" / "brett abgeben"
@@ -6651,6 +6874,11 @@ index 0000000..443c753
 +			}
 +		}
 +		add(nr ? line : "^3RUF:^7 noch bei niemandem bekannt");
++		const int fk = gi.cvar("ow_fraktion", "0", CVAR_ARCHIVE)->integer;
++		if (fk > 0 && fk <= 6)
++		{
++			add(va("^3FRAKTION:^7 %s (%d Befehle ausgefuehrt)", owf_name[fk], OWS_Wert(va("frang_%d", fk))));
++		}
 +		add("");
 +	}
 +	add("^3AKTIVE QUESTS");
