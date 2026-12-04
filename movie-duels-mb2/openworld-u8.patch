@@ -66,10 +66,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..0af3030
+index 0000000..b49338a
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,2932 @@
+@@ -0,0 +1,2998 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -1674,6 +1674,68 @@ index 0000000..0af3030
 +		return best;
 +	}
 +
++	// Troops that see a Jedi NPC with an ignited lightsaber open fire on him (empire era: stormtroopers,
++	// after Order 66: clones). Same rule as for the player. Uses the encounter fight logic.
++	void OW_JediHunt(const int player_side)
++	{
++		const int era = ow_aera ? ow_aera->integer : 1;
++		if (era != 2 && era != 3)
++		{
++			return;
++		}
++		const int hunter_side = era == 2 ? OW_SEITE_IMPERIUM : OW_SEITE_REPUBLIK;
++		for (int j = MAX_CLIENTS; j < globals.num_entities; j++)
++		{
++			gentity_t* jedi = &g_entities[j];
++			if (!OW_IsOurs(jedi) || jedi->health <= 0 || !jedi->client || !jedi->NPC || ow_kampf_side[j] ||
++				ow_fix_of[j] >= 0 || ow_type_of[j] < 0 || ow_types[ow_type_of[j]].seite != OW_SEITE_JEDI)
++			{
++				continue;
++			}
++			if (jedi->client->ps.weapon != WP_SABER || !jedi->client->ps.SaberActive())
++			{
++				continue;
++			}
++			gentity_t* hunters[6];
++			int nh = 0;
++			for (int i = MAX_CLIENTS; i < globals.num_entities && nh < 6; i++)
++			{
++				gentity_t* t = &g_entities[i];
++				if (!OW_IsOurs(t) || t->health <= 0 || !t->client || !t->NPC || ow_kampf_side[i] || ow_fix_of[i] >= 0 ||
++					ow_type_of[i] < 0 || ow_types[ow_type_of[i]].seite != hunter_side)
++				{
++					continue;
++				}
++				if (Distance(t->currentOrigin, jedi->currentOrigin) < 900.0f && OW_PlayerCanSee(t, jedi->currentOrigin))
++				{
++					hunters[nh++] = t;
++				}
++			}
++			if (!nh)
++			{
++				continue;
++			}
++			// the side the player likes fights on the player's team
++			const bool jedi_friend = OW_Relation(OW_SEITE_JEDI, player_side) >= OW_Relation(hunter_side, player_side);
++			const int id = ++ow_kampf_counter;
++			OW_SetTeam(jedi, jedi_friend ? TEAM_PLAYER : TEAM_ENEMY, jedi_friend && OW_Relation(OW_SEITE_JEDI, player_side) > 0);
++			jedi->NPC->scriptFlags &= ~SCF_WALKING;
++			ow_kampf_side[j] = jedi_friend ? 1 : 2;
++			ow_kampf_id[j] = id;
++			for (int h = 0; h < nh; h++)
++			{
++				OW_SetTeam(hunters[h], jedi_friend ? TEAM_ENEMY : TEAM_PLAYER,
++					!jedi_friend && OW_Relation(hunter_side, player_side) > 0);
++				hunters[h]->NPC->scriptFlags &= ~SCF_WALKING;
++				ow_kampf_side[hunters[h]->s.number] = jedi_friend ? 2 : 1;
++				ow_kampf_id[hunters[h]->s.number] = id;
++				G_SetEnemy(hunters[h], jedi);
++			}
++			G_SetEnemy(jedi, hunters[0]);
++			OW_Debug("%d Soldaten sehen einen Jedi mit Lichtschwert und greifen an", nh);
++		}
++	}
++
 +	bool OW_SpawnKampf(const gentity_t* player)
 +	{
 +		// Inquisitors and other Sith come much more often when the player is a Jedi (light side)
@@ -2550,6 +2612,10 @@ index 0000000..0af3030
 +		g_entities[0].client->playerTeam = TEAM_PLAYER;
 +		g_entities[0].client->enemyTeam = TEAM_ENEMY;
 +		OW_Debug("Spieler-Team auf PLAYER gesetzt (die Open World entscheidet, wer angreift)");
++	}
++	if (side_check)
++	{
++		OW_JediHunt(player_side);
 +	}
 +	if (side_check)
 +	{
