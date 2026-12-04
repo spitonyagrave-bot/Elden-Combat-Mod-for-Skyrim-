@@ -26,6 +26,53 @@ index 6b97b4d..4f87cce 100644
  	"${SPDir}/game/g_target.cpp"
  	"${SPDir}/game/G_Timer.cpp"
  	"${SPDir}/game/g_trigger.cpp"
+diff --git a/code/game/NPC_combat.cpp b/code/game/NPC_combat.cpp
+index e1f9b20..6984b46 100644
+--- a/code/game/NPC_combat.cpp
++++ b/code/game/NPC_combat.cpp
+@@ -577,6 +577,7 @@ extern gentity_t* G_CheckControlledTurretEnemy(const gentity_t* self, gentity_t*
+ void Saboteur_Cloak(gentity_t* self);
+ void G_AimSet(const gentity_t* self, int aim);
+ 
++extern bool OW_SameCamp(const gentity_t* a, const gentity_t* b);
+ void G_SetEnemy(gentity_t* self, gentity_t* enemy)
+ {
+ 	int event = 0;
+@@ -586,6 +587,12 @@ void G_SetEnemy(gentity_t* self, gentity_t* enemy)
+ 		return;
+ 	}
+ 
++	// open world: Empire people never fight each other
++	if (OW_SameCamp(self, enemy))
++	{
++		return;
++	}
++
+ 	// Must be in use
+ 	if (!enemy->inuse)
+ 	{
+diff --git a/code/game/NPC_utils.cpp b/code/game/NPC_utils.cpp
+index e0ab625..d4edf00 100644
+--- a/code/game/NPC_utils.cpp
++++ b/code/game/NPC_utils.cpp
+@@ -909,12 +909,17 @@ extern qboolean G_ControlledByPlayer(const gentity_t* self);
+ NPC_ValidEnemy
+ -------------------------
+ */
++extern bool OW_SameCamp(const gentity_t* a, const gentity_t* b);
+ qboolean G_ValidEnemy(const gentity_t* self, const gentity_t* enemy)
+ {
+ 	//Must be a valid pointer
+ 	if (enemy == nullptr)
+ 		return qfalse;
+ 
++	// open world: Empire people never fight each other
++	if (OW_SameCamp(self, enemy))
++		return qfalse;
++
+ 	//Must not be me
+ 	if (enemy == self)
+ 		return qfalse;
 diff --git a/code/game/g_active.cpp b/code/game/g_active.cpp
 index 7a7ef9b..65303a3 100644
 --- a/code/game/g_active.cpp
@@ -66,10 +113,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..dea9b42
+index 0000000..01836a3
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,4207 @@
+@@ -0,0 +1,4258 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -3485,6 +3532,57 @@ index 0000000..dea9b42
 +// The open world keeps the player on TEAM_PLAYER. If he chose team "enemy" (dark side) in the Movie Duels menu,
 +// NPCs that are not ours (spawned from the Movie Duels menu or placed by the map) take that same menu team.
 +// Mirror them so they stay friends/foes exactly as in plain Movie Duels: enemy <-> player.
++// Joel: all Empire people are one camp: stormtroopers never attack inquisitors, purge troopers, Vader, officers.
++static bool OW_IsEmpire(const gentity_t* e)
++{
++	const int era = ow_aera ? ow_aera->integer : 1;
++	const int n = e->s.number;
++	if (OW_IsOurs(e) && ow_type_of[n] >= 0)
++	{
++		const int s = ow_types[ow_type_of[n]].seite;
++		if (s == OW_SEITE_IMPERIUM || (s == OW_SEITE_REPUBLIK && era == 3))
++		{
++			return true;
++		}
++	}
++	if (!e->NPC_type)
++	{
++		return false;
++	}
++	char t[64];
++	Q_strncpyz(t, e->NPC_type, sizeof t);
++	Q_strlwr(t);
++	static const char* keys[] = { "inquisitor", "sister", "brother", "purge", "vader", "storm", "stofficer", "stcommander",
++		"stshock", "scouttrooper", "snowtrooper", "deathtrooper", "shoretrooper", "tanktrooper", "imperial", "impofficer",
++		"impcommander", "impworker", "501st_st", "royalguard", "shadowguard", "royalcombat", "evotrooper", "md_ani_sith",
++		"md_barriss_inq" };
++	for (const char* k : keys)
++	{
++		if (strstr(t, k))
++		{
++			return true;
++		}
++	}
++	const size_t len = strlen(t);
++	if (!strcmp(t, "md_reva") || (len > 3 && !strcmp(t + len - 3, "_ts")))
++	{
++		return true; // Third Sister (not Revan), Triton Squad
++	}
++	// Joel's MatGaunt stormtrooper models: ST, ST_shock, ST_sandtrooper, ST_Officer
++	return !Q_stricmp(t, "st") || !Q_stricmpn(t, "st_", 3);
++}
++
++// true = these two must not fight each other (called from G_ValidEnemy / G_SetEnemy)
++bool OW_SameCamp(const gentity_t* a, const gentity_t* b)
++{
++	if (!ow_aktiv || !ow_aktiv->integer || !a || !b || !a->client || !b->client || !a->NPC || !b->NPC ||
++		a->s.number < MAX_CLIENTS || b->s.number < MAX_CLIENTS)
++	{
++		return false;
++	}
++	return OW_IsEmpire(a) && OW_IsEmpire(b);
++}
++
 +static void OW_MirrorMenuTeams()
 +{
 +	const bool mirror = ow_md_team && ow_md_team->integer == 2;
