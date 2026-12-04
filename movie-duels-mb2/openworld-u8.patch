@@ -66,10 +66,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..63f620e
+index 0000000..5fc3d15
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,4154 @@
+@@ -0,0 +1,4166 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -3040,83 +3040,26 @@ index 0000000..63f620e
 +		{
 +			return;
 +		}
++		// clean fights instead of a massacre: a new wave only when the last one is gone,
++		// then 20 s to breathe; always far away and out of sight (never into the crossfire)
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			const gentity_t* e = &g_entities[i];
++			if (ow_event_npc[i] == 3 && OW_IsOurs(e) && e->health > 0)
++			{
++				ow_next_verfolger = level.time + 20000;
++				return;
++			}
++		}
 +		ow_next_verfolger = level.time + 60000;
-+		const int lt = OW_LawType();
-+		if (lt >= 0)
-+		{
-+			// small squads: 2 / 3 / 4 soldiers; from 4 stars only the Inquisition's troops come
-+			if (st <= 3)
-+			{
-+				OW_SpawnTrupp(player, ow_types[lt].name, 1 + st, OW_LawSeite());
-+			}
-+		}
-+		const bool kk = OW_EraBit() == 1;
-+		if (st >= 4)
-+		{
-+			// 4 stars: Purge Troopers (blaster, hammer, daggers, commander) / in the Clone Wars clone commandos
-+			if (kk)
-+			{
-+				OW_SpawnTrupp(player, "md_clo_rc", 4, OW_LawSeite());
-+			}
-+			else
-+			{
-+				OW_SpawnTrupp(player, "purge_trooper_comm|purge_trooper|purge_trooper_hammer|purge_trooper_dual", 4, OW_LawSeite());
-+			}
-+			// exactly ONE known bounty hunter, once per map load (Joel: never a whole faction)
-+			if (!ow_jaeger_kam)
-+			{
-+				ow_jaeger_kam = true;
-+				int c[16], nc = 0;
-+				for (int r = 0; r < static_cast<int>(sizeof ow_rivalen / sizeof ow_rivalen[0]); r++)
-+				{
-+					if (OW_RivalFree(ow_rivalen[r]))
-+					{
-+						c[nc++] = r;
-+					}
-+				}
-+				if (nc)
-+				{
-+					const ow_rivale_t& r = ow_rivalen[c[Q_irand(0, nc - 1)]];
-+					if (OW_EventAttack(player, r.type, 1, true, 0) > 0)
-+					{
-+						OW_Holonetz(va("HOLONETZ: Ein Kopfgeld ist auf dich ausgesetzt. %s ist allein hinter dir her.", r.name));
-+					}
-+				}
-+			}
-+		}
-+		if (st >= 5 && !ow_inquisitor_kam)
-+		{
-+			ow_inquisitor_kam = true;
-+			if (kk)
-+			{
-+				OW_SpawnTrupp(player, "md_clo_rc2", 4, OW_LawSeite()); // night ops commandos
-+			}
-+			else
-+			{
-+				// the Inquisition: two Inquisitors of this era
-+				static const char* inq3[] = { "md_inquisitor_rebels", "md_2ndsister", "md_reva", "md_5thbrother" };
-+				static const char* inq2[] = { "md_inquisitor_rebels", "md_5thbrother", "md_7thsister", "md_8thbrother", "md_2ndsister", "md_reva" };
-+				const char** list = OW_EraBit() == 2 ? inq3 : inq2;
-+				const int n = OW_EraBit() == 2 ? 4 : 6;
-+				int got = 0;
-+				for (int t = 0, k = Q_irand(0, n - 1); t < n && got < 2; t++, k = (k + 1) % n)
-+				{
-+					if (!OW_LegendUsed(list[k]) && OW_EventAttack(player, list[k], 1, true, 0) > 0)
-+					{
-+						got++;
-+					}
-+				}
-+				if (got)
-+				{
-+					OW_Holonetz("HOLONETZ: Die Inquisition hat deine Spur aufgenommen.");
-+				}
-+			}
-+		}
-+		if (st >= 6 && !ow_vader_kam)
++		ow_event_near = false;
++		const int era = OW_EraBit(); // 1 Klonkriege, 2 nach Order 66, 4 Imperium
++		// 6 (secret): Darth Vader, alone
++		if (st >= 6 && !ow_vader_kam && era != 1)
 +		{
 +			ow_vader_kam = true;
-+			const char* vt = OW_EraBit() == 2 ? "md_vader_ep3" : "md_vader";
-+			if (!OW_LegendUsed(vt) && OW_EventAttack(player, vt, 1, true, 0) > 0)
++			const char* vt = era == 2 ? "md_vader_ep3" : "md_vader";
++			if (!OW_LegendUsed(vt) && OW_EventAttack(player, vt, 1, true, 3) > 0)
 +			{
 +				for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
 +				{
@@ -3128,7 +3071,76 @@ index 0000000..63f620e
 +					}
 +				}
 +				OW_Holonetz("HOLONETZ: ... Darth Vader jagt dich.");
++				return;
 +			}
++		}
++		// 5: the Inquisition, two Inquisitors (Clone Wars: night ops commandos)
++		if (st >= 5 && !ow_inquisitor_kam)
++		{
++			ow_inquisitor_kam = true;
++			if (era == 1)
++			{
++				OW_SpawnTrupp(player, "md_clo_rc2", 3, OW_LawSeite());
++				return;
++			}
++			static const char* inq3[] = { "md_inquisitor_rebels", "md_2ndsister", "md_reva", "md_5thbrother" };
++			static const char* inq2[] = { "md_inquisitor_rebels", "md_5thbrother", "md_7thsister", "md_8thbrother", "md_2ndsister", "md_reva" };
++			const char** list = era == 2 ? inq3 : inq2;
++			const int n = era == 2 ? 4 : 6;
++			int got = 0;
++			for (int t = 0, k = Q_irand(0, n - 1); t < n && got < 2; t++, k = (k + 1) % n)
++			{
++				if (!OW_LegendUsed(list[k]) && OW_EventAttack(player, list[k], 1, true, 3) > 0)
++				{
++					got++;
++				}
++			}
++			if (got)
++			{
++				OW_Holonetz("HOLONETZ: Die Inquisition hat deine Spur aufgenommen.");
++				return;
++			}
++		}
++		// 4: exactly ONE known bounty hunter once per map load, alone (Joel: never a whole faction)
++		if (st >= 4 && !ow_jaeger_kam)
++		{
++			ow_jaeger_kam = true;
++			int c[16], nc = 0;
++			for (int r = 0; r < static_cast<int>(sizeof ow_rivalen / sizeof ow_rivalen[0]); r++)
++			{
++				if (OW_RivalFree(ow_rivalen[r]))
++				{
++					c[nc++] = r;
++				}
++			}
++			if (nc)
++			{
++				const ow_rivale_t& r = ow_rivalen[c[Q_irand(0, nc - 1)]];
++				if (OW_EventAttack(player, r.type, 1, true, 3) > 0)
++				{
++					OW_Holonetz(va("HOLONETZ: Ein Kopfgeld ist auf dich ausgesetzt. %s ist allein hinter dir her.", r.name));
++					return;
++				}
++			}
++		}
++		// 4+: three Purge Troopers (Clone Wars: three clone commandos)
++		if (st >= 4)
++		{
++			OW_SpawnTrupp(player, era == 1 ? "md_clo_rc" : "purge_trooper_comm|purge_trooper|purge_trooper_hammer|purge_trooper_dual", 3,
++				OW_LawSeite());
++			return;
++		}
++		// 3: no more stormtroopers, three elite commandos (Imperium: Death Troopers, before: clone commandos)
++		if (st == 3)
++		{
++			OW_SpawnTrupp(player, era == 4 ? "md_deathtrooper_commander|md_deathtrooper" : "md_clo_rc", 3, OW_LawSeite());
++			return;
++		}
++		// 1-2: a patrol of 2, then 3 soldiers of this map's law
++		const int lt = OW_LawType();
++		if (lt >= 0)
++		{
++			OW_SpawnTrupp(player, ow_types[lt].name, 1 + st, OW_LawSeite());
 +		}
 +	}
 +
