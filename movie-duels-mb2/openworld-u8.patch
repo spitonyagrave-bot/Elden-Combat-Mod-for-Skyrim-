@@ -66,10 +66,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..97c6f46
+index 0000000..bc0a5cb
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,3863 @@
+@@ -0,0 +1,4023 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -185,6 +185,9 @@ index 0000000..97c6f46
 +		return seite == OW_SEITE_REPUBLIK || seite == OW_SEITE_SEPARATISTEN || seite == OW_SEITE_IMPERIUM ||
 +			seite == OW_SEITE_REBELLEN || seite == OW_SEITE_JEDI || seite == OW_SEITE_SITH;
 +	}
++
++	bool OW_LegendUsed(const char* type);
++	void OW_LegendMark(const char* type);
 +
 +	// fixed NPCs: "platz" lines of the map list and the figures of quests.txt on this map
 +	constexpr int OW_MAX_FIX = 64;
@@ -326,6 +329,11 @@ index 0000000..97c6f46
 +	int ow_event_reward = 0; // credits per kill
 +	int ow_last_pick_a = -1, ow_last_pick_b = -1;
 +	bool ow_event_near = false; // attackers start close (ambush)
++	// known characters that already appeared on this map load (each one at most once per load)
++	char ow_legend[32][32];
++	int ow_num_legend = 0;
++	int ow_gun_of[MAX_GENTITIES]; // citizens walk unarmed and draw this gun when they turn hostile
++	bool ow_vader_kam = false;
 +	int ow_nemesis_ent = -1, ow_nemesis_stufe = 0, ow_nemesis_ri = 0;
 +
 +	// loot: 1 = already searched. A bounty target's corpse holds his head (proof for the reward)
@@ -969,7 +977,7 @@ index 0000000..97c6f46
 +		{
 +			return true;
 +		}
-+		if (t.unique_dead || OWS_IsGone(t.name))
++		if (t.unique_dead || OW_LegendUsed(t.name))
 +		{
 +			return false;
 +		}
@@ -1160,6 +1168,16 @@ index 0000000..97c6f46
 +
 +	void OW_SetTeam(gentity_t* npc, const team_t team, const bool look)
 +	{
++		// draw or holster the gun of a citizen
++		const int g = ow_gun_of[npc->s.number];
++		if (g && team != TEAM_NEUTRAL && npc->client->ps.weapon == WP_MELEE)
++		{
++			G_SetWeapon(npc, g);
++		}
++		else if (g && team == TEAM_NEUTRAL && npc->client->ps.weapon == g)
++		{
++			G_SetWeapon(npc, WP_MELEE);
++		}
 +		npc->client->playerTeam = team;
 +		npc->client->enemyTeam = team == TEAM_ENEMY ? TEAM_PLAYER : team == TEAM_PLAYER ? TEAM_ENEMY : TEAM_NEUTRAL;
 +		if (look)
@@ -1222,7 +1240,9 @@ index 0000000..97c6f46
 +			return;
 +		}
 +		ow_fahndung += n;
-+		ow_fahndung = ow_fahndung < 0 ? 0 : ow_fahndung > 599 ? 599 : ow_fahndung;
++		// 6th (secret) star only where Vader exists: after Order 66 and in the Empire era
++		const int top = ow_aera && (ow_aera->integer == 2 || ow_aera->integer == 3) ? 699 : 599;
++		ow_fahndung = ow_fahndung < 0 ? 0 : ow_fahndung > top ? top : ow_fahndung;
 +		if (n > 0)
 +		{
 +			ow_law_seen = level.time;
@@ -1401,6 +1421,10 @@ index 0000000..97c6f46
 +
 +		ow_role_of[npc->s.number] = type->role;
 +		ow_type_of[npc->s.number] = static_cast<int>(type - ow_types);
++		if (type->unique)
++		{
++			OW_LegendMark(type->name);
++		}
 +		ow_leader_of[npc->s.number] = -1;
 +		ow_ort_of[npc->s.number] = -1;
 +		ow_fix_of[npc->s.number] = -1;
@@ -1417,6 +1441,19 @@ index 0000000..97c6f46
 +				wp = WP_BLASTER;
 +			}
 +			G_SetWeapon(npc, wp);
++		}
++		// citizens and non-army guards walk around unarmed (fists) and draw the gun only when they turn hostile.
++		// Fists keep the walking AI (only WP_NONE makes a neutral NPC a droid, NPC.cpp NPC_BehaviorSet).
++		ow_gun_of[npc->s.number] = 0;
++		{
++			const int w = npc->client->ps.weapon;
++			const bool gun = w != WP_NONE && w != WP_MELEE && w != WP_SABER;
++			if (gun && (type->role == OW_BUERGER || type->role == OW_GRUPPE ||
++				(type->role == OW_WACHE && !OW_IsTroopSeite(type->seite))))
++			{
++				ow_gun_of[npc->s.number] = w;
++				G_SetWeapon(npc, WP_MELEE);
++			}
 +		}
 +		ow_dead_seen[npc->s.number] = 0;
 +		ow_kampf_side[npc->s.number] = 0;
@@ -2747,6 +2784,10 @@ index 0000000..97c6f46
 +		VectorSubtract(player->currentOrigin, at, dir);
 +		gentity_t* got[8];
 +		const int k = OW_SpawnKampfGroup(player, ti, at, n, vectoyaw(dir), got, 8);
++		if (unique && k > 0)
++		{
++			OW_LegendMark(type);
++		}
 +		for (int i = 0; i < k; i++)
 +		{
 +			OW_SetTeam(got[i], TEAM_ENEMY, true);
@@ -2758,22 +2799,53 @@ index 0000000..97c6f46
 +		return k;
 +	}
 +
++	int OW_EraBit()
++	{
++		return ow_aera && ow_aera->integer == 2 ? 4 : ow_aera && ow_aera->integer == 3 ? 2 : 1;
++	}
++
++	bool OW_LegendUsed(const char* type)
++	{
++		for (int i = 0; i < ow_num_legend; i++)
++		{
++			if (!Q_stricmp(ow_legend[i], type))
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
++	void OW_LegendMark(const char* type)
++	{
++		if (!OW_LegendUsed(type) && ow_num_legend < 32)
++		{
++			Q_strncpyz(ow_legend[ow_num_legend++], type, sizeof ow_legend[0]);
++		}
++	}
++
++	// known bounty hunters (rivals, nemesis, hunters at 4 wanted stars). eras: 1 Klonkriege, 2 nach Order 66, 4 Imperium
 +	struct ow_rivale_t
 +	{
 +		const char* type;
 +		const char* name;
-+		bool klon, imperium;
++		int eras;
 +	};
 +	const ow_rivale_t ow_rivalen[] = {
-+		{ "md_cadbane", "Cad Bane", true, true },
-+		{ "md_bossk", "Bossk", true, true },
-+		{ "md_embo", "Embo", true, false },
++		{ "md_cadbane", "Cad Bane", 7 },
++		{ "md_bossk", "Bossk", 7 },
++		{ "md_embo", "Embo", 3 },
++		{ "md_ven_bh", "Asajj Ventress", 1 },
++		{ "md_durge", "Durge", 1 },
++		{ "md_greedo", "Greedo", 7 },
++		{ "md_fennec", "Fennec Shand", 6 },
++		{ "md_krrsantan", "Black Krrsantan", 4 },
++		{ "boba_fett_esb", "Boba Fett", 4 },
 +	};
 +
 +	bool OW_RivalFree(const ow_rivale_t& r)
 +	{
-+		const bool imp = ow_aera && ow_aera->integer == 2;
-+		if ((imp && !r.imperium) || (!imp && !r.klon) || OWS_IsGone(r.type))
++		if (!(r.eras & OW_EraBit()) || OW_LegendUsed(r.type))
 +		{
 +			return false;
 +		}
@@ -2848,31 +2920,88 @@ index 0000000..97c6f46
 +		{
 +			OW_EventAttack(player, ow_types[lt].name, st >= 3 ? 2 + st : 1 + st, false, 0, OW_LawSeite());
 +		}
-+		if (st >= 4 && !ow_jaeger_kam)
++		const bool kk = OW_EraBit() == 1;
++		if (st >= 4)
 +		{
-+			ow_jaeger_kam = true;
-+			OW_EventAttack(player, "human_merc", 1, false, 0);
++			// 4 stars: Purge Troopers (blaster, hammer, daggers, commander) / in the Clone Wars clone commandos
++			if (kk)
++			{
++				OW_EventAttack(player, "md_clo_rc", 3, false, 0, OW_LawSeite());
++			}
++			else
++			{
++				static const char* purge[] = { "purge_trooper", "purge_trooper_hammer", "purge_trooper_dual", "purge_trooper_comm" };
++				for (int i = 0; i < 4; i++)
++				{
++					OW_EventAttack(player, purge[i], i == 3 ? 1 : 2, false, 0, OW_LawSeite());
++				}
++			}
++			// and one known bounty hunter (each one at most once per map load)
++			if (!ow_jaeger_kam)
++			{
++				ow_jaeger_kam = true;
++				int c[16], nc = 0;
++				for (int r = 0; r < static_cast<int>(sizeof ow_rivalen / sizeof ow_rivalen[0]); r++)
++				{
++					if (OW_RivalFree(ow_rivalen[r]))
++					{
++						c[nc++] = r;
++					}
++				}
++				if (nc)
++				{
++					const ow_rivale_t& r = ow_rivalen[c[Q_irand(0, nc - 1)]];
++					if (OW_EventAttack(player, r.type, 1, true, 0) > 0)
++					{
++						OW_Holonetz(va("HOLONETZ: Auf dich ist ein Kopfgeld ausgesetzt. %s hat den Auftrag angenommen.", r.name));
++					}
++				}
++			}
 +		}
 +		if (st >= 5 && !ow_inquisitor_kam)
 +		{
 +			ow_inquisitor_kam = true;
-+			if (ow_aera && ow_aera->integer == 2)
++			if (kk)
 +			{
-+				// an Inquisitor (once per map, gone for good after death)
-+				const char* inq = !OWS_IsGone("md_5thbrother") ? "md_5thbrother" : !OWS_IsGone("md_reva") ? "md_reva" : nullptr;
-+				bool here = false;
-+				for (int i = MAX_CLIENTS; i < globals.num_entities && inq; i++)
++				OW_EventAttack(player, "md_clo_rc2", 4, false, 0, OW_LawSeite()); // night ops commandos
++			}
++			else
++			{
++				// the Inquisition: two Inquisitors of this era
++				static const char* inq3[] = { "md_inquisitor_rebels", "md_2ndsister", "md_reva", "md_5thbrother" };
++				static const char* inq2[] = { "md_inquisitor_rebels", "md_5thbrother", "md_7thsister", "md_8thbrother", "md_2ndsister", "md_reva" };
++				const char** list = OW_EraBit() == 2 ? inq3 : inq2;
++				const int n = OW_EraBit() == 2 ? 4 : 6;
++				int got = 0;
++				for (int t = 0, k = Q_irand(0, n - 1); t < n && got < 2; t++, k = (k + 1) % n)
 +				{
-+					here = here || (g_entities[i].inuse && g_entities[i].NPC_type && !Q_stricmp(g_entities[i].NPC_type, inq));
++					if (!OW_LegendUsed(list[k]) && OW_EventAttack(player, list[k], 1, true, 0) > 0)
++					{
++						got++;
++					}
 +				}
-+				if (inq && !here && OW_EventAttack(player, inq, 1, true, 0) > 0)
++				if (got)
 +				{
-+					OW_Holonetz("HOLONETZ: Ein Inquisitor ist auf deiner Spur.");
++					OW_Holonetz("HOLONETZ: Die Inquisition hat deine Spur aufgenommen.");
 +				}
 +			}
-+			else if (lt >= 0)
++		}
++		if (st >= 6 && !ow_vader_kam)
++		{
++			ow_vader_kam = true;
++			const char* vt = OW_EraBit() == 2 ? "md_vader_ep3" : "md_vader";
++			if (!OW_LegendUsed(vt) && OW_EventAttack(player, vt, 1, true, 0) > 0)
 +			{
-+				OW_EventAttack(player, ow_types[lt].name, 6, false, 0, OW_LawSeite()); // a commando squad
++				for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++				{
++					gentity_t* e = &g_entities[i];
++					if (OW_IsOurs(e) && e->health > 0 && e->NPC_type && !Q_stricmp(e->NPC_type, vt))
++					{
++						e->health = e->max_health = 5000;
++						e->client->ps.stats[STAT_HEALTH] = e->client->ps.stats[STAT_MAX_HEALTH] = 5000;
++					}
++				}
++				OW_Holonetz("HOLONETZ: ... Darth Vader jagt dich.");
 +			}
 +		}
 +	}
@@ -2967,7 +3096,7 @@ index 0000000..97c6f46
 +		{
 +			fight = fight || (ow_kampfe[k].b >= 0 && OW_TypeAvailable(ow_kampfe[k].a) && OW_TypeAvailable(ow_kampfe[k].b));
 +		}
-+		int rivals[4], nr = 0;
++		int rivals[16], nr = 0;
 +		for (int r = 0; r < static_cast<int>(sizeof ow_rivalen / sizeof ow_rivalen[0]); r++)
 +		{
 +			if (OW_RivalFree(ow_rivalen[r]))
@@ -3341,8 +3470,8 @@ index 0000000..97c6f46
 +				ow_dead_seen[i] = 1;
 +				if (ow_type_of[i] >= 0 && ow_type_of[i] < ow_num_types && ow_types[ow_type_of[i]].unique)
 +				{
-+					ow_types[ow_type_of[i]].unique_dead = true; // a known character stays dead
-+					OWS_SetGone(ow_types[ow_type_of[i]].name); // ... on every map
++					// a known character is gone until the next map load (Joel 2026-12-04: no longer dead for good)
++					ow_types[ow_type_of[i]].unique_dead = true;
 +				}
 +				if (ow_player_hurt[i] && level.time - ow_player_hurt[i] < 10000 && ow_type_of[i] >= 0 &&
 +					ow_type_of[i] < ow_num_types)
@@ -3634,6 +3763,15 @@ index 0000000..97c6f46
 +	}
 +	if (!Q_stricmp(cmd, "ow_fahndung_weg"))
 +	{
++		// also forgives bad reputation (factions that attack on sight)
++		for (int k = 1; k < OW_SEITE_BANDE; k++)
++		{
++			if (OW_Ruf(k) < 0)
++			{
++				OWS_PutWert(va("ruf_%s", OW_SeiteWort(k)), 0);
++			}
++		}
++		OW_Holonetz("Fahndung geloescht. Alle Fraktionen haben dir vergeben.");
 +		ow_fahndung = 0;
 +		ow_law_seen = 0;
 +		for (auto& h : ow_hostile_until)
@@ -3857,6 +3995,23 @@ index 0000000..97c6f46
 +	return OW_Sterne();
 +}
 +
++// for the screen: factions that attack on sight because of bad reputation ("" = none)
++const char* OW_HassText()
++{
++	static char buf[128];
++	buf[0] = 0;
++	static const char* names[] = { "", "Republik", "Separatisten", "Imperium", "Rebellen", "Jedi", "Sith", "Hutten" };
++	for (int k = 1; k < OW_SEITE_BANDE; k++)
++	{
++		if (OW_Ruf(k) <= -50)
++		{
++			Q_strcat(buf, sizeof buf, buf[0] ? ", " : "");
++			Q_strcat(buf, sizeof buf, names[k]);
++		}
++	}
++	return buf;
++}
++
 +// bounty targets and their guards (g_openworld_quest.cpp): placed by themselves, never come back after death
 +void OW_AddFixedNear(const char* types, const char* name, const char* show, const char* role, const char* seite,
 +	const int quest, const int ab, const int bis, const char* near)
@@ -3903,7 +4058,7 @@ index 0000000..97c6f46
 +	}
 +	else if (ow_type_of[entnum] >= 0 && ow_types[ow_type_of[entnum]].unique)
 +	{
-+		OWS_SetGone(ow_types[ow_type_of[entnum]].name);
++		ow_types[ow_type_of[entnum]].unique_dead = true; // back after the next map load
 +	}
 +	ow_leaving[entnum] = level.time + 3000;
 +	ow_next_roam[entnum] = 0x7fffffff;
@@ -3930,15 +4085,20 @@ index 0000000..97c6f46
 +{
 +	if (entnum >= MAX_CLIENTS && entnum < MAX_GENTITIES)
 +	{
++		gentity_t* e = &g_entities[entnum];
++		if (ow_gun_of[entnum] && e->client && e->client->ps.weapon == WP_MELEE)
++		{
++			G_SetWeapon(e, ow_gun_of[entnum]);
++		}
 +		ow_hostile_until[entnum] = 0x7fffffff;
 +	}
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..e04da01
+index 0000000..1192a0e
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,1210 @@
+@@ -0,0 +1,1223 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -4004,6 +4164,7 @@ index 0000000..e04da01
 +extern void OW_RufWortAdd(const char* seite, int n);
 +extern void OW_FahndungDialog(int n);
 +extern int OW_FahndungSterne();
++extern const char* OW_HassText();
 +extern int OWS_GetWert(const char* name);
 +extern void OWS_PutWert(const char* name, int n);
 +
@@ -5001,17 +5162,29 @@ index 0000000..e04da01
 +	{
 +		// wanted stars, top right
 +		const int st = OW_FahndungSterne();
++		const int fnt = cgs.media.qhFontMedium;
++		const vec4_t red = { 1.0f, 0.3f, 0.2f, 0.95f };
 +		if (st > 0 && !(owd_active && owd_journal))
 +		{
-+			const vec4_t red = { 1.0f, 0.3f, 0.2f, 0.95f };
-+			char t[32] = "FAHNDUNG ";
++			char t[40] = "FAHNDUNG ";
 +			for (int i = 0; i < 5; i++)
 +			{
 +				Q_strcat(t, sizeof t, i < st ? "*" : "-");
 +			}
-+			const int fnt = cgs.media.qhFontMedium;
++			if (st >= 6)
++			{
++				Q_strcat(t, sizeof t, "  VADER");
++			}
 +			const int tw = cgi_R_Font_StrLenPixels(t, fnt, 0.7f);
 +			cgi_R_Font_DrawString(632 - tw, 8, t, red, fnt, -1, 0.7f);
++		}
++		const char* hass = OW_HassText();
++		if (hass[0] && !(owd_active && owd_journal))
++		{
++			// bad reputation: these factions attack on sight (stays after reloading, unlike the stars)
++			const char* t = va("VERHASST: %s", hass);
++			const int tw = cgi_R_Font_StrLenPixels(t, fnt, 0.55f);
++			cgi_R_Font_DrawString(632 - tw, st > 0 ? 26 : 8, t, red, fnt, -1, 0.55f);
 +		}
 +	}
 +	if (owd_active && owd_journal)
