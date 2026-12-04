@@ -66,10 +66,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..2762eb9
+index 0000000..e0b0dbb
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,4124 @@
+@@ -0,0 +1,4110 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -2985,15 +2985,22 @@ index 0000000..2762eb9
 +		if (level.time >= ow_next_decay)
 +		{
 +			ow_next_decay = level.time + 1000;
-+			bool hunted = false;
-+			for (int i = MAX_CLIENTS; i < globals.num_entities && !hunted; i++)
++			// pursuers that see the player count as activity too
++			for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
 +			{
-+				hunted = ow_event_npc[i] == 3 && OW_IsOurs(&g_entities[i]) && g_entities[i].health > 0 &&
-+					Distance(g_entities[i].currentOrigin, player->currentOrigin) < 2500.0f;
++				const gentity_t* e = &g_entities[i];
++				if (ow_event_npc[i] == 3 && OW_IsOurs(e) && e->health > 0 && OW_SeesPlayer(e, 1500.0f))
++				{
++					ow_law_seen = level.time;
++					break;
++				}
 +			}
-+			if (!hunted && level.time - ow_law_seen > 10000)
++			// one minute without activity: one star less, then the next one after another minute
++			if (ow_fahndung > 0 && level.time - ow_law_seen > 60000)
 +			{
-+				OW_FahndungAdd(-2); // nobody after the player and out of sight: the hunt slowly stops
++				ow_fahndung = ow_fahndung % 100 ? ow_fahndung / 100 * 100 : ow_fahndung - 100;
++				ow_fahndung = ow_fahndung < 0 ? 0 : ow_fahndung;
++				ow_law_seen = level.time;
 +			}
 +		}
 +		const int st = OW_Sterne();
@@ -3003,9 +3010,9 @@ index 0000000..2762eb9
 +			if (st > ow_fahndung_sterne)
 +			{
 +				ow_next_verfolger = level.time + 3000; // a squad comes right away
-+				static const char* was[6] = { "", "Mehr Patrouillen suchen dich.", "Die Truppen kennen jetzt dein Gesicht.",
-+					"Ein Elitetrupp ist unterwegs.", "Ein Kopfgeld ist auf dich ausgesetzt.",
-+					"Hoechste Fahndungsstufe. Sie schicken ihre Besten." };
++				static const char* was[6] = { "", "Eine Patrouille sucht dich.", "Die Truppen kennen jetzt dein Gesicht.",
++					"Sie suchen dich. Noch kannst du entkommen.", "Truppen der Inquisition sind unterwegs.",
++					"Die Inquisitoren selbst jagen dich." };
 +				OW_Holonetz(va("FAHNDUNG: %d Stern%s. %s", st, st == 1 ? "" : "e", was[st > 5 ? 5 : st]));
 +			}
 +			else if (st == 0)
@@ -3035,27 +3042,6 @@ index 0000000..2762eb9
 +			else
 +			{
 +				OW_SpawnTrupp(player, "purge_trooper_comm|purge_trooper|purge_trooper_hammer|purge_trooper_dual", 7, OW_LawSeite());
-+			}
-+			// and one known bounty hunter (each one at most once per map load)
-+			if (!ow_jaeger_kam)
-+			{
-+				ow_jaeger_kam = true;
-+				int c[16], nc = 0;
-+				for (int r = 0; r < static_cast<int>(sizeof ow_rivalen / sizeof ow_rivalen[0]); r++)
-+				{
-+					if (OW_RivalFree(ow_rivalen[r]))
-+					{
-+						c[nc++] = r;
-+					}
-+				}
-+				if (nc)
-+				{
-+					const ow_rivale_t& r = ow_rivalen[c[Q_irand(0, nc - 1)]];
-+					if (OW_EventAttack(player, r.type, 1, true, 0) > 0)
-+					{
-+						OW_Holonetz(va("HOLONETZ: Auf dich ist ein Kopfgeld ausgesetzt. %s hat den Auftrag angenommen.", r.name));
-+					}
-+				}
 +			}
 +		}
 +		if (st >= 5 && !ow_inquisitor_kam)
