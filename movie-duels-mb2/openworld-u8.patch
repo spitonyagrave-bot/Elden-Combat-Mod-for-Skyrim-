@@ -66,10 +66,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..1e3dd83
+index 0000000..8d22d77
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,3455 @@
+@@ -0,0 +1,3697 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -110,6 +110,8 @@ index 0000000..1e3dd83
 +extern const char* OWB_Spontan();
 +extern void OW_Holonetz(const char* text);
 +extern void OWS_AddDing(const char* name, int n);
++extern int OWS_GetWert(const char* name);
++extern void OWS_PutWert(const char* name, int n);
 +void OW_MakeHostile(int entnum);
 +
 +namespace
@@ -324,6 +326,14 @@ index 0000000..1e3dd83
 +	int ow_last_pick_a = -1, ow_last_pick_b = -1;
 +
 +	// loot: 1 = already searched. A bounty target's corpse holds his head (proof for the reward)
++	// reputation and wanted level
++	int ow_player_hurt[MAX_GENTITIES]; // level.time when the player last hurt this NPC
++	int ow_fahndung = 0;               // wanted points, 100 = one star, max 500
++	int ow_fahndung_sterne = 0;        // stars last shown
++	int ow_law_seen = 0;               // last time law troops were after the player
++	int ow_next_decay = 0;
++	int ow_next_verfolger = 0;
++	bool ow_jaeger_kam = false, ow_inquisitor_kam = false;
 +	char ow_looted[MAX_GENTITIES];
 +	char ow_corpse_kopf[MAX_GENTITIES][40];
 +
@@ -1152,6 +1162,72 @@ index 0000000..1e3dd83
 +
 +	// Troops of a faction turn on the player when he is on the other side (clones vs. Sith, stormtroopers vs. Jedi)
 +	// does this NPC see the player with an ignited lightsaber close by?
++	const char* OW_SeiteWort(const int seite)
++	{
++		static const char* names[] = { "keine", "republik", "separatisten", "imperium", "rebellen", "jedi", "sith",
++			"hutten", "bande" };
++		return seite >= 0 && seite <= OW_SEITE_BANDE ? names[seite] : "keine";
++	}
++
++	int OW_Ruf(const int seite)
++	{
++		return seite > 0 ? OWS_GetWert(va("ruf_%s", OW_SeiteWort(seite))) : 0;
++	}
++
++	void OW_RufAddSeite(const int seite, const int n)
++	{
++		if (seite <= 0 || seite == OW_SEITE_BANDE)
++		{
++			return; // gangs have no reputation
++		}
++		int r = OW_Ruf(seite) + n;
++		r = r > 100 ? 100 : r < -100 ? -100 : r;
++		OWS_PutWert(va("ruf_%s", OW_SeiteWort(seite)), r);
++	}
++
++	// the faction that hunts criminals: Republic in the Clone Wars (also after Order 66), else the Empire
++	int OW_LawSeite()
++	{
++		return ow_aera && ow_aera->integer == 2 ? OW_SEITE_IMPERIUM : OW_SEITE_REPUBLIK;
++	}
++
++	int OW_Sterne()
++	{
++		return ow_fahndung / 100;
++	}
++
++	void OW_FahndungAdd(const int n)
++	{
++		ow_fahndung += n;
++		ow_fahndung = ow_fahndung < 0 ? 0 : ow_fahndung > 599 ? 599 : ow_fahndung;
++		if (n > 0)
++		{
++			ow_law_seen = level.time;
++		}
++	}
++
++	// the enemy of a faction (killing one makes the other one like you)
++	int OW_Gegenseite(const int seite)
++	{
++		switch (seite)
++		{
++		case OW_SEITE_REPUBLIK: return OW_SEITE_SEPARATISTEN;
++		case OW_SEITE_SEPARATISTEN: return OW_SEITE_REPUBLIK;
++		case OW_SEITE_IMPERIUM: return OW_SEITE_REBELLEN;
++		case OW_SEITE_REBELLEN: return OW_SEITE_IMPERIUM;
++		case OW_SEITE_JEDI: return OW_SEITE_SITH;
++		case OW_SEITE_SITH: return OW_SEITE_JEDI;
++		default: return 0;
++		}
++	}
++
++	bool OW_SeesPlayer(const gentity_t* npc, const float range)
++	{
++		const gentity_t* pl = &g_entities[0];
++		return pl->inuse && pl->client && Distance(npc->currentOrigin, pl->currentOrigin) < range &&
++			OW_PlayerCanSee(pl, npc->currentOrigin);
++	}
++
 +	bool OW_SeesSaber(const gentity_t* npc)
 +	{
 +		const gentity_t* pl = &g_entities[0];
@@ -1189,9 +1265,26 @@ index 0000000..1e3dd83
 +		const float dist = pl->inuse ? Distance(npc->currentOrigin, pl->currentOrigin) : 99999.0f;
 +		// Being on the other side alone is not enough: troops only attack when they recognise the player
 +		// (lightsaber ignited close by and in sight), or when he attacked their faction in the last minute.
-+		if (rel < 0 && OW_SeesSaber(npc))
++		const int ruf = OW_Ruf(t.seite);
++		const bool law = t.seite == OW_LawSeite();
++		// good reputation (50+): guards let the player pass even with a drawn weapon
++		if (rel < 0 && ruf < 50 && OW_SeesSaber(npc))
 +		{
++			if (law && ow_hostile_until[n] < level.time)
++			{
++				OW_FahndungAdd(10);
++			}
 +			ow_hostile_until[n] = level.time + 6000; // saber away: they calm down after a few seconds
++		}
++		// very bad reputation (-50 or worse): the faction attacks on sight, weapon or not.
++		// Wanted with 2+ stars: the law recognises the player's face.
++		if ((ruf <= -50 && OW_SeesPlayer(npc, 1000.0f)) || (law && OW_Sterne() >= 2 && OW_SeesPlayer(npc, 900.0f)))
++		{
++			ow_hostile_until[n] = level.time + 6000;
++		}
++		if (law && ow_hostile_until[n] > level.time && OW_SeesPlayer(npc, 1500.0f))
++		{
++			ow_law_seen = level.time;
 +		}
 +		const bool alarm = t.seite < 16 && ow_alarm[t.seite] > level.time && dist < 2000.0f;
 +		team_t want = TEAM_NEUTRAL;
@@ -1307,6 +1400,7 @@ index 0000000..1e3dd83
 +		ow_kampf_id[npc->s.number] = 0;
 +		ow_event_npc[npc->s.number] = 0;
 +		ow_looted[npc->s.number] = 0;
++		ow_player_hurt[npc->s.number] = 0;
 +		ow_corpse_kopf[npc->s.number][0] = 0;
 +		ow_next_roam[npc->s.number] = level.time + Q_irand(2000, 8000);
 +
@@ -2584,8 +2678,17 @@ index 0000000..1e3dd83
 +		return false;
 +	}
 +
-+	int OW_EventType(const char* name, const bool unique)
++	int OW_EventType(const char* name, const bool unique, const int seite = OW_SEITE_KEINE)
 +	{
++		for (int i = 0; i < ow_num_types; i++)
++		{
++			const ow_type_t& t = ow_types[i];
++			if (t.hidden && t.role == OW_GEGNER && t.unique == unique && t.seite == seite &&
++				!Q_stricmp(t.name, name))
++			{
++				return t.weight > 0 ? i : -1; // used before on this map
++			}
++		}
 +		if (ow_num_types >= OW_MAX_TYPES)
 +		{
 +			return -1;
@@ -2597,21 +2700,22 @@ index 0000000..1e3dd83
 +		t.role = OW_GEGNER;
 +		t.group = 1;
 +		t.unique = unique;
-+		t.seite = OW_SEITE_KEINE;
++		t.seite = seite;
 +		t.hidden = true;
 +		NPC_PrecacheByClassName(t.name);
 +		return ow_num_types++;
 +	}
 +
 +	// attackers that come for the player
-+	int OW_EventAttack(const gentity_t* player, const char* type, const int n, const bool unique, const int flag)
++	int OW_EventAttack(const gentity_t* player, const char* type, const int n, const bool unique, const int flag,
++		const int seite = OW_SEITE_KEINE)
 +	{
 +		vec3_t at;
 +		if (!OW_EventSpot(player, at))
 +		{
 +			return 0;
 +		}
-+		const int ti = OW_EventType(type, unique);
++		const int ti = OW_EventType(type, unique, seite);
 +		if (ti < 0)
 +		{
 +			return 0;
@@ -2668,8 +2772,91 @@ index 0000000..1e3dd83
 +		return true;
 +	}
 +
++	// the law type of this map's list (troops that hunt the player), -1 = no law here (Hutt space)
++	int OW_LawType()
++	{
++		int pick[32], np = 0;
++		for (int i = 0; i < ow_num_types && np < 32; i++)
++		{
++			const ow_type_t& t = ow_types[i];
++			if (!t.hidden && !t.unique && t.seite == OW_LawSeite() && (t.role == OW_TRUPP || t.role == OW_WACHE) &&
++				OW_TypeAvailable(i))
++			{
++				pick[np++] = i;
++			}
++		}
++		return np ? pick[Q_irand(0, np - 1)] : -1;
++	}
++
++	void OW_FahndungThink(const gentity_t* player)
++	{
++		if (level.time >= ow_next_decay)
++		{
++			ow_next_decay = level.time + 1000;
++			if (level.time - ow_law_seen > 10000)
++			{
++				OW_FahndungAdd(-2); // out of sight: the hunt slowly stops
++			}
++		}
++		const int st = OW_Sterne();
++		if (st != ow_fahndung_sterne)
++		{
++			OWS_PutWert("fahndung", ow_fahndung);
++			if (st > ow_fahndung_sterne)
++			{
++				static const char* was[6] = { "", "Mehr Patrouillen suchen dich.", "Die Truppen kennen jetzt dein Gesicht.",
++					"Ein Elitetrupp ist unterwegs.", "Ein Kopfgeld ist auf dich ausgesetzt.",
++					"Hoechste Fahndungsstufe. Sie schicken ihre Besten." };
++				OW_Holonetz(va("FAHNDUNG: %d Stern%s. %s", st, st == 1 ? "" : "e", was[st > 5 ? 5 : st]));
++			}
++			else if (st == 0)
++			{
++				OW_Holonetz("FAHNDUNG: Sie haben deine Spur verloren.");
++			}
++			ow_fahndung_sterne = st;
++		}
++		if (st <= 0 || level.time < ow_next_verfolger)
++		{
++			return;
++		}
++		ow_next_verfolger = level.time + 60000 - st * 8000;
++		const int lt = OW_LawType();
++		if (lt >= 0)
++		{
++			OW_EventAttack(player, ow_types[lt].name, st >= 3 ? 2 + st : 1 + st, false, 0, OW_LawSeite());
++		}
++		if (st >= 4 && !ow_jaeger_kam)
++		{
++			ow_jaeger_kam = true;
++			OW_EventAttack(player, "human_merc", 1, false, 0);
++		}
++		if (st >= 5 && !ow_inquisitor_kam)
++		{
++			ow_inquisitor_kam = true;
++			if (ow_aera && ow_aera->integer == 2)
++			{
++				// an Inquisitor (once per map, gone for good after death)
++				const char* inq = !OWS_IsGone("md_5thbrother") ? "md_5thbrother" : !OWS_IsGone("md_reva") ? "md_reva" : nullptr;
++				bool here = false;
++				for (int i = MAX_CLIENTS; i < globals.num_entities && inq; i++)
++				{
++					here = here || (g_entities[i].inuse && g_entities[i].NPC_type && !Q_stricmp(g_entities[i].NPC_type, inq));
++				}
++				if (inq && !here && OW_EventAttack(player, inq, 1, true, 0) > 0)
++				{
++					OW_Holonetz("HOLONETZ: Ein Inquisitor ist auf deiner Spur.");
++				}
++			}
++			else if (lt >= 0)
++			{
++				OW_EventAttack(player, ow_types[lt].name, 6, false, 0, OW_LawSeite()); // a commando squad
++			}
++		}
++	}
++
 +	void OW_EventThink(const gentity_t* player)
 +	{
++		OW_FahndungThink(player);
 +		// reward for an event fight: paid when all attackers / enemies of the event are gone
 +		if (ow_event_pay > 0)
 +		{
@@ -2815,6 +3002,15 @@ index 0000000..1e3dd83
 +	memset(ow_kampf_id, 0, sizeof ow_kampf_id);
 +	memset(ow_event_npc, 0, sizeof ow_event_npc);
 +	memset(ow_looted, 0, sizeof ow_looted);
++	memset(ow_player_hurt, 0, sizeof ow_player_hurt);
++	// a journey cools things down by one star
++	ow_fahndung = OWS_GetWert("fahndung") - 100;
++	ow_fahndung = ow_fahndung < 0 ? 0 : ow_fahndung;
++	ow_fahndung_sterne = OW_Sterne();
++	ow_law_seen = 0;
++	ow_next_decay = level.time + 1000;
++	ow_next_verfolger = level.time + 40000;
++	ow_jaeger_kam = ow_inquisitor_kam = false;
 +	memset(ow_corpse_kopf, 0, sizeof ow_corpse_kopf);
 +	ow_event_pay = 0;
 +	ow_event_time = level.time + Q_irand(15000, 30000);
@@ -2969,8 +3165,16 @@ index 0000000..1e3dd83
 +				if (ow_alarm[ow_types[ti].seite] < level.time)
 +				{
 +					OW_Debug("Alarm: du hast %s angegriffen", ow_types[ti].name);
++					if (ow_types[ti].seite == OW_LawSeite())
++					{
++						OW_FahndungAdd(15);
++					}
 +				}
 +				ow_alarm[ow_types[ti].seite] = level.time + 30000;
++			}
++			if (e->health < ow_last_hp[i] && e->enemy == player)
++			{
++				ow_player_hurt[i] = level.time;
 +			}
 +			ow_last_hp[i] = e->health;
 +		}
@@ -2996,6 +3200,19 @@ index 0000000..1e3dd83
 +					ow_types[ow_type_of[i]].unique_dead = true; // a known character stays dead
 +					OWS_SetGone(ow_types[ow_type_of[i]].name); // ... on every map
 +				}
++				if (ow_player_hurt[i] && level.time - ow_player_hurt[i] < 10000 && ow_type_of[i] >= 0 &&
++					ow_type_of[i] < ow_num_types)
++				{
++					// the player killed him: his faction likes the player less, their enemies more
++					const int ks = ow_types[ow_type_of[i]].seite;
++					OW_RufAddSeite(ks, -5);
++					OW_RufAddSeite(OW_Gegenseite(ks), 2);
++					if (ks == OW_LawSeite())
++					{
++						OW_FahndungAdd(40);
++					}
++				}
++				ow_player_hurt[i] = 0;
 +				if (ow_event_npc[i] == 1 && Distance(e->currentOrigin, player->currentOrigin) < 1500.0f)
 +				{
 +					ow_event_pay += ow_event_reward;
@@ -3449,6 +3666,31 @@ index 0000000..1e3dd83
 +	return n;
 +}
 +
++// reputation / wanted level for dialogues ("ruf hutten +5", "fahndung -100", "braucht ruf ...", "braucht fahndung N")
++int OW_RufWort(const char* seite)
++{
++	return OW_Ruf(OW_SeiteFromWord(seite));
++}
++
++void OW_RufWortAdd(const char* seite, const int n)
++{
++	OW_RufAddSeite(OW_SeiteFromWord(seite), n);
++}
++
++void OW_FahndungDialog(const int n)
++{
++	OW_FahndungAdd(n);
++	if (n < 0)
++	{
++		ow_law_seen = 0;
++	}
++}
++
++int OW_FahndungSterne()
++{
++	return OW_Sterne();
++}
++
 +// bounty targets and their guards (g_openworld_quest.cpp): placed by themselves, never come back after death
 +void OW_AddFixedNear(const char* types, const char* name, const char* show, const char* role, const char* seite,
 +	const int quest, const int ab, const int bis, const char* near)
@@ -3527,10 +3769,10 @@ index 0000000..1e3dd83
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..cb31178
+index 0000000..f78f3a0
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,1151 @@
+@@ -0,0 +1,1194 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -3592,6 +3834,10 @@ index 0000000..cb31178
 +extern bool OWB_Check(const char* what, const char* arg);
 +extern void OWB_Expand(const char* in, char* out, int size, int npc);
 +extern int OW_Loot(const gentity_t* player, char lines[][200], int max_lines);
++extern int OW_RufWort(const char* seite);
++extern void OW_RufWortAdd(const char* seite, int n);
++extern void OW_FahndungDialog(int n);
++extern int OW_FahndungSterne();
 +
 +namespace
 +{
@@ -3947,6 +4193,19 @@ index 0000000..cb31178
 +			{
 +				return true;
 +			}
++			if (!Q_stricmp(w[0], "braucht") && !Q_stricmp(w[1], "ruf"))
++			{
++				const int need = atoi(w[3]);
++				const int r = OW_RufWort(w[2]);
++				if (need >= 0 ? r < need : r > need)
++				{
++					return true;
++				}
++			}
++			if (!Q_stricmp(w[0], "braucht") && !Q_stricmp(w[1], "fahndung") && OW_FahndungSterne() < atoi(w[2]))
++			{
++				return true;
++			}
 +			if (!Q_stricmp(w[0], "braucht") && (!Q_stricmp(w[1], "brett") || !Q_stricmp(w[1], "rang")) &&
 +				!OWB_Check(w[1], w[2]))
 +			{
@@ -4163,6 +4422,16 @@ index 0000000..cb31178
 +			else if (!Q_stricmp(w1, "brett"))
 +			{
 +				OWB_Command(w2, w3);
++			}
++			else if (!Q_stricmp(w1, "ruf"))
++			{
++				OW_RufWortAdd(w2, atoi(w3));
++				OWD_Feedback(va("Ruf %s %+d", w2, atoi(w3)));
++			}
++			else if (!Q_stricmp(w1, "fahndung"))
++			{
++				OW_FahndungDialog(atoi(w2));
++				OWD_Feedback(atoi(w2) < 0 ? "Fahndung sinkt" : "Fahndung steigt");
 +			}
 +			else if (!Q_stricmp(w1, "abgang") && npc_num >= 0)
 +			{
@@ -4547,6 +4816,22 @@ index 0000000..cb31178
 +// ----------------------------------------------------------------------
 +void OW_DrawDialog()
 +{
++	{
++		// wanted stars, top right
++		const int st = OW_FahndungSterne();
++		if (st > 0 && !(owd_active && owd_journal))
++		{
++			const vec4_t red = { 1.0f, 0.3f, 0.2f, 0.95f };
++			char t[32] = "FAHNDUNG ";
++			for (int i = 0; i < 5; i++)
++			{
++				Q_strcat(t, sizeof t, i < st ? "*" : "-");
++			}
++			const int fnt = cgs.media.qhFontMedium;
++			const int tw = cgi_R_Font_StrLenPixels(t, fnt, 0.7f);
++			cgi_R_Font_DrawString(632 - tw, 8, t, red, fnt, -1, 0.7f);
++		}
++	}
 +	if (owd_active && owd_journal)
 +	{
 +		OWD_DrawJournal();
@@ -4684,10 +4969,10 @@ index 0000000..cb31178
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..6093d85
+index 0000000..4056ba4
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,1578 @@
+@@ -0,0 +1,1607 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -4718,6 +5003,9 @@ index 0000000..6093d85
 +extern void OW_AddFixedNear(const char* types, const char* name, const char* show, const char* role, const char* seite,
 +	int quest, int ab, int bis, const char* near);
 +extern const char* OW_FixName(int entnum);
++extern void OW_RufWortAdd(const char* seite, int n);
++extern int OW_RufWort(const char* seite);
++extern int OW_FahndungSterne();
 +
 +namespace
 +{
@@ -5684,6 +5972,7 @@ index 0000000..6093d85
 +		}
 +		if (ok)
 +		{
++			OW_RufWortAdd("hutten", 3); // Jabba remembers who works well
 +			const int before = OWB_Rang();
 +			OWS_SetWert("gilde", OWS_Wert("gilde") + 1);
 +			const int after = OWB_Rang();
@@ -5829,6 +6118,16 @@ index 0000000..6093d85
 +// ----------------------------------------------------------------------
 +// Bounty board, guild rank (dialogue commands "brett ...", conditions "braucht brett/rang")
 +// ----------------------------------------------------------------------
++int OWS_GetWert(const char* name)
++{
++	return OWS_Wert(name);
++}
++
++void OWS_PutWert(const char* name, const int n)
++{
++	OWS_SetWert(name, n);
++}
++
 +int OWB_GildenRang()
 +{
 +	return OWB_Rang();
@@ -6192,6 +6491,21 @@ index 0000000..6093d85
 +		const int g = OWS_Wert("gilde");
 +		add(r < 4 ? va("^3GILDENRANG:^7 %s (%d Auftraege erledigt, naechster Rang ab %d)", owb_rang_name[r], g, owb_rang_ab[r + 1])
 +			: va("^3GILDENRANG:^7 %s (%d Auftraege erledigt)", owb_rang_name[r], g));
++		const int st = OW_FahndungSterne();
++		add(st > 0 ? va("^3FAHNDUNG:^1 %d Stern%s", st, st == 1 ? "" : "e") : "^3FAHNDUNG:^7 keine");
++		static const char* fr[] = { "republik", "separatisten", "imperium", "rebellen", "jedi", "sith", "hutten" };
++		static const char* fn[] = { "Republik", "Separatisten", "Imperium", "Rebellen", "Jedi-Orden", "Sith", "Hutten" };
++		char line[200] = "^3RUF:^7 ";
++		int nr = 0;
++		for (int i = 0; i < 7; i++)
++		{
++			const int r = OW_RufWort(fr[i]);
++			if (r)
++			{
++				Q_strcat(line, sizeof line, va("%s%s %s%+d^7", nr++ ? ", " : "", fn[i], r >= 50 ? "^2" : r <= -50 ? "^1" : "", r));
++			}
++		}
++		add(nr ? line : "^3RUF:^7 noch bei niemandem bekannt");
 +		add("");
 +	}
 +	add("^3AKTIVE QUESTS");
