@@ -66,10 +66,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..8d22d77
+index 0000000..19b6824
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,3697 @@
+@@ -0,0 +1,3815 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -324,6 +324,8 @@ index 0000000..8d22d77
 +	int ow_event_pay = 0;
 +	int ow_event_reward = 0; // credits per kill
 +	int ow_last_pick_a = -1, ow_last_pick_b = -1;
++	bool ow_event_near = false; // attackers start close (ambush)
++	int ow_nemesis_ent = -1, ow_nemesis_stufe = 0, ow_nemesis_ri = 0;
 +
 +	// loot: 1 = already searched. A bounty target's corpse holds his head (proof for the reward)
 +	// reputation and wanted level
@@ -2667,7 +2669,7 @@ index 0000000..8d22d77
 +		{
 +			const int si = Q_irand(0, ow_num_spots - 1);
 +			const float d = Distance(ow_spots[si], player->currentOrigin);
-+			if (d < 1000.0f || d > 2200.0f || ow_spot_open[si] < 4 || OW_PlayerCanSee(player, ow_spots[si]) ||
++			if (d < (ow_event_near ? 450.0f : 1000.0f) || d > (ow_event_near ? 900.0f : 2200.0f) || ow_spot_open[si] < 4 || OW_PlayerCanSee(player, ow_spots[si]) ||
 +				!OW_SpotFits(ow_spots[si]))
 +			{
 +				continue;
@@ -2854,9 +2856,65 @@ index 0000000..8d22d77
 +		}
 +	}
 +
++	// the nemesis flees at low health and comes back stronger; the 5th time he gives up and is caught
++	void OW_NemesisThink(const gentity_t* player)
++	{
++		if (ow_nemesis_ent < 0)
++		{
++			return;
++		}
++		gentity_t* e = &g_entities[ow_nemesis_ent];
++		if (!OW_IsOurs(e) || ow_event_npc[ow_nemesis_ent] != 2 || e->health <= 0)
++		{
++			ow_nemesis_ent = -1;
++			return;
++		}
++		if (e->health > e->max_health * 35 / 100)
++		{
++			return;
++		}
++		const ow_rivale_t& r = ow_rivalen[ow_nemesis_ri];
++		const int n = ow_nemesis_ent;
++		ow_nemesis_ent = -1;
++		ow_event_npc[n] = 0;
++		ow_hostile_until[n] = 0;
++		OW_SetTeam(e, TEAM_NEUTRAL, false);
++		G_ClearEnemy(e);
++		if (ow_nemesis_stufe >= 4)
++		{
++			// caught: off to Jabba (gone from the galaxy for good)
++			OWS_SetGone(r.type);
++			OWS_AddDing(va("Gefangener_%s", r.type + 3), 1);
++			OWS_PutWert("nemesis", 0);
++			OWS_PutWert("nemesis_gefangen", OWS_GetWert("nemesis_gefangen") + 1);
++			OW_Holonetz(va("HOLONETZ: %s gibt auf und ergibt sich! Bring ihn zu Jabbas Vermittler, er zahlt 2000 Credits.", r.name));
++		}
++		else
++		{
++			OWS_PutWert(va("nemesis_%s", r.type), ow_nemesis_stufe + 1);
++			OW_Holonetz(va("HOLONETZ: %s entkommt - er kommt wieder.", r.name));
++		}
++		// walks off and vanishes
++		ow_leaving[n] = level.time + 3000;
++		ow_next_roam[n] = 0x7fffffff;
++		vec3_t dir, target;
++		VectorSubtract(e->currentOrigin, player->currentOrigin, dir);
++		dir[2] = 0;
++		VectorNormalize(dir);
++		VectorMA(e->currentOrigin, 400.0f, dir, target);
++		trace_t tr;
++		gi.trace(&tr, e->currentOrigin, ow_mins, ow_maxs, target, n, MASK_NPCSOLID, static_cast<EG2_Collision>(0), 0);
++		if (e->NPC)
++		{
++			e->NPC->scriptFlags &= ~(SCF_WALKING | SCF_LOOK_FOR_ENEMIES);
++			NPC_SetMoveGoal(e, tr.endpos, 16, qfalse);
++		}
++	}
++
 +	void OW_EventThink(const gentity_t* player)
 +	{
 +		OW_FahndungThink(player);
++		OW_NemesisThink(player);
 +		// reward for an event fight: paid when all attackers / enemies of the event are gone
 +		if (ow_event_pay > 0)
 +		{
@@ -2897,7 +2955,8 @@ index 0000000..8d22d77
 +			}
 +		}
 +		// weights: 0 fight, 1 rival, 2 wanted person, 3 Tusken raid
-+		int w[4] = { fight ? 3 : 0, rang >= 1 && nr ? 1 + rang / 2 : 0, 3, wueste ? 2 : 0 };
++		// the informant of the hideout finds more wanted people
++		int w[4] = { fight ? 3 : 0, rang >= 1 && nr ? 1 + rang / 2 : 0, OWS_GetWert("v_informant") > 0 ? 7 : 3, wueste ? 2 : 0 };
 +		int total = w[0] + w[1] + w[2] + w[3];
 +		int pick = -1;
 +		for (int r = Q_irand(1, total), k = 0; k < 4 && total > 0; k++)
@@ -2924,18 +2983,59 @@ index 0000000..8d22d77
 +		}
 +		else if (pick == 1)
 +		{
-+			const ow_rivale_t& r = ow_rivalen[rivals[Q_irand(0, nr - 1)]];
-+			if (OW_EventAttack(player, r.type, 1, true, 2) > 0)
++			// the nemesis: always the same hunter until he is caught or dead
++			int ri = rivals[Q_irand(0, nr - 1)];
++			const int nem = OWS_GetWert("nemesis") - 1;
++			for (int k = 0; k < nr; k++)
++			{
++				ri = rivals[k] == nem ? nem : ri;
++			}
++			if (nem < 0)
++			{
++				OWS_PutWert("nemesis", ri + 1);
++			}
++			const ow_rivale_t& r = ow_rivalen[ri];
++			const int stufe = OWS_GetWert(va("nemesis_%s", r.type));
++			ow_event_near = stufe >= 4; // from level 4 on: an ambush close by
++			const int got = OW_EventAttack(player, r.type, 1, true, 2);
++			ow_event_near = false;
++			if (got > 0)
 +			{
 +				for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
 +				{
-+					if (ow_event_npc[i] == 2 && OW_IsOurs(&g_entities[i]) && !g_entities[i].fullName)
++					gentity_t* e = &g_entities[i];
++					if (ow_event_npc[i] == 2 && OW_IsOurs(e) && e->health > 0)
 +					{
-+						g_entities[i].fullName = G_NewString(r.name);
++						if (!e->fullName)
++						{
++							e->fullName = G_NewString(r.name);
++						}
++						// stronger every time he comes back
++						const int hp = 300 + stufe * 150;
++						e->health = e->max_health = hp;
++						e->client->ps.stats[STAT_HEALTH] = e->client->ps.stats[STAT_MAX_HEALTH] = hp;
++						ow_nemesis_ent = i;
++						ow_nemesis_stufe = stufe;
++						ow_nemesis_ri = ri;
 +					}
 +				}
-+				OW_Holonetz(va("HOLONETZ: Die Gilde warnt: %s jagt dieselben Kopfgelder wie du und ist ganz in der Naehe. Er kommt dich holen.",
-+					r.name));
++				if (stufe >= 3)
++				{
++					OW_EventAttack(player, "human_merc", stufe >= 4 ? 3 : 2, false, 0); // his helpers
++				}
++				if (stufe >= 4)
++				{
++					OW_Holonetz(va("FUNKSPRUCH: \"Ich hab ihn - zuschlagen!\" Das ist %s. Ein Hinterhalt!", r.name));
++				}
++				else if (stufe > 0)
++				{
++					OW_Holonetz(va("HOLONETZ: %s ist zurueck (zum %d. Mal) und staerker als vorher. Er will Rache.", r.name, stufe + 1));
++				}
++				else
++				{
++					OW_Holonetz(va("HOLONETZ: Die Gilde warnt: %s jagt dieselben Kopfgelder wie du und ist ganz in der Naehe. Er kommt dich holen.",
++						r.name));
++				}
 +			}
 +		}
 +		else if (pick == 2)
@@ -3011,6 +3111,7 @@ index 0000000..8d22d77
 +	ow_next_decay = level.time + 1000;
 +	ow_next_verfolger = level.time + 40000;
 +	ow_jaeger_kam = ow_inquisitor_kam = false;
++	ow_nemesis_ent = -1;
 +	memset(ow_corpse_kopf, 0, sizeof ow_corpse_kopf);
 +	ow_event_pay = 0;
 +	ow_event_time = level.time + Q_irand(15000, 30000);
@@ -3219,6 +3320,9 @@ index 0000000..8d22d77
 +				}
 +				else if (ow_event_npc[i] == 2)
 +				{
++					OWS_PutWert("rivalen_besiegt", OWS_GetWert("rivalen_besiegt") + 1);
++					OWS_PutWert("nemesis", 0); // a new nemesis may come
++					ow_nemesis_ent = -1;
 +					gi.cvar_set("ow_credits", va("%d", gi.cvar("ow_credits", "0", CVAR_ARCHIVE)->integer + 250));
 +					OW_Holonetz(va("HOLONETZ: Die Gilde meldet: %s ist gefallen. Seine Beute gehoert dir: 250 Credits.",
 +						e->fullName ? e->fullName : "Dein Rivale"));
@@ -3478,6 +3582,20 @@ index 0000000..8d22d77
 +			fx.next_try = level.time + 1500;
 +			gi.Printf("Geh ein paar Schritte weg, dann steht %s hier.\n", fx.name);
 +		}
++		return true;
++	}
++	if (!Q_stricmp(cmd, "ow_fahndung_weg"))
++	{
++		ow_fahndung = 0;
++		ow_law_seen = 0;
++		for (auto& h : ow_hostile_until)
++		{
++			if (h != 0x7fffffff)
++			{
++				h = 0;
++			}
++		}
++		memset(ow_alarm, 0, sizeof ow_alarm);
 +		return true;
 +	}
 +	if (!Q_stricmp(cmd, "ow_tagebuch"))
@@ -3769,10 +3887,10 @@ index 0000000..8d22d77
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..f78f3a0
+index 0000000..e04da01
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,1194 @@
+@@ -0,0 +1,1210 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -3838,6 +3956,8 @@ index 0000000..f78f3a0
 +extern void OW_RufWortAdd(const char* seite, int n);
 +extern void OW_FahndungDialog(int n);
 +extern int OW_FahndungSterne();
++extern int OWS_GetWert(const char* name);
++extern void OWS_PutWert(const char* name, int n);
 +
 +namespace
 +{
@@ -4206,6 +4326,15 @@ index 0000000..f78f3a0
 +			{
 +				return true;
 +			}
++			if (!Q_stricmp(w[0], "braucht") && !Q_stricmp(w[1], "wert") && OWS_GetWert(w[2]) < atoi(w[3]))
++			{
++				return true;
++			}
++			if (!Q_stricmp(w[0], "braucht") && !Q_stricmp(w[1], "nicht") && !Q_stricmp(w[2], "wert") &&
++				OWS_GetWert(w[3]) >= atoi(w[4]))
++			{
++				return true;
++			}
 +			if (!Q_stricmp(w[0], "braucht") && (!Q_stricmp(w[1], "brett") || !Q_stricmp(w[1], "rang")) &&
 +				!OWB_Check(w[1], w[2]))
 +			{
@@ -4427,6 +4556,11 @@ index 0000000..f78f3a0
 +			{
 +				OW_RufWortAdd(w2, atoi(w3));
 +				OWD_Feedback(va("Ruf %s %+d", w2, atoi(w3)));
++			}
++			else if (!Q_stricmp(w1, "wert"))
++			{
++				// "wert v_medi =1" sets, "wert koepfe +1" adds
++				OWS_PutWert(w2, w3[0] == '=' ? atoi(w3 + 1) : OWS_GetWert(w2) + atoi(w3));
 +			}
 +			else if (!Q_stricmp(w1, "fahndung"))
 +			{
@@ -4969,10 +5103,10 @@ index 0000000..f78f3a0
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..4056ba4
+index 0000000..443c753
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,1607 @@
+@@ -0,0 +1,1618 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -6185,6 +6319,7 @@ index 0000000..4056ba4
 +					continue;
 +				}
 +				OWS_AddDing(kopf, -1);
++				OWS_SetWert("koepfe", OWS_Wert("koepfe") + 1);
 +				OWQ_Finish(q, 1);
 +			}
 +			else if (v == 3)
@@ -6294,6 +6429,16 @@ index 0000000..4056ba4
 +		{
 +			rep = va("%d", OWB_Active());
 +			skip = 10;
++		}
++		else if (p[1] == '[' && strchr(p, ']'))
++		{
++			// $[NAME] = a saved number (koepfe, rivalen_besiegt, v_medi ...)
++			char nm[32] = { 0 };
++			const char* e = strchr(p, ']');
++			const int l = static_cast<int>(e - p - 2);
++			Q_strncpyz(nm, p + 2, l + 1 < 32 ? l + 1 : 32);
++			rep = va("%d", OWS_Wert(nm));
++			skip = static_cast<int>(e - p) + 1;
 +		}
 +		else if (!Q_stricmpn(p, "$figur", 6))
 +		{
