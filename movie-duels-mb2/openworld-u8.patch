@@ -66,10 +66,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..63c4bef
+index 0000000..4d791c2
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,2862 @@
+@@ -0,0 +1,2909 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -1100,6 +1100,17 @@ index 0000000..63c4bef
 +	}
 +
 +	// Troops of a faction turn on the player when he is on the other side (clones vs. Sith, stormtroopers vs. Jedi)
++	// does this NPC see the player with an ignited lightsaber close by?
++	bool OW_SeesSaber(const gentity_t* npc)
++	{
++		const gentity_t* pl = &g_entities[0];
++		if (!pl->inuse || !pl->client || pl->client->ps.weapon != WP_SABER || !pl->client->ps.SaberActive())
++		{
++			return false;
++		}
++		return Distance(npc->currentOrigin, pl->currentOrigin) < 900.0f && OW_PlayerCanSee(pl, npc->currentOrigin);
++	}
++
 +	void OW_ApplyTeam(gentity_t* npc, const int player_side)
 +	{
 +		const int n = npc->s.number;
@@ -1119,8 +1130,7 @@ index 0000000..63c4bef
 +		const float dist = pl->inuse ? Distance(npc->currentOrigin, pl->currentOrigin) : 99999.0f;
 +		// Being on the other side alone is not enough: troops only attack when they recognise the player
 +		// (lightsaber ignited close by and in sight), or when he attacked their faction in the last minute.
-+		if (rel < 0 && pl->inuse && pl->client && pl->client->ps.weapon == WP_SABER && pl->client->ps.SaberActive() &&
-+			dist < 900.0f && OW_PlayerCanSee(pl, npc->currentOrigin))
++		if (rel < 0 && OW_SeesSaber(npc))
 +		{
 +			ow_hostile_until[n] = level.time + 20000;
 +		}
@@ -1137,10 +1147,10 @@ index 0000000..63c4bef
 +		if (npc->client->playerTeam != want)
 +		{
 +			OW_SetTeam(npc, want, want != TEAM_NEUTRAL);
-+			if (want != TEAM_ENEMY && enemy_is_player)
-+			{
-+				G_ClearEnemy(npc); // the player changed sides: this one stops shooting at him
-+			}
++		}
++		if (want != TEAM_ENEMY && enemy_is_player)
++		{
++			G_ClearEnemy(npc); // not (or no longer) hostile: stops shooting at the player
 +		}
 +		if (want == TEAM_ENEMY && pl->inuse && pl->client)
 +		{
@@ -1783,7 +1793,7 @@ index 0000000..63c4bef
 +			}
 +			for (int i = 0; i < nf2; i++)
 +			{
-+				OW_SetTeam(foes[i], TEAM_ENEMY, rel_b < 0);
++				OW_SetTeam(foes[i], TEAM_ENEMY, false); // whether they also go for the player: OW_KampfThink
 +				foes[i]->NPC->scriptFlags &= ~SCF_WALKING;
 +				ow_kampf_side[foes[i]->s.number] = 2;
 +				ow_kampf_id[foes[i]->s.number] = id;
@@ -1813,6 +1823,34 @@ index 0000000..63c4bef
 +	void OW_KampfThink(gentity_t* e, const int player_side)
 +	{
 +		const int n = e->s.number;
++		// The groups fight each other. The player is only attacked by the same rules as everywhere else
++		// (lightsaber seen, or he attacked them). Before v2.4 the side that was hostile when the fight started
++		// stayed hostile even after the player changed sides.
++		{
++			const int idx = ow_type_of[n];
++			const int seite = idx >= 0 && idx < ow_num_types ? ow_types[idx].seite : OW_SEITE_KEINE;
++			const gentity_t* pl = &g_entities[0];
++			if (OW_Relation(seite, player_side) < 0 && OW_SeesSaber(e))
++			{
++				ow_hostile_until[n] = level.time + 20000;
++			}
++			const bool hostile = (seite < 16 && ow_alarm[seite] > level.time) || ow_hostile_until[n] > level.time;
++			if (e->NPC && e->client->playerTeam == TEAM_ENEMY)
++			{
++				if (hostile)
++				{
++					e->NPC->scriptFlags |= SCF_LOOK_FOR_ENEMIES;
++				}
++				else
++				{
++					e->NPC->scriptFlags &= ~SCF_LOOK_FOR_ENEMIES;
++				}
++			}
++			if (!hostile && e->enemy == pl)
++			{
++				G_ClearEnemy(e);
++			}
++		}
 +		if (e->enemy && e->enemy->inuse && e->enemy->health > 0)
 +		{
 +			return;
@@ -2495,6 +2533,15 @@ index 0000000..63c4bef
 +		ow_next_side_check = level.time + 1000;
 +		if (player_side != ow_last_side)
 +		{
++			// new side: nobody holds a grudge from before (except someone the player started a fight with in a dialogue)
++			memset(ow_alarm, 0, sizeof ow_alarm);
++			for (auto& h : ow_hostile_until)
++			{
++				if (h != 0x7fffffff)
++				{
++					h = 0;
++				}
++			}
 +			gi.Printf("[OpenWorld] Deine Seite: %s\n", player_side == 1 ? "Helle Seite" : player_side == 2 ? "Dunkle Seite" : "Neutral");
 +			ow_last_side = player_side;
 +		}
