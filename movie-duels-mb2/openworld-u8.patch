@@ -66,10 +66,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..4d791c2
+index 0000000..0af3030
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,2909 @@
+@@ -0,0 +1,2932 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -301,6 +301,7 @@ index 0000000..4d791c2
 +	cvar_t* ow_respawn = nullptr;
 +	cvar_t* ow_debug = nullptr;
 +	cvar_t* ow_aera = nullptr;
++	bool ow_nur_wachen = false; // list word "nurwachen"
 +	cvar_t* ow_auto_orte = nullptr;
 +	cvar_t* ow_gruppen = nullptr;
 +	cvar_t* ow_seite = nullptr;       // 0 = automatic, 1 = light side, 2 = dark side, 3 = neutral
@@ -567,6 +568,10 @@ index 0000000..4d791c2
 +				{
 +					Q_strncpyz(ow_entferne[ow_num_entferne++], what, sizeof ow_entferne[0]);
 +				}
++			}
++			else if (!Q_stricmp(word, "nurwachen"))
++			{
++				ow_nur_wachen = true;
 +			}
 +			else if (!Q_stricmp(word, "max") && got >= 2)
 +			{
@@ -905,6 +910,10 @@ index 0000000..4d791c2
 +		{
 +			return false;
 +		}
++		if (t.seite == OW_SEITE_SEPARATISTEN && ow_aera && ow_aera->integer == 3)
++		{
++			return false; // the droid army was shut down after Order 66
++		}
 +		if (!t.unique)
 +		{
 +			return true;
@@ -931,7 +940,7 @@ index 0000000..4d791c2
 +	{
 +		if (mode == 0)
 +		{
-+			return true;
++			return !ow_nur_wachen || t.role == OW_WACHE; // "nurwachen": only guards walk the halls, citizens only at orte
 +		}
 +		if (t.role == OW_TRUPP || t.role == OW_GEGNER || (t.role == OW_WACHE && OW_IsTroopSeite(t.seite)))
 +		{
@@ -1062,11 +1071,15 @@ index 0000000..4d791c2
 +	}
 +
 +	// +1 friend of the player, -1 attacks the player, 0 does not care
-+	int OW_Relation(const int seite, const int player_side)
++	int OW_Relation(int seite, const int player_side)
 +	{
 +		if (player_side == 0)
 +		{
 +			return 0;
++		}
++		if (seite == OW_SEITE_REPUBLIK && ow_aera && ow_aera->integer == 3)
++		{
++			seite = OW_SEITE_IMPERIUM; // after Order 66 the clones hunt the Jedi
 +		}
 +		switch (seite)
 +		{
@@ -1132,7 +1145,7 @@ index 0000000..4d791c2
 +		// (lightsaber ignited close by and in sight), or when he attacked their faction in the last minute.
 +		if (rel < 0 && OW_SeesSaber(npc))
 +		{
-+			ow_hostile_until[n] = level.time + 20000;
++			ow_hostile_until[n] = level.time + 6000; // saber away: they calm down after a few seconds
 +		}
 +		const bool alarm = t.seite < 16 && ow_alarm[t.seite] > level.time && dist < 2000.0f;
 +		team_t want = TEAM_NEUTRAL;
@@ -1832,7 +1845,7 @@ index 0000000..4d791c2
 +			const gentity_t* pl = &g_entities[0];
 +			if (OW_Relation(seite, player_side) < 0 && OW_SeesSaber(e))
 +			{
-+				ow_hostile_until[n] = level.time + 20000;
++				ow_hostile_until[n] = level.time + 6000; // saber away: they calm down after a few seconds
 +			}
 +			const bool hostile = (seite < 16 && ow_alarm[seite] > level.time) || ow_hostile_until[n] > level.time;
 +			if (e->NPC && e->client->playerTeam == TEAM_ENEMY)
@@ -2409,6 +2422,7 @@ index 0000000..4d791c2
 +
 +	ow_num_types = 0;
 +	ow_num_spots = 0;
++	ow_nur_wachen = false;
 +	ow_list_max = 12;
 +	ow_num_fix = 0;
 +	ow_fix_placed = false;
@@ -2495,7 +2509,7 @@ index 0000000..4d791c2
 +	}
 +	OW_Debug("%d von %d Plaetzen sind offene Strassen/Plaetze", open_spots, ow_num_spots);
 +	gi.Printf("[OpenWorld] %s: %d NPC-Typen, %d Plaetze, max %d, %d belebte Orte, Aera %s\n", level.mapname,
-+		ow_num_types, ow_num_spots, OW_WantedCount(), ow_num_orte, ow_aera->integer == 2 ? "Imperium" : "Klonkriege");
++		ow_num_types, ow_num_spots, OW_WantedCount(), ow_num_orte, ow_aera->integer == 2 ? "Imperium" : ow_aera->integer == 3 ? "Klonkriege nach Order 66" : "Klonkriege");
 +}
 +
 +// ----------------------------------------------------------------------
@@ -2528,6 +2542,15 @@ index 0000000..4d791c2
 +	int kampf_alive = 0;
 +	const int player_side = OW_PlayerSide();
 +	const bool side_check = level.time >= ow_next_side_check;
++	if (side_check && g_entities[0].inuse && g_entities[0].client &&
++		(g_entities[0].client->playerTeam != TEAM_PLAYER || g_entities[0].client->enemyTeam != TEAM_ENEMY))
++	{
++		// The character menu (team enemy/solo/neutral) or the dark side check can put the player on another team.
++		// Then the game's own AI attacks him no matter what our rules say. In the open world our sides decide.
++		g_entities[0].client->playerTeam = TEAM_PLAYER;
++		g_entities[0].client->enemyTeam = TEAM_ENEMY;
++		OW_Debug("Spieler-Team auf PLAYER gesetzt (die Open World entscheidet, wer angreift)");
++	}
 +	if (side_check)
 +	{
 +		ow_next_side_check = level.time + 1000;
@@ -2569,7 +2592,7 @@ index 0000000..4d791c2
 +				{
 +					OW_Debug("Alarm: du hast %s angegriffen", ow_types[ti].name);
 +				}
-+				ow_alarm[ow_types[ti].seite] = level.time + 60000;
++				ow_alarm[ow_types[ti].seite] = level.time + 30000;
 +			}
 +			ow_last_hp[i] = e->health;
 +		}
