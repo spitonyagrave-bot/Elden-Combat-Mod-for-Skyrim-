@@ -66,10 +66,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..bc0a5cb
+index 0000000..2762eb9
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,4023 @@
+@@ -0,0 +1,4124 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -315,6 +315,7 @@ index 0000000..bc0a5cb
 +	cvar_t* ow_debug = nullptr;
 +	cvar_t* ow_aera = nullptr;
 +	bool ow_nur_wachen = false; // list word "nurwachen"
++	bool ow_ruhig = false;      // list word "ruhig": citizens stand in places, no random shootouts between two groups
 +	cvar_t* ow_auto_orte = nullptr;
 +	cvar_t* ow_gruppen = nullptr;
 +	cvar_t* ow_seite = nullptr;       // 0 = automatic, 1 = light side, 2 = dark side, 3 = neutral
@@ -627,6 +628,10 @@ index 0000000..bc0a5cb
 +				{
 +					Q_strncpyz(ow_entferne[ow_num_entferne++], what, sizeof ow_entferne[0]);
 +				}
++			}
++			else if (!Q_stricmp(word, "ruhig"))
++			{
++				ow_ruhig = true;
 +			}
 +			else if (!Q_stricmp(word, "nurwachen"))
 +			{
@@ -1744,7 +1749,7 @@ index 0000000..bc0a5cb
 +				return count;
 +			}
 +		}
-+		if (type->role == OW_BUERGER && room >= 3 && Q_irand(1, 100) <= ow_gruppen->integer)
++		if (type->role == OW_BUERGER && room >= 3 && Q_irand(1, 100) <= (ow_ruhig ? 75 : ow_gruppen->integer))
 +		{
 +			const int n = OW_SpawnGroup(player, room);
 +			if (n > 0)
@@ -1948,6 +1953,10 @@ index 0000000..bc0a5cb
 +			if (only_fights && c.b < 0)
 +			{
 +				return 0;
++			}
++			if (!only_fights && ow_ruhig && c.b >= 0)
++			{
++				return 0; // "ruhig": no random shootouts (the announced arrival event still may bring one)
 +			}
 +			const bool sith = ow_types[c.a].seite == OW_SEITE_SITH || (c.b >= 0 && ow_types[c.b].seite == OW_SEITE_SITH);
 +			return sith && jedi_player ? c.weight * 4 : c.weight;
@@ -2162,6 +2171,10 @@ index 0000000..bc0a5cb
 +		if (npc->enemy || npc->health <= 0)
 +		{
 +			return;
++		}
++		if (ow_ruhig && ow_role_of[npc->s.number] == OW_BUERGER)
++		{
++			return; // "ruhig": citizens stay where they were placed (they still look around)
 +		}
 +		const int num = npc->s.number;
 +		if (level.time < ow_next_roam[num])
@@ -2799,6 +2812,90 @@ index 0000000..bc0a5cb
 +		return k;
 +	}
 +
++	// a pursuit squad in formation: leader in front, the others in a wedge behind him, all hunting the player.
++	// types: "a|b|c" (leader = first, members cycle through the rest)
++	int OW_SpawnTrupp(const gentity_t* player, const char* types, const int n, const int seite)
++	{
++		char list[8][48];
++		int nt = 0;
++		char buf[256];
++		Q_strncpyz(buf, types, sizeof buf);
++		for (char* t = strtok(buf, "|"); t && nt < 8; t = strtok(nullptr, "|"))
++		{
++			Q_strncpyz(list[nt++], t, sizeof list[0]);
++		}
++		if (!nt)
++		{
++			return 0;
++		}
++		vec3_t at;
++		if (!OW_EventSpot(player, at))
++		{
++			return 0;
++		}
++		vec3_t dir;
++		VectorSubtract(player->currentOrigin, at, dir);
++		dir[2] = 0;
++		VectorNormalize(dir);
++		const float yaw = vectoyaw(dir);
++		const int lt = OW_EventType(list[0], false, seite);
++		if (lt < 0)
++		{
++			return 0;
++		}
++		gentity_t* leader = OW_SpawnAt(&ow_types[lt], at, yaw);
++		if (!leader)
++		{
++			return 0;
++		}
++		gentity_t* all[8];
++		int k = 0;
++		all[k++] = leader;
++		vec3_t right = { dir[1], -dir[0], 0 };
++		for (int m = 1; m < n && m < 8; m++)
++		{
++			// wedge: rows of two behind the leader, 70 units apart
++			const int row = (m + 1) / 2;
++			const float side = m % 2 ? -1.0f : 1.0f;
++			vec3_t c, fl, pos;
++			VectorMA(at, -70.0f * row, dir, c);
++			VectorMA(c, side * 60.0f * row, right, c);
++			c[2] += 24;
++			if (!(OW_SpotFits(c) && OW_DropToFloor(c, fl) && fabs(fl[2] - at[2]) < 64.0f))
++			{
++				if (!OW_FindMemberSpot(player, at, fl))
++				{
++					continue;
++				}
++			}
++			VectorCopy(fl, pos);
++			const int mt = OW_EventType(list[nt > 1 ? 1 + (m - 1) % (nt - 1) : 0], false, seite);
++			if (mt < 0)
++			{
++				continue;
++			}
++			gentity_t* e = OW_SpawnAt(&ow_types[mt], pos, yaw);
++			if (!e)
++			{
++				continue;
++			}
++			e->client->leader = leader;
++			ow_leader_of[e->s.number] = leader->s.number;
++			all[k++] = e;
++		}
++		for (int i = 0; i < k; i++)
++		{
++			ow_role_of[all[i]->s.number] = OW_TRUPP;
++			ow_next_roam[all[i]->s.number] = 0x7fffffff;
++			OW_SetTeam(all[i], TEAM_ENEMY, true);
++			OW_MakeHostile(all[i]->s.number);
++			all[i]->NPC->scriptFlags &= ~SCF_WALKING;
++			ow_event_npc[all[i]->s.number] = 3; // pursuer
++			G_SetEnemy(all[i], const_cast<gentity_t*>(player));
++		}
++		return k;
++	}
++
 +	int OW_EraBit()
 +	{
 +		return ow_aera && ow_aera->integer == 2 ? 4 : ow_aera && ow_aera->integer == 3 ? 2 : 1;
@@ -2888,9 +2985,15 @@ index 0000000..bc0a5cb
 +		if (level.time >= ow_next_decay)
 +		{
 +			ow_next_decay = level.time + 1000;
-+			if (level.time - ow_law_seen > 10000)
++			bool hunted = false;
++			for (int i = MAX_CLIENTS; i < globals.num_entities && !hunted; i++)
 +			{
-+				OW_FahndungAdd(-2); // out of sight: the hunt slowly stops
++				hunted = ow_event_npc[i] == 3 && OW_IsOurs(&g_entities[i]) && g_entities[i].health > 0 &&
++					Distance(g_entities[i].currentOrigin, player->currentOrigin) < 2500.0f;
++			}
++			if (!hunted && level.time - ow_law_seen > 10000)
++			{
++				OW_FahndungAdd(-2); // nobody after the player and out of sight: the hunt slowly stops
 +			}
 +		}
 +		const int st = OW_Sterne();
@@ -2899,6 +3002,7 @@ index 0000000..bc0a5cb
 +			OWS_PutWert("fahndung", ow_fahndung);
 +			if (st > ow_fahndung_sterne)
 +			{
++				ow_next_verfolger = level.time + 3000; // a squad comes right away
 +				static const char* was[6] = { "", "Mehr Patrouillen suchen dich.", "Die Truppen kennen jetzt dein Gesicht.",
 +					"Ein Elitetrupp ist unterwegs.", "Ein Kopfgeld ist auf dich ausgesetzt.",
 +					"Hoechste Fahndungsstufe. Sie schicken ihre Besten." };
@@ -2914,11 +3018,11 @@ index 0000000..bc0a5cb
 +		{
 +			return;
 +		}
-+		ow_next_verfolger = level.time + 60000 - st * 8000;
++		ow_next_verfolger = level.time + 45000 - st * 5000;
 +		const int lt = OW_LawType();
 +		if (lt >= 0)
 +		{
-+			OW_EventAttack(player, ow_types[lt].name, st >= 3 ? 2 + st : 1 + st, false, 0, OW_LawSeite());
++			OW_SpawnTrupp(player, ow_types[lt].name, st >= 3 ? 2 + st : 1 + st, OW_LawSeite());
 +		}
 +		const bool kk = OW_EraBit() == 1;
 +		if (st >= 4)
@@ -2926,15 +3030,11 @@ index 0000000..bc0a5cb
 +			// 4 stars: Purge Troopers (blaster, hammer, daggers, commander) / in the Clone Wars clone commandos
 +			if (kk)
 +			{
-+				OW_EventAttack(player, "md_clo_rc", 3, false, 0, OW_LawSeite());
++				OW_SpawnTrupp(player, "md_clo_rc", 4, OW_LawSeite());
 +			}
 +			else
 +			{
-+				static const char* purge[] = { "purge_trooper", "purge_trooper_hammer", "purge_trooper_dual", "purge_trooper_comm" };
-+				for (int i = 0; i < 4; i++)
-+				{
-+					OW_EventAttack(player, purge[i], i == 3 ? 1 : 2, false, 0, OW_LawSeite());
-+				}
++				OW_SpawnTrupp(player, "purge_trooper_comm|purge_trooper|purge_trooper_hammer|purge_trooper_dual", 7, OW_LawSeite());
 +			}
 +			// and one known bounty hunter (each one at most once per map load)
 +			if (!ow_jaeger_kam)
@@ -2963,7 +3063,7 @@ index 0000000..bc0a5cb
 +			ow_inquisitor_kam = true;
 +			if (kk)
 +			{
-+				OW_EventAttack(player, "md_clo_rc2", 4, false, 0, OW_LawSeite()); // night ops commandos
++				OW_SpawnTrupp(player, "md_clo_rc2", 4, OW_LawSeite()); // night ops commandos
 +			}
 +			else
 +			{
@@ -3228,6 +3328,7 @@ index 0000000..bc0a5cb
 +	ow_num_types = 0;
 +	ow_num_spots = 0;
 +	ow_nur_wachen = false;
++	ow_ruhig = false;
 +	ow_list_max = 12;
 +	ow_num_fix = 0;
 +	ow_fix_placed = false;
