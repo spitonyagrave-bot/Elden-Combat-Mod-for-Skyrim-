@@ -769,10 +769,10 @@ index 9d13a6b..755ecbb 100644
  		if (ent->client->ps.saber[0].Active()
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
 new file mode 100644
-index 0000000..f6f46ae
+index 0000000..1bb9fed
 --- /dev/null
 +++ b/code/game/wp_saber_mb2.cpp
-@@ -0,0 +1,2436 @@
+@@ -0,0 +1,2489 @@
 +/*
 +===========================================================================
 +MB2-style saber blocking layer for Movie Duels (SP).
@@ -2948,6 +2948,8 @@ index 0000000..f6f46ae
 +	return ps->saber[0].blade[0].active && !ps->saber[0].blade[1].active ? qtrue : qfalse;
 +}
 +
++static qboolean MB2_StaffPairSwap(gentity_t* self, qboolean at_last_single_style);
++
 +// Stance key with a staff (player). Returns qtrue when it handled the key.
 +qboolean MB2_StaffStanceCycle(gentity_t* self)
 +{
@@ -2972,6 +2974,10 @@ index 0000000..f6f46ae
 +	int cur = self->s.number ? ps->saberAnimLevel : cg.saberAnimLevelPending;
 +	if (both)
 +	{
++		if (MB2_StaffPairSwap(self, qfalse))
++		{
++			return qtrue; // v39: one-handed staff -> two-handed staff (other character)
++		}
 +		// staff -> one blade, blue
 +		for (int b = 1; b < ps->saber[0].numBlades; b++)
 +		{
@@ -2982,6 +2988,10 @@ index 0000000..f6f46ae
 +	}
 +	else if (cur < SS_FAST || cur >= SS_TAVION)
 +	{
++		if (cur == SS_TAVION && MB2_StaffPairSwap(self, qtrue))
++		{
++			return qtrue; // v39: cyan -> first character's staff again
++		}
 +		if (cur == SS_TAVION)
 +		{
 +			// cyan -> back to both blades, staff style
@@ -3073,22 +3083,42 @@ index 0000000..f6f46ae
 +extern void WP_RemoveSaber(gentity_t* ent, int saberNum);
 +extern void WP_RemoveSecondSaber(gentity_t* ent, int saberNum);
 +
-+static qboolean MB2_BackhandPair(char* fwd, char* back, const int size)
++// v39: several pairs in g_MB2StancePairs "<first> <second> <first> <second> ...". Dual pair: forward grip, then
++// backhand. Staff pair: Joel's own one-handed (Galen set) and two-handed (Maul set) variant of the same character.
++static qboolean MB2_FindPair(const char* npc, char* partner, qboolean* is_first)
 +{
 +	static cvar_t* c = nullptr;
 +	if (!c)
 +	{
-+		c = gi.cvar("g_MB2BackhandPair", "lord_inqui_v lord_inqui", CVAR_ARCHIVE);
++		c = gi.cvar("g_MB2StancePairs", "lord_inqui_v lord_inqui md_2ndsister md_2ndsister_zh", CVAR_ARCHIVE);
 +	}
-+	if (!c->string || !c->string[0] || sscanf(c->string, "%63s %63s", fwd, back) != 2)
++	if (!npc || !npc[0] || !c->string)
 +	{
 +		return qfalse;
 +	}
-+	(void)size;
-+	return qtrue;
++	const char* p = c->string;
++	char a[64], b[64];
++	int used = 0;
++	while (sscanf(p, "%63s %63s%n", a, b, &used) == 2)
++	{
++		if (!Q_stricmp(npc, a))
++		{
++			Q_strncpyz(partner, b, 64);
++			*is_first = qtrue;
++			return qtrue;
++		}
++		if (!Q_stricmp(npc, b))
++		{
++			Q_strncpyz(partner, a, 64);
++			*is_first = qfalse;
++			return qtrue;
++		}
++		p += used;
++	}
++	return qfalse;
 +}
 +
-+static void MB2_SwapCharacterKeepStats(gentity_t* self, const char* npc)
++static void MB2_SwapCharacterKeepStats(gentity_t* self, const char* npc, const int style)
 +{
 +	const int hp = self->health;
 +	const int fp = self->client->ps.forcePower;
@@ -3103,30 +3133,53 @@ index 0000000..f6f46ae
 +	self->client->ps.forcePower = fp;
 +	if (!self->s.number)
 +	{
-+		cg.saberAnimLevelPending = SS_DUAL;
++		cg.saberAnimLevelPending = style;
 +	}
 +}
 +
-+// qtrue: the stance key swapped the character (only the player, only the configured pair)
++// Dual sabers: qtrue when the stance key swapped the character (player only, configured pairs only)
 +qboolean MB2_BackhandStance(gentity_t* self, const qboolean at_last_single_style)
 +{
 +	if (!MB2_DualAllStances() || !self || self->s.number != 0 || !self->client || !self->NPC_type)
 +	{
 +		return qfalse;
 +	}
-+	char fwd[64] = { 0 }, back[64] = { 0 };
-+	if (!MB2_BackhandPair(fwd, back, sizeof fwd))
++	char partner[64] = { 0 };
++	qboolean first = qfalse;
++	if (!MB2_FindPair(self->NPC_type, partner, &first))
 +	{
 +		return qfalse;
 +	}
-+	if (!Q_stricmp(self->NPC_type, back))
++	if (!first)
 +	{
-+		MB2_SwapCharacterKeepStats(self, fwd); // backhand -> forward grip, both sabers
++		MB2_SwapCharacterKeepStats(self, partner, SS_DUAL); // backhand -> forward grip, both sabers
 +		return qtrue;
 +	}
-+	if (at_last_single_style && !Q_stricmp(self->NPC_type, fwd))
++	if (at_last_single_style)
 +	{
-+		MB2_SwapCharacterKeepStats(self, back); // forward grip after cyan -> backhand stance
++		MB2_SwapCharacterKeepStats(self, partner, SS_DUAL); // forward grip after cyan -> backhand stance
++		return qtrue;
++	}
++	return qfalse;
++}
++
++// v39 staff (Joel: Trilla one-handed AND two-handed): first character staff -> second character staff ->
++// one blade blue..cyan -> first character staff again.
++static qboolean MB2_StaffPairSwap(gentity_t* self, const qboolean at_last_single_style)
++{
++	if (!self || self->s.number != 0 || !self->client || !self->NPC_type)
++	{
++		return qfalse;
++	}
++	char partner[64] = { 0 };
++	qboolean first = qfalse;
++	if (!MB2_FindPair(self->NPC_type, partner, &first))
++	{
++		return qfalse;
++	}
++	if ((first && !at_last_single_style) || (!first && at_last_single_style))
++	{
++		MB2_SwapCharacterKeepStats(self, partner, SS_STAFF);
 +		return qtrue;
 +	}
 +	return qfalse;
