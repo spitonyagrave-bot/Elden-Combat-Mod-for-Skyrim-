@@ -51,6 +51,20 @@ index e1f9b20..6984b46 100644
  	// Must be in use
  	if (!enemy->inuse)
  	{
+diff --git a/code/game/NPC_reactions.cpp b/code/game/NPC_reactions.cpp
+index e196924..10ba484 100644
+--- a/code/game/NPC_reactions.cpp
++++ b/code/game/NPC_reactions.cpp
+@@ -579,7 +579,8 @@ void NPC_Pain(gentity_t* self, gentity_t* inflictor, gentity_t* other, const vec
+ 				self->NPC->scriptFlags |= SCF_CHASE_ENEMIES | SCF_NO_MIND_TRICK;
+ 				//NOTE: we also stop ICARUS altogether
+ 				stop_icarus = qtrue;
+-				if (!killPlayerTimer)
++				extern bool OW_AllyTurns(gentity_t * self);
++				if (!killPlayerTimer && !OW_AllyTurns(self)) // open world: no "mission failed"
+ 				{
+ 					killPlayerTimer = level.time + 10000;
+ 				}
 diff --git a/code/game/NPC_utils.cpp b/code/game/NPC_utils.cpp
 index e0ab625..d4edf00 100644
 --- a/code/game/NPC_utils.cpp
@@ -113,10 +127,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..01836a3
+index 0000000..901942c
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,4258 @@
+@@ -0,0 +1,4584 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -361,6 +375,9 @@ index 0000000..01836a3
 +	cvar_t* ow_respawn = nullptr;
 +	cvar_t* ow_debug = nullptr;
 +	cvar_t* ow_aera = nullptr;
++	cvar_t* ow_spieler = nullptr;   // last character picked (NPC name), archived
++	bool ow_spieler_done = false;   // restored on this map already
++	bool ow_spieler_ersatz = false; // the stormtrooper fallback is running: don't remember it
 +	cvar_t* ow_md_team = nullptr;            // Movie Duels menu team (ui_char_team_select: 2 = enemy)
 +	bool ow_menu_swapped[MAX_GENTITIES];  // menu/map NPC whose team we mirrored
 +	bool ow_nur_wachen = false; // list word "nurwachen"
@@ -382,6 +399,7 @@ index 0000000..01836a3
 +	// known characters that already appeared on this map load (each one at most once per load)
 +	char ow_legend[32][32];
 +	int ow_num_legend = 0;
++	int ow_step_until[MAX_GENTITIES]; // stepping aside for the player until then
 +	int ow_gun_of[MAX_GENTITIES]; // citizens walk unarmed and draw this gun when they turn hostile
 +	bool ow_vader_kam = false;
 +	int ow_nemesis_ent = -1, ow_nemesis_stufe = 0, ow_nemesis_ri = 0;
@@ -1303,8 +1321,8 @@ index 0000000..01836a3
 +			return;
 +		}
 +		ow_fahndung += n;
-+		// 6th (secret) star only where Vader exists: after Order 66 and in the Empire era
-+		const int top = ow_aera && (ow_aera->integer == 2 || ow_aera->integer == 3) ? 699 : 599;
++		// 6th (secret) star in every era: Vader (after Order 66, Empire) or Anakin Skywalker (Clone Wars)
++		const int top = 699;
 +		ow_fahndung = ow_fahndung < 0 ? 0 : ow_fahndung > top ? top : ow_fahndung;
 +		if (n > 0)
 +		{
@@ -1394,7 +1412,9 @@ index 0000000..01836a3
 +		}
 +		const bool alarm = t.seite < 16 && ow_alarm[t.seite] > level.time && dist < 2000.0f;
 +		team_t want = TEAM_NEUTRAL;
-+		if (alarm || ow_hostile_until[n] > level.time)
++		// the player attacked this NPC himself: he keeps fighting while the player is close (no green crosshair again)
++		const bool hurt = ow_player_hurt[n] && level.time - ow_player_hurt[n] < 60000 && dist < 1800.0f;
++		if (alarm || hurt || ow_hostile_until[n] > level.time)
 +		{
 +			want = TEAM_ENEMY;
 +		}
@@ -3077,7 +3097,14 @@ index 0000000..01836a3
 +				static const char* was[6] = { "", "Eine Patrouille sucht dich.", "Die Truppen kennen jetzt dein Gesicht.",
 +					"Sie suchen dich. Noch kannst du entkommen.", "Truppen der Inquisition sind unterwegs.",
 +					"Die Inquisitoren selbst jagen dich." };
-+				OW_Holonetz(va("FAHNDUNG: %d Stern%s. %s", st, st == 1 ? "" : "e", was[st > 5 ? 5 : st]));
++				static const char* was_kk[6] = { "", "Eine Klon-Patrouille sucht dich.", "Die Klone kennen jetzt dein Gesicht.",
++					"Klon-Kommandos suchen dich. Noch kannst du entkommen.", "Der Jedi-Orden schickt Ritter.",
++					"Die 501. Legion jagt dich." };
++				static const char* was_66[6] = { "", "Eine Klon-Patrouille sucht dich.", "Die Klone kennen jetzt dein Gesicht.",
++					"Die 501. Legion sucht dich. Noch kannst du entkommen.", "Purge Trooper sind unterwegs.",
++					"Die Inquisitoren selbst jagen dich." };
++				const char** w = OW_EraBit() == 1 ? was_kk : OW_EraBit() == 2 ? was_66 : was;
++				OW_Holonetz(va("FAHNDUNG: %d Stern%s. %s", st, st == 1 ? "" : "e", w[st > 5 ? 5 : st]));
 +			}
 +			else if (st == 0)
 +			{
@@ -3103,52 +3130,97 @@ index 0000000..01836a3
 +		ow_next_verfolger = level.time + 60000;
 +		ow_event_near = false;
 +		const int era = OW_EraBit(); // 1 Klonkriege, 2 nach Order 66, 4 Imperium
-+		// 6 (secret): Darth Vader, alone
-+		if (st >= 6 && !ow_vader_kam && era != 1)
++		// Same logic in every era, different faces (Joel):
++		//            Klonkriege                 nach Order 66            Imperium
++		//  1-2       clone patrol (map)         clone patrol (map)       stormtrooper patrol (map)
++		//  3         3 clone commandos          3 of the 501st           3 Death Troopers
++		//  4         2 Jedi Knights             1 hunter, 3 Purge        1 hunter, 3 Purge Troopers
++		//  5         Rex, 2 of the 501st, Ahsoka  2 Inquisitors          2 Inquisitors
++		//  6 secret  Anakin Skywalker 5000 HP   Vader (Ep. III) 5000 HP  Vader 5000 HP
++		auto boss = [&](const char* vt, const char* msg)
++		{
++			if (OW_LegendUsed(vt) || OW_EventAttack(player, vt, 1, true, 3) <= 0)
++			{
++				return false;
++			}
++			for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++			{
++				gentity_t* e = &g_entities[i];
++				if (OW_IsOurs(e) && e->health > 0 && e->NPC_type && !Q_stricmp(e->NPC_type, vt))
++				{
++					e->health = e->max_health = 5000;
++					e->client->ps.stats[STAT_HEALTH] = e->client->ps.stats[STAT_MAX_HEALTH] = 5000;
++				}
++			}
++			OW_Holonetz(msg);
++			return true;
++		};
++		if (st >= 6 && !ow_vader_kam)
 +		{
 +			ow_vader_kam = true;
-+			const char* vt = era == 2 ? "md_vader_ep3" : "md_vader";
-+			if (!OW_LegendUsed(vt) && OW_EventAttack(player, vt, 1, true, 3) > 0)
++			const bool ok = era == 1 ? boss("md_ani_tcw", "HOLONETZ: Anakin Skywalker hat den Auftrag, dich zu stellen.")
++				: boss(era == 2 ? "md_vader_ep3" : "md_vader", "HOLONETZ: ... Darth Vader jagt dich.");
++			if (ok)
 +			{
-+				for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
-+				{
-+					gentity_t* e = &g_entities[i];
-+					if (OW_IsOurs(e) && e->health > 0 && e->NPC_type && !Q_stricmp(e->NPC_type, vt))
-+					{
-+						e->health = e->max_health = 5000;
-+						e->client->ps.stats[STAT_HEALTH] = e->client->ps.stats[STAT_MAX_HEALTH] = 5000;
-+					}
-+				}
-+				OW_Holonetz("HOLONETZ: ... Darth Vader jagt dich.");
 +				return;
 +			}
 +		}
-+		// 5: the Inquisition, two Inquisitors (Clone Wars: night ops commandos)
 +		if (st >= 5 && !ow_inquisitor_kam)
 +		{
 +			ow_inquisitor_kam = true;
 +			if (era == 1)
 +			{
-+				OW_SpawnTrupp(player, "md_clo_rc2", 3, OW_LawSeite());
-+				return;
-+			}
-+			static const char* inq3[] = { "md_inquisitor_rebels", "md_2ndsister", "md_reva", "md_5thbrother" };
-+			static const char* inq2[] = { "md_inquisitor_rebels", "md_5thbrother", "md_7thsister", "md_8thbrother", "md_2ndsister", "md_reva" };
-+			const char** list = era == 2 ? inq3 : inq2;
-+			const int n = era == 2 ? 4 : 6;
-+			int got = 0;
-+			for (int t = 0, k = Q_irand(0, n - 1); t < n && got < 2; t++, k = (k + 1) % n)
-+			{
-+				if (!OW_LegendUsed(list[k]) && OW_EventAttack(player, list[k], 1, true, 3) > 0)
++				// Captain Rex with two men of the 501st, and Ahsoka Tano (Siege of Mandalore)
++				int got = OW_LegendUsed("md_clo_rex") ? 0 : OW_EventAttack(player, "md_clo_rex", 1, true, 3);
++				if (got > 0)
 +				{
-+					got++;
++					OW_SpawnTrupp(player, "md_clo1_jt", 2, OW_LawSeite());
++				}
++				if (!OW_LegendUsed("md_ahsoka_s7"))
++				{
++					got += OW_EventAttack(player, "md_ahsoka_s7", 1, true, 3);
++				}
++				if (got > 0)
++				{
++					OW_Holonetz("HOLONETZ: Captain Rex und Ahsoka Tano sind dir auf der Spur.");
++					return;
 +				}
 +			}
-+			if (got)
++			else
 +			{
-+				OW_Holonetz("HOLONETZ: Die Inquisition hat deine Spur aufgenommen.");
-+				return;
++				static const char* inq3[] = { "md_inquisitor_rebels", "md_2ndsister", "md_reva", "md_5thbrother" };
++				static const char* inq2[] = { "md_inquisitor_rebels", "md_5thbrother", "md_7thsister", "md_8thbrother", "md_2ndsister", "md_reva" };
++				const char** list = era == 2 ? inq3 : inq2;
++				const int n = era == 2 ? 4 : 6;
++				int got = 0;
++				for (int t = 0, k = Q_irand(0, n - 1); t < n && got < 2; t++, k = (k + 1) % n)
++				{
++					if (!OW_LegendUsed(list[k]) && OW_EventAttack(player, list[k], 1, true, 3) > 0)
++					{
++						got++;
++					}
++				}
++				if (got)
++				{
++					OW_Holonetz("HOLONETZ: Die Inquisition hat deine Spur aufgenommen.");
++					return;
++				}
 +			}
++		}
++		if (st >= 4 && era == 1)
++		{
++			// two Jedi Knights, always different faces
++			static const char* jedi[] = { "md_jed4", "md_jed8", "md_jed9", "md_jed15", "md_jed16", "md_jed6", "md_jed11", "md_jed13" };
++			const int a = Q_irand(0, 7);
++			const int b = (a + Q_irand(1, 7)) % 8;
++			int got = OW_EventAttack(player, jedi[a], 1, false, 3);
++			got += OW_EventAttack(player, jedi[b], 1, false, 3);
++			if (got && !ow_jaeger_kam)
++			{
++				ow_jaeger_kam = true;
++				OW_Holonetz("HOLONETZ: Der Jedi-Orden hat Ritter geschickt, um dich festzunehmen.");
++			}
++			return;
 +		}
 +		// 4: exactly ONE known bounty hunter once per map load, alone (Joel: never a whole faction)
 +		if (st >= 4 && !ow_jaeger_kam)
@@ -3172,17 +3244,15 @@ index 0000000..01836a3
 +				}
 +			}
 +		}
-+		// 4+: three Purge Troopers (Clone Wars: three clone commandos)
 +		if (st >= 4)
 +		{
-+			OW_SpawnTrupp(player, era == 1 ? "md_clo_rc" : "purge_trooper_comm|purge_trooper|purge_trooper_hammer|purge_trooper_dual", 3,
-+				OW_LawSeite());
++			OW_SpawnTrupp(player, "purge_trooper_comm|purge_trooper|purge_trooper_hammer|purge_trooper_dual", 3, OW_LawSeite());
 +			return;
 +		}
-+		// 3: no more stormtroopers, three elite commandos (Imperium: Death Troopers, before: clone commandos)
 +		if (st == 3)
 +		{
-+			OW_SpawnTrupp(player, era == 4 ? "md_deathtrooper_commander|md_deathtrooper" : "md_clo_rc", 3, OW_LawSeite());
++			OW_SpawnTrupp(player, era == 4 ? "md_deathtrooper_commander|md_deathtrooper" : era == 2 ? "md_clo2_jt|md_clo1_jt|md_clo4_rt" : "md_clo_rc",
++				3, OW_LawSeite());
 +			return;
 +		}
 +		// 1-2: a patrol of 2, then 3 soldiers of this map's law
@@ -3406,6 +3476,8 @@ index 0000000..01836a3
 +	ow_debug = gi.cvar("ow_debug", "0", 0);
 +	ow_aera = gi.cvar("ow_aera", "1", CVAR_ARCHIVE);
 +	ow_md_team = gi.cvar("ui_char_team_select", "0", CVAR_ARCHIVE);
++	ow_spieler_done = false;
++	ow_spieler_ersatz = false;
 +	memset(ow_menu_swapped, 0, sizeof ow_menu_swapped);
 +	ow_auto_orte = gi.cvar("ow_raeume", "4", CVAR_ARCHIVE);
 +	ow_gruppen = gi.cvar("ow_gruppen", "40", CVAR_ARCHIVE);
@@ -3456,6 +3528,7 @@ index 0000000..01836a3
 +	ow_vader_kam = false;
 +	ow_star_lock = 0;
 +	memset(ow_gun_of, 0, sizeof ow_gun_of);
++	memset(ow_step_until, 0, sizeof ow_step_until);
 +	memset(ow_corpse_kopf, 0, sizeof ow_corpse_kopf);
 +	ow_event_pay = 0;
 +	ow_event_time = level.time + Q_irand(15000, 30000);
@@ -3572,6 +3645,39 @@ index 0000000..01836a3
 +	return !Q_stricmp(t, "st") || !Q_stricmpn(t, "st_", 3);
 +}
 +
++// which camp an NPC belongs to, for "never fight each other": 1 = Empire, 2 = Republic (Clone Wars), 0 = none
++static int OW_CampOf(const gentity_t* e)
++{
++	const int era = ow_aera ? ow_aera->integer : 1;
++	const int n = e->s.number;
++	if (OW_IsOurs(e) && ow_type_of[n] >= 0)
++	{
++		const int s = ow_types[ow_type_of[n]].seite;
++		if (s == OW_SEITE_IMPERIUM || (s == OW_SEITE_REPUBLIK && era == 3))
++		{
++			return 1;
++		}
++		if (era == 1 && (s == OW_SEITE_REPUBLIK || s == OW_SEITE_JEDI))
++		{
++			return 2;
++		}
++	}
++	if (OW_IsEmpire(e))
++	{
++		return 1;
++	}
++	if (e->NPC_type && !Q_stricmpn(e->NPC_type, "md_clo", 6))
++	{
++		return era == 3 ? 1 : era == 1 ? 2 : 0;
++	}
++	if (era == 1 && e->client && e->client->NPC_class != CLASS_STORMTROOPER && e->client->ps.stats[STAT_WEAPONS] & 1 << WP_SABER &&
++		e->client->ps.saber[0].blade[0].color != SABER_RED)
++	{
++		return 2; // a Jedi in the Clone Wars fights with the clones, not against them
++	}
++	return 0;
++}
++
 +// true = these two must not fight each other (called from G_ValidEnemy / G_SetEnemy)
 +bool OW_SameCamp(const gentity_t* a, const gentity_t* b)
 +{
@@ -3580,21 +3686,61 @@ index 0000000..01836a3
 +	{
 +		return false;
 +	}
-+	return OW_IsEmpire(a) && OW_IsEmpire(b);
++	const int ca = OW_CampOf(a);
++	return ca && ca == OW_CampOf(b);
 +}
 +
-+static void OW_MirrorMenuTeams()
++// name of the secret 6th star for the HUD
++const char* OW_GeheimStern()
 +{
++	return ow_aera && ow_aera->integer == 1 ? "ANAKIN" : "VADER";
++}
++
++// camp of an NPC that is not ours (spawned from the Movie Duels menu or placed by the map): 0 = unknown
++static int OW_ForeignCamp(const gentity_t* e)
++{
++	if (OW_IsEmpire(e))
++	{
++		return OW_SEITE_IMPERIUM;
++	}
++	if (e->NPC_type && !Q_stricmpn(e->NPC_type, "md_clo", 6))
++	{
++		return OW_SEITE_REPUBLIK; // clones: Republic, after Order 66 they count as Empire (OW_Relation)
++	}
++	const playerState_t& ps = e->client->ps;
++	if (ps.weapon == WP_SABER || ps.stats[STAT_WEAPONS] & 1 << WP_SABER)
++	{
++		return ps.saber[0].blade[0].color == SABER_RED ? OW_SEITE_SITH : OW_SEITE_JEDI;
++	}
++	return 0;
++}
++
++int ow_foreign_key[MAX_GENTITIES];   // what we last decided for this NPC (side and menu team), 0 = not yet
++int ow_foreign_angry[MAX_GENTITIES]; // until then this NPC fights the player because he attacked it
++
++// The open world keeps the player on TEAM_PLAYER. NPCs that are not ours (menu or map) follow the same rules as ours:
++// Empire, Jedi, Sith and clones are friends of the player's side and enemies of the other side.
++// Others keep the Movie Duels menu team: if the player chose "enemy" there, their teams are mirrored.
++static void OW_ForeignTeams(const int player_side)
++{
++	if (level.time < 2000)
++	{
++		memset(ow_foreign_key, 0, sizeof ow_foreign_key);
++		memset(ow_foreign_angry, 0, sizeof ow_foreign_angry);
++	}
 +	const bool mirror = ow_md_team && ow_md_team->integer == 2;
++	const gentity_t* pl = &g_entities[0];
 +	for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
 +	{
 +		gentity_t* e = &g_entities[i];
-+		if (!e->inuse || !e->client || !e->NPC)
++		if (!e->inuse || !e->client || !e->NPC || e->health <= 0)
 +		{
 +			ow_menu_swapped[i] = false;
++			ow_foreign_key[i] = 0;
++			ow_foreign_angry[i] = 0;
 +			continue;
 +		}
-+		if (OW_IsOurs(e) || ow_menu_swapped[i] == mirror)
++		if (OW_IsOurs(e))
 +		{
 +			continue;
 +		}
@@ -3603,14 +3749,199 @@ index 0000000..01836a3
 +		{
 +			continue;
 +		}
-+		pt = pt == TEAM_ENEMY ? TEAM_PLAYER : TEAM_ENEMY;
-+		e->client->enemyTeam = pt == TEAM_PLAYER ? TEAM_ENEMY : TEAM_PLAYER;
-+		ow_menu_swapped[i] = mirror;
-+		if (e->enemy && e->enemy->client && e->enemy->client->playerTeam == pt)
++		if (ow_foreign_angry[i] > level.time)
 +		{
-+			G_ClearEnemy(e); // was fighting a new friend
++			if (pt != TEAM_ENEMY)
++			{
++				OW_SetTeam(e, TEAM_ENEMY, true);
++			}
++			continue;
++		}
++		const int key = 1 + player_side * 2 + (mirror ? 1 : 0);
++		if (ow_foreign_key[i] == key)
++		{
++			continue;
++		}
++		ow_foreign_key[i] = key;
++		const int camp = OW_ForeignCamp(e);
++		const int rel = camp ? OW_Relation(camp, player_side) : 0;
++		team_t want = pt;
++		if (rel > 0)
++		{
++			want = TEAM_PLAYER;
++		}
++		else if (rel < 0)
++		{
++			want = TEAM_ENEMY;
++		}
++		else if (ow_menu_swapped[i] != mirror)
++		{
++			want = pt == TEAM_ENEMY ? TEAM_PLAYER : TEAM_ENEMY;
++			ow_menu_swapped[i] = mirror;
++		}
++		if (want != pt)
++		{
++			pt = want;
++			e->client->enemyTeam = want == TEAM_PLAYER ? TEAM_ENEMY : TEAM_PLAYER;
++			if (want == TEAM_ENEMY)
++			{
++				e->NPC->scriptFlags |= SCF_LOOK_FOR_ENEMIES;
++			}
++			if (e->enemy && e->enemy->client && e->enemy->client->playerTeam == want)
++			{
++				G_ClearEnemy(e); // was fighting a new friend
++			}
++			if (e->enemy == pl && want == TEAM_PLAYER)
++			{
++				G_ClearEnemy(e);
++			}
 +		}
 +	}
++}
++
++// Called by the game when the player keeps hitting an ally. In the open world this never means "mission failed":
++// the NPC (and for our NPCs his faction) simply turns on the player.
++bool OW_AllyTurns(gentity_t* self)
++{
++	if (!ow_aktiv || !ow_aktiv->integer || !self || self->s.number < MAX_CLIENTS)
++	{
++		return false;
++	}
++	const int n = self->s.number;
++	ow_player_hurt[n] = level.time;
++	if (OW_IsOurs(self))
++	{
++		ow_hostile_until[n] = level.time + 60000;
++		const int ti = ow_type_of[n];
++		if (ti >= 0 && ti < ow_num_types && ow_types[ti].seite != OW_SEITE_KEINE && ow_types[ti].seite < 16)
++		{
++			ow_alarm[ow_types[ti].seite] = level.time + 30000;
++		}
++	}
++	else
++	{
++		ow_foreign_angry[n] = level.time + 60000;
++	}
++	OW_SetTeam(self, TEAM_ENEMY, true);
++	return true;
++}
++
++// A calm NPC in the player's way (corridors, doors) steps aside instead of blocking him.
++static void OW_StepAside(gentity_t* e, const gentity_t* pl)
++{
++	const int n = e->s.number;
++	if (e->enemy || e->health <= 0 || !e->NPC || ow_step_until[n] > level.time || !pl->client)
++	{
++		return;
++	}
++	vec3_t to, vel;
++	VectorSubtract(e->currentOrigin, pl->currentOrigin, to);
++	to[2] = 0;
++	const float d = VectorNormalize(to);
++	if (d > 90.0f || fabs(e->currentOrigin[2] - pl->currentOrigin[2]) > 60.0f)
++	{
++		return;
++	}
++	VectorCopy(pl->client->ps.velocity, vel);
++	vel[2] = 0;
++	if (VectorNormalize(vel) < 80.0f || DotProduct(vel, to) < 0.6f)
++	{
++		return; // the player is not walking into him
++	}
++	ow_step_until[n] = level.time + 2500;
++	const vec3_t right = { vel[1], -vel[0], 0 };
++	const float side = DotProduct(to, right) >= 0 ? 1.0f : -1.0f; // the side he already leans to
++	const float dirs[3][2] = { { side, 0 }, { -side, 0 }, { 0, 1 } };
++	for (const auto& dd : dirs)
++	{
++		vec3_t target;
++		VectorCopy(e->currentOrigin, target);
++		VectorMA(target, dd[0] * 110.0f, right, target);
++		VectorMA(target, dd[1] * 110.0f, vel, target);
++		trace_t tr;
++		gi.trace(&tr, e->currentOrigin, ow_mins, ow_maxs, target, n, MASK_NPCSOLID, static_cast<EG2_Collision>(0), 0);
++		if (tr.startsolid || tr.fraction < 0.6f)
++		{
++			continue;
++		}
++		vec3_t floor;
++		if (!OW_DropToFloor(tr.endpos, floor) || fabs(floor[2] - e->currentOrigin[2]) > 40.0f)
++		{
++			continue;
++		}
++		NPC_SetMoveGoal(e, floor, 16, qfalse);
++		ow_next_roam[n] = level.time + Q_irand(8000, 15000);
++		return;
++	}
++}
++
++// ---- the player keeps his character over map loads (Joel: the game always started as Kyle) ----
++
++extern char NPCParms[];
++static bool OW_NpcExists(const char* name)
++{
++	const char* p = NPCParms;
++	COM_BeginParseSession();
++	while (p)
++	{
++		const char* token = COM_ParseExt(&p, qtrue);
++		if (!token[0])
++		{
++			break;
++		}
++		if (!Q_stricmp(token, name))
++		{
++			COM_EndParseSession();
++			return true;
++		}
++		SkipBracedSection(&p);
++	}
++	COM_EndParseSession();
++	return false;
++}
++
++// called by G_ChangePlayerModel for the player
++void OW_RememberPlayer(const char* model)
++{
++	if (!ow_spieler)
++	{
++		ow_spieler = gi.cvar("ow_spieler", "", CVAR_ARCHIVE);
++	}
++	if (ow_spieler_ersatz)
++	{
++		ow_spieler_ersatz = false;
++		return;
++	}
++	if (model && model[0])
++	{
++		gi.cvar_set("ow_spieler", model);
++	}
++}
++
++static void OW_RestorePlayer(const gentity_t* pl)
++{
++	if (ow_spieler_done || level.time < 500 || !pl->inuse || !pl->client || pl->health <= 0)
++	{
++		return;
++	}
++	ow_spieler_done = true;
++	if (!ow_spieler)
++	{
++		ow_spieler = gi.cvar("ow_spieler", "", CVAR_ARCHIVE);
++	}
++	const char* want = ow_spieler->string;
++	if (!want[0] || (pl->NPC_type && !Q_stricmp(pl->NPC_type, want)))
++	{
++		return;
++	}
++	if (Q_stricmp(want, "player") && !strchr(want, '|') && !OW_NpcExists(want))
++	{
++		// the mod with this character is gone: a stormtrooper, just as a safety net (the choice stays remembered)
++		gi.Printf("[OpenWorld] Charakter '%s' gibt es nicht mehr, nehme stormtrooper\n", want);
++		ow_spieler_ersatz = true;
++		want = "stormtrooper";
++	}
++	gi.SendConsoleCommand(va("playermodel %s\n", want));
 +}
 +
 +void OW_RunFrame()
@@ -3651,7 +3982,7 @@ index 0000000..01836a3
 +	}
 +	if (side_check)
 +	{
-+		OW_MirrorMenuTeams();
++		OW_ForeignTeams(player_side);
 +	}
 +	if (side_check)
 +	{
@@ -3699,6 +4030,7 @@ index 0000000..01836a3
 +	}
 +	const int respawn_ms = (ow_respawn ? ow_respawn->integer : 20) * 1000;
 +
++	OW_RestorePlayer(player);
 +	OW_PlaceAutoFixes(player);
 +	OW_FixThink(player);
 +	OW_EntferneThink();
@@ -3733,6 +4065,14 @@ index 0000000..01836a3
 +			}
 +			ow_last_hp[i] = e->health;
 +		}
++		// a citizen who walks unarmed draws his gun as soon as he fights anyone (any reason, any team),
++		// otherwise he punches with his fists and his gun AI stands still
++		if (ow_gun_of[i] && e->health > 0 && e->client && e->client->ps.weapon == WP_MELEE && e->enemy &&
++			e->enemy->inuse && e->enemy->health > 0)
++		{
++			G_SetWeapon(e, ow_gun_of[i]);
++		}
++		OW_StepAside(e, player);
 +		if (ow_leaving[i] && level.time > ow_leaving[i] &&
 +			(!OW_PlayerCanSee(player, e->currentOrigin) || level.time > ow_leaving[i] + 6000))
 +		{
@@ -4377,10 +4717,10 @@ index 0000000..01836a3
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..4bd886c
+index 0000000..6b3e723
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,1251 @@
+@@ -0,0 +1,1273 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -4447,6 +4787,7 @@ index 0000000..4bd886c
 +extern void OW_FahndungDialog(int n);
 +extern int OW_FahndungSterne();
 +extern const char* OW_HassText();
++extern const char* OW_GeheimStern();
 +extern bool OWQ_Marker(vec3_t pos, bool& here, const char*& text);
 +extern int OWS_GetWert(const char* name);
 +extern void OWS_PutWert(const char* name, int n);
@@ -5237,6 +5578,8 @@ index 0000000..4bd886c
 +// Opens a conversation on a use press at one of our NPCs, and while one is open
 +// it takes the keys for the answer list and keeps the player still.
 +// ----------------------------------------------------------------------
++static bool owd_eat_buttons = false; // after a dialogue: the click that closed it must not punch or swing
++
 +void OW_DialogInput(gentity_t* ent, usercmd_t* ucmd)
 +{
 +	if (!ow_credits)
@@ -5249,6 +5592,21 @@ index 0000000..4bd886c
 +	const int fwd = ucmd->forwardmove > 64 ? 1 : ucmd->forwardmove < -64 ? -1 : 0;
 +	const int up = ucmd->upmove > 64 ? 1 : 0;
 +
++	if (owd_active)
++	{
++		owd_eat_buttons = true;
++	}
++	else if (owd_eat_buttons)
++	{
++		// the dialogue/loot box just closed: swallow attack and use until all buttons are released
++		if (buttons & (BUTTON_ATTACK | BUTTON_ALT_ATTACK | BUTTON_USE))
++		{
++			ucmd->buttons &= ~(BUTTON_ATTACK | BUTTON_ALT_ATTACK | BUTTON_USE);
++			owd_prev_buttons = buttons;
++			return;
++		}
++		owd_eat_buttons = false;
++	}
 +	if (!owd_active)
 +	{
 +		if (pressed & BUTTON_USE && ent->health > 0 && OWD_TryOpen(ent))
@@ -5357,6 +5715,10 @@ index 0000000..4bd886c
 +				BUTTON_FORCE_LIGHTNING | BUTTON_FORCE_DRAIN | BUTTON_KICK);
 +		}
 +	}
++	if (owd_eat_buttons && !owd_active)
++	{
++		ucmd->buttons &= ~(BUTTON_ATTACK | BUTTON_ALT_ATTACK | BUTTON_USE);
++	}
 +	owd_prev_buttons = buttons;
 +	owd_prev_fwd = fwd;
 +	owd_prev_up = up;
@@ -5456,7 +5818,7 @@ index 0000000..4bd886c
 +			}
 +			if (st >= 6)
 +			{
-+				Q_strcat(t, sizeof t, "  VADER");
++				Q_strcat(t, sizeof t, va("  %s", OW_GeheimStern()));
 +			}
 +			const int tw = cgi_R_Font_StrLenPixels(t, fnt, 0.7f);
 +			cgi_R_Font_DrawString(632 - tw, 8, t, red, fnt, -1, 0.7f);
@@ -7526,10 +7888,24 @@ index 0000000..ed98f94
 +	OWS_Save();
 +}
 diff --git a/code/game/g_svcmds.cpp b/code/game/g_svcmds.cpp
-index 6b60c70..5604486 100644
+index 6b60c70..d7e2261 100644
 --- a/code/game/g_svcmds.cpp
 +++ b/code/game/g_svcmds.cpp
-@@ -1454,6 +1454,11 @@ ConsoleCommand
+@@ -1131,8 +1131,13 @@ extern void BG_LetGoofLedge(playerState_t* ps);
+ extern qboolean JET_Flying(const gentity_t* self);
+ extern void WP_RemoveSecondSaber(gentity_t* ent, int saberNum);
+ 
++extern void OW_RememberPlayer(const char* model);
+ static void Svcmd_PlayerModel_f()
+ {
++	if (gi.argc() == 2)
++	{
++		OW_RememberPlayer(gi.argv(1)); // open world: the next map starts with this character again
++	}
+ 	if (cg_trueguns.integer > 0)
+ 	{
+ 		gi.cvar_set("cg_trueguns", "0");
+@@ -1454,6 +1459,11 @@ ConsoleCommand
  qboolean ConsoleCommand()
  {
  	const char* cmd = gi.argv(0);
