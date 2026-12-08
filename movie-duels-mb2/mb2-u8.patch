@@ -473,19 +473,59 @@ index f568a2c..7a7ef9b 100644
  	//	pm.tracemask = MASK_PLAYERSOLID;	// used differently for navgen
  	pm.tracemask = ent->clipmask;
 diff --git a/code/game/g_svcmds.cpp b/code/game/g_svcmds.cpp
-index 7fc4268..6b60c70 100644
+index 7fc4268..b654da0 100644
 --- a/code/game/g_svcmds.cpp
 +++ b/code/game/g_svcmds.cpp
-@@ -481,6 +481,8 @@ extern qboolean PM_SaberInAttack(int move);
+@@ -481,6 +481,11 @@ extern qboolean PM_SaberInAttack(int move);
  extern qboolean WP_SaberCanTurnOffSomeBlades(const saberInfo_t* saber);
  extern void NPC_SetAnim(gentity_t* ent, int set_anim_parts, int anim, int set_anim_flags, int i_blend = SETANIM_BLEND_DEFAULT);
  
 +extern qboolean MB2_StaffStanceCycle(gentity_t* self);
++extern qboolean MB2_DualStyleStep(gentity_t* self);
++extern void MB2_DualSaberWentOff(gentity_t* self);
++extern qboolean MB2_BackhandStance(gentity_t* self, qboolean at_last_single_style);
 +
  static void Svcmd_SaberAttackCycle_f()
  {
  	gentity_t* self = G_GetSelfForPlayerCmd();
-@@ -593,6 +595,11 @@ static void Svcmd_SaberAttackCycle_f()
+@@ -496,6 +501,11 @@ static void Svcmd_SaberAttackCycle_f()
+ 		return;
+ 	}
+ 
++	if (self->client->ps.dualSabers && !self->client->ps.saberInFlight && MB2_BackhandStance(self, qfalse))
++	{
++		// v38: backhand character -> forward-grip character
++		return;
++	}
+ 	if (self->client->ps.dualSabers)
+ 	{
+ 		//can't cycle styles with dualSabers, so just toggle second saber on/off
+@@ -539,6 +549,7 @@ static void Svcmd_SaberAttackCycle_f()
+ 						WP_SaberAddG2SaberModels(self, qfalse);
+ 					}
+ 					WP_SaberAddHolsteredG2SaberModels(self, qtrue);
++					MB2_DualSaberWentOff(self); // v38: one saber starts in blue, the key then cycles the styles
+ 					if (g_ActivateAnimationStyle && g_ActivateAnimationStyle->integer == 1)
+ 					{
+ 						if (SVC_Animationstyletable(self).isGalenMarek == qtrue)
+@@ -583,6 +594,16 @@ static void Svcmd_SaberAttackCycle_f()
+ 					self->client->ps.saber[0].Activate();
+ 				}
+ 			}
++			else if (MB2_DualStyleStep(self))
++			{
++				// v38: one saber: blue -> yellow -> red -> purple -> cyan, then the second saber comes back
++				return;
++			}
++			else if (!self->client->ps.saberInFlight && MB2_BackhandStance(self, qtrue))
++			{
++				// v38: after cyan comes the backhand stance (character with the reverse-grip animations)
++				return;
++			}
+ 			else
+ 			{
+ 				//turn on the second one
+@@ -593,6 +614,11 @@ static void Svcmd_SaberAttackCycle_f()
  			return;
  		}
  	}
@@ -702,17 +742,23 @@ index 9d0c690..5292c7c 100644
  			}
  		}
 diff --git a/code/game/wp_saberLoad.cpp b/code/game/wp_saberLoad.cpp
-index 9d13a6b..b686c11 100644
+index 9d13a6b..755ecbb 100644
 --- a/code/game/wp_saberLoad.cpp
 +++ b/code/game/wp_saberLoad.cpp
-@@ -542,8 +542,15 @@ qboolean WP_UseFirstValidSaberStyle(const gentity_t* ent, int* saberAnimLevel)
+@@ -542,8 +542,21 @@ qboolean WP_UseFirstValidSaberStyle(const gentity_t* ent, int* saberAnimLevel)
  	return qfalse;
  }
  
 +extern qboolean MB2_StaffSingleBlade(const playerState_t* ps);
++extern qboolean MB2_DualSingleSaber(const playerState_t* ps);
 +
  qboolean WP_SaberStyleValidForSaber(const gentity_t* ent, const int saberAnimLevel)
  {
++	if (ent && ent->client && MB2_DualSingleSaber(&ent->client->ps))
++	{
++		// v38: two sabers with the second one off = single saber, every single style is fine
++		return saberAnimLevel >= SS_FAST && saberAnimLevel <= SS_TAVION ? qtrue : qfalse;
++	}
 +	if (ent && ent->client && MB2_StaffSingleBlade(&ent->client->ps))
 +	{
 +		// v36: staff with one blade off = single saber, every single style is fine
@@ -723,10 +769,10 @@ index 9d13a6b..b686c11 100644
  		if (ent->client->ps.saber[0].Active()
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
 new file mode 100644
-index 0000000..c6c970c
+index 0000000..f6f46ae
 --- /dev/null
 +++ b/code/game/wp_saber_mb2.cpp
-@@ -0,0 +1,2299 @@
+@@ -0,0 +1,2436 @@
 +/*
 +===========================================================================
 +MB2-style saber blocking layer for Movie Duels (SP).
@@ -2964,6 +3010,143 @@ index 0000000..c6c970c
 +		ps->saberAnimLevel = cur;
 +	}
 +	return qtrue;
++}
++
++// ---------------------------------------------------------------------------
++// v38 (Joel, Inquisitor Starkiller with two sabers): like the staff, dual
++// sabers get every single-saber style. The stance key cycles: both sabers ->
++// one saber blue -> yellow -> red -> purple -> cyan -> both sabers again.
++// Before, the key only switched the second saber on and off, and one saber
++// always used the fast (blue) style. g_MB2DualAllStances 0 = old behaviour.
++// ---------------------------------------------------------------------------
++qboolean MB2_DualAllStances()
++{
++	static cvar_t* c = nullptr;
++	if (!c)
++	{
++		c = gi.cvar("g_MB2DualAllStances", "1", CVAR_ARCHIVE);
++	}
++	return c->integer ? qtrue : qfalse;
++}
++
++// Two sabers, only the first one on: a plain single saber, every single style is fine
++qboolean MB2_DualSingleSaber(const playerState_t* ps)
++{
++	if (!ps || !MB2_DualAllStances() || !ps->dualSabers)
++	{
++		return qfalse;
++	}
++	return ps->saber[0].Active() && !ps->saber[1].Active() ? qtrue : qfalse;
++}
++
++// Stance key with two sabers and only the first one on (player). qtrue: the key only changed the style;
++// qfalse: the caller switches the second saber back on (after cyan, or when the style is not a single one).
++qboolean MB2_DualStyleStep(gentity_t* self)
++{
++	if (!self || !self->client || !MB2_DualSingleSaber(&self->client->ps))
++	{
++		return qfalse;
++	}
++	playerState_t* ps = &self->client->ps;
++	const int cur = self->s.number ? ps->saberAnimLevel : cg.saberAnimLevelPending;
++	if (cur < SS_FAST || cur >= SS_TAVION)
++	{
++		return qfalse;
++	}
++	if (!self->s.number)
++	{
++		cg.saberAnimLevelPending = cur + 1;
++	}
++	else
++	{
++		ps->saberAnimLevel = cur + 1;
++	}
++	return qtrue;
++}
++
++// v38 (Joel): backhand (reverse grip) as its own stance. The reverse grip comes from the model's animation
++// set, not from the saber: Joel's lord_inqui model uses models/players/_humanoid_galen (Force Unleashed anims;
++// verified 2026-12-08 in model.glm, hand tags and hilt identical to a normal model). So the stance key swaps
++// between two characters: g_MB2BackhandPair "<forward NPC> <backhand NPC>". Forward model at cyan -> backhand
++// model with both sabers; backhand model -> forward model with both sabers. Health and force are kept.
++extern void G_ChangePlayerModel(gentity_t* ent, const char* new_model);
++extern void WP_RemoveSaber(gentity_t* ent, int saberNum);
++extern void WP_RemoveSecondSaber(gentity_t* ent, int saberNum);
++
++static qboolean MB2_BackhandPair(char* fwd, char* back, const int size)
++{
++	static cvar_t* c = nullptr;
++	if (!c)
++	{
++		c = gi.cvar("g_MB2BackhandPair", "lord_inqui_v lord_inqui", CVAR_ARCHIVE);
++	}
++	if (!c->string || !c->string[0] || sscanf(c->string, "%63s %63s", fwd, back) != 2)
++	{
++		return qfalse;
++	}
++	(void)size;
++	return qtrue;
++}
++
++static void MB2_SwapCharacterKeepStats(gentity_t* self, const char* npc)
++{
++	const int hp = self->health;
++	const int fp = self->client->ps.forcePower;
++	WP_RemoveSaber(self, 0);
++	WP_RemoveSecondSaber(self, 1);
++	G_ChangePlayerModel(self, npc);
++	if (hp > 0)
++	{
++		const int max_hp = self->client->ps.stats[STAT_MAX_HEALTH];
++		self->health = self->client->ps.stats[STAT_HEALTH] = max_hp > 0 && hp > max_hp ? max_hp : hp;
++	}
++	self->client->ps.forcePower = fp;
++	if (!self->s.number)
++	{
++		cg.saberAnimLevelPending = SS_DUAL;
++	}
++}
++
++// qtrue: the stance key swapped the character (only the player, only the configured pair)
++qboolean MB2_BackhandStance(gentity_t* self, const qboolean at_last_single_style)
++{
++	if (!MB2_DualAllStances() || !self || self->s.number != 0 || !self->client || !self->NPC_type)
++	{
++		return qfalse;
++	}
++	char fwd[64] = { 0 }, back[64] = { 0 };
++	if (!MB2_BackhandPair(fwd, back, sizeof fwd))
++	{
++		return qfalse;
++	}
++	if (!Q_stricmp(self->NPC_type, back))
++	{
++		MB2_SwapCharacterKeepStats(self, fwd); // backhand -> forward grip, both sabers
++		return qtrue;
++	}
++	if (at_last_single_style && !Q_stricmp(self->NPC_type, fwd))
++	{
++		MB2_SwapCharacterKeepStats(self, back); // forward grip after cyan -> backhand stance
++		return qtrue;
++	}
++	return qfalse;
++}
++
++// After the second saber went off: start at blue
++void MB2_DualSaberWentOff(gentity_t* self)
++{
++	if (!self || !self->client || !MB2_DualSingleSaber(&self->client->ps))
++	{
++		return;
++	}
++	if (!self->s.number)
++	{
++		cg.saberAnimLevelPending = SS_FAST;
++	}
++	else
++	{
++		self->client->ps.saberAnimLevel = SS_FAST;
++	}
 +}
 +
 +// ---------------------------------------------------------------------------
