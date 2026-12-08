@@ -4377,10 +4377,10 @@ index 0000000..01836a3
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..1192a0e
+index 0000000..4bd886c
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,1223 @@
+@@ -0,0 +1,1251 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -4447,6 +4447,7 @@ index 0000000..1192a0e
 +extern void OW_FahndungDialog(int n);
 +extern int OW_FahndungSterne();
 +extern const char* OW_HassText();
++extern bool OWQ_Marker(vec3_t pos, bool& here, const char*& text);
 +extern int OWS_GetWert(const char* name);
 +extern void OWS_PutWert(const char* name, int n);
 +
@@ -5468,6 +5469,33 @@ index 0000000..1192a0e
 +			const int tw = cgi_R_Font_StrLenPixels(t, fnt, 0.55f);
 +			cgi_R_Font_DrawString(632 - tw, st > 0 ? 26 : 8, t, red, fnt, -1, 0.55f);
 +		}
++		// quest marker: name, distance and direction of the current goal (top middle)
++		vec3_t mp;
++		bool here = false;
++		const char* mt = nullptr;
++		const gentity_t* pl = &g_entities[0];
++		if (!(owd_active && owd_journal) && pl->client && OWQ_Marker(mp, here, mt))
++		{
++			const vec4_t gold = { 1.0f, 0.85f, 0.3f, 0.95f };
++			char t[160];
++			if (here)
++			{
++				vec3_t d;
++				VectorSubtract(mp, pl->currentOrigin, d);
++				const float dist = VectorLength(d);
++				const float rel = AngleNormalize180(vectoyaw(d) - pl->client->ps.viewangles[YAW]);
++				const char* dir = rel > -30 && rel < 30 ? "^" : rel >= 30 && rel < 150 ? "<" : rel <= -30 && rel > -150 ? ">" : "v";
++				const char* word = rel > -30 && rel < 30 ? "vorne" : rel >= 30 && rel < 150 ? "links" : rel <= -30 && rel > -150 ? "rechts" : "hinten";
++				const char* hoch = d[2] > 200 ? ", oben" : d[2] < -200 ? ", unten" : "";
++				Com_sprintf(t, sizeof t, "ZIEL %s %s: %d m %s%s", dir, mt, static_cast<int>(dist / 40.0f), word, hoch);
++			}
++			else
++			{
++				Com_sprintf(t, sizeof t, "ZIEL: %s", mt);
++			}
++			const int tw = cgi_R_Font_StrLenPixels(t, fnt, 0.6f);
++			cgi_R_Font_DrawString(320 - tw / 2, 8, t, gold, fnt, -1, 0.6f);
++		}
 +	}
 +	if (owd_active && owd_journal)
 +	{
@@ -5606,10 +5634,10 @@ index 0000000..1192a0e
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..94a5935
+index 0000000..ed98f94
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,1798 @@
+@@ -0,0 +1,1887 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -7193,6 +7221,94 @@ index 0000000..94a5935
 +}
 +
 +// every frame: "ort" goals
++// quest marker for the HUD: the nearest goal of an active quest (figure or place), found every half second
++static bool owq_mk_on = false;
++static bool owq_mk_here = false;
++static vec3_t owq_mk_pos;
++static char owq_mk_text[96];
++
++static void OWQ_UpdateMarker(const gentity_t* pl)
++{
++	owq_mk_on = false;
++	float best = 1e9f;
++	char other[96] = "";
++	for (int i = 0; i < owq_num; i++)
++	{
++		const owq_quest_t& q = owq[i];
++		const int v = OWQ_Val(q.name);
++		if (v <= 0 || v >= 100 || !OWQ_EraOk(q))
++		{
++			continue;
++		}
++		const owq_goal_t* g = OWQ_Goal(q, v);
++		if (!g)
++		{
++			continue;
++		}
++		const char* map = OWQ_GoalMap(*g);
++		if (map[0] && Q_stricmp(map, level.mapname))
++		{
++			if (!other[0])
++			{
++				Com_sprintf(other, sizeof other, "%s: reise nach %s", q.title, OWQ_MapName(map));
++			}
++			continue;
++		}
++		if (g->type == OWQ_ORT)
++		{
++			const float d = Distance(pl->currentOrigin, g->pos);
++			if (d < best)
++			{
++				best = d;
++				VectorCopy(g->pos, owq_mk_pos);
++				Q_strncpyz(owq_mk_text, q.title, sizeof owq_mk_text);
++				owq_mk_on = owq_mk_here = true;
++			}
++			continue;
++		}
++		if (!g->fig[0])
++		{
++			continue;
++		}
++		const owq_fig_t* f = OWQ_Fig(g->fig);
++		for (int e = MAX_CLIENTS; e < globals.num_entities; e++)
++		{
++			const gentity_t* t = &g_entities[e];
++			if (!t->inuse || !t->client || t->health <= 0 || Q_stricmp(OW_FixName(e), g->fig))
++			{
++				continue;
++			}
++			const float d = Distance(pl->currentOrigin, t->currentOrigin);
++			if (d < best)
++			{
++				best = d;
++				VectorCopy(t->currentOrigin, owq_mk_pos);
++				Q_strncpyz(owq_mk_text, f && f->show[0] ? f->show : q.title, sizeof owq_mk_text);
++				owq_mk_on = owq_mk_here = true;
++			}
++		}
++	}
++	if (!owq_mk_on && other[0])
++	{
++		Q_strncpyz(owq_mk_text, other, sizeof owq_mk_text);
++		owq_mk_on = true;
++		owq_mk_here = false;
++	}
++}
++
++// for the HUD: false = nothing to show. here = target on this map (then pos is valid)
++bool OWQ_Marker(vec3_t pos, bool& here, const char*& text)
++{
++	if (!owq_mk_on)
++	{
++		return false;
++	}
++	VectorCopy(owq_mk_pos, pos);
++	here = owq_mk_here;
++	text = owq_mk_text;
++	return true;
++}
++
 +void OWQ_Frame()
 +{
 +	if (level.time < owq_next_frame)
@@ -7205,6 +7321,7 @@ index 0000000..94a5935
 +	{
 +		return;
 +	}
++	OWQ_UpdateMarker(pl);
 +	for (int i = 0; i < owq_num; i++)
 +	{
 +		owq_quest_t& q = owq[i];
