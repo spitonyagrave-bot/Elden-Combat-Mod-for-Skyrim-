@@ -5190,10 +5190,10 @@ index 0000000..c10afa8
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..30d5dc7
+index 0000000..822c146
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,1282 @@
+@@ -0,0 +1,1332 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -5249,7 +5249,9 @@ index 0000000..30d5dc7
 +extern bool OWQ_Check(const char* name, const char* what);
 +extern int OWS_Ding(const char* name);
 +extern void OWS_AddDing(const char* name, int n);
-+extern int OWQ_JournalLines(char lines[][200], int max_lines);
++extern int OWQ_JournalLines(char lines[][200], int max_lines, int* sel_line = nullptr, char (*sel_name)[32] = nullptr,
++	int* nsel = nullptr);
++extern void OWQ_SetTracked(const char* name);
 +extern stringID_table_t WPTable[];
 +extern void OWB_Command(const char* arg, const char* arg2);
 +extern bool OWB_Check(const char* what, const char* arg);
@@ -5333,6 +5335,11 @@ index 0000000..30d5dc7
 +	char owd_jlines[40][200];
 +	const char* owd_jtitle = "TAGEBUCH";
 +	int owd_jnum = 0;
++	// Holo-Questlog: selectable lines (quests to follow)
++	int owd_jsel_line[24];
++	char owd_jsel_name[24][32];
++	int owd_jnsel = 0;
++	int owd_jsel = 0;
 +
 +	// answers marked "einmal" that an NPC already used
 +	constexpr int OWD_USED_PER_NPC = 16;
@@ -6093,6 +6100,7 @@ index 0000000..30d5dc7
 +			if (n > 0)
 +			{
 +				owd_jnum = n;
++				owd_jnsel = 0;
 +				owd_jtitle = "BEUTE";
 +				owd_journal = true;
 +				owd_active = true;
@@ -6103,10 +6111,27 @@ index 0000000..30d5dc7
 +	}
 +	else if (owd_journal)
 +	{
-+		// journal: any of jump, use, attack closes it; the player stands still meanwhile
-+		if (ent->health <= 0 || (up && !owd_prev_up) || pressed & (BUTTON_USE | BUTTON_ATTACK))
++		// journal: jump closes it; use/attack closes it too, or in the Holo-Questlog picks the quest to follow
++		if (owd_jnsel > 0 && fwd != owd_prev_fwd && fwd != 0)
++		{
++			owd_jsel = (owd_jsel + (fwd > 0 ? -1 : 1) + owd_jnsel) % owd_jnsel;
++		}
++		if (ent->health <= 0 || (up && !owd_prev_up))
 +		{
 +			OWD_Close();
++		}
++		else if (pressed & (BUTTON_USE | BUTTON_ATTACK))
++		{
++			if (owd_jnsel > 0)
++			{
++				OWQ_SetTracked(owd_jsel_name[owd_jsel]);
++				OWD_Close();
++				owd_eat_buttons = true;
++			}
++			else
++			{
++				OWD_Close();
++			}
 +		}
 +		ucmd->forwardmove = 0;
 +		ucmd->rightmove = 0;
@@ -6215,8 +6240,16 @@ index 0000000..30d5dc7
 +	{
 +		return; // talking to someone
 +	}
-+	owd_jnum = OWQ_JournalLines(owd_jlines, 40);
-+	owd_jtitle = "TAGEBUCH";
++	owd_jnum = OWQ_JournalLines(owd_jlines, 40, owd_jsel_line, owd_jsel_name, &owd_jnsel);
++	owd_jtitle = "HOLO-QUESTLOG";
++	owd_jsel = 0;
++	for (int i = 0; i < owd_jnsel; i++)
++	{
++		if (owd_jsel_line[i] < owd_jnum && strstr(owd_jlines[owd_jsel_line[i]], ">>"))
++		{
++			owd_jsel = i; // start on the quest that is followed now
++		}
++	}
 +	owd_journal = true;
 +	owd_active = true;
 +	owd_npc = -1;
@@ -6260,12 +6293,29 @@ index 0000000..30d5dc7
 +		cgi_R_Font_DrawString(static_cast<int>(x + w - 12 - sw), static_cast<int>(y + 10), status, grey, font, -1,
 +			scale * 0.85f);
 +		float cy = y + 36.0f;
-+		for (int i = 0; i < n; i++)
++		const int sel_line = owd_jnsel > 0 ? owd_jsel_line[owd_jsel] : -1;
++		int first = 0; // scroll so the selected quest stays visible
++		if (sel_line >= 0 && sel_line > n - 3)
 +		{
++			first = sel_line - (n - 3);
++		}
++		if (first > owd_jnum - n)
++		{
++			first = owd_jnum - n;
++		}
++		first = first < 0 ? 0 : first;
++		const vec4_t selbg = { 0.85f, 0.65f, 0.25f, 0.22f };
++		for (int i = first; i < first + n && i < owd_jnum; i++)
++		{
++			if (i == sel_line)
++			{
++				CG_FillRect(x + 6, cy - 1, w - 12, static_cast<float>(line_h), selbg);
++			}
 +			cgi_R_Font_DrawString(static_cast<int>(x + 14), static_cast<int>(cy), owd_jlines[i], white, font, -1, scale);
 +			cy += line_h;
 +		}
-+		const char* help = "Springen, Benutzen oder Klick: schliessen";
++		const char* help = owd_jnsel > 0 ? "Vor/Zurueck: waehlen   Benutzen/Klick: verfolgen   Springen: schliessen"
++			: "Springen, Benutzen oder Klick: schliessen";
 +		const int hw = cgi_R_Font_StrLenPixels(help, font, scale * 0.8f);
 +		cgi_R_Font_DrawString(static_cast<int>(x + w - 12 - hw), static_cast<int>(y + h - 18), help, grey, font, -1,
 +			scale * 0.8f);
@@ -6478,10 +6528,10 @@ index 0000000..30d5dc7
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..44df44f
+index 0000000..2c19a48
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,1891 @@
+@@ -0,0 +1,1946 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -8072,16 +8122,27 @@ index 0000000..44df44f
 +static vec3_t owq_mk_pos;
 +static char owq_mk_text[96];
 +
++static const char* OWQ_Tracked();
++
 +static void OWQ_UpdateMarker(const gentity_t* pl)
 +{
 +	owq_mk_on = false;
 +	float best = 1e9f;
 +	char other[96] = "";
++	const char* tracked = OWQ_Tracked();
++	if (tracked[0])
++	{
++		const int tv = OWQ_Val(tracked);
++		if (tv <= 0 || tv >= 100)
++		{
++			tracked = ""; // finished or gone: back to the nearest goal
++		}
++	}
 +	for (int i = 0; i < owq_num; i++)
 +	{
 +		const owq_quest_t& q = owq[i];
 +		const int v = OWQ_Val(q.name);
-+		if (v <= 0 || v >= 100 || !OWQ_EraOk(q))
++		if (v <= 0 || v >= 100 || !OWQ_EraOk(q) || (tracked[0] && Q_stricmp(q.name, tracked)))
 +		{
 +			continue;
 +		}
@@ -8264,9 +8325,40 @@ index 0000000..44df44f
 +// ----------------------------------------------------------------------
 +// Journal text (drawn by the dialogue box)
 +// ----------------------------------------------------------------------
-+int OWQ_JournalLines(char lines[][200], const int max_lines)
++// Holo-Questlog: the quest the player picked to follow ("" = nearest goal of all quests)
++static const char* OWQ_Tracked()
++{
++	static cvar_t* cv = nullptr;
++	if (!cv)
++	{
++		cv = gi.cvar("ow_verfolgt", "", CVAR_ARCHIVE);
++	}
++	return cv->string;
++}
++
++void OWQ_SetTracked(const char* name)
++{
++	gi.cvar_set("ow_verfolgt", name ? name : "");
++	owq_next_frame = 0; // update the marker at once
++}
++
++int OWQ_JournalLines(char lines[][200], const int max_lines, int* sel_line, char (*sel_name)[32], int* nsel)
 +{
 +	int n = 0;
++	if (nsel)
++	{
++		*nsel = 0;
++	}
++	const char* tracked = OWQ_Tracked();
++	auto selectable = [&](const char* name)
++	{
++		if (nsel && *nsel < 24 && n < max_lines)
++		{
++			sel_line[*nsel] = n;
++			Q_strncpyz(sel_name[*nsel], name, 32);
++			(*nsel)++;
++		}
++	};
 +	auto add = [&](const char* s)
 +	{
 +		if (n < max_lines)
@@ -8301,7 +8393,18 @@ index 0000000..44df44f
 +		}
 +		add("");
 +	}
-+	add("^3AKTIVE QUESTS");
++	add("^3AKTIVE QUESTS^7  (verfolgen: auswaehlen und Benutzen)");
++	bool tracked_on = false;
++	for (int i = 0; i < owq_num; i++)
++	{
++		const int v = OWQ_Val(owq[i].name);
++		if (tracked[0] && v > 0 && v < 100 && !Q_stricmp(owq[i].name, tracked))
++		{
++			tracked_on = true;
++		}
++	}
++	selectable("");
++	add(va("%s Naechstes Ziel automatisch", tracked_on ? "^7   " : "^2>>^7 "));
 +	int active = 0;
 +	for (int i = 0; i < owq_num; i++)
 +	{
@@ -8314,7 +8417,9 @@ index 0000000..44df44f
 +		active++;
 +		const owq_goal_t* g = OWQ_Goal(q, v);
 +		const char* where = g ? OWQ_GoalMap(*g) : "";
-+		add(va("^5%s", q.title));
++		selectable(q.name);
++		add(va("%s^5%s%s", tracked_on && !Q_stricmp(q.name, tracked) ? "^2>>^7 " : "   ", q.title,
++			q.contract ? " ^7(Kopfgeld)" : ""));
 +		add(va("   %s", g ? g->text : "..."));
 +		if (where[0])
 +		{
