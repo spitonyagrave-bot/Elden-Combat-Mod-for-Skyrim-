@@ -127,10 +127,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..cfd740e
+index 0000000..c10afa8
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,4628 @@
+@@ -0,0 +1,5057 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -176,6 +176,7 @@ index 0000000..cfd740e
 +extern void OWS_PutWert(const char* name, int n);
 +void OW_MakeHostile(int entnum);
 +
++static bool OW_NpcExists(const char* name);
 +namespace
 +{
 +	constexpr int OW_MAX_TYPES = 160;
@@ -399,6 +400,27 @@ index 0000000..cfd740e
 +	// known characters that already appeared on this map load (each one at most once per load)
 +	char ow_legend[32][32];
 +	int ow_num_legend = 0;
++	// walking routes (list word "weg N X Y Z", set in game with ow_weg): NPCs walk them like real paths
++	constexpr int OW_MAX_WEGE = 16;
++	constexpr int OW_WEG_PUNKTE = 32;
++	struct ow_weg_t
++	{
++		vec3_t p[OW_WEG_PUNKTE];
++		int n;
++		int walkers;
++	};
++	ow_weg_t ow_wege[OW_MAX_WEGE];
++	int ow_weg_of[MAX_GENTITIES];  // route of this NPC, -1 = none
++	int ow_weg_idx[MAX_GENTITIES]; // point it walks to
++	int ow_weg_dir[MAX_GENTITIES]; // +1 / -1 (there and back)
++	int ow_weg_cur = 0;            // route ow_weg adds to (1..16), 0 = start a new one
++	int ow_next_weg_assign = 0;
++	// little scenes: talking gestures, cowering, an arrest
++	int ow_next_geste[MAX_GENTITIES];
++	int ow_szene_until[MAX_GENTITIES]; // part of a scene until then (does not roam)
++	int ow_szene_rolle[MAX_GENTITIES]; // 1 = arrested (hands up), 2 = arresting trooper
++	int ow_szene_ziel[MAX_GENTITIES];  // the arrested one, for the troopers
++	int ow_next_szene = 0;
 +	int ow_step_until[MAX_GENTITIES]; // stepping aside for the player until then
 +	int ow_gun_of[MAX_GENTITIES]; // citizens walk unarmed and draw this gun when they turn hostile
 +	bool ow_vader_kam = false;
@@ -694,6 +716,20 @@ index 0000000..cfd740e
 +				if (ow_num_entferne < OW_MAX_ENTFERNE)
 +				{
 +					Q_strncpyz(ow_entferne[ow_num_entferne++], what, sizeof ow_entferne[0]);
++				}
++			}
++			else if (!Q_stricmp(word, "weg"))
++			{
++				int r;
++				float x, y, z;
++				if (sscanf(s, "%*s %d %f %f %f", &r, &x, &y, &z) == 4 && r >= 1 && r <= OW_MAX_WEGE)
++				{
++					ow_weg_t& w = ow_wege[r - 1];
++					if (w.n < OW_WEG_PUNKTE)
++					{
++						VectorSet(w.p[w.n], x, y, z);
++						w.n++;
++					}
 +				}
 +			}
 +			else if (!Q_stricmp(word, "ruhig"))
@@ -1554,6 +1590,10 @@ index 0000000..cfd740e
 +		}
 +		ow_dead_seen[npc->s.number] = 0;
 +		ow_kampf_side[npc->s.number] = 0;
++		ow_weg_of[npc->s.number] = -1;
++		ow_szene_until[npc->s.number] = 0;
++		ow_szene_rolle[npc->s.number] = 0;
++		ow_next_geste[npc->s.number] = level.time + Q_irand(3000, 10000);
 +		ow_kampf_id[npc->s.number] = 0;
 +		ow_event_npc[npc->s.number] = 0;
 +		ow_looted[npc->s.number] = 0;
@@ -3573,6 +3613,14 @@ index 0000000..cfd740e
 +	ow_star_lock = 0;
 +	memset(ow_gun_of, 0, sizeof ow_gun_of);
 +	memset(ow_step_until, 0, sizeof ow_step_until);
++	memset(ow_wege, 0, sizeof ow_wege);
++	memset(ow_weg_of, -1, sizeof ow_weg_of);
++	memset(ow_next_geste, 0, sizeof ow_next_geste);
++	memset(ow_szene_until, 0, sizeof ow_szene_until);
++	memset(ow_szene_rolle, 0, sizeof ow_szene_rolle);
++	ow_weg_cur = 0;
++	ow_next_weg_assign = 0;
++	ow_next_szene = level.time + Q_irand(60000, 120000);
 +	memset(ow_corpse_kopf, 0, sizeof ow_corpse_kopf);
 +	ow_event_pay = 0;
 +	ow_event_time = level.time + Q_irand(15000, 30000);
@@ -3613,6 +3661,7 @@ index 0000000..cfd740e
 +	}
 +	OW_LoadListFile(OW_OrteFile()); // places Joel marked in game with ow_hier (only "ort" lines)
 +	OW_LoadListFile(OW_PlaetzeFile()); // fixed NPCs and figure places set in game with ow_platz
++	OW_LoadListFile(va("openworld/%s_wege.txt", level.mapname)); // walking routes set in game with ow_weg
 +	for (int i = 0; i < ow_num_orte; i++)
 +	{
 +		OW_BuildOrtSpots(ow_orte[i]);
@@ -3620,6 +3669,23 @@ index 0000000..cfd740e
 +
 +	for (int i = 0; i < ow_num_types; i++)
 +	{
++		// "npc A|B": the first type that exists in the installed NPC files (B is the fallback without the pack)
++		if (strchr(ow_types[i].name, '|'))
++		{
++			char alts[64];
++			Q_strncpyz(alts, ow_types[i].name, sizeof alts);
++			const char* pick = nullptr;
++			char* last = nullptr;
++			for (char* t = strtok(alts, "|"); t; t = strtok(nullptr, "|"))
++			{
++				last = t;
++				if (!pick && OW_NpcExists(t))
++				{
++					pick = t;
++				}
++			}
++			Q_strncpyz(ow_types[i].name, pick ? pick : last ? last : ow_types[i].name, sizeof ow_types[i].name);
++		}
 +		NPC_PrecacheByClassName(ow_types[i].name);
 +	}
 +
@@ -3919,6 +3985,304 @@ index 0000000..cfd740e
 +	}
 +}
 +
++void OW_SendAway(int entnum);
++
++// ---- walking routes ----
++static const char* OW_WegeFile()
++{
++	return va("openworld/%s_wege.txt", level.mapname);
++}
++
++// an NPC on a route walks to its next point; long legs are cut into hops below 350 units
++// (these maps have no SP waypoints, the engine only steers straight over short distances)
++static void OW_WegThink(gentity_t* e)
++{
++	const int n = e->s.number;
++	const int r = ow_weg_of[n];
++	if (r < 0 || e->enemy || !e->NPC)
++	{
++		return;
++	}
++	ow_weg_t& w = ow_wege[r];
++	if (w.n < 2)
++	{
++		ow_weg_of[n] = -1;
++		return;
++	}
++	int& k = ow_weg_idx[n];
++	vec3_t d;
++	VectorSubtract(w.p[k], e->currentOrigin, d);
++	d[2] = 0;
++	float len = VectorLength(d);
++	if (len < 48.0f)
++	{
++		// next point; a closed ring keeps going round, an open path is walked there and back
++		const bool ring = w.n > 2 && Distance(w.p[0], w.p[w.n - 1]) < 200.0f;
++		if (ring)
++		{
++			k = (k + ow_weg_dir[n] + w.n) % w.n;
++		}
++		else
++		{
++			if (k + ow_weg_dir[n] < 0 || k + ow_weg_dir[n] >= w.n)
++			{
++				ow_weg_dir[n] = -ow_weg_dir[n];
++			}
++			k += ow_weg_dir[n];
++		}
++		VectorSubtract(w.p[k], e->currentOrigin, d);
++		d[2] = 0;
++		len = VectorLength(d);
++	}
++	vec3_t goal;
++	if (len > 350.0f)
++	{
++		VectorScale(d, 300.0f / len, d);
++		VectorAdd(e->currentOrigin, d, goal);
++		vec3_t fl;
++		goal[2] = w.p[k][2] + 24;
++		if (OW_DropToFloor(goal, fl))
++		{
++			VectorCopy(fl, goal);
++		}
++	}
++	else
++	{
++		VectorCopy(w.p[k], goal);
++	}
++	e->NPC->scriptFlags |= SCF_WALKING;
++	NPC_SetMoveGoal(e, goal, 32, qfalse);
++	ow_next_roam[n] = 0x7fffffff;
++}
++
++// every few seconds: free citizens and patrol leaders near a route start walking it (2 per route + 1 per 6 points)
++static void OW_WegAssign(const gentity_t* player)
++{
++	if (level.time < ow_next_weg_assign)
++	{
++		return;
++	}
++	ow_next_weg_assign = level.time + 3000;
++	for (auto& w : ow_wege)
++	{
++		w.walkers = 0;
++	}
++	for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++	{
++		const gentity_t* e = &g_entities[i];
++		if (ow_weg_of[i] >= 0)
++		{
++			if (!OW_IsOurs(e) || e->health <= 0)
++			{
++				ow_weg_of[i] = -1;
++			}
++			else
++			{
++				ow_wege[ow_weg_of[i]].walkers++;
++			}
++		}
++	}
++	for (int r = 0; r < OW_MAX_WEGE; r++)
++	{
++		ow_weg_t& w = ow_wege[r];
++		if (w.n < 2 || w.walkers >= 2 + w.n / 6)
++		{
++			continue;
++		}
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			gentity_t* e = &g_entities[i];
++			if (!OW_IsOurs(e) || e->health <= 0 || e->enemy || ow_weg_of[i] >= 0 || ow_fix_of[i] >= 0 || ow_ort_of[i] >= 0 ||
++				ow_leaving[i] || ow_kampf_side[i] || ow_event_npc[i] || ow_szene_until[i] > level.time ||
++				!(ow_role_of[i] == OW_BUERGER || (ow_role_of[i] == OW_TRUPP && ow_leader_of[i] < 0)))
++			{
++				continue;
++			}
++			int best = -1;
++			float bd = 1200.0f;
++			for (int k = 0; k < w.n; k++)
++			{
++				const float d = Distance(w.p[k], e->currentOrigin);
++				if (d < bd)
++				{
++					bd = d;
++					best = k;
++				}
++			}
++			if (best < 0)
++			{
++				continue;
++			}
++			ow_weg_of[i] = r;
++			ow_weg_idx[i] = best;
++			ow_weg_dir[i] = Q_irand(0, 1) ? 1 : -1;
++			if (++w.walkers >= 2 + w.n / 6)
++			{
++				break;
++			}
++		}
++	}
++}
++
++// ---- little scenes ----
++static bool OW_Calm(const gentity_t* e)
++{
++	return e->health > 0 && !e->enemy && e->client && VectorLength(e->client->ps.velocity) < 20.0f;
++}
++
++// people standing together talk with their hands; citizens cower when shots are fired close by
++static void OW_GestenThink(gentity_t* e)
++{
++	const int n = e->s.number;
++	if (level.time < ow_next_geste[n] || ow_szene_until[n] > level.time || ow_role_of[n] == OW_TRUPP)
++	{
++		return;
++	}
++	ow_next_geste[n] = level.time + Q_irand(5000, 12000);
++	if (ow_role_of[n] == OW_BUERGER || ow_role_of[n] == OW_GRUPPE)
++	{
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			const gentity_t* o = &g_entities[i];
++			if (o->inuse && o->client && o->health > 0 && o->enemy && o->client->ps.weapon > WP_MELEE &&
++				Distance(o->currentOrigin, e->currentOrigin) < 700.0f && o->enemy != e)
++			{
++				if (!e->enemy)
++				{
++					NPC_SetAnim(e, SETANIM_BOTH, BOTH_COWER1, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
++					e->client->ps.legsAnimTimer = e->client->ps.torsoAnimTimer = 3000;
++					ow_next_geste[n] = level.time + 3000;
++				}
++				return;
++			}
++		}
++	}
++	if (!OW_Calm(e))
++	{
++		return;
++	}
++	// someone close to talk to?
++	for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++	{
++		const gentity_t* o = &g_entities[i];
++		if (i == n || !OW_IsOurs(o) || o->health <= 0 || Distance(o->currentOrigin, e->currentOrigin) > 140.0f)
++		{
++			continue;
++		}
++		static const int talk[] = { BOTH_TALK1, BOTH_TALK2, BOTH_TALKGESTURE1, BOTH_TALKGESTURE2, BOTH_TALKGESTURE3,
++			BOTH_TALKGESTURE9, BOTH_TALKGESTURE10, BOTH_TALKGESTURE12, BOTH_TALKGESTURE14, BOTH_TALKGESTURE16 };
++		vec3_t dir;
++		VectorSubtract(o->currentOrigin, e->currentOrigin, dir);
++		e->NPC->desiredYaw = vectoyaw(dir);
++		NPC_SetAnim(e, SETANIM_TORSO, talk[Q_irand(0, 9)], SETANIM_FLAG_NORMAL);
++		return;
++	}
++}
++
++// an arrest: a patrol of the ruling power stops a civilian, who stands with his hands up (all eras: clones,
++// stormtroopers, droids when the map has them). After a while he may go.
++static void OW_SzeneArrest(const gentity_t* player)
++{
++	if (level.time < ow_next_szene || OW_Sterne() > 0 || ow_num_spots <= 0)
++	{
++		return;
++	}
++	ow_next_szene = level.time + Q_irand(120000, 240000);
++	const int lt = OW_LawType();
++	int civ[32], nc = 0;
++	for (int i = 0; i < ow_num_types && nc < 32; i++)
++	{
++		if (!ow_types[i].hidden && !ow_types[i].unique && ow_types[i].role == OW_BUERGER && OW_TypeAvailable(i))
++		{
++			civ[nc++] = i;
++		}
++	}
++	if (lt < 0 || !nc)
++	{
++		return;
++	}
++	ow_event_near = false;
++	vec3_t at;
++	if (!OW_EventSpot(player, at))
++	{
++		return;
++	}
++	gentity_t* c = OW_SpawnAt(&ow_types[civ[Q_irand(0, nc - 1)]], at, 0);
++	if (!c)
++	{
++		return;
++	}
++	const int cn = c->s.number;
++	const float yaw = Q_flrand(0, 360);
++	c->client->ps.viewangles[YAW] = yaw;
++	c->NPC->desiredYaw = yaw;
++	ow_szene_until[cn] = level.time + 50000;
++	ow_szene_rolle[cn] = 1;
++	ow_next_roam[cn] = 0x7fffffff;
++	vec3_t fwd, right;
++	const vec3_t ang = { 0, yaw, 0 };
++	AngleVectors(ang, fwd, right, nullptr);
++	for (int t = 0; t < 2; t++)
++	{
++		vec3_t pos, fl;
++		VectorMA(at, 110.0f, fwd, pos);
++		VectorMA(pos, t ? 45.0f : -45.0f, right, pos);
++		pos[2] += 24;
++		if (!OW_SpotFits(pos) || !OW_DropToFloor(pos, fl))
++		{
++			continue;
++		}
++		gentity_t* s2 = OW_SpawnAt(&ow_types[lt], fl, AngleNormalize360(yaw + 180));
++		if (!s2)
++		{
++			continue;
++		}
++		ow_szene_until[s2->s.number] = level.time + 50000;
++		ow_szene_rolle[s2->s.number] = 2;
++		ow_szene_ziel[s2->s.number] = cn;
++		ow_next_roam[s2->s.number] = 0x7fffffff;
++	}
++	OW_Debug("Szene: Festnahme bei %.0f %.0f", at[0], at[1]);
++}
++
++static void OW_SzeneThink(gentity_t* e)
++{
++	const int n = e->s.number;
++	if (!ow_szene_rolle[n])
++	{
++		return;
++	}
++	if (ow_szene_until[n] < level.time || e->enemy)
++	{
++		// over: the civilian walks off, the troopers go back on patrol
++		if (ow_szene_rolle[n] == 1 && !e->enemy)
++		{
++			OW_SendAway(n);
++		}
++		ow_szene_rolle[n] = 0;
++		ow_next_roam[n] = level.time + 2000;
++		return;
++	}
++	if (ow_szene_rolle[n] == 1)
++	{
++		NPC_SetAnim(e, SETANIM_BOTH, PLAYER_SURRENDER_START, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
++		e->client->ps.legsAnimTimer = e->client->ps.torsoAnimTimer = 1500;
++		e->NPC->goalEntity = nullptr;
++	}
++	else
++	{
++		const gentity_t* c = &g_entities[ow_szene_ziel[n]];
++		if (c->inuse && c->health > 0)
++		{
++			vec3_t dir;
++			VectorSubtract(c->currentOrigin, e->currentOrigin, dir);
++			e->NPC->desiredYaw = vectoyaw(dir);
++			NPC_SetLookTarget(e, c->s.number, level.time + 1500);
++		}
++		e->NPC->goalEntity = nullptr;
++	}
++}
++
 +// ---- the player keeps his character over map loads (Joel: the game always started as Kyle) ----
 +
 +extern char NPCParms[];
@@ -4075,6 +4439,8 @@ index 0000000..cfd740e
 +	const int respawn_ms = (ow_respawn ? ow_respawn->integer : 20) * 1000;
 +
 +	OW_RestorePlayer(player);
++	OW_WegAssign(player);
++	OW_SzeneArrest(player);
 +	OW_PlaceAutoFixes(player);
 +	OW_FixThink(player);
 +	OW_EntferneThink();
@@ -4228,7 +4594,13 @@ index 0000000..cfd740e
 +				e->client->leader = nullptr;
 +			}
 +		}
-+		if (ow_fix_of[i] < 0 && !ow_leaving[i] &&
++		OW_SzeneThink(e);
++		OW_GestenThink(e);
++		if (ow_weg_of[i] >= 0)
++		{
++			OW_WegThink(e);
++		}
++		else if (ow_fix_of[i] < 0 && !ow_leaving[i] && ow_szene_until[i] < level.time &&
 +			(ow_role_of[i] == OW_BUERGER || (ow_role_of[i] == OW_TRUPP && ow_leader_of[i] < 0)))
 +		{
 +			OW_Roam(e);
@@ -4448,6 +4820,63 @@ index 0000000..cfd740e
 +			}
 +		}
 +		memset(ow_alarm, 0, sizeof ow_alarm);
++		return true;
++	}
++	if (!Q_stricmp(cmd, "ow_weg") || !Q_stricmp(cmd, "ow_weg_neu"))
++	{
++		// ow_weg: this spot becomes the next point of the route; ow_weg_neu: start a new route here
++		const gentity_t* player = &g_entities[0];
++		if (!player->client)
++		{
++			return true;
++		}
++		if (!Q_stricmp(cmd, "ow_weg_neu") || ow_weg_cur <= 0 || ow_wege[ow_weg_cur - 1].n >= OW_WEG_PUNKTE)
++		{
++			ow_weg_cur = 0;
++			for (int r = 0; r < OW_MAX_WEGE; r++)
++			{
++				if (ow_wege[r].n == 0)
++				{
++					ow_weg_cur = r + 1;
++					break;
++				}
++			}
++			if (!ow_weg_cur)
++			{
++				gi.Printf(S_COLOR_RED "[OpenWorld] Diese Karte hat schon %d Wege\n", OW_MAX_WEGE);
++				return true;
++			}
++		}
++		ow_weg_t& w = ow_wege[ow_weg_cur - 1];
++		VectorCopy(player->currentOrigin, w.p[w.n]);
++		w.n++;
++		const char* line = va("weg %d %.0f %.0f %.0f\r\n", ow_weg_cur, player->currentOrigin[0], player->currentOrigin[1],
++			player->currentOrigin[2]);
++		fileHandle_t f = 0;
++		gi.FS_FOpenFile(va("openworld/%s_wege.txt", level.mapname), &f, FS_APPEND);
++		if (f)
++		{
++			gi.FS_Write(line, strlen(line), f);
++			gi.FS_FCloseFile(f);
++		}
++		gi.Printf(S_COLOR_GREEN "[OpenWorld] Weg %d: Punkt %d gesetzt\n", ow_weg_cur, w.n);
++		OW_Holonetz(va("Weg %d: Punkt %d gesetzt", ow_weg_cur, w.n));
++		return true;
++	}
++	if (!Q_stricmp(cmd, "ow_wege_loeschen"))
++	{
++		fileHandle_t f = 0;
++		gi.FS_FOpenFile(va("openworld/%s_wege.txt", level.mapname), &f, FS_WRITE);
++		if (f)
++		{
++			const char* head = "# Laufwege, mit ow_weg gesetzt\r\n";
++			gi.FS_Write(head, strlen(head), f);
++			gi.FS_FCloseFile(f);
++		}
++		memset(ow_wege, 0, sizeof ow_wege);
++		memset(ow_weg_of, -1, sizeof ow_weg_of);
++		ow_weg_cur = 0;
++		gi.Printf(S_COLOR_GREEN "[OpenWorld] Alle Laufwege dieser Karte geloescht\n");
 +		return true;
 +	}
 +	if (!Q_stricmp(cmd, "ow_tagebuch"))
@@ -4761,10 +5190,10 @@ index 0000000..cfd740e
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..6b3e723
+index 0000000..30d5dc7
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,1273 @@
+@@ -0,0 +1,1282 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -4832,7 +5261,7 @@ index 0000000..6b3e723
 +extern int OW_FahndungSterne();
 +extern const char* OW_HassText();
 +extern const char* OW_GeheimStern();
-+extern bool OWQ_Marker(vec3_t pos, bool& here, const char*& text);
++extern bool OWQ_Marker(vec3_t pos, bool& here, const char*& text, bool& kopf);
 +extern int OWS_GetWert(const char* name);
 +extern void OWS_PutWert(const char* name, int n);
 +
@@ -5879,9 +6308,18 @@ index 0000000..6b3e723
 +		vec3_t mp;
 +		bool here = false;
 +		const char* mt = nullptr;
++		bool kopf = false;
 +		const gentity_t* pl = &g_entities[0];
-+		if (!(owd_active && owd_journal) && pl->client && OWQ_Marker(mp, here, mt))
++		if (!(owd_active && owd_journal) && pl->client && OWQ_Marker(mp, here, mt, kopf))
 +		{
++			// bounty tracker: beeps faster the closer the target is
++			static int next_beep = 0;
++			const float bd = Distance(mp, pl->currentOrigin);
++			if (kopf && bd < 3000.0f && cg.time >= next_beep)
++			{
++				cgi_S_StartLocalSound(cgi_S_RegisterSound("sound/movers/camera_on.mp3"), CHAN_LOCAL_SOUND);
++				next_beep = cg.time + (bd < 300.0f ? 400 : bd < 800.0f ? 900 : bd < 1600.0f ? 1600 : 2500);
++			}
 +			const vec4_t gold = { 1.0f, 0.85f, 0.3f, 0.95f };
 +			char t[160];
 +			if (here)
@@ -6040,10 +6478,10 @@ index 0000000..6b3e723
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..ed98f94
+index 0000000..44df44f
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,1887 @@
+@@ -0,0 +1,1891 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -7630,6 +8068,7 @@ index 0000000..ed98f94
 +// quest marker for the HUD: the nearest goal of an active quest (figure or place), found every half second
 +static bool owq_mk_on = false;
 +static bool owq_mk_here = false;
++static bool owq_mk_kopf = false; // target is a bounty (contract): the tracker beeps
 +static vec3_t owq_mk_pos;
 +static char owq_mk_text[96];
 +
@@ -7669,6 +8108,7 @@ index 0000000..ed98f94
 +				VectorCopy(g->pos, owq_mk_pos);
 +				Q_strncpyz(owq_mk_text, q.title, sizeof owq_mk_text);
 +				owq_mk_on = owq_mk_here = true;
++				owq_mk_kopf = false;
 +			}
 +			continue;
 +		}
@@ -7691,6 +8131,7 @@ index 0000000..ed98f94
 +				VectorCopy(t->currentOrigin, owq_mk_pos);
 +				Q_strncpyz(owq_mk_text, f && f->show[0] ? f->show : q.title, sizeof owq_mk_text);
 +				owq_mk_on = owq_mk_here = true;
++				owq_mk_kopf = q.contract;
 +			}
 +		}
 +	}
@@ -7703,8 +8144,9 @@ index 0000000..ed98f94
 +}
 +
 +// for the HUD: false = nothing to show. here = target on this map (then pos is valid)
-+bool OWQ_Marker(vec3_t pos, bool& here, const char*& text)
++bool OWQ_Marker(vec3_t pos, bool& here, const char*& text, bool& kopf)
 +{
++	kopf = owq_mk_kopf && owq_mk_here;
 +	if (!owq_mk_on)
 +	{
 +		return false;
