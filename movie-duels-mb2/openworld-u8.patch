@@ -52,7 +52,7 @@ index e1f9b20..6984b46 100644
  	if (!enemy->inuse)
  	{
 diff --git a/code/game/NPC_reactions.cpp b/code/game/NPC_reactions.cpp
-index e196924..10ba484 100644
+index e196924..9469254 100644
 --- a/code/game/NPC_reactions.cpp
 +++ b/code/game/NPC_reactions.cpp
 @@ -579,7 +579,8 @@ void NPC_Pain(gentity_t* self, gentity_t* inflictor, gentity_t* other, const vec
@@ -65,6 +65,17 @@ index e196924..10ba484 100644
  				{
  					killPlayerTimer = level.time + 10000;
  				}
+@@ -611,6 +612,10 @@ void NPC_Pain(gentity_t* self, gentity_t* inflictor, gentity_t* other, const vec
+ 			//if it's an eweb or emplaced gun, get mad at the owner, not the gun
+ 			NPC_CheckAttacker(other, mod);
+ 		}
++		// open world v2.28: whoever hits me becomes my target (verified 2026-12-08: an NPC with an enemy, e.g. a
++		// saber user hunting the far away player, ignored blaster hits from anyone else)
++		extern void OW_OnPain(gentity_t * self, gentity_t * attacker);
++		OW_OnPain(self, other);
+ 	}
+ 
+ 	//Attempt to run any pain instructions
 diff --git a/code/game/NPC_utils.cpp b/code/game/NPC_utils.cpp
 index e0ab625..d4edf00 100644
 --- a/code/game/NPC_utils.cpp
@@ -127,10 +138,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..71d4cd0
+index 0000000..4510f70
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,6466 @@
+@@ -0,0 +1,7653 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -178,12 +189,13 @@ index 0000000..71d4cd0
 +extern bool OWQ_Check(const char* name, const char* what);
 +extern void OWQ_Command(const char* name, const char* arg, const char* arg2);
 +void OW_MakeHostile(int entnum);
++void OW_SendAway(int entnum);
 +
 +static bool OW_NpcExists(const char* name);
 +namespace
 +{
 +	constexpr int OW_MAX_TYPES = 160;
-+	constexpr int OW_MAX_SPOTS = 3072;
++	constexpr int OW_MAX_SPOTS = 4096;
 +	constexpr const char* OW_TAG = "ow_npc";
 +
 +	enum ow_role_t
@@ -357,6 +369,17 @@ index 0000000..71d4cd0
 +	vec3_t ow_spots[OW_MAX_SPOTS];
 +	unsigned char ow_spot_open[OW_MAX_SPOTS]; // 0..8 free directions: 7-8 = open street/plaza, low = corner/corridor
 +	int ow_num_spots = 0;
++	// v2.28 walk net: ow_nb = where one can walk from a spot (8 directions), ow_rev = from where one gets here,
++	// ow_fdist = steps (128 units) a walker needs from that spot to the player (-1 = can't get there)
++	short ow_nb[OW_MAX_SPOTS][8];
++	short ow_rev[OW_MAX_SPOTS][8];
++	short ow_fdist[OW_MAX_SPOTS];
++	int ow_fdist_time = 0;
++	int ow_player_spot = -1;
++	// v2.28: death zones of the map (trigger_hurt). Nobody is placed in or right above them.
++	constexpr int OW_MAX_KILL = 96;
++	vec3_t ow_kill_min[OW_MAX_KILL], ow_kill_max[OW_MAX_KILL];
++	int ow_num_kill = 0;
 +
 +	int ow_next_think = 0;
 +	int ow_next_spawn = 0;
@@ -942,8 +965,25 @@ index 0000000..71d4cd0
 +	// Spawn spots
 +	// ------------------------------------------------------------------
 +
++	bool OW_InKillZone(const vec3_t pos)
++	{
++		for (int i = 0; i < ow_num_kill; i++)
++		{
++			if (pos[0] > ow_kill_min[i][0] - 40 && pos[0] < ow_kill_max[i][0] + 40 && pos[1] > ow_kill_min[i][1] - 40 &&
++				pos[1] < ow_kill_max[i][1] + 40 && pos[2] > ow_kill_min[i][2] - 80 && pos[2] < ow_kill_max[i][2] + 64)
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
 +	bool OW_SpotFits(const vec3_t pos)
 +	{
++		if (OW_InKillZone(pos))
++		{
++			return false; // a death zone (pit, shaft, laser): verified cause of troopers dying right after they came
++		}
 +		trace_t tr;
 +		gi.trace(&tr, pos, ow_mins, ow_maxs, pos, ENTITYNUM_NONE, MASK_NPCSOLID, static_cast<EG2_Collision>(0), 0);
 +		if (tr.startsolid || tr.allsolid)
@@ -989,6 +1029,7 @@ index 0000000..71d4cd0
 +	constexpr int OW_HASH = 16384;
 +	int ow_hash_key[OW_HASH];
 +	bool ow_hash_used[OW_HASH];
++	short ow_hash_idx[OW_HASH]; // spot index of that cell (-1 = none yet)
 +
 +	int OW_CellKey(const vec3_t p)
 +	{
@@ -1009,6 +1050,7 @@ index 0000000..71d4cd0
 +			{
 +				ow_hash_used[h] = true;
 +				ow_hash_key[h] = key;
++				ow_hash_idx[h] = -1;
 +				return true;
 +			}
 +			if (ow_hash_key[h] == key)
@@ -1020,8 +1062,92 @@ index 0000000..71d4cd0
 +		return false;
 +	}
 +
-+	// one step of a walk from 'from' in direction (dx,dy): free, not a drop, not too steep
++	// spot index of the cell around p, -1 = none
++	int OW_CellSpot(const vec3_t p)
++	{
++		const int key = OW_CellKey(p);
++		unsigned h = static_cast<unsigned>(key) * 2654435761u % OW_HASH;
++		for (int i = 0; i < OW_HASH; i++)
++		{
++			if (!ow_hash_used[h])
++			{
++				return -1;
++			}
++			if (ow_hash_key[h] == key)
++			{
++				return ow_hash_idx[h];
++			}
++			h = (h + 1) % OW_HASH;
++		}
++		return -1;
++	}
++
++	void OW_SetCellSpot(const vec3_t p, const int idx)
++	{
++		const int key = OW_CellKey(p);
++		unsigned h = static_cast<unsigned>(key) * 2654435761u % OW_HASH;
++		for (int i = 0; i < OW_HASH; i++)
++		{
++			if (ow_hash_used[h] && ow_hash_key[h] == key)
++			{
++				ow_hash_idx[h] = static_cast<short>(idx);
++				return;
++			}
++			if (!ow_hash_used[h])
++			{
++				return;
++			}
++			h = (h + 1) % OW_HASH;
++		}
++	}
++
++	bool OW_StepOnce(const vec3_t from, const float dx, const float dy, vec3_t out);
++	// one step of a walk from 'from' in direction (dx,dy): free, not a drop, not too steep.
++	// v2.28: if the plain step fails, try it in 4 short steps (stairs: 18 units up each), so floors joined by
++	// stairs belong to one walk net
 +	bool OW_Step(const vec3_t from, const float dx, const float dy, vec3_t out)
++	{
++		if (OW_StepOnce(from, dx, dy, out))
++		{
++			return true;
++		}
++		vec3_t cur;
++		VectorCopy(from, cur);
++		for (int k = 0; k < 4; k++)
++		{
++			vec3_t start, target;
++			VectorCopy(cur, start);
++			start[2] += 18;
++			VectorCopy(start, target);
++			target[0] += dx * 0.25f;
++			target[1] += dy * 0.25f;
++			trace_t tr;
++			gi.trace(&tr, start, ow_mins, ow_maxs, target, ENTITYNUM_NONE, MASK_NPCSOLID, static_cast<EG2_Collision>(0), 0);
++			if (tr.startsolid || tr.allsolid || tr.fraction < 1.0f)
++			{
++				return false;
++			}
++			vec3_t down;
++			VectorCopy(target, down);
++			down[2] -= 18 + 20;
++			gi.trace(&tr, target, ow_mins, ow_maxs, down, ENTITYNUM_NONE, MASK_NPCSOLID, static_cast<EG2_Collision>(0), 0);
++			if (tr.startsolid || tr.fraction >= 1.0f || tr.plane.normal[2] < 0.7f || tr.surfaceFlags & (SURF_SKY | SURF_NODRAW))
++			{
++				return false;
++			}
++			VectorCopy(tr.endpos, cur);
++		}
++		if (fabs(cur[2] - from[2]) > 80.0f)
++		{
++			return false;
++		}
++		VectorCopy(cur, out);
++		out[2] += 1;
++		const int contents = gi.pointcontents(out, ENTITYNUM_NONE);
++		return !(contents & (CONTENTS_WATER | CONTENTS_SLIME | CONTENTS_LAVA)) && !OW_InKillZone(out);
++	}
++
++	bool OW_StepOnce(const vec3_t from, const float dx, const float dy, vec3_t out)
 +	{
 +		vec3_t start, target;
 +		VectorCopy(from, start);
@@ -1046,13 +1172,31 @@ index 0000000..71d4cd0
 +		VectorCopy(tr.endpos, out);
 +		out[2] += 1;
 +		const int contents = gi.pointcontents(out, ENTITYNUM_NONE);
-+		return !(contents & (CONTENTS_WATER | CONTENTS_SLIME | CONTENTS_LAVA));
++		return !(contents & (CONTENTS_WATER | CONTENTS_SLIME | CONTENTS_LAVA)) && !OW_InKillZone(out);
 +	}
 +
 +	void OW_CollectSpots()
 +	{
 +		ow_num_spots = 0;
 +		memset(ow_hash_used, 0, sizeof ow_hash_used);
++		memset(ow_nb, 0xff, sizeof ow_nb);
++		memset(ow_rev, 0xff, sizeof ow_rev);
++		memset(ow_fdist, 0xff, sizeof ow_fdist);
++		ow_fdist_time = 0;
++		ow_player_spot = -1;
++		// death zones first (trigger_hurt brushes): spots in them are never used
++		ow_num_kill = 0;
++		for (int i = MAX_CLIENTS; i < globals.num_entities && ow_num_kill < OW_MAX_KILL; i++)
++		{
++			const gentity_t* e = &g_entities[i];
++			if (e->inuse && e->classname && !Q_stricmp(e->classname, "trigger_hurt") && e->absmax[0] > e->absmin[0])
++			{
++				VectorCopy(e->absmin, ow_kill_min[ow_num_kill]);
++				VectorCopy(e->absmax, ow_kill_max[ow_num_kill]);
++				ow_num_kill++;
++			}
++		}
++		gi.Printf("[OpenWorld] %d Todeszonen gesperrt\n", ow_num_kill);
 +
 +		// seeds = the player and things that stand on the ground where people go: spawn points, items, weapons.
 +		// Not sounds, effects or info_null markers, those often float in the air above the city.
@@ -1085,6 +1229,7 @@ index 0000000..71d4cd0
 +			}
 +			if (OW_MarkCell(floor) && !OW_InSperre(floor))
 +			{
++				OW_SetCellSpot(floor, ow_num_spots);
 +				ow_spot_open[ow_num_spots] = 0;
 +				VectorCopy(floor, ow_spots[ow_num_spots++]);
 +			}
@@ -1098,8 +1243,9 @@ index 0000000..71d4cd0
 +		for (int cur = 0; cur < ow_num_spots; cur++)
 +		{
 +			int open = 0;
-+			for (const auto& d : dirs)
++			for (int di = 0; di < 8; di++)
 +			{
++				const auto& d = dirs[di];
 +				vec3_t next;
 +				if (!OW_Step(ow_spots[cur], d[0] * OW_GRID, d[1] * OW_GRID, next))
 +				{
@@ -1108,12 +1254,150 @@ index 0000000..71d4cd0
 +				open++;
 +				if (ow_num_spots < OW_MAX_SPOTS && OW_MarkCell(next) && !OW_InSperre(next))
 +				{
++					OW_SetCellSpot(next, ow_num_spots);
 +					ow_spot_open[ow_num_spots] = 0;
 +					VectorCopy(next, ow_spots[ow_num_spots++]);
++				}
++				const int ni = OW_CellSpot(next);
++				if (ni >= 0 && ni != cur)
++				{
++					ow_nb[cur][di] = static_cast<short>(ni);
 +				}
 +			}
 +			ow_spot_open[cur] = static_cast<unsigned char>(open);
 +		}
++		// reverse links: from where can one walk to a spot
++		int links = 0;
++		for (int cur = 0; cur < ow_num_spots; cur++)
++		{
++			for (int di = 0; di < 8; di++)
++			{
++				const int ni = ow_nb[cur][di];
++				if (ni < 0)
++				{
++					continue;
++				}
++				links++;
++				for (int r = 0; r < 8; r++)
++				{
++					if (ow_rev[ni][r] < 0)
++					{
++						ow_rev[ni][r] = static_cast<short>(cur);
++						break;
++					}
++				}
++			}
++		}
++		gi.Printf("[OpenWorld] Laufnetz: %d Punkte, %d Wege\n", ow_num_spots, links);
++	}
++
++	// the walk-net spot an entity at pos stands on (or the closest one in reach), -1 = none
++	int OW_NearestSpot(const vec3_t pos)
++	{
++		int best = -1;
++		float best_d = 260.0f;
++		for (int dz = -1; dz <= 1; dz++)
++		{
++			for (int dx = -1; dx <= 1; dx++)
++			{
++				for (int dy = -1; dy <= 1; dy++)
++				{
++					vec3_t p = { pos[0] + dx * OW_GRID, pos[1] + dy * OW_GRID, pos[2] + dz * 96.0f };
++					const int si = OW_CellSpot(p);
++					if (si < 0)
++					{
++						continue;
++					}
++					const float d = Distance(ow_spots[si], pos) + fabs(ow_spots[si][2] - pos[2]) * 2.0f;
++					if (d < best_d)
++					{
++						best_d = d;
++						best = si;
++					}
++				}
++			}
++		}
++		return best;
++	}
++
++	// walking distance (in steps) of every spot to the player, breadth first over the reverse links
++	void OW_UpdateFlowField(const gentity_t* player)
++	{
++		if (level.time < ow_fdist_time)
++		{
++			return;
++		}
++		ow_fdist_time = level.time + 1000;
++		if (player->client->ps.groundEntityNum == ENTITYNUM_NONE && ow_player_spot >= 0)
++		{
++			return; // in the air: keep the last field
++		}
++		const int ps = OW_NearestSpot(player->currentOrigin);
++		if (ps < 0)
++		{
++			return;
++		}
++		if (ps == ow_player_spot)
++		{
++			return;
++		}
++		ow_player_spot = ps;
++		static short queue[OW_MAX_SPOTS];
++		memset(ow_fdist, 0xff, sizeof ow_fdist);
++		int head = 0, tail = 0;
++		ow_fdist[ps] = 0;
++		queue[tail++] = static_cast<short>(ps);
++		while (head < tail)
++		{
++			const int c = queue[head++];
++			for (int r = 0; r < 8; r++)
++			{
++				const int f = ow_rev[c][r];
++				if (f >= 0 && ow_fdist[f] < 0)
++				{
++					ow_fdist[f] = static_cast<short>(ow_fdist[c] + 1);
++					queue[tail++] = static_cast<short>(f);
++				}
++			}
++		}
++	}
++
++	bool OW_PlayerCanSee(const gentity_t* player, const vec3_t pos);
++	// a spot from where a walker reaches the player in lo..hi steps, out of the player's sight
++	bool OW_FlowSpot(const gentity_t* player, const int lo, const int hi, const int min_open, vec3_t out)
++	{
++		if (ow_player_spot < 0)
++		{
++			return false;
++		}
++		for (int attempt = 0; attempt < 160; attempt++)
++		{
++			const int si = Q_irand(0, ow_num_spots - 1);
++			const int fd = ow_fdist[si];
++			if (fd < lo || fd > hi || ow_spot_open[si] < min_open || OW_PlayerCanSee(player, ow_spots[si]) ||
++				!OW_SpotFits(ow_spots[si]))
++			{
++				continue;
++			}
++			VectorCopy(ow_spots[si], out);
++			return true;
++		}
++		// rare: few spots in range. Look at all of them once.
++		int pick[64], np = 0;
++		for (int si = 0; si < ow_num_spots && np < 64; si++)
++		{
++			const int fd = ow_fdist[si];
++			if (fd >= lo && fd <= hi && !OW_PlayerCanSee(player, ow_spots[si]) && OW_SpotFits(ow_spots[si]))
++			{
++				pick[np++] = si;
++			}
++		}
++		if (!np)
++		{
++			return false;
++		}
++		VectorCopy(ow_spots[pick[Q_irand(0, np - 1)]], out);
++		return true;
 +	}
 +
 +	// ------------------------------------------------------------------
@@ -2335,6 +2619,7 @@ index 0000000..71d4cd0
 +		{
 +			npc->NPC->stats.visrange = 1500.0f; // nobody spots the player from the other end of the city
 +		}
++		npc->s.eFlags2 |= EF2_RADAROBJECT; // v2.28: shows on the minimap (MD radar, cvar ow_minimap)
 +		OW_ApplyTeam(npc, OW_PlayerSide());
 +		return npc;
 +	}
@@ -3597,6 +3882,16 @@ index 0000000..71d4cd0
 +	// somewhere near the player, out of sight
 +	bool OW_EventSpot(const gentity_t* player, vec3_t out)
 +	{
++		// v2.28: by walking distance over the walk net (the straight distance said nothing about whether they
++		// can get to the player at all)
++		if (ow_player_spot >= 0)
++		{
++			if (OW_FlowSpot(player, ow_event_near ? 4 : 7, ow_event_near ? 7 : 14, 3, out) ||
++				OW_FlowSpot(player, 3, 22, 0, out))
++			{
++				return true;
++			}
++		}
 +		for (int attempt = 0; attempt < 96; attempt++)
 +		{
 +			const int si = Q_irand(0, ow_num_spots - 1);
@@ -3844,7 +4139,7 @@ index 0000000..71d4cd0
 +		return np ? pick[Q_irand(0, np - 1)] : -1;
 +	}
 +
-+	void OW_FahndungThink(const gentity_t* player)
++	void OW_FahndungThinkImpl(const gentity_t* player)
 +	{
 +		if (level.time >= ow_next_decay)
 +		{
@@ -4135,6 +4430,25 @@ index 0000000..71d4cd0
 +		}
 +	}
 +
++	// v2.28: a wave that could not be placed tries again after 5 s (before: a full minute of nothing)
++	void OW_FahndungThink(const gentity_t* player)
++	{
++		const int before = ow_next_verfolger;
++		OW_FahndungThinkImpl(player);
++		if (ow_next_verfolger != before && ow_next_verfolger - level.time > 50000)
++		{
++			for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++			{
++				if (ow_event_npc[i] == 3 && OW_IsOurs(&g_entities[i]) && g_entities[i].health > 0)
++				{
++					return;
++				}
++			}
++			ow_next_verfolger = level.time + 5000;
++			OW_Debug("Fahndung: keine Welle platziert, neuer Versuch in 5 s");
++		}
++	}
++
 +	// the nemesis flees at low health and comes back stronger; the 5th time he gives up and is caught
 +	void OW_NemesisThink(const gentity_t* player)
 +	{
@@ -4374,8 +4688,573 @@ index 0000000..71d4cd0
 +		}
 +	}
 +
-+	// class Klon, still a cadet: on Kamino the training squad goes with you (TCW "Cadets": you learn as a team)
++	// ==================================================================
++	// v2.28: the guide ("Lotse"). These maps have no SP waypoints, so the engine moves an NPC only to goals
++	// closer than 400 units. Verified 2026-12-08: pursuers spawned 1000-2200 units away stood still for good,
++	// and because a new wave only comes when the old one is gone, nothing came any more.
++	// Now: spawn by walking distance on the walk net, steer hunters hop by hop down the walk net, and if they
++	// still haven't seen the player for a while, move them closer while nobody looks.
++	// Squads (verified cause of the "queue": every member steered straight to its leader and they lined up)
++	// walk in a wedge and stand in a half circle.
++	// ==================================================================
++	int ow_seen_at[MAX_GENTITIES];
++	int ow_fehde_until[MAX_GENTITIES]; // fighting someone who hit him until then
++	int ow_lotse_next[MAX_GENTITIES];
++	int ow_hop_next[MAX_GENTITIES];
++	int ow_form_next[MAX_GENTITIES];
++	int ow_leash_next[MAX_GENTITIES];
++
++	void OW_MoveNpcTo(gentity_t* e, const vec3_t pos)
++	{
++		if (e->NPC && e->NPC->tempGoal)
++		{
++			G_FreeEntity(e->NPC->tempGoal);
++			e->NPC->tempGoal = nullptr;
++		}
++		if (e->NPC)
++		{
++			e->NPC->goalEntity = nullptr;
++		}
++		G_SetOrigin(e, pos);
++		VectorCopy(pos, e->client->ps.origin);
++		VectorClear(e->client->ps.velocity);
++		gi.linkentity(e);
++	}
++
++	// next hops down the walk net towards the player, straight walkable, below the 400 units the engine steers
++	bool OW_HopToward(const gentity_t* e, vec3_t goal)
++	{
++		int cur = OW_NearestSpot(e->currentOrigin);
++		if (cur < 0 || ow_fdist[cur] <= 0)
++		{
++			return false;
++		}
++		int best = -1;
++		for (int hop = 0; hop < 3; hop++)
++		{
++			int next = -1;
++			for (int d = 0; d < 8; d++)
++			{
++				const int n = ow_nb[cur][d];
++				if (n >= 0 && ow_fdist[n] >= 0 && ow_fdist[n] < ow_fdist[cur] && (next < 0 || ow_fdist[n] < ow_fdist[next]))
++				{
++					next = n;
++				}
++			}
++			if (next < 0 || Distance(ow_spots[next], e->currentOrigin) > 370.0f)
++			{
++				break;
++			}
++			trace_t tr;
++			gi.trace(&tr, e->currentOrigin, ow_mins, ow_maxs, ow_spots[next], e->s.number, MASK_NPCSOLID,
++				static_cast<EG2_Collision>(0), 0);
++			if (tr.fraction < 1.0f && hop > 0)
++			{
++				break;
++			}
++			best = next;
++			cur = next;
++		}
++		if (best < 0)
++		{
++			return false;
++		}
++		VectorCopy(ow_spots[best], goal);
++		return true;
++	}
++
 +	bool ow_kadett[MAX_GENTITIES];
++	int ow_begl_slot[MAX_GENTITIES]; // companion: 1 or 2, 0 = none
++
++	void OW_LotseThink(gentity_t* player)
++	{
++		OW_UpdateFlowField(player);
++		const bool on_ground = player->client->ps.groundEntityNum != ENTITYNUM_NONE;
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			gentity_t* e = &g_entities[i];
++			if (!OW_IsOurs(e) || e->health <= 0 || ow_leaving[i])
++			{
++				continue;
++			}
++			const float dist = Distance(e->currentOrigin, player->currentOrigin);
++			const bool seen = OW_SeesPlayer(e, 2600.0f);
++			if (seen || !ow_seen_at[i])
++			{
++				ow_seen_at[i] = level.time;
++			}
++			// ---- followers of the player (cadets, companions): never left behind ----
++			if (ow_kadett[i])
++			{
++				if (ow_begl_slot[i] && e->client->playerTeam != TEAM_PLAYER)
++				{
++					OW_SetTeam(e, TEAM_PLAYER, true);
++				}
++				if (e->client->leader == player && dist > 650.0f && !seen && on_ground && level.time >= ow_leash_next[i])
++				{
++					ow_leash_next[i] = level.time + 3000;
++					vec3_t pos;
++					if (OW_FindMemberSpot(player, player->currentOrigin, pos) && !OW_InKillZone(pos))
++					{
++						OW_MoveNpcTo(e, pos);
++					}
++				}
++				continue;
++			}
++			// ---- hunters: pursuers, bounty hunters, rivals, event attackers ----
++			const bool hunter = ow_event_npc[i] != 0 && e->client->playerTeam == TEAM_ENEMY;
++			if (hunter)
++			{
++				if (e->enemy != player && (!e->enemy || e->enemy->health <= 0))
++				{
++					G_SetEnemy(e, player);
++				}
++				// fighting someone else (a feud): leave him to it
++				if (e->enemy && e->enemy != player && e->enemy->health > 0 && level.time < ow_fehde_until[i])
++				{
++					continue;
++				}
++				if (!seen && dist > 160.0f && level.time >= ow_hop_next[i] && e->client->ps.weapon != WP_SABER)
++				{
++					ow_hop_next[i] = level.time + 1500;
++					vec3_t goal;
++					if (OW_HopToward(e, goal))
++					{
++						NPC_SetMoveGoal(e, goal, 40, qfalse);
++						e->NPC->scriptFlags &= ~SCF_WALKING;
++					}
++				}
++				// the engine cannot walk them around corners here (no waypoints): while nobody sees them they
++				// advance along the walk net themselves, 3 steps every 2 s (about running speed)
++				if (!seen && level.time - ow_seen_at[i] > 2500 && dist > 300.0f && level.time >= ow_lotse_next[i] &&
++					!OW_PlayerCanSee(player, e->currentOrigin))
++				{
++					ow_lotse_next[i] = level.time + 2000;
++					int cur = OW_NearestSpot(e->currentOrigin);
++					if (cur >= 0 && ow_fdist[cur] < 0)
++					{
++						// cut off from the player's part of the map: start again on his side
++						vec3_t pos;
++						if (OW_FlowSpot(player, 4, 8, 0, pos))
++						{
++							OW_MoveNpcTo(e, pos);
++						}
++						continue;
++					}
++					int target = -1;
++					for (int step = 0; step < 3 && cur >= 0; step++)
++					{
++						int next = -1;
++						for (int d = 0; d < 8; d++)
++						{
++							const int nb = ow_nb[cur][d];
++							if (nb >= 0 && ow_fdist[nb] >= 0 && ow_fdist[nb] < ow_fdist[cur] &&
++								(next < 0 || ow_fdist[nb] < ow_fdist[next]))
++							{
++								next = nb;
++							}
++						}
++						if (next < 0 || ow_fdist[next] < 2 || OW_PlayerCanSee(player, ow_spots[next]))
++						{
++							break; // stop around the corner, the last bit they walk (and the player sees them come)
++						}
++						target = next;
++						cur = next;
++					}
++					if (target >= 0 && OW_SpotFits(ow_spots[target]))
++					{
++						OW_MoveNpcTo(e, ow_spots[target]);
++						vec3_t to;
++						VectorSubtract(player->currentOrigin, ow_spots[target], to);
++						e->client->ps.viewangles[YAW] = e->currentAngles[YAW] = vectoyaw(to);
++						e->NPC->desiredYaw = vectoyaw(to);
++					}
++				}
++				// a pursuer that never finds the player in two minutes gives up (frees the next wave)
++				if (ow_event_npc[i] == 3 && level.time - ow_seen_at[i] > 120000 && !OW_PlayerCanSee(player, e->currentOrigin))
++				{
++					G_FreeEntity(e);
++				}
++				continue;
++			}
++			// ---- squad members: wedge while the leader walks, half circle while he stands ----
++			if (ow_role_of[i] != OW_TRUPP || ow_leader_of[i] < MAX_CLIENTS || e->enemy || level.time < ow_form_next[i])
++			{
++				continue;
++			}
++			ow_form_next[i] = level.time + 700;
++			const gentity_t* l = &g_entities[ow_leader_of[i]];
++			if (!OW_IsOurs(l) || l->health <= 0)
++			{
++				continue;
++			}
++			if (l->enemy && l->enemy->health > 0)
++			{
++				G_SetEnemy(e, l->enemy); // the squad fights together
++				continue;
++			}
++			e->client->leader = nullptr; // our formation, not the engine's single file
++			int m = 0, n = 0;
++			for (int j = MAX_CLIENTS; j < globals.num_entities; j++)
++			{
++				if (j != ow_leader_of[i] && ow_leader_of[j] == ow_leader_of[i] && OW_IsOurs(&g_entities[j]) &&
++					g_entities[j].health > 0)
++				{
++					if (j < i)
++					{
++						m++;
++					}
++					n++;
++				}
++			}
++			const float lsp = VectorLength(l->client->ps.velocity);
++			const bool moving = lsp > 30.0f;
++			const float yaw = moving ? vectoyaw(l->client->ps.velocity) : l->currentAngles[YAW];
++			vec3_t fwd, right, slot;
++			const vec3_t ang = { 0, yaw, 0 };
++			AngleVectors(ang, fwd, right, nullptr);
++			VectorCopy(l->currentOrigin, slot);
++			if (moving)
++			{
++				const int row = m / 2 + 1;
++				const float side = m % 2 ? -1.0f : 1.0f;
++				VectorMA(slot, -75.0f * row, fwd, slot);
++				VectorMA(slot, side * 55.0f * row, right, slot);
++			}
++			else
++			{
++				// standing: they gather in front of the leader, a loose half circle, and face him
++				const float a = DEG2RAD(yaw + (n > 1 ? (m - (n - 1) * 0.5f) * 50.0f : 0.0f));
++				slot[0] += cos(a) * 90.0f;
++				slot[1] += sin(a) * 90.0f;
++			}
++			slot[2] += 16;
++			bool ok = false;
++			{
++				trace_t tr;
++				gi.trace(&tr, l->currentOrigin, ow_mins, ow_maxs, slot, l->s.number, MASK_NPCSOLID,
++					static_cast<EG2_Collision>(0), 0);
++				vec3_t fl;
++				if (!tr.startsolid && tr.fraction >= 1.0f && OW_DropToFloor(slot, fl) && fabs(fl[2] - l->currentOrigin[2]) < 40.0f)
++				{
++					VectorCopy(fl, slot);
++					ok = true;
++				}
++			}
++			if (!ok && moving)
++			{
++				// narrow alley: single file is right here
++				VectorCopy(l->currentOrigin, slot);
++				VectorMA(slot, -80.0f * (m + 1), fwd, slot);
++				ok = true;
++			}
++			const float ld = Distance(e->currentOrigin, l->currentOrigin);
++			if (ld > 650.0f && !OW_PlayerCanSee(player, e->currentOrigin) && level.time >= ow_leash_next[i])
++			{
++				ow_leash_next[i] = level.time + 4000;
++				vec3_t pos;
++				if (OW_FindMemberSpot(player, l->currentOrigin, pos))
++				{
++					OW_MoveNpcTo(e, pos);
++				}
++				continue;
++			}
++			if (!ok)
++			{
++				continue;
++			}
++			if (Distance(e->currentOrigin, slot) > 40.0f)
++			{
++				if (Distance(e->currentOrigin, slot) > 360.0f)
++				{
++					// too far for one move: walk towards the leader first
++					vec3_t mid;
++					VectorSubtract(slot, e->currentOrigin, mid);
++					VectorNormalize(mid);
++					VectorMA(e->currentOrigin, 300.0f, mid, mid);
++					VectorCopy(mid, slot);
++				}
++				if (ld > 220.0f)
++				{
++					e->NPC->scriptFlags &= ~SCF_WALKING;
++				}
++				else
++				{
++					e->NPC->scriptFlags |= SCF_WALKING;
++				}
++				NPC_SetMoveGoal(e, slot, 24, qfalse);
++			}
++			else if (!moving)
++			{
++				vec3_t to;
++				VectorSubtract(l->currentOrigin, e->currentOrigin, to);
++				e->NPC->desiredYaw = vectoyaw(to);
++			}
++		}
++	}
++
++	// ==================================================================
++	// v2.28: companions (Joel 2026-12-08). Recruited in a dialogue ("begleiter"), they follow the player
++	// like "npc follow close", fight on his side and travel with him to every map. At most 2.
++	// Saved in the archived cvar ow_begleiter: "type,name,art;type,name,art".
++	// art: j Jedi, s Sith, k Klon, r Rebell, i Imperium, y0..y8 syndicate, n other
++	// ==================================================================
++	constexpr int OW_BEGL_MAX = 2;
++	struct ow_begl_t
++	{
++		char type[48];
++		char name[48];
++		char art[8];
++	};
++	ow_begl_t ow_begl[OW_BEGL_MAX];
++	int ow_num_begl = 0;
++	bool ow_begl_wait[MAX_GENTITIES];
++	int ow_begl_zeit = 0; // spawned on this map at
++	int ow_begl_check = 0;
++
++	void OW_BeglLoad()
++	{
++		ow_num_begl = 0;
++		char buf[256];
++		Q_strncpyz(buf, gi.cvar("ow_begleiter", "", CVAR_ARCHIVE)->string, sizeof buf);
++		char* p = buf;
++		while (p && *p && ow_num_begl < OW_BEGL_MAX)
++		{
++			char* next = strchr(p, ';');
++			if (next)
++			{
++				*next++ = 0;
++			}
++			char* c1 = strchr(p, ',');
++			char* c2 = c1 ? strchr(c1 + 1, ',') : nullptr;
++			if (c1 && c2)
++			{
++				*c1 = 0;
++				*c2 = 0;
++				ow_begl_t& b = ow_begl[ow_num_begl++];
++				Q_strncpyz(b.type, p, sizeof b.type);
++				Q_strncpyz(b.name, c1 + 1, sizeof b.name);
++				Q_strncpyz(b.art, c2 + 1, sizeof b.art);
++			}
++			p = next;
++		}
++	}
++
++	void OW_BeglSave()
++	{
++		char buf[256] = { 0 };
++		for (int k = 0; k < ow_num_begl; k++)
++		{
++			Q_strcat(buf, sizeof buf, va("%s%s,%s,%s", k ? ";" : "", ow_begl[k].type, ow_begl[k].name, ow_begl[k].art));
++		}
++		gi.cvar_set("ow_begleiter", buf);
++	}
++
++	int OW_BeglFindSaved(const char* name)
++	{
++		for (int k = 0; k < ow_num_begl; k++)
++		{
++			if (!Q_stricmp(ow_begl[k].name, name))
++			{
++				return k;
++			}
++		}
++		return -1;
++	}
++
++	void OW_BeglFollow(gentity_t* e, const int slot)
++	{
++		gentity_t* player = &g_entities[0];
++		const int n = e->s.number;
++		ow_kadett[n] = true; // the spawner leaves followers alone (no roaming, no recycling)
++		ow_begl_slot[n] = slot;
++		ow_begl_wait[n] = false;
++		ow_role_of[n] = OW_TRUPP;
++		ow_next_roam[n] = 0x7fffffff;
++		ow_leader_of[n] = 0;
++		ow_event_npc[n] = 0;
++		ow_fix_of[n] = -1;
++		e->client->leader = player;
++		OW_SetTeam(e, TEAM_PLAYER, true);
++		e->NPC->scriptFlags &= ~SCF_WALKING;
++		e->NPC->followDist = slot == 1 ? 90.0f : 150.0f; // side by side, not in a row
++		e->NPC->behaviorState = e->NPC->defaultBehavior = BS_FOLLOW_LEADER;
++		if (e->NPC->tempGoal)
++		{
++			G_FreeEntity(e->NPC->tempGoal);
++			e->NPC->tempGoal = nullptr;
++		}
++		e->NPC->goalEntity = nullptr;
++	}
++
++	const char* OW_BeglArt(const int entnum)
++	{
++		const int ti = ow_type_of[entnum];
++		const int seite = ti >= 0 && ti < ow_num_types ? ow_types[ti].seite : OW_SEITE_KEINE;
++		const int syn = ti >= 0 && ti < ow_num_types ? ow_types[ti].syn1 : 0;
++		if (syn)
++		{
++			return va("y%d", syn - 1);
++		}
++		const char* t = g_entities[entnum].NPC_type ? g_entities[entnum].NPC_type : "";
++		switch (seite)
++		{
++		case OW_SEITE_JEDI: return "j";
++		case OW_SEITE_SITH: return "s";
++		case OW_SEITE_REPUBLIK: return Q_stristr(t, "clo") || Q_stristr(t, "trooper") ? "k" : "n";
++		case OW_SEITE_REBELLEN: return "r";
++		case OW_SEITE_IMPERIUM: return "i";
++		default: return "n";
++		}
++	}
++
++	int OW_BeglSeite(const char* art)
++	{
++		switch (art[0])
++		{
++		case 'j': return OW_SEITE_JEDI;
++		case 's': return OW_SEITE_SITH;
++		case 'k': return OW_SEITE_REPUBLIK;
++		case 'r': return OW_SEITE_REBELLEN;
++		case 'i': return OW_SEITE_IMPERIUM;
++		default: return OW_SEITE_BANDE;
++		}
++	}
++
++	// names for companions who have none (no known characters: Joel's lore rule)
++	const char* OW_BeglName(const char* art, const int entnum)
++	{
++		static const char* jedi[] = { "Jedi-Ritter Kaeden Orr", "Jedi-Ritterin Sela Varn", "Jedi-Ritter Tobin Dral",
++			"Jedi-Ritterin Ysanne Korr", "Jedi-Ritter Haldo Venn", "Jedi-Ritterin Mira Solus", "Jedi-Ritter Arcan Teel",
++			"Jedi-Ritterin Nyssa Fel" };
++		static const char* sith[] = { "Sith-Akolyth Varek", "Sith-Akolythin Kaira", "Sith-Akolyth Dross", "Sith-Akolythin Neyra" };
++		static const char* klon[] = { "CT-7719 'Brick'", "CT-4410 'Sparks'", "CT-2286 'Tally'", "CT-9050 'Hook'", "CT-6634 'Grit'" };
++		static const char* rebell[] = { "Rebellin Lysa Taren", "Rebell Corwin Dace", "Rebellin Hala Brenn", "Rebell Jory Kast" };
++		static const char* sonst[] = { "Vollstrecker Krell", "Vollstreckerin Tasha", "Soeldner Darro", "Soeldnerin Vex" };
++		const unsigned h = static_cast<unsigned>(entnum * 2654435761u + level.time);
++		switch (art[0])
++		{
++		case 'j': return jedi[h % 8];
++		case 's': return sith[h % 4];
++		case 'k': return klon[h % 5];
++		case 'r': return rebell[h % 4];
++		default: return sonst[h % 4];
++		}
++	}
++
++	void OW_BeglLeave(const int k, const char* why)
++	{
++		if (k < 0 || k >= ow_num_begl)
++		{
++			return;
++		}
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			gentity_t* e = &g_entities[i];
++			if (ow_begl_slot[i] && OW_IsOurs(e) && e->fullName && !Q_stricmp(e->fullName, ow_begl[k].name))
++			{
++				ow_begl_slot[i] = 0;
++				ow_kadett[i] = false;
++				e->client->leader = nullptr;
++				e->NPC->behaviorState = e->NPC->defaultBehavior = BS_DEFAULT;
++				OW_SendAway(i);
++			}
++		}
++		if (why && why[0])
++		{
++			OW_Holonetz(va("BEGLEITER: %s %s", ow_begl[k].name, why));
++		}
++		for (int j = k; j < ow_num_begl - 1; j++)
++		{
++			ow_begl[j] = ow_begl[j + 1];
++		}
++		ow_num_begl--;
++		OW_BeglSave();
++	}
++
++	// map start: the companions arrive with the player
++	void OW_BeglThink(gentity_t* player)
++	{
++		if (!ow_begl_zeit && level.time - ow_level_start > 3000)
++		{
++			ow_begl_zeit = level.time;
++			OW_BeglLoad();
++			int got = 0;
++			for (int k = 0; k < ow_num_begl; k++)
++			{
++				const ow_begl_t& b = ow_begl[k];
++				if (!OW_NpcExists(b.type))
++				{
++					continue;
++				}
++				vec3_t pos;
++				if (!OW_FindMemberSpot(player, player->currentOrigin, pos))
++				{
++					continue;
++				}
++				const int ti = OW_EventType(b.type, false, OW_BeglSeite(b.art));
++				if (ti < 0)
++				{
++					continue;
++				}
++				gentity_t* e = OW_SpawnAt(&ow_types[ti], pos, player->client->ps.viewangles[YAW]);
++				if (!e)
++				{
++					continue;
++				}
++				e->fullName = G_NewString(b.name);
++				OW_BeglFollow(e, k + 1);
++				got++;
++			}
++			if (got)
++			{
++				OW_Holonetz(got == 1 ? va("BEGLEITER: %s ist bei dir.", ow_begl[0].name) : "BEGLEITER: Deine Gefaehrten sind bei dir.");
++			}
++		}
++		if (level.time < ow_begl_check || !ow_num_begl)
++		{
++			return;
++		}
++		ow_begl_check = level.time + 2000;
++		// loyalty: a Jedi leaves a fallen master, a Sith a soft one, a syndicate man when you leave his syndicate
++		const int moral = gi.cvar("ow_moral", "0", CVAR_ARCHIVE)->integer;
++		const int fk = OW_Fraktion();
++		for (int k = ow_num_begl - 1; k >= 0; k--)
++		{
++			const char* art = ow_begl[k].art;
++			if (art[0] == 'j' && (moral < -30 || fk == 5 || fk == 6))
++			{
++				OW_BeglLeave(k, "verlaesst dich: \"Ich spuere die Dunkelheit in dir. Hier trennen sich unsere Wege.\"");
++			}
++			else if (art[0] == 's' && (moral > 30 || fk == 3 || fk == 4))
++			{
++				OW_BeglLeave(k, "verlaesst dich: \"Du bist schwach. Ich diene keinem Schwaechling.\"");
++			}
++			else if (art[0] == 'y' && OWS_GetWert("syn_mitglied") != atoi(art + 1) + 1)
++			{
++				OW_BeglLeave(k, "geht: \"Du gehoerst nicht mehr zu uns.\"");
++			}
++			else if (art[0] == 'k' && fk != 0 && fk != 4 && !OW_Klasse())
++			{
++				OW_BeglLeave(k, "meldet sich bei seiner Einheit zurueck.");
++			}
++		}
++	}
++
++	// a companion fell: badly hurt, he comes back on the next map
++	void OW_BeglDied(const int entnum)
++	{
++		if (!ow_begl_slot[entnum])
++		{
++			return;
++		}
++		const gentity_t* e = &g_entities[entnum];
++		OW_Holonetz(va("BEGLEITER: %s ist schwer verwundet und zieht sich zurueck. Auf der naechsten Karte ist er wieder bei dir.",
++			e->fullName ? e->fullName : "Dein Begleiter"));
++		ow_begl_slot[entnum] = 0;
++	}
++
++	// class Klon, still a cadet: on Kamino the training squad goes with you (TCW "Cadets": you learn as a team)
 +	int ow_kadetten_zeit = 0; // when the squad was called (0 = not yet on this map)
 +
 +	bool ow_klon_start_done = false;
@@ -4442,6 +5321,7 @@ index 0000000..71d4cd0
 +	void OW_EventThink(const gentity_t* player)
 +	{
 +		OW_KadettenThink(const_cast<gentity_t*>(player));
++		OW_BeglThink(const_cast<gentity_t*>(player));
 +		OW_KopfgeldJaeger(player);
 +		OW_FahndungThink(player);
 +		OW_NemesisThink(player);
@@ -4562,6 +5442,11 @@ index 0000000..71d4cd0
 +	ow_auto_orte = gi.cvar("ow_raeume", "4", CVAR_ARCHIVE);
 +	ow_gruppen = gi.cvar("ow_gruppen", "40", CVAR_ARCHIVE);
 +	ow_seite = gi.cvar("ow_seite", "0", CVAR_ARCHIVE);
++	{
++		// v2.28: small minimap (Movie Duels' own radar) top right, on unless ow_minimap 0
++		const cvar_t* mm = gi.cvar("ow_minimap", "1", CVAR_ARCHIVE);
++		gi.cvar_set("cg_drawRadar", mm->integer ? "1" : "0");
++	}
 +	ow_begegnung = gi.cvar("ow_begegnung", "60", CVAR_ARCHIVE);
 +	ow_ereignis = gi.cvar("ow_ereignis", "60", CVAR_ARCHIVE);
 +	ow_moral_cv = gi.cvar("ow_moral", "0", CVAR_ARCHIVE); // percent of citizen spawns that become a standing group // how many indoor rooms get filled by themselves // 1 = Klonkriege, 2 = Imperium (original trilogy)
@@ -4608,6 +5493,16 @@ index 0000000..71d4cd0
 +	ow_jaeger_warn = false;
 +	memset(ow_kadett, 0, sizeof ow_kadett);
 +	ow_kadetten_zeit = 0;
++	memset(ow_begl_slot, 0, sizeof ow_begl_slot);
++	memset(ow_begl_wait, 0, sizeof ow_begl_wait);
++	ow_begl_zeit = 0;
++	ow_begl_check = 0;
++	memset(ow_seen_at, 0, sizeof ow_seen_at);
++	memset(ow_fehde_until, 0, sizeof ow_fehde_until);
++	memset(ow_lotse_next, 0, sizeof ow_lotse_next);
++	memset(ow_hop_next, 0, sizeof ow_hop_next);
++	memset(ow_form_next, 0, sizeof ow_form_next);
++	memset(ow_leash_next, 0, sizeof ow_leash_next);
 +	ow_klon_start_done = false;
 +	ow_nemesis_ent = -1;
 +	ow_num_legend = 0;
@@ -5457,6 +6352,7 @@ index 0000000..71d4cd0
 +	OW_FixThink(player);
 +	OW_EntferneThink();
 +	OW_EventThink(player);
++	OW_LotseThink(player);
 +
 +	for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
 +	{
@@ -5519,6 +6415,7 @@ index 0000000..71d4cd0
 +			if (!ow_dead_seen[i])
 +			{
 +				ow_dead_seen[i] = 1;
++				OW_BeglDied(i);
 +				ow_kadett[i] = false;
 +				if (ow_type_of[i] >= 0 && ow_type_of[i] < ow_num_types && ow_types[ow_type_of[i]].unique)
 +				{
@@ -5626,7 +6523,7 @@ index 0000000..71d4cd0
 +			kampf_alive++;
 +			OW_KampfThink(e, player_side);
 +		}
-+		else if (side_check)
++		else if (side_check && !ow_begl_slot[i])
 +		{
 +			OW_ApplyTeam(e, player_side);
 +		}
@@ -5990,7 +6887,232 @@ index 0000000..71d4cd0
 +	{
 +		return nullptr;
 +	}
++	if (ow_begl_slot[entnum])
++	{
++		return "begleiter";
++	}
 +	return OW_RoleName(ow_role_of[entnum]);
++}
++
++// v2.28: the NPC's side as a word ("jedi", "republik" ...) for dialogues per side ("dialog jedi")
++const char* OW_NpcSeiteName(const int entnum)
++{
++	if (entnum < MAX_CLIENTS || entnum >= MAX_GENTITIES || !OW_IsOurs(&g_entities[entnum]))
++	{
++		return "";
++	}
++	const int ti = ow_type_of[entnum];
++	if (ti < 0 || ti >= ow_num_types || ow_types[ti].seite == OW_SEITE_KEINE)
++	{
++		return "";
++	}
++	return OW_SeiteWort(ow_types[ti].seite);
++}
++
++// v2.28: the player's dialogue styles, most fitting first (dialoge.txt "stil NAME | text")
++int OW_StilListe(char out[][16], const int max)
++{
++	int n = 0;
++	auto add = [&](const char* w)
++	{
++		if (n < max)
++		{
++			Q_strncpyz(out[n++], w, 16);
++		}
++	};
++	const int fk = OW_Fraktion();
++	const int side = OW_PlayerSide();
++	if (OW_Klasse())
++	{
++		add("klon");
++	}
++	else if (fk == 1)
++	{
++		add("imperium");
++	}
++	else if (fk == 2)
++	{
++		add("rebell");
++	}
++	else if (fk == 3)
++	{
++		add("exil");
++		add("jedi");
++	}
++	else if (fk == 4)
++	{
++		add("orden");
++		add("jedi");
++	}
++	else if (fk == 5)
++	{
++		add("sith");
++	}
++	else if (fk == 6)
++	{
++		add("inquisitor");
++		add("sith");
++	}
++	else
++	{
++		const gentity_t* pl = &g_entities[0];
++		const bool saber = pl->client && (pl->client->ps.weapons[WP_SABER] || pl->client->ps.weapon == WP_SABER);
++		if (OWS_GetWert("syn_mitglied") > 0)
++		{
++			add("syndikat");
++		}
++		if (saber && side == 1)
++		{
++			add("jedi");
++		}
++		else if (saber && side == 2)
++		{
++			add("sith");
++		}
++		add("jaeger");
++	}
++	add(side == 1 ? "hell" : side == 2 ? "dunkel" : "neutral");
++	return n;
++}
++
++// "braucht fraktion NAME": jaeger imperium rebellen exil orden sith inquisitor (also "jedi" = exil or orden)
++bool OW_FraktionIs(const char* w)
++{
++	static const char* names[7] = { "jaeger", "imperium", "rebellen", "exil", "orden", "sith", "inquisitor" };
++	const int fk = OW_Fraktion();
++	if (!Q_stricmp(w, "jedi"))
++	{
++		return fk == 3 || fk == 4;
++	}
++	return !Q_stricmp(w, names[fk]) || (!Q_stricmp(w, "rebell") && fk == 2);
++}
++
++bool OW_SeiteIs(const char* w)
++{
++	const int side = OW_PlayerSide();
++	return (!Q_stricmp(w, "hell") && side == 1) || (!Q_stricmp(w, "dunkel") && side == 2) ||
++		(!Q_stricmp(w, "neutral") && side == 0);
++}
++
++bool OW_AeraIs(const char* w)
++{
++	const int a = ow_aera ? ow_aera->integer : 1;
++	return (!Q_stricmp(w, "klonkriege") && a == 1) || (!Q_stricmp(w, "imperium") && a == 2) ||
++		(!Q_stricmp(w, "order66") && a == 3);
++}
++
++// is the NPC one of those a Jedi mind trick does not work on (Hutts, Toydarians: Episode I and VI)
++bool OW_NpcTrickImmun(const int entnum)
++{
++	if (entnum < 0 || entnum >= MAX_GENTITIES || !g_entities[entnum].NPC_type)
++	{
++		return false;
++	}
++	const char* t = g_entities[entnum].NPC_type;
++	return Q_stristr(t, "hutt") || Q_stristr(t, "jabba") || Q_stristr(t, "toydar") || Q_stristr(t, "watto");
++}
++
++// companions: conditions and commands from dialogues
++bool OW_BeglCheck(const char* what, const int npc)
++{
++	if (!Q_stricmp(what, "begleiterplatz"))
++	{
++		OW_BeglLoad();
++		return ow_num_begl < OW_BEGL_MAX;
++	}
++	if (!Q_stricmp(what, "begleiter"))
++	{
++		return npc >= 0 && npc < MAX_GENTITIES && ow_begl_slot[npc] != 0;
++	}
++	if (!Q_stricmp(what, "begleiterwartet"))
++	{
++		return npc >= 0 && npc < MAX_GENTITIES && ow_begl_wait[npc];
++	}
++	if (!Q_stricmp(what, "eigenerleute"))
++	{
++		// the NPC belongs to the player's own syndicate
++		if (npc < MAX_CLIENTS || npc >= MAX_GENTITIES || !OW_IsOurs(&g_entities[npc]))
++		{
++			return false;
++		}
++		const int ti = ow_type_of[npc];
++		return ti >= 0 && ti < ow_num_types && ow_types[ti].syn1 > 0 && ow_types[ti].syn1 - 1 == OW_SynMitglied();
++	}
++	return false;
++}
++
++bool OW_BeglIsCheck(const char* what)
++{
++	return !Q_stricmp(what, "begleiterplatz") || !Q_stricmp(what, "begleiter") || !Q_stricmp(what, "begleiterwartet") ||
++		!Q_stricmp(what, "eigenerleute");
++}
++
++// "begleiter" / "begleiter aufnehmen" / "begleiter warten" / "begleiter folgen" / "begleiter entlassen"
++const char* OW_BeglCmd(const char* w2, const int npc)
++{
++	if (npc < MAX_CLIENTS || npc >= MAX_GENTITIES || !OW_IsOurs(&g_entities[npc]))
++	{
++		return "";
++	}
++	gentity_t* e = &g_entities[npc];
++	gentity_t* player = &g_entities[0];
++	if (!w2[0] || !Q_stricmp(w2, "aufnehmen"))
++	{
++		if (ow_begl_slot[npc])
++		{
++			return "";
++		}
++		OW_BeglLoad();
++		const int ti = ow_type_of[npc];
++		if (ow_num_begl >= OW_BEGL_MAX)
++		{
++			return "Du hast schon zwei Begleiter.";
++		}
++		if (ti >= 0 && ti < ow_num_types && ow_types[ti].unique)
++		{
++			return "Bekannte Figuren gehen ihren eigenen Weg."; // lore: never a permanent companion
++		}
++		const char* art = OW_BeglArt(npc);
++		const char* name = e->fullName && e->fullName[0] && Q_stricmp(e->fullName, e->NPC_type) ? e->fullName : OW_BeglName(art, npc);
++		ow_begl_t& b = ow_begl[ow_num_begl++];
++		Q_strncpyz(b.type, e->NPC_type, sizeof b.type);
++		Q_strncpyz(b.name, name, sizeof b.name);
++		Q_strncpyz(b.art, art, sizeof b.art);
++		OW_BeglSave();
++		e->fullName = G_NewString(b.name);
++		OW_BeglFollow(e, ow_num_begl);
++		OW_Holonetz(va("BEGLEITER: %s folgt dir jetzt.", b.name));
++		return "Begleiter";
++	}
++	if (!ow_begl_slot[npc])
++	{
++		return "";
++	}
++	if (!Q_stricmp(w2, "warten"))
++	{
++		ow_begl_wait[npc] = true;
++		e->client->leader = nullptr;
++		e->NPC->behaviorState = e->NPC->defaultBehavior = BS_DEFAULT;
++		NPC_SetMoveGoal(e, e->currentOrigin, 16, qfalse);
++		return "wartet";
++	}
++	if (!Q_stricmp(w2, "folgen"))
++	{
++		OW_BeglFollow(e, ow_begl_slot[npc]);
++		e->client->leader = player;
++		return "folgt";
++	}
++	if (!Q_stricmp(w2, "entlassen"))
++	{
++		OW_BeglLoad();
++		const int k = OW_BeglFindSaved(e->fullName ? e->fullName : "");
++		if (k >= 0)
++		{
++			OW_BeglLeave(k, "geht seinen eigenen Weg.");
++		}
++		return "entlassen";
++	}
++	return "";
 +}
 +
 +// keeps an NPC from walking off while the player talks to him
@@ -6597,12 +7719,88 @@ index 0000000..71d4cd0
 +	}
 +	return "2010_16";
 +}
++
++// v2.28: reactions. Whoever hits one of ours becomes his target for 20 s if that one is closer or the old target is
++// out of sight; up to 2 friends of the victim who see the attacker help. Nobody else joins: no street massacre.
++void OW_OnPain(gentity_t* self, gentity_t* attacker)
++{
++	if (!ow_aktiv || !ow_aktiv->integer || !self || !attacker || attacker == self || !attacker->client ||
++		attacker->health <= 0 || !OW_IsOurs(self) || self->health <= 0 || ow_kadett[self->s.number] && attacker->s.number == 0)
++	{
++		return;
++	}
++	if (self->enemy == attacker)
++	{
++		ow_fehde_until[self->s.number] = level.time + 20000;
++		return;
++	}
++	if (OW_SameCamp(self, attacker) || attacker->client->playerTeam == self->client->playerTeam)
++	{
++		return; // crossfire among friends
++	}
++	const gentity_t* old = self->enemy;
++	bool take = !old || old->health <= 0;
++	if (!take)
++	{
++		const float da = Distance(self->currentOrigin, attacker->currentOrigin);
++		const float dold = Distance(self->currentOrigin, old->currentOrigin);
++		trace_t tr;
++		gi.trace(&tr, self->currentOrigin, nullptr, nullptr, old->currentOrigin, self->s.number, MASK_SHOT,
++			static_cast<EG2_Collision>(0), 0);
++		const bool old_visible = tr.fraction >= 1.0f || tr.entityNum == old->s.number;
++		take = da < dold * 0.8f || !old_visible;
++	}
++	if (!take)
++	{
++		return;
++	}
++	self->svFlags &= ~SVF_LOCKEDENEMY;
++	G_ClearEnemy(self);
++	G_SetEnemy(self, attacker);
++	ow_fehde_until[self->s.number] = level.time + 20000;
++	if (self->NPC)
++	{
++		self->NPC->scriptFlags &= ~SCF_WALKING;
++	}
++	// friends of the victim nearby who see it
++	const int ti = ow_type_of[self->s.number];
++	const int seite = ti >= 0 && ti < ow_num_types ? ow_types[ti].seite : OW_SEITE_KEINE;
++	if (seite == OW_SEITE_KEINE || attacker->s.number == 0)
++	{
++		return; // the player's own fights are handled by the alarm rules
++	}
++	int helpers = 0;
++	for (int i = MAX_CLIENTS; i < globals.num_entities && helpers < 2; i++)
++	{
++		gentity_t* f = &g_entities[i];
++		if (f == self || !OW_IsOurs(f) || f->health <= 0 || f->enemy || ow_kadett[i])
++		{
++			continue;
++		}
++		const int fi = ow_type_of[i];
++		if (fi < 0 || fi >= ow_num_types || ow_types[fi].seite != seite ||
++			Distance(f->currentOrigin, self->currentOrigin) > 700.0f)
++		{
++			continue;
++		}
++		trace_t tr;
++		gi.trace(&tr, f->currentOrigin, nullptr, nullptr, attacker->currentOrigin, f->s.number, MASK_SHOT,
++			static_cast<EG2_Collision>(0), 0);
++		if (tr.fraction < 1.0f && tr.entityNum != attacker->s.number)
++		{
++			continue;
++		}
++		G_SetEnemy(f, attacker);
++		ow_fehde_until[i] = level.time + 20000;
++		helpers++;
++	}
++}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..bb46864
+index 0000000..4725325
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,1412 @@
+@@ -0,0 +1,1903 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -6687,6 +7885,15 @@ index 0000000..bb46864
 +extern bool OWQ_Marker(vec3_t pos, bool& here, const char*& text, bool& kopf);
 +extern int OWS_GetWert(const char* name);
 +extern void OWS_PutWert(const char* name, int n);
++extern const char* OW_NpcSeiteName(int entnum);
++extern int OW_StilListe(char out[][16], int max);
++extern bool OW_FraktionIs(const char* w);
++extern bool OW_SeiteIs(const char* w);
++extern bool OW_AeraIs(const char* w);
++extern bool OW_NpcTrickImmun(int entnum);
++extern bool OW_BeglCheck(const char* what, int npc);
++extern bool OW_BeglIsCheck(const char* what);
++extern const char* OW_BeglCmd(const char* w2, int npc);
 +
 +namespace
 +{
@@ -6701,7 +7908,34 @@ index 0000000..bb46864
 +		char target[32];
 +		char text[160];
 +		char cmds[400];
++		int first_var; // v2.28: "stil NAME | text | extra commands" lines below the answer
++		int num_var;
 +	};
++
++	// v2.28: how the player's character says it (same outcome, other words): Jedi mind trick, Sith choke,
++	// clone order, bribe, Imperial authority ...
++	constexpr int OWD_MAX_VARS = 2048;
++	struct owd_var_t
++	{
++		char stil[16];
++		char text[160];
++		char cmds[200];
++	};
++	owd_var_t owd_vars[OWD_MAX_VARS];
++	int owd_num_vars = 0;
++	// v2.28: "anrede NAME | text": the NPC talks differently to a clone, a Sith ... (replaces the node text)
++	constexpr int OWD_MAX_ANR = 512;
++	struct owd_anr_t
++	{
++		int node;
++		char stil[16];
++		char text[400];
++	};
++	owd_anr_t owd_anr[OWD_MAX_ANR];
++	int owd_num_anr = 0;
++	// answers of the open screen with the player's style applied
++	owd_answer_t owd_eff[64];
++	int owd_eff_first = 0, owd_eff_num = 0;
 +
 +	struct owd_node_t
 +	{
@@ -6795,6 +8029,8 @@ index 0000000..bb46864
 +	void OWD_Load()
 +	{
 +		owd_num_dialogs = owd_num_nodes = owd_num_answers = 0;
++		owd_num_vars = owd_num_anr = 0;
++		owd_answer_t* last_answer = nullptr;
 +		owd_loaded = true;
 +
 +		char* buf = nullptr;
@@ -6841,6 +8077,7 @@ index 0000000..bb46864
 +
 +			if (!Q_stricmp(word, "dialog") && owd_num_dialogs < OWD_MAX_DIALOGS)
 +			{
++				last_answer = nullptr;
 +				dlg = &owd_dialogs[owd_num_dialogs++];
 +				Q_strncpyz(dlg->roles, rest, sizeof dlg->roles);
 +				dlg->first_node = owd_num_nodes;
@@ -6849,6 +8086,7 @@ index 0000000..bb46864
 +			}
 +			else if (!Q_stricmp(word, "knoten") && dlg && owd_num_nodes < OWD_MAX_NODES)
 +			{
++				last_answer = nullptr;
 +				node = &owd_nodes[owd_num_nodes++];
 +				memset(node, 0, sizeof * node);
 +				Q_strncpyz(node->name, rest, sizeof node->name);
@@ -6889,12 +8127,67 @@ index 0000000..bb46864
 +				OWD_Trim(a.target);
 +				Q_strncpyz(a.text, bar1, sizeof a.text);
 +				OWD_Trim(a.text);
++				a.first_var = owd_num_vars;
++				a.num_var = 0;
 +				node->num_answers++;
++				last_answer = &a;
++			}
++			else if (!Q_stricmp(word, "stil") && last_answer && owd_num_vars < OWD_MAX_VARS)
++			{
++				// stil jedi,orden | [Machttrick] Du laesst mich durch. | moral +1
++				char* bar1 = strchr(rest, '|');
++				if (!bar1)
++				{
++					continue;
++				}
++				*bar1++ = 0;
++				char* bar2 = strchr(bar1, '|');
++				if (bar2)
++				{
++					*bar2++ = 0;
++				}
++				OWD_Trim(rest);
++				char names[96];
++				Q_strncpyz(names, rest, sizeof names);
++				for (char* tok = strtok(names, ", "); tok && owd_num_vars < OWD_MAX_VARS; tok = strtok(nullptr, ", "))
++				{
++					owd_var_t& v = owd_vars[owd_num_vars++];
++					Q_strncpyz(v.stil, tok, sizeof v.stil);
++					Q_strncpyz(v.text, bar1, sizeof v.text);
++					OWD_Trim(v.text);
++					v.cmds[0] = 0;
++					if (bar2)
++					{
++						Q_strncpyz(v.cmds, bar2, sizeof v.cmds);
++						OWD_Trim(v.cmds);
++					}
++					last_answer->num_var++;
++				}
++			}
++			else if (!Q_stricmp(word, "anrede") && node && owd_num_anr < OWD_MAX_ANR)
++			{
++				char* bar1 = strchr(rest, '|');
++				if (!bar1)
++				{
++					continue;
++				}
++				*bar1++ = 0;
++				OWD_Trim(rest);
++				char names[96];
++				Q_strncpyz(names, rest, sizeof names);
++				for (char* tok = strtok(names, ", "); tok && owd_num_anr < OWD_MAX_ANR; tok = strtok(nullptr, ", "))
++				{
++					owd_anr_t& an = owd_anr[owd_num_anr++];
++					an.node = static_cast<int>(node - owd_nodes);
++					Q_strncpyz(an.stil, tok, sizeof an.stil);
++					Q_strncpyz(an.text, bar1, sizeof an.text);
++					OWD_Trim(an.text);
++				}
 +			}
 +		}
 +		gi.FS_FreeFile(buf);
-+		gi.Printf("[OpenWorld] Dialoge: %d Dialoge, %d Knoten, %d Antworten\n", owd_num_dialogs, owd_num_nodes,
-+			owd_num_answers);
++		gi.Printf("[OpenWorld] Dialoge: %d Dialoge, %d Knoten, %d Antworten, %d Stil-Varianten, %d Anreden\n",
++			owd_num_dialogs, owd_num_nodes, owd_num_answers, owd_num_vars, owd_num_anr);
 +	}
 +
 +	bool OWD_RoleListHas(const char* roles, const char* role)
@@ -6940,6 +8233,23 @@ index 0000000..bb46864
 +		for (int i = 0; i < owd_num_dialogs; i++)
 +		{
 +			if (OWD_RoleListHas(owd_dialogs[i].roles, "alle"))
++			{
++				return i;
++			}
++		}
++		return -1;
++	}
++
++	// only a dialogue that names this role itself (no fallbacks)
++	int OWD_FindExact(const char* role)
++	{
++		if (!role || !role[0])
++		{
++			return -1;
++		}
++		for (int i = 0; i < owd_num_dialogs; i++)
++		{
++			if (Q_stricmpn(owd_dialogs[i].roles, "figur ", 6) && OWD_RoleListHas(owd_dialogs[i].roles, role))
 +			{
 +				return i;
 +			}
@@ -7046,6 +8356,49 @@ index 0000000..bb46864
 +			if (!Q_stricmp(w[0], "braucht") && !Q_stricmp(w[1], "quest") && !OWQ_Check(w[2], w[3]))
 +			{
 +				return true;
++			}
++			// v2.28: paths only for one faction, side, style or era; companions
++			{
++				const bool neg = !Q_stricmp(w[1], "nicht");
++				const char* what = neg ? w[2] : w[1];
++				const char* arg = neg ? w[3] : w[2];
++				if (!Q_stricmp(w[0], "braucht"))
++				{
++					int r = -1;
++					if (!Q_stricmp(what, "fraktion"))
++					{
++						r = OW_FraktionIs(arg);
++					}
++					else if (!Q_stricmp(what, "seite"))
++					{
++						r = OW_SeiteIs(arg);
++					}
++					else if (!Q_stricmp(what, "aera"))
++					{
++						r = OW_AeraIs(arg);
++					}
++					else if (!Q_stricmp(what, "stil"))
++					{
++						char st[8][16];
++						const int ns = OW_StilListe(st, 8);
++						r = 0;
++						for (int k = 0; k < ns; k++)
++						{
++							if (!Q_stricmp(st[k], arg))
++							{
++								r = 1;
++							}
++						}
++					}
++					else if (OW_BeglIsCheck(what))
++					{
++						r = OW_BeglCheck(what, owd_npc);
++					}
++					if (r >= 0 && (neg ? r == 1 : r == 0))
++					{
++						return true;
++					}
++				}
 +			}
 +			if (!Q_stricmp(w[0], "braucht") && !Q_stricmp(w[1], "ruf"))
 +			{
@@ -7348,6 +8701,14 @@ index 0000000..bb46864
 +			{
 +				leave = true;
 +			}
++			else if (!Q_stricmp(w1, "begleiter") && npc_num >= 0)
++			{
++				const char* r = OW_BeglCmd(w2, npc_num);
++				if (r && r[0])
++				{
++					OWD_Feedback(r);
++				}
++			}
 +		}
 +		if (leave)
 +		{
@@ -7372,13 +8733,90 @@ index 0000000..bb46864
 +		owd_closed_time = level.time;
 +	}
 +
++	// the answer as the player's character says it
++	const owd_answer_t& OWD_A(const int ai)
++	{
++		if (ai >= owd_eff_first && ai < owd_eff_first + owd_eff_num)
++		{
++			return owd_eff[ai - owd_eff_first];
++		}
++		return owd_answers[ai];
++	}
++
++	void OWD_BuildEffective()
++	{
++		const owd_node_t& n = owd_nodes[owd_node];
++		owd_eff_first = n.first_answer;
++		owd_eff_num = n.num_answers < 64 ? n.num_answers : 64;
++		char st[8][16];
++		const int ns = OW_StilListe(st, 8);
++		const bool immun = OW_NpcTrickImmun(owd_npc);
++		for (int i = 0; i < owd_eff_num; i++)
++		{
++			const owd_answer_t& a = owd_answers[n.first_answer + i];
++			owd_answer_t& e = owd_eff[i];
++			e = a;
++			const owd_var_t* best = nullptr;
++			for (int k = 0; k < ns && !best; k++)
++			{
++				for (int v = a.first_var; v < a.first_var + a.num_var; v++)
++				{
++					const owd_var_t& var = owd_vars[v];
++					if (Q_stricmp(var.stil, st[k]))
++					{
++						continue;
++					}
++					if (immun && (Q_stristr(var.text, "machttrick") || Q_stristr(var.text, "gedankentrick")))
++					{
++						continue; // Hutts and Toydarians: a mind trick does not work on them (lore)
++					}
++					best = &var;
++					break;
++				}
++			}
++			if (best)
++			{
++				Q_strncpyz(e.text, best->text, sizeof e.text);
++				if (best->cmds[0] == '+')
++				{
++					// "+ moral -2": added to the answer's own commands
++					Q_strcat(e.cmds, sizeof e.cmds, e.cmds[0] ? ";" : "");
++					Q_strcat(e.cmds, sizeof e.cmds, best->cmds + 1);
++				}
++				else if (best->cmds[0])
++				{
++					// own commands instead (e.g. no dice roll for a Jedi); the answer's conditions ("braucht") stay
++					char keep[400] = { 0 };
++					char tmp[400];
++					Q_strncpyz(tmp, a.cmds, sizeof tmp);
++					for (char* c = strtok(tmp, ";"); c; c = strtok(nullptr, ";"))
++					{
++						while (*c == ' ')
++						{
++							c++;
++						}
++						if (!Q_stricmpn(c, "braucht ", 8))
++						{
++							Q_strcat(keep, sizeof keep, keep[0] ? ";" : "");
++							Q_strcat(keep, sizeof keep, c);
++						}
++					}
++					Q_strcat(keep, sizeof keep, keep[0] ? ";" : "");
++					Q_strcat(keep, sizeof keep, best->cmds);
++					Q_strncpyz(e.cmds, keep, sizeof e.cmds);
++				}
++			}
++		}
++	}
++
 +	void OWD_BuildVisible()
 +	{
 +		const owd_node_t& n = owd_nodes[owd_node];
++		OWD_BuildEffective();
 +		owd_nvis = 0;
 +		for (int i = 0; i < n.num_answers && owd_nvis < 64; i++)
 +		{
-+			if (!OWD_Hidden(owd_answers[n.first_answer + i]))
++			if (!OWD_Hidden(OWD_A(n.first_answer + i)))
 +			{
 +				owd_vis[owd_nvis++] = n.first_answer + i;
 +			}
@@ -7391,17 +8829,40 @@ index 0000000..bb46864
 +		owd_sel = 0;
 +		const owd_node_t& n = owd_nodes[node];
 +		owd_said[0] = 0;
-+		if (n.num_rand > 0)
++		const char* anr = nullptr;
 +		{
-+			Q_strncpyz(owd_said, n.rand[Q_irand(0, n.num_rand - 1)], sizeof owd_said);
-+		}
-+		if (n.text[0])
-+		{
-+			if (owd_said[0])
++			char st[8][16];
++			const int ns = OW_StilListe(st, 8);
++			for (int k = 0; k < ns && !anr; k++)
 +			{
-+				Q_strcat(owd_said, sizeof owd_said, " ");
++				for (int a = 0; a < owd_num_anr; a++)
++				{
++					if (owd_anr[a].node == node && !Q_stricmp(owd_anr[a].stil, st[k]))
++					{
++						anr = owd_anr[a].text;
++						break;
++					}
++				}
 +			}
-+			Q_strcat(owd_said, sizeof owd_said, n.text);
++		}
++		if (anr)
++		{
++			Q_strncpyz(owd_said, anr, sizeof owd_said);
++		}
++		else
++		{
++			if (n.num_rand > 0)
++			{
++				Q_strncpyz(owd_said, n.rand[Q_irand(0, n.num_rand - 1)], sizeof owd_said);
++			}
++			if (n.text[0])
++			{
++				if (owd_said[0])
++				{
++					Q_strcat(owd_said, sizeof owd_said, " ");
++				}
++				Q_strcat(owd_said, sizeof owd_said, n.text);
++			}
 +		}
 +		{
 +			char tmp[700];
@@ -7413,7 +8874,7 @@ index 0000000..bb46864
 +		for (int i = 0; i < owd_nvis; i++)
 +		{
 +			char reason[64];
-+			if (OWD_CanPick(owd_answers[owd_vis[i]], owd_vis[i], reason, sizeof reason))
++			if (OWD_CanPick(OWD_A(owd_vis[i]), owd_vis[i], reason, sizeof reason))
 +			{
 +				owd_sel = i;
 +				break;
@@ -7452,7 +8913,25 @@ index 0000000..bb46864
 +		{
 +			return false;
 +		}
-+		const int dialog = OWD_FindDialog(role, OW_FixName(tr.entityNum));
++		const char* fig = OW_FixName(tr.entityNum);
++		int dialog = -1;
++		if (fig && fig[0])
++		{
++			dialog = OWD_FindDialog(role, fig);
++		}
++		if (dialog < 0 && !Q_stricmp(role, "begleiter"))
++		{
++			dialog = OWD_FindExact("begleiter");
++		}
++		if (dialog < 0)
++		{
++			// v2.28: a dialogue for the NPC's side ("dialog jedi", "dialog republik" ...) before the general one
++			dialog = OWD_FindExact(OW_NpcSeiteName(tr.entityNum));
++		}
++		if (dialog < 0)
++		{
++			dialog = OWD_FindDialog(role, fig);
++		}
 +		if (dialog < 0)
 +		{
 +			return false;
@@ -7467,6 +8946,7 @@ index 0000000..bb46864
 +		owd_npc = tr.entityNum;
 +		owd_dialog = dialog;
 +		owd_feedback[0] = 0;
++		owd_eff_num = 0;
 +		OWD_EnterNode(start);
 +		return true;
 +	}
@@ -7479,13 +8959,39 @@ index 0000000..bb46864
 +			return;
 +		}
 +		const int ai = owd_vis[owd_sel];
-+		const owd_answer_t& a = owd_answers[ai];
++		const owd_answer_t a = OWD_A(ai); // a copy: entering the next screen rebuilds the effective answers
 +		char reason[64];
 +		if (!OWD_CanPick(a, ai, reason, sizeof reason))
 +		{
 +			return;
 +		}
 +		owd_feedback[0] = 0;
++		{
++			// v2.28: "chance 60 KNOTEN": persuading can fail, then the dialogue goes to KNOTEN instead
++			const char* c = Q_stristr(a.cmds, "chance ");
++			if (c && (c == a.cmds || c[-1] == ';' || c[-1] == ' '))
++			{
++				int pct = 0;
++				char fail[32] = { 0 };
++				sscanf(c + 7, "%d %31[^; ]", &pct, fail);
++				if (Q_irand(1, 100) > pct)
++				{
++					OWD_Feedback("Misslungen");
++					const int fn = fail[0] ? OWD_FindNode(owd_dialog, fail) : -1;
++					if (fn < 0)
++					{
++						OWD_Close();
++						return;
++					}
++					char keep[200];
++					Q_strncpyz(keep, owd_feedback, sizeof keep);
++					OWD_EnterNode(fn);
++					Q_strncpyz(owd_feedback, keep, sizeof owd_feedback);
++					return;
++				}
++				OWD_Feedback("Gelungen");
++			}
++		}
 +		OWD_Run(a, ai);
 +		if (!owd_active)
 +		{
@@ -7514,6 +9020,174 @@ index 0000000..bb46864
 +			return;
 +		}
 +		owd_sel = (owd_sel + dir + owd_nvis) % owd_nvis;
++	}
++}
++
++// ----------------------------------------------------------------------
++// v2.28 message list (Joel: less clutter, smaller, better formatted). Short lines at the left,
++// a coloured tag ("FAHNDUNG", "BEGLEITER" ...), they fade after a few seconds. Max 4 at a time.
++// ----------------------------------------------------------------------
++namespace
++{
++	constexpr int OW_FEED = 4;
++	struct ow_feed_t
++	{
++		char tag[24];
++		char text[360];
++		int time;
++	};
++	ow_feed_t ow_feed[OW_FEED];
++	int ow_feed_num = 0;
++
++	void OW_FeedColor(const char* tag, vec4_t c)
++	{
++		c[3] = 1.0f;
++		if (!Q_stricmpn(tag, "FAHNDUNG", 8) || !Q_stricmpn(tag, "ALARM", 5) || !Q_stricmpn(tag, "VERHASST", 8))
++		{
++			c[0] = 1.0f, c[1] = 0.35f, c[2] = 0.25f;
++		}
++		else if (!Q_stricmpn(tag, "BEGLEIT", 7) || !Q_stricmpn(tag, "KADETT", 6) || !Q_stricmpn(tag, "KAMINO", 6))
++		{
++			c[0] = 0.45f, c[1] = 1.0f, c[2] = 0.5f;
++		}
++		else if (!Q_stricmpn(tag, "HOLONETZ", 8) || !Q_stricmpn(tag, "REVIER", 6))
++		{
++			c[0] = 0.4f, c[1] = 0.85f, c[2] = 1.0f;
++		}
++		else
++		{
++			c[0] = 1.0f, c[1] = 0.8f, c[2] = 0.3f;
++		}
++	}
++}
++
++void OW_FeedPush(const char* text)
++{
++	if (!text || !text[0])
++	{
++		return;
++	}
++	char tag[24] = { 0 };
++	const char* body = text;
++	// "TAG: rest" with an upper case tag becomes a coloured tag
++	const char* colon = strchr(text, ':');
++	if (colon && colon - text > 1 && colon - text < 22)
++	{
++		bool upper = true;
++		for (const char* c = text; c < colon; c++)
++		{
++			if (*c >= 'a' && *c <= 'z')
++			{
++				upper = false;
++			}
++		}
++		if (upper)
++		{
++			Q_strncpyz(tag, text, static_cast<int>(colon - text) + 1);
++			body = colon + 1;
++			while (*body == ' ')
++			{
++				body++;
++			}
++		}
++	}
++	if (ow_feed_num > 0 && !Q_stricmp(ow_feed[ow_feed_num - 1].text, body) && level.time - ow_feed[ow_feed_num - 1].time < 4000)
++	{
++		return; // the same message again right away
++	}
++	if (ow_feed_num == OW_FEED)
++	{
++		memmove(&ow_feed[0], &ow_feed[1], sizeof ow_feed[0] * (OW_FEED - 1));
++		ow_feed_num--;
++	}
++	ow_feed_t& f = ow_feed[ow_feed_num++];
++	Q_strncpyz(f.tag, tag, sizeof f.tag);
++	Q_strncpyz(f.text, body, sizeof f.text);
++	for (char* c = f.text; *c; c++)
++	{
++		if (*c == '\n' || *c == '\r')
++		{
++			*c = ' ';
++		}
++	}
++	f.time = level.time;
++}
++
++static void OW_FeedDraw()
++{
++	const int fnt = cgs.media.qhFontMedium;
++	const float sc = 0.42f;
++	const float x = 8.0f, w = 250.0f;
++	const int lh = static_cast<int>(cgi_R_Font_HeightPixels(fnt, sc)) + 1;
++	float y = 96.0f;
++	// drop old ones
++	while (ow_feed_num > 0 && level.time - ow_feed[0].time > 6000 + static_cast<int>(strlen(ow_feed[0].text)) * 45)
++	{
++		memmove(&ow_feed[0], &ow_feed[1], sizeof ow_feed[0] * (OW_FEED - 1));
++		ow_feed_num--;
++	}
++	for (int k = 0; k < ow_feed_num; k++)
++	{
++		const ow_feed_t& f = ow_feed[k];
++		const int life = 6000 + static_cast<int>(strlen(f.text)) * 45;
++		const int age = level.time - f.time;
++		float a = age > life - 800 ? (life - age) / 800.0f : 1.0f;
++		a = a < 0 ? 0 : a;
++		// wrap into at most 3 lines
++		char lines[3][160];
++		int nl = 0;
++		const char* s = f.text;
++		while (*s && nl < 3)
++		{
++			char line[160] = { 0 };
++			int len = 0, last_space = -1;
++			const char* start = s;
++			while (*s && len < 158)
++			{
++				line[len] = *s;
++				line[len + 1] = 0;
++				if (*s == ' ')
++				{
++					last_space = len;
++				}
++				if (cgi_R_Font_StrLenPixels(line, fnt, sc) > w - 12)
++				{
++					if (last_space > 0)
++					{
++						line[last_space] = 0;
++						s = start + last_space + 1;
++					}
++					else
++					{
++						line[len] = 0;
++					}
++					break;
++				}
++				len++;
++				s++;
++			}
++			Q_strncpyz(lines[nl++], line, sizeof lines[0]);
++		}
++		const float h = static_cast<float>((f.tag[0] ? 1 : 0) + nl) * lh + 6.0f;
++		const vec4_t bg = { 0.0f, 0.0f, 0.0f, 0.45f * a };
++		vec4_t col;
++		OW_FeedColor(f.tag, col);
++		col[3] = a;
++		const vec4_t white = { 0.92f, 0.92f, 0.92f, a };
++		CG_FillRect(x, y, w, h, bg);
++		CG_FillRect(x, y, 2, h, col);
++		float ty = y + 3;
++		if (f.tag[0])
++		{
++			cgi_R_Font_DrawString(static_cast<int>(x + 7), static_cast<int>(ty), f.tag, col, fnt, -1, sc);
++			ty += lh;
++		}
++		for (int i = 0; i < nl; i++)
++		{
++			cgi_R_Font_DrawString(static_cast<int>(x + 7), static_cast<int>(ty), lines[i], white, fnt, -1, sc);
++			ty += lh;
++		}
++		y += h + 3;
 +	}
 +}
 +
@@ -7735,7 +9409,7 @@ index 0000000..bb46864
 +	void OWD_DrawJournal()
 +	{
 +		const float x = 50.0f, w = 540.0f;
-+		const float scale = 0.7f;
++		const float scale = 0.56f;
 +		const int font = cgs.media.qhFontMedium;
 +		const int line_h = static_cast<int>(cgi_R_Font_HeightPixels(font, scale)) + 2;
 +		const int max_lines = static_cast<int>((440.0f - 60.0f) / line_h);
@@ -7791,7 +9465,13 @@ index 0000000..bb46864
 +// ----------------------------------------------------------------------
 +void OW_DrawDialog()
 +{
++	if (!(owd_active && owd_journal))
 +	{
++		OW_FeedDraw();
++	}
++	{
++		// right column below the minimap when it is on
++		const float top = cg_drawRadar.integer ? 70.0f : 8.0f;
 +		// wanted stars, top right
 +		const int st = OW_FahndungSterne();
 +		const int fnt = cgs.media.qhFontMedium;
@@ -7807,27 +9487,27 @@ index 0000000..bb46864
 +			{
 +				Q_strcat(t, sizeof t, va("  %s", OW_GeheimStern()));
 +			}
-+			const int tw = cgi_R_Font_StrLenPixels(t, fnt, 0.7f);
-+			cgi_R_Font_DrawString(632 - tw, 8, t, red, fnt, -1, 0.7f);
++			const int tw = cgi_R_Font_StrLenPixels(t, fnt, 0.55f);
++			cgi_R_Font_DrawString(632 - tw, static_cast<int>(top), t, red, fnt, -1, 0.55f);
 +		}
 +		const char* hass = OW_HassText();
-+		int hud_y = st > 0 ? 26 : 8;
++		int hud_y = static_cast<int>(top) + (st > 0 ? 15 : 0);
 +		if (hass[0] && !(owd_active && owd_journal))
 +		{
 +			// bad reputation: these factions attack on sight (stays after reloading, unlike the stars)
 +			const char* t = va("VERHASST: %s", hass);
-+			const int tw = cgi_R_Font_StrLenPixels(t, fnt, 0.55f);
-+			cgi_R_Font_DrawString(632 - tw, hud_y, t, red, fnt, -1, 0.55f);
-+			hud_y += 16;
++			const int tw = cgi_R_Font_StrLenPixels(t, fnt, 0.42f);
++			cgi_R_Font_DrawString(632 - tw, hud_y, t, red, fnt, -1, 0.42f);
++			hud_y += 12;
 +		}
 +		const int kg = OW_KopfgeldAufDich();
 +		if (kg > 0 && !(owd_active && owd_journal))
 +		{
 +			// bounty ON the player: a separate thing from the wanted stars (hunters, not the law)
 +			const vec4_t gold = { 1.0f, 0.75f, 0.2f, 0.95f };
-+			const char* t = va("KOPFGELD AUF DICH: %d Cr (%s)", kg, OW_KopfgeldAuftraggeber());
-+			const int tw = cgi_R_Font_StrLenPixels(t, fnt, 0.55f);
-+			cgi_R_Font_DrawString(632 - tw, hud_y, t, gold, fnt, -1, 0.55f);
++			const char* t = va("KOPFGELD: %d Cr (%s)", kg, OW_KopfgeldAuftraggeber());
++			const int tw = cgi_R_Font_StrLenPixels(t, fnt, 0.42f);
++			cgi_R_Font_DrawString(632 - tw, hud_y, t, gold, fnt, -1, 0.42f);
 +		}
 +		char nem[48];
 +		float frac = 0;
@@ -7876,8 +9556,17 @@ index 0000000..bb46864
 +			{
 +				Com_sprintf(t, sizeof t, "ZIEL: %s", mt);
 +			}
-+			const int tw = cgi_R_Font_StrLenPixels(t, fnt, 0.6f);
-+			cgi_R_Font_DrawString(320 - tw / 2, 8, t, gold, fnt, -1, 0.6f);
++			// never wider than the middle of the screen (it ran into the wanted stars)
++			int tw = cgi_R_Font_StrLenPixels(t, fnt, 0.46f);
++			for (int len = static_cast<int>(strlen(t)); tw > 360 && len > 8; len--)
++			{
++				t[len - 4] = '.';
++				t[len - 3] = '.';
++				t[len - 2] = '.';
++				t[len - 1] = 0;
++				tw = cgi_R_Font_StrLenPixels(t, fnt, 0.46f);
++			}
++			cgi_R_Font_DrawString(320 - tw / 2, 6, t, gold, fnt, -1, 0.46f);
 +		}
 +	}
 +	if (owd_active && owd_journal)
@@ -7891,17 +9580,17 @@ index 0000000..bb46864
 +	}
 +	const gentity_t* npc = &g_entities[owd_npc];
 +
-+	const float x = 60.0f, w = 520.0f;
-+	const float scale = 0.8f;
++	const float x = 110.0f, w = 420.0f;
++	const float scale = 0.58f;
 +	const int font = cgs.media.qhFontMedium;
 +	const int line_h = static_cast<int>(cgi_R_Font_HeightPixels(font, scale)) + 3;
 +
 +	// wrap the NPC text into lines
-+	char lines[10][160];
++	char lines[12][160];
 +	int num_lines = 0;
 +	{
 +		const char* s = owd_said;
-+		while (*s && num_lines < 10)
++		while (*s && num_lines < 12)
 +		{
 +			char line[160] = { 0 };
 +			int len = 0, last_space = -1;
@@ -7935,8 +9624,8 @@ index 0000000..bb46864
 +	}
 +
 +	const int shown = owd_nvis < OWD_SHOW ? owd_nvis : OWD_SHOW;
-+	const float h = 34.0f + num_lines * line_h + (owd_feedback[0] ? line_h + 4 : 0) + 10.0f + shown * line_h + 26.0f;
-+	const float y = 470.0f - h;
++	const float h = 26.0f + num_lines * line_h + (owd_feedback[0] ? line_h + 4 : 0) + 8.0f + shown * line_h + 18.0f;
++	const float y = 472.0f - h;
 +
 +	const vec4_t bg = { 0.02f, 0.03f, 0.06f, 0.82f };
 +	const vec4_t border = { 0.85f, 0.65f, 0.25f, 0.9f };
@@ -7951,15 +9640,15 @@ index 0000000..bb46864
 +
 +	// header: who talks, credits and moral
 +	const char* who = npc->fullName && npc->fullName[0] ? npc->fullName : npc->NPC_type;
-+	cgi_R_Font_DrawString(static_cast<int>(x + 12), static_cast<int>(y + 8), who ? who : "", gold, font, -1, scale);
++	cgi_R_Font_DrawString(static_cast<int>(x + 12), static_cast<int>(y + 6), who ? who : "", gold, font, -1, scale);
 +	const int moral = ow_moral ? ow_moral->integer : 0;
 +	const char* status = va("%d Credits   %s %d", ow_credits ? ow_credits->integer : 0,
 +		moral > 0 ? "Hell" : moral < 0 ? "Dunkel" : "Neutral", moral < 0 ? -moral : moral);
 +	const int sw = cgi_R_Font_StrLenPixels(status, font, scale * 0.8f);
-+	cgi_R_Font_DrawString(static_cast<int>(x + w - 12 - sw), static_cast<int>(y + 10), status, grey, font, -1,
++	cgi_R_Font_DrawString(static_cast<int>(x + w - 12 - sw), static_cast<int>(y + 8), status, grey, font, -1,
 +		scale * 0.8f);
 +
-+	float cy = y + 34.0f;
++	float cy = y + 24.0f;
 +	for (int i = 0; i < num_lines; i++)
 +	{
 +		cgi_R_Font_DrawString(static_cast<int>(x + 12), static_cast<int>(cy), lines[i], white, font, -1, scale);
@@ -7971,12 +9660,12 @@ index 0000000..bb46864
 +			scale * 0.85f);
 +		cy += line_h + 4;
 +	}
-+	cy += 10.0f;
++	cy += 8.0f;
 +
 +	for (int i = 0; i < shown; i++)
 +	{
 +		const int ai = owd_vis[i];
-+		const owd_answer_t& a = owd_answers[ai];
++		const owd_answer_t& a = OWD_A(ai);
 +		char reason[64];
 +		const bool ok = OWD_CanPick(a, ai, reason, sizeof reason);
 +		if (i == owd_sel)
@@ -7997,10 +9686,10 @@ index 0000000..bb46864
 +	owd_row_h = static_cast<float>(line_h);
 +	owd_rows = shown;
 +
-+	const char* help = "Maus zeigen + Klick: antworten   (oder W/S + Benutzen)   Springen: gehen";
-+	const int hw = cgi_R_Font_StrLenPixels(help, font, scale * 0.65f);
-+	cgi_R_Font_DrawString(static_cast<int>(x + w - 12 - hw), static_cast<int>(y + h - 20), help, grey, font, -1,
-+		scale * 0.65f);
++	const char* help = "Klick / W S + Benutzen: antworten    Springen: gehen";
++	const int hw = cgi_R_Font_StrLenPixels(help, font, scale * 0.7f);
++	cgi_R_Font_DrawString(static_cast<int>(x + w - 10 - hw), static_cast<int>(y + h - 13), help, grey, font, -1,
++		scale * 0.7f);
 +
 +	// the mouse cursor: a small arrow made of rectangles
 +	const vec4_t black = { 0, 0, 0, 0.9f };
@@ -8017,10 +9706,10 @@ index 0000000..bb46864
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..7dfc315
+index 0000000..7c3ca52
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,2227 @@
+@@ -0,0 +1,2229 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -8561,7 +10250,9 @@ index 0000000..7dfc315
 +			}
 +		}
 +		gi.Printf(S_COLOR_YELLOW "[Tagebuch] %s\n", clean);
-+		gi.SendServerCommand(0, "cp \"%s\"", clean);
++		// v2.28 (Joel: less text clutter): a small message list at the left instead of the big centre print
++		extern void OW_FeedPush(const char* text);
++		OW_FeedPush(text);
 +	}
 +
 +	void OWQ_Finish(owq_quest_t& q, int k);
