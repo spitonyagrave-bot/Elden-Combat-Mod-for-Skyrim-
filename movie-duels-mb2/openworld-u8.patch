@@ -127,10 +127,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..f64d200
+index 0000000..61c33cb
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,5076 @@
+@@ -0,0 +1,5540 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -174,6 +174,8 @@ index 0000000..f64d200
 +extern int OWS_GetWert(const char* name);
 +extern void OWF_Befehl();
 +extern void OWS_PutWert(const char* name, int n);
++extern bool OWQ_Check(const char* name, const char* what);
++extern void OWQ_Command(const char* name, const char* arg, const char* arg2);
 +void OW_MakeHostile(int entnum);
 +
 +static bool OW_NpcExists(const char* name);
@@ -237,6 +239,13 @@ index 0000000..f64d200
 +		{
 +			if (!Q_stricmp(w, names[i]))
 +			{
++				// after Order 66 the clone army IS the young Empire: "imperium" in lists and dialogues
++				// means the same power as "republik" (one law, one reputation, one camp)
++				const cvar_t* a = gi.cvar("ow_aera", "1", CVAR_ARCHIVE);
++				if (i == 3 && a->integer == 3)
++				{
++					return 1;
++				}
 +				return i;
 +			}
 +		}
@@ -252,6 +261,7 @@ index 0000000..f64d200
 +
 +	bool OW_LegendUsed(const char* type);
 +	void OW_LegendMark(const char* type);
++	void OW_KopfgeldPlus(int k, int n);
 +
 +	// fixed NPCs: "platz" lines of the map list and the figures of quests.txt on this map
 +	constexpr int OW_MAX_FIX = 64;
@@ -378,6 +388,7 @@ index 0000000..f64d200
 +	cvar_t* ow_respawn = nullptr;
 +	cvar_t* ow_debug = nullptr;
 +	cvar_t* ow_aera = nullptr;
++	bool ow_belagerung = false; // list word "belagerung": a siege map (allied clones wear the player's legion)
 +	cvar_t* ow_spieler = nullptr;   // last character picked (NPC name), archived
 +	bool ow_spieler_done = false;   // restored on this map already
 +	bool ow_spieler_ersatz = false; // the stormtrooper fallback is running: don't remember it
@@ -620,6 +631,10 @@ index 0000000..f64d200
 +					: !Q_stricmp(name, "imperium") ? OW_ERA_IMPERIUM
 +					: !Q_stricmp(name, "klonkriege") ? OW_ERA_KK
 +					: !Q_stricmp(name, "order66") ? OW_ERA_66 : OW_ERA_ALLE;
++			}
++			else if (!Q_stricmp(word, "belagerung"))
++			{
++				ow_belagerung = true;
 +			}
 +			else if (!Q_stricmp(word, "ort"))
 +			{
@@ -1199,8 +1214,62 @@ index 0000000..f64d200
 +		return k >= 1 && k <= 6 ? k : 0;
 +	}
 +
++	// ---- class "Klon" (star map: ow_klasse 1, ow_legion 1..6) ----
++	// starts as a cadet on Kamino (quest klon1), the promotion (wert klon_befoerdert) unlocks the chosen legion
++	struct ow_legion_t
++	{
++		const char* name;
++		const char* types; // generic troopers of this legion, "a|b"
++	};
++	const ow_legion_t ow_legionen[] = {
++		{ "Kadett", "" },
++		{ "501. Legion", "md_clo1_jt|md_clo4_rt|md_clo1_jt" },
++		{ "212. Angriffsbataillon", "md_clo_212th|md_clo_212_airborne|md_clo_212th" },
++		{ "327. Sternenkorps", "md_clo_327" },
++		{ "332. Kompanie", "md_clo_332" },
++		{ "Coruscant-Garde", "md_clo_red_player|md_clo6_rt_player|md_clo_red_player" },
++		{ "21. Nova-Korps", "md_clonemarine" },
++	};
++	constexpr int OW_NUM_LEGIONEN = static_cast<int>(sizeof ow_legionen / sizeof ow_legionen[0]);
++
++	bool OW_Klasse()
++	{
++		return gi.cvar("ow_klasse", "0", CVAR_ARCHIVE)->integer == 1;
++	}
++
++	// 0 = cadet (not promoted yet or no legion chosen)
++	int OW_Legion()
++	{
++		if (!OW_Klasse() || OWS_GetWert("klon_befoerdert") <= 0)
++		{
++			return 0;
++		}
++		const int l = gi.cvar("ow_legion", "1", CVAR_ARCHIVE)->integer;
++		return l >= 1 && l < OW_NUM_LEGIONEN ? l : 1;
++	}
++
++	// generic clone troopers that take the colours of the player's legion
++	bool OW_IsLegionTrooper(const char* t)
++	{
++		static const char* generic[] = { "md_clo_ep2", "md_clo1_jt", "md_clo4_rt", "md_clo_212th", "md_clo_212_airborne",
++			"md_clo_13th", "md_clo_327", "md_clo_332", "md_clonemarine", "md_clo_red_player", "md_clo6_rt_player" };
++		for (const char* g : generic)
++		{
++			if (!Q_stricmp(t, g))
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
 +	int OW_PlayerSide()
 +	{
++		// a clone serves the Republic in the Clone Wars and (by the chip) the Empire afterwards
++		if (OW_Klasse())
++		{
++			return !ow_aera || ow_aera->integer == 1 ? 1 : 2;
++		}
 +		// a faction decides the side: Imperium, Sith, Inquisitors dark; Rebels and Jedi light
 +		if (const int k = OW_Fraktion())
 +		{
@@ -1367,9 +1436,9 @@ index 0000000..f64d200
 +		const bool own = (OW_LawSeite() == OW_SEITE_IMPERIUM && (k == 1 || k == 6)) ||
 +			(OW_LawSeite() == OW_SEITE_REPUBLIK && ((ow_aera && ow_aera->integer == 3 && (k == 1 || k == 6)) ||
 +				(ow_aera && ow_aera->integer == 1 && k == 4)));
-+		if (n > 0 && own)
++		if (n > 0 && (own || (OW_Klasse() && OW_LawSeite() != OW_SEITE_SEPARATISTEN)))
 +		{
-+			return;
++			return; // a clone is never hunted by his own army
 +		}
 +		if (n > 0 && level.time < ow_star_lock)
 +		{
@@ -1379,8 +1448,8 @@ index 0000000..f64d200
 +			return;
 +		}
 +		ow_fahndung += n;
-+		// 6th (secret) star only in the Empire era: Vader
-+		const int top = ow_aera && ow_aera->integer == 2 ? 699 : 599;
++		// 6th (secret) star: Vader, in the Empire era and after Order 66 (Joel 2026-12-08)
++		const int top = ow_aera && (ow_aera->integer == 2 || ow_aera->integer == 3) ? 699 : 599;
 +		ow_fahndung = ow_fahndung < 0 ? 0 : ow_fahndung > top ? top : ow_fahndung;
 +		if (n > 0)
 +		{
@@ -1518,7 +1587,30 @@ index 0000000..f64d200
 +		G_SetOrigin(spawner, pos);
 +		VectorCopy(pos, spawner->s.origin); // NPC_Spawn_Do reads s.origin, G_SetOrigin only sets it for clients
 +		spawner->s.angles[YAW] = yaw;
-+		spawner->NPC_type = G_NewString(type->name);
++		const char* npc_type = type->name;
++		const int legion = OW_Legion();
++		if (legion > 0 && ow_belagerung && type->seite == OW_SEITE_REPUBLIK && (!ow_aera || ow_aera->integer == 1) &&
++			OW_IsLegionTrooper(type->name))
++		{
++			// siege map, the player is a clone: his brothers here serve in his legion
++			char lt[128];
++			Q_strncpyz(lt, ow_legionen[legion].types, sizeof lt);
++			char* alts[4];
++			int na = 0;
++			for (char* t = strtok(lt, "|"); t && na < 4; t = strtok(nullptr, "|"))
++			{
++				alts[na++] = t;
++			}
++			if (na)
++			{
++				const char* pick = alts[Q_irand(0, na - 1)];
++				if (OW_NpcExists(pick))
++				{
++					npc_type = va("%s", pick);
++				}
++			}
++		}
++		spawner->NPC_type = G_NewString(npc_type);
 +		spawner->NPC_targetname = G_NewString(OW_TAG);
 +		spawner->count = 1;
 +		spawner->delay = 0;
@@ -2967,7 +3059,10 @@ index 0000000..f64d200
 +		Q_strncpyz(buf, types, sizeof buf);
 +		for (char* t = strtok(buf, "|"); t && nt < 8; t = strtok(nullptr, "|"))
 +		{
-+			Q_strncpyz(list[nt++], t, sizeof list[0]);
++			if (OW_NpcExists(t)) // a model pack that is not installed just drops out of the squad
++			{
++				Q_strncpyz(list[nt++], t, sizeof list[0]);
++			}
 +		}
 +		if (!nt)
 +		{
@@ -3154,6 +3249,10 @@ index 0000000..f64d200
 +			OWS_PutWert("fahndung", ow_fahndung);
 +			if (st > ow_fahndung_sterne)
 +			{
++				if (st >= 4)
++				{
++					OW_KopfgeldPlus(3, 250); // the state pays hunters for the most wanted
++				}
 +				ow_next_verfolger = level.time + 3000; // a squad comes right away
 +				ow_star_lock = level.time + 60000;     // the next star needs at least a minute more
 +				static const char* was[6] = { "", "Eine Patrouille sucht dich.", "Die Truppen kennen jetzt dein Gesicht.",
@@ -3162,8 +3261,8 @@ index 0000000..f64d200
 +				static const char* was_kk[6] = { "", "Eine Klon-Patrouille sucht dich.", "Klon-Kommandos kennen jetzt dein Gesicht.",
 +					"Der Jedi-Orden schickt Ritter. Noch kannst du entkommen.", "Anakin Skywalker ist hinter dir her.",
 +					"Captain Rex und die 501. jagen dich." };
-+				static const char* was_66[6] = { "", "Eine Klon-Patrouille sucht dich.", "Die Klone kennen jetzt dein Gesicht.",
-+					"Die 501. Legion sucht dich. Noch kannst du entkommen.", "Purge Trooper sind unterwegs.",
++				static const char* was_66[6] = { "", "Eine Klon-Patrouille sucht dich.", "Klon-Kommandos kennen jetzt dein Gesicht.",
++					"Der Elite-Trupp des Imperiums jagt dich. Noch kannst du entkommen.", "Purge Trooper sind unterwegs.",
 +					"Die Inquisitoren selbst jagen dich." };
 +				static const char* was_cis[6] = { "", "Kampfdroiden suchen dich.", "Superkampfdroiden kennen jetzt dein Gesicht.",
 +					"Kommando-Droiden jagen dich. Noch kannst du entkommen.", "MagnaGuards sind unterwegs.",
@@ -3222,6 +3321,57 @@ index 0000000..f64d200
 +			return true;
 +		};
 +		const int law = OW_LawSeite();
++		if (era == 2 && law != OW_SEITE_SEPARATISTEN)
++		{
++			// after Order 66 (Joel 2026-12-08): 1 clones, 2 "ARC" (no ARC model exists: clone commandos and
++			// clone commanders), 3 the Elite Squad of "The Bad Batch", 4 Purge Troopers, 5 Inquisitors, 6 Vader
++			if (st >= 6 && !ow_vader_kam)
++			{
++				ow_vader_kam = true;
++				if (boss("md_vader_ep3", "HOLONETZ: ... Lord Vader jagt dich persoenlich.", 5000))
++				{
++					return;
++				}
++			}
++			if (st >= 5 && !ow_inquisitor_kam)
++			{
++				ow_inquisitor_kam = true;
++				static const char* inq[] = { "md_inquisitor_rebels", "md_2ndsister", "md_5thbrother", "md_9thsister", "md_7thsister" };
++				int got = 0;
++				for (int t = 0, k = Q_irand(0, 4); t < 5 && got < 2; t++, k = (k + 1) % 5)
++				{
++					if (!OW_LegendUsed(inq[k]) && OW_EventAttack(player, inq[k], 1, true, 3) > 0)
++					{
++						got++;
++					}
++				}
++				if (got)
++				{
++					OW_Holonetz("HOLONETZ: Die Inquisition hat deine Spur aufgenommen.");
++					return;
++				}
++			}
++			if (st >= 4)
++			{
++				OW_SpawnTrupp(player, "purge_trooper_comm|purge_trooper|purge_trooper_hammer|purge_trooper_dual", 3, law);
++				return;
++			}
++			if (st == 3)
++			{
++				OW_SpawnTrupp(player, "bb_shadowclone|md_clo_shadow|bb_shadowclone", 3, law);
++				return;
++			}
++			if (st == 2)
++			{
++				OW_SpawnTrupp(player, "md_clo_rc|md_clo2_jt|md_clo_rc", 3, law);
++				return;
++			}
++			// 1 star: two clones of this map (never the elite, that is star 3), else two of the 501st
++			const int lt = OW_LawType();
++			const bool plain = lt >= 0 && !Q_stristr(ow_types[lt].name, "shadow") && !Q_stristr(ow_types[lt].name, "_rc");
++			OW_SpawnTrupp(player, plain ? ow_types[lt].name : "md_clo1_jt", 2, law);
++			return;
++		}
 +		if (law == OW_SEITE_SEPARATISTEN)
 +		{
 +			if (st >= 5 && !ow_inquisitor_kam)
@@ -3353,12 +3503,6 @@ index 0000000..f64d200
 +			}
 +		}
 +		// 1-2: a patrol of 2, then 3 soldiers of this map's law
-+		// after order 66: the imperial clones of "The Bad Batch" (Joel's model pack), if installed
-+		if (OW_EraBit() == 2 && OW_LawSeite() != OW_SEITE_SEPARATISTEN && OW_NpcExists("bb_shadowclone"))
-+		{
-+			OW_SpawnTrupp(player, "bb_shadowclone", 1 + st, law);
-+			return;
-+		}
 +		const int lt = OW_LawType();
 +		if (lt >= 0)
 +		{
@@ -3379,7 +3523,7 @@ index 0000000..f64d200
 +			ow_nemesis_ent = -1;
 +			return;
 +		}
-+		if (e->health > e->max_health * 35 / 100)
++		if (e->health > e->max_health * 25 / 100)
 +		{
 +			return;
 +		}
@@ -3394,15 +3538,15 @@ index 0000000..f64d200
 +		{
 +			// caught: off to Jabba (gone from the galaxy for good)
 +			OWS_SetGone(r.type);
-+			OWS_AddDing(va("Gefangener_%s", r.type + 3), 1);
++			OWS_AddDing(va("Gefangener_%s", !Q_stricmpn(r.type, "md_", 3) ? r.type + 3 : r.type), 1);
 +			OWS_PutWert("nemesis", 0);
 +			OWS_PutWert("nemesis_gefangen", OWS_GetWert("nemesis_gefangen") + 1);
-+			OW_Holonetz(va("HOLONETZ: %s gibt auf und ergibt sich! Bring ihn zu Jabbas Vermittler, er zahlt 2000 Credits.", r.name));
++			OW_Holonetz(va("NEMESIS: %s gibt auf und ergibt sich! Bring ihn zu Jabbas Vermittler, er zahlt 2000 Credits.", r.name));
 +		}
 +		else
 +		{
 +			OWS_PutWert(va("nemesis_%s", r.type), ow_nemesis_stufe + 1);
-+			OW_Holonetz(va("HOLONETZ: %s entkommt - er kommt wieder.", r.name));
++			OW_Holonetz(va("NEMESIS: %s entkommt und schwoert Rache. Er kommt wieder (Stufe %d von 5).", r.name, ow_nemesis_stufe + 2));
 +		}
 +		// walks off and vanishes
 +		ow_leaving[n] = level.time + 3000;
@@ -3421,8 +3565,259 @@ index 0000000..f64d200
 +		}
 +	}
 +
++
++	// the nemesis comes: introduced on the screen (name + health bar), stronger each time, flees at 25 %
++	bool OW_NemesisKommt(const gentity_t* player, const int ri)
++	{
++		if (OWS_GetWert("nemesis") <= 0)
++		{
++			OWS_PutWert("nemesis", ri + 1);
++		}
++		const ow_rivale_t& r = ow_rivalen[ri];
++		const int stufe = OWS_GetWert(va("nemesis_%s", r.type));
++		ow_event_near = stufe >= 4; // from level 4 on: an ambush close by
++		const int got = OW_EventAttack(player, r.type, 1, true, 2);
++		ow_event_near = false;
++		if (got <= 0)
++		{
++			return false;
++		}
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			gentity_t* e = &g_entities[i];
++			if (ow_event_npc[i] == 2 && OW_IsOurs(e) && e->health > 0)
++			{
++				if (!e->fullName)
++				{
++					e->fullName = G_NewString(r.name);
++				}
++				// stronger every time he comes back
++				const int hp = 300 + stufe * 150;
++				e->health = e->max_health = hp;
++				e->client->ps.stats[STAT_HEALTH] = e->client->ps.stats[STAT_MAX_HEALTH] = hp;
++				ow_nemesis_ent = i;
++				ow_nemesis_stufe = stufe;
++				ow_nemesis_ri = ri;
++			}
++		}
++		if (stufe >= 3)
++		{
++			OW_EventAttack(player, "human_merc", stufe >= 4 ? 3 : 2, false, 0); // his helpers
++		}
++		if (stufe >= 4)
++		{
++			OW_Holonetz(va("NEMESIS: \"Ich hab ihn - zuschlagen!\" Das ist %s. Ein Hinterhalt!", r.name));
++		}
++		else if (stufe > 0)
++		{
++			OW_Holonetz(va("NEMESIS: %s ist zurueck (zum %d. Mal) und staerker als vorher. Er will Rache.", r.name, stufe + 1));
++		}
++		else
++		{
++			OW_Holonetz(va("NEMESIS: %s hat es auf dich abgesehen. Besiege ihn - oder er kommt immer wieder.", r.name));
++		}
++		return true;
++	}
++
++	// ---- bounty ON the player (Joel 2026-12-08: separate from the wanted stars) ----
++	// Organisations pay hunters: Hutten, Syndikate (gangs), Separatisten (Dooku pays hunters), the state at 4+ stars.
++	// It never fades by hiding: only paying at Jabba's broker clears it. Hunters come when you ARRIVE on a map.
++	const char* ow_kg_wer[4] = { "kg_hutten", "kg_syndikate", "kg_separatisten", "kg_staat" };
++	const char* ow_kg_name[4] = { "Hutten", "Syndikate", "Separatisten", "Regierung" };
++
++	int OW_KopfgeldSumme()
++	{
++		int n = 0;
++		for (const char* w : ow_kg_wer)
++		{
++			n += OWS_GetWert(w);
++		}
++		return n;
++	}
++
++	const char* OW_KopfgeldVon()
++	{
++		int best = 0, bi = 0;
++		for (int k = 0; k < 4; k++)
++		{
++			if (OWS_GetWert(ow_kg_wer[k]) > best)
++			{
++				best = OWS_GetWert(ow_kg_wer[k]);
++				bi = k;
++			}
++		}
++		if (bi == 3)
++		{
++			return ow_aera && ow_aera->integer == 1 ? "Republik" : "Imperium";
++		}
++		return ow_kg_name[bi];
++	}
++
++	void OW_KopfgeldPlus(const int k, const int n)
++	{
++		const int vorher = OW_KopfgeldSumme();
++		OWS_PutWert(ow_kg_wer[k], OWS_GetWert(ow_kg_wer[k]) + n);
++		const int jetzt = OW_KopfgeldSumme();
++		// tell the player when it passes a step (500, 1500, 2000 ...)
++		static const int stufen[] = { 500, 1500, 2000, 4000 };
++		for (const int st : stufen)
++		{
++			if (vorher < st && jetzt >= st)
++			{
++				OW_Holonetz(va("KOPFGELD AUF DICH: %d Credits (%s). Jaeger werden kommen, wo du auch landest.", jetzt, OW_KopfgeldVon()));
++				break;
++			}
++		}
++	}
++
++	int ow_jaeger_zeit = 0;  // when hunters try to come on this map (0 = done)
++	bool ow_jaeger_warn = false;
++
++	void OW_KopfgeldJaeger(const gentity_t* player)
++	{
++		if (!ow_jaeger_zeit || level.time < ow_jaeger_zeit - 10000)
++		{
++			return;
++		}
++		const int kg = OW_KopfgeldSumme();
++		if (kg < 500 || !Q_stricmp(level.mapname, "duel_jabba") || !Q_stricmp(level.mapname, "yt2000e"))
++		{
++			ow_jaeger_zeit = 0;
++			return;
++		}
++		if (!ow_jaeger_warn)
++		{
++			// decided once per arrival: chance grows with the bounty (500 = 30 %, 2000 = 60 %, more = 80 %)
++			const int chance = kg >= 4000 ? 80 : kg >= 2000 ? 60 : kg >= 1500 ? 45 : 30;
++			const bool erster_nemesis = kg >= 2000 && OWS_GetWert("nemesis") <= 0;
++			if (!erster_nemesis && Q_irand(1, 100) > chance)
++			{
++				ow_jaeger_zeit = 0;
++				return;
++			}
++			ow_jaeger_warn = true;
++			OW_Holonetz(va("FUNKSPRUCH ABGEFANGEN: \"Ziel gelandet. Kopfgeld %d Credits.\" Jaeger kommen - in 10 Sekunden.", kg));
++			return;
++		}
++		if (level.time < ow_jaeger_zeit)
++		{
++			return;
++		}
++		ow_jaeger_zeit = 0;
++		// a nemesis: the first one is sure at 2000 Credits, later he comes back 3 times out of 10
++		const int nem = OWS_GetWert("nemesis") - 1;
++		int frei[16], nf = 0;
++		for (int r = 0; r < static_cast<int>(sizeof ow_rivalen / sizeof ow_rivalen[0]); r++)
++		{
++			if (OW_RivalFree(ow_rivalen[r]) && !OWS_IsGone(ow_rivalen[r].type))
++			{
++				frei[nf++] = r;
++			}
++		}
++		if (nem < 0 && kg >= 2000 && nf && OW_NemesisKommt(player, frei[Q_irand(0, nf - 1)]))
++		{
++			return;
++		}
++		if (nem >= 0 && Q_irand(1, 100) <= 30)
++		{
++			for (int k = 0; k < nf; k++)
++			{
++				if (frei[k] == nem && OW_NemesisKommt(player, nem))
++				{
++					return;
++				}
++			}
++		}
++		// nameless hunters of the guild: 1, from 1500 Credits 2
++		const int n = kg >= 1500 ? 2 : 1;
++		const char* typ = Q_irand(0, 2) == 0 ? "Trandoshan" : Q_irand(0, 1) ? "human_merc_bow" : "Weequay";
++		ow_event_near = false;
++		const int got = OW_EventAttack(player, typ, n, false, 0);
++		for (int i = MAX_CLIENTS; got > 0 && i < globals.num_entities; i++)
++		{
++			gentity_t* e = &g_entities[i];
++			if (OW_IsOurs(e) && e->health > 0 && e->NPC_type && !Q_stricmp(e->NPC_type, typ) && e->enemy == player &&
++				!e->fullName)
++			{
++				e->fullName = G_NewString("Kopfgeldjaeger");
++			}
++		}
++		if (got > 0)
++		{
++			OW_Holonetz(va("HOLONETZ: %s fuer das Kopfgeld der %s.", got > 1 ? "Zwei Kopfgeldjaeger kommen" : "Ein Kopfgeldjaeger kommt",
++				OW_KopfgeldVon()));
++		}
++	}
++
++	// class Klon, still a cadet: on Kamino the training squad goes with you (TCW "Cadets": you learn as a team)
++	bool ow_kadett[MAX_GENTITIES];
++	int ow_kadetten_zeit = 0; // when the squad was called (0 = not yet on this map)
++
++	bool ow_klon_start_done = false;
++
++	void OW_KadettenThink(gentity_t* player)
++	{
++		// a new clone starts as a cadet: the training on Kamino goes into the quest log by itself
++		if (!ow_klon_start_done && level.time - ow_level_start > 6000)
++		{
++			ow_klon_start_done = true;
++			if (OW_Klasse() && (!ow_aera || ow_aera->integer == 1) && OWQ_Check("klon1", "offen"))
++			{
++				OWQ_Command("klon1", "1", "");
++				OW_Holonetz("KADETT: Deine Ausbildung beginnt. Melde dich bei Meisterin Shaak Ti in Tipoca City auf Kamino (Sternkarte, Mehr Planeten).");
++			}
++		}
++		if (ow_kadetten_zeit || level.time - ow_level_start < 4000 || !OW_Klasse() || OW_Legion() > 0 ||
++			(ow_aera && ow_aera->integer != 1) ||
++			(Q_stricmp(level.mapname, "the_citadel") && Q_stricmp(level.mapname, "duel_kamino")))
++		{
++			return;
++		}
++		ow_kadetten_zeit = level.time;
++		// Joel's cadet pack (Zclonetrainees.pk3), else phase 1 clones
++		static const char* namen[3] = { "Kadett Hevy", "Kadett Cutup", "Kadett Droidbait" };
++		static const char* typen[3] = { "Domino", "Bravo", "Joker" };
++		int got = 0;
++		for (int k = 0; k < 3; k++)
++		{
++			const char* t = OW_NpcExists(typen[k]) ? typen[k] : OW_NpcExists("Domino") ? "Domino" : "md_clo_ep2";
++			vec3_t pos;
++			if (!OW_FindMemberSpot(player, player->currentOrigin, pos))
++			{
++				continue;
++			}
++			const int ti = OW_EventType(t, false, OW_SEITE_REPUBLIK);
++			if (ti < 0)
++			{
++				continue;
++			}
++			gentity_t* e = OW_SpawnAt(&ow_types[ti], pos, player->client->ps.viewangles[YAW]);
++			if (!e)
++			{
++				continue;
++			}
++			const int n = e->s.number;
++			ow_kadett[n] = true;
++			ow_role_of[n] = OW_TRUPP;
++			ow_next_roam[n] = 0x7fffffff;
++			ow_leader_of[n] = 0; // the player leads
++			e->client->leader = player;
++			OW_SetTeam(e, TEAM_PLAYER, true);
++			e->NPC->scriptFlags &= ~SCF_WALKING;
++			e->NPC->behaviorState = e->NPC->defaultBehavior = BS_FOLLOW_LEADER;
++			e->fullName = G_NewString(namen[k]);
++			got++;
++		}
++		if (got)
++		{
++			OW_Holonetz("KAMINO: Dein Kadetten-Trupp ist bei dir. Ihr besteht die Ausbildung nur zusammen.");
++		}
++	}
++
 +	void OW_EventThink(const gentity_t* player)
 +	{
++		OW_KadettenThink(const_cast<gentity_t*>(player));
++		OW_KopfgeldJaeger(player);
 +		OW_FahndungThink(player);
 +		OW_NemesisThink(player);
 +		// reward for an event fight: paid when all attackers / enemies of the event are gone
@@ -3500,53 +3895,7 @@ index 0000000..f64d200
 +			{
 +				ri = rivals[k] == nem ? nem : ri;
 +			}
-+			if (nem < 0)
-+			{
-+				OWS_PutWert("nemesis", ri + 1);
-+			}
-+			const ow_rivale_t& r = ow_rivalen[ri];
-+			const int stufe = OWS_GetWert(va("nemesis_%s", r.type));
-+			ow_event_near = stufe >= 4; // from level 4 on: an ambush close by
-+			const int got = OW_EventAttack(player, r.type, 1, true, 2);
-+			ow_event_near = false;
-+			if (got > 0)
-+			{
-+				for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
-+				{
-+					gentity_t* e = &g_entities[i];
-+					if (ow_event_npc[i] == 2 && OW_IsOurs(e) && e->health > 0)
-+					{
-+						if (!e->fullName)
-+						{
-+							e->fullName = G_NewString(r.name);
-+						}
-+						// stronger every time he comes back
-+						const int hp = 300 + stufe * 150;
-+						e->health = e->max_health = hp;
-+						e->client->ps.stats[STAT_HEALTH] = e->client->ps.stats[STAT_MAX_HEALTH] = hp;
-+						ow_nemesis_ent = i;
-+						ow_nemesis_stufe = stufe;
-+						ow_nemesis_ri = ri;
-+					}
-+				}
-+				if (stufe >= 3)
-+				{
-+					OW_EventAttack(player, "human_merc", stufe >= 4 ? 3 : 2, false, 0); // his helpers
-+				}
-+				if (stufe >= 4)
-+				{
-+					OW_Holonetz(va("FUNKSPRUCH: \"Ich hab ihn - zuschlagen!\" Das ist %s. Ein Hinterhalt!", r.name));
-+				}
-+				else if (stufe > 0)
-+				{
-+					OW_Holonetz(va("HOLONETZ: %s ist zurueck (zum %d. Mal) und staerker als vorher. Er will Rache.", r.name, stufe + 1));
-+				}
-+				else
-+				{
-+					OW_Holonetz(va("HOLONETZ: Die Gilde warnt: %s jagt dieselben Kopfgelder wie du und ist ganz in der Naehe. Er kommt dich holen.",
-+						r.name));
-+				}
-+			}
++			OW_NemesisKommt(player, ri);
 +		}
 +		else if (pick == 2)
 +		{
@@ -3578,6 +3927,8 @@ index 0000000..f64d200
 +	ow_respawn = gi.cvar("ow_respawn", "20", CVAR_ARCHIVE);
 +	ow_debug = gi.cvar("ow_debug", "0", 0);
 +	ow_aera = gi.cvar("ow_aera", "1", CVAR_ARCHIVE);
++	gi.cvar("ow_klasse", "0", CVAR_ARCHIVE); // star map: class (1 = Klon)
++	gi.cvar("ow_legion", "1", CVAR_ARCHIVE); // star map: legion of a promoted clone
 +	ow_md_team = gi.cvar("ui_char_team_select", "0", CVAR_ARCHIVE);
 +	ow_spieler_done = false;
 +	ow_spieler_ersatz = false;
@@ -3626,6 +3977,12 @@ index 0000000..f64d200
 +	ow_next_decay = level.time + 1000;
 +	ow_next_verfolger = level.time + 40000;
 +	ow_jaeger_kam = ow_inquisitor_kam = false;
++	ow_belagerung = false;
++	ow_jaeger_zeit = level.time + 25000;
++	ow_jaeger_warn = false;
++	memset(ow_kadett, 0, sizeof ow_kadett);
++	ow_kadetten_zeit = 0;
++	ow_klon_start_done = false;
 +	ow_nemesis_ent = -1;
 +	ow_num_legend = 0;
 +	ow_vader_kam = false;
@@ -4519,6 +4876,7 @@ index 0000000..f64d200
 +			if (!ow_dead_seen[i])
 +			{
 +				ow_dead_seen[i] = 1;
++				ow_kadett[i] = false;
 +				if (ow_type_of[i] >= 0 && ow_type_of[i] < ow_num_types && ow_types[ow_type_of[i]].unique)
 +				{
 +					// a known character is gone until the next map load (Joel 2026-12-04: no longer dead for good)
@@ -4531,6 +4889,19 @@ index 0000000..f64d200
 +					const int ks = ow_types[ow_type_of[i]].seite;
 +					OW_RufAddSeite(ks, -5);
 +					OW_RufAddSeite(OW_Gegenseite(ks), 2);
++					// organisations put a price on your head (not the law: that is the wanted level)
++					if (ks == OW_SEITE_HUTTEN)
++					{
++						OW_KopfgeldPlus(0, 250);
++					}
++					else if (ks == OW_SEITE_BANDE)
++					{
++						OW_KopfgeldPlus(1, 100);
++					}
++					else if (ks == OW_SEITE_SEPARATISTEN && ow_aera && ow_aera->integer == 1)
++					{
++						OW_KopfgeldPlus(2, 150);
++					}
 +					if (ks == OW_LawSeite())
 +					{
 +						OW_FahndungAdd(ow_event_npc[i] == 3 ? 10 : 25); // pursuers count little: no endless chain
@@ -4604,6 +4975,10 @@ index 0000000..f64d200
 +		{
 +			OW_ApplyTeam(e, player_side);
 +		}
++		if (ow_kadett[i])
++		{
++			continue; // cadets only follow the player (their own JKA follow behaviour)
++		}
 +		if (ow_role_of[i] == OW_TRUPP && ow_leader_of[i] >= 0)
 +		{
 +			const gentity_t* l = &g_entities[ow_leader_of[i]];
@@ -4645,7 +5020,8 @@ index 0000000..f64d200
 +		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
 +		{
 +			const gentity_t* e = &g_entities[i];
-+			if (!OW_IsOurs(e) || e->health <= 0 || ow_ort_of[i] >= 0 || ow_fix_of[i] >= 0 || ow_leaving[i] || e->enemy)
++			if (!OW_IsOurs(e) || e->health <= 0 || ow_ort_of[i] >= 0 || ow_fix_of[i] >= 0 || ow_leaving[i] || e->enemy ||
++				ow_kadett[i])
 +			{
 +				continue;
 +			}
@@ -5207,12 +5583,100 @@ index 0000000..f64d200
 +		ow_hostile_until[entnum] = 0x7fffffff;
 +	}
 +}
++
++// class Klon for dialogues and the quest log
++bool OW_KlasseKlon()
++{
++	return OW_Klasse();
++}
++
++int OW_LegionNow()
++{
++	return OW_Legion();
++}
++
++const char* OW_LegionName(const int l)
++{
++	return l >= 0 && l < OW_NUM_LEGIONEN ? ow_legionen[l].name : "";
++}
++
++// dialogue command "legion N": promotion into legion N (1..6)
++void OW_SetLegion(const int l)
++{
++	if (l < 1 || l >= OW_NUM_LEGIONEN)
++	{
++		return;
++	}
++	gi.cvar_set("ow_legion", va("%d", l));
++	OWS_PutWert("klon_befoerdert", 1);
++	OW_Holonetz(va("BEFOERDERUNG: Du dienst jetzt in der %s. Die Legion kannst du in der Sternkarte wechseln.", ow_legionen[l].name));
++}
++
++// HUD and quest log: bounty on the player and the nemesis
++int OW_KopfgeldAufDich()
++{
++	return OW_KopfgeldSumme();
++}
++
++const char* OW_KopfgeldAuftraggeber()
++{
++	return OW_KopfgeldVon();
++}
++
++// dialogue "kopfgeld bezahlen": Jabba's broker settles it (costs the full bounty)
++bool OW_KopfgeldBezahlen()
++{
++	const int kg = OW_KopfgeldSumme();
++	cvar_t* cr = gi.cvar("ow_credits", "0", CVAR_ARCHIVE);
++	if (kg <= 0 || cr->integer < kg)
++	{
++		return false;
++	}
++	gi.cvar_set("ow_credits", va("%d", cr->integer - kg));
++	for (const char* w : ow_kg_wer)
++	{
++		OWS_PutWert(w, 0);
++	}
++	OW_Holonetz("KOPFGELD: Jabbas Leute haben bezahlt. Niemand jagt dich mehr fuer Geld.");
++	return true;
++}
++
++// nemesis on this map: name, health 0..1 and level (1..5); false = none here
++bool OW_NemesisHud(char* name, const int size, float* frac, int* stufe)
++{
++	if (ow_nemesis_ent < 0)
++	{
++		return false;
++	}
++	const gentity_t* e = &g_entities[ow_nemesis_ent];
++	if (!e->inuse || e->health <= 0 || !e->client)
++	{
++		return false;
++	}
++	Q_strncpyz(name, ow_rivalen[ow_nemesis_ri].name, size);
++	*frac = e->max_health > 0 ? static_cast<float>(e->health) / static_cast<float>(e->max_health) : 0.0f;
++	*stufe = ow_nemesis_stufe + 1;
++	return true;
++}
++
++// for the quest log: the current nemesis (name, level), "" = none yet
++const char* OW_NemesisText()
++{
++	const int nem = OWS_GetWert("nemesis") - 1;
++	if (nem < 0 || nem >= static_cast<int>(sizeof ow_rivalen / sizeof ow_rivalen[0]))
++	{
++		return "";
++	}
++	const ow_rivale_t& r = ow_rivalen[nem];
++	return va("%s, Stufe %d von 5. Flieht er, kommt er staerker wieder. Lebend zu Jabbas Vermittler: 2000 Credits.", r.name,
++		OWS_GetWert(va("nemesis_%s", r.type)) + 1);
++}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..822c146
+index 0000000..d26889f
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,1332 @@
+@@ -0,0 +1,1387 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -5282,6 +5746,14 @@ index 0000000..822c146
 +extern int OW_FahndungSterne();
 +extern const char* OW_HassText();
 +extern const char* OW_GeheimStern();
++extern bool OW_KlasseKlon();
++extern int OW_LegionNow();
++extern const char* OW_LegionName(int l);
++extern void OW_SetLegion(int l);
++extern int OW_KopfgeldAufDich();
++extern const char* OW_KopfgeldAuftraggeber();
++extern bool OW_KopfgeldBezahlen();
++extern bool OW_NemesisHud(char* name, int size, float* frac, int* stufe);
 +extern bool OWQ_Marker(vec3_t pos, bool& here, const char*& text, bool& kopf);
 +extern int OWS_GetWert(const char* name);
 +extern void OWS_PutWert(const char* name, int n);
@@ -5654,6 +6126,19 @@ index 0000000..822c146
 +					return true;
 +				}
 +			}
++			if (!Q_stricmp(w[0], "braucht") && !Q_stricmp(w[1], "kopfgeld") && OW_KopfgeldAufDich() <= 0)
++			{
++				return true;
++			}
++			if (!Q_stricmp(w[0], "braucht") && !Q_stricmp(w[1], "klasse") && !Q_stricmp(w[2], "klon") && !OW_KlasseKlon())
++			{
++				return true;
++			}
++			if (!Q_stricmp(w[0], "braucht") && !Q_stricmp(w[1], "nicht") && !Q_stricmp(w[2], "klasse") &&
++				!Q_stricmp(w[3], "klon") && OW_KlasseKlon())
++			{
++				return true;
++			}
 +			if (!Q_stricmp(w[0], "braucht") && !Q_stricmp(w[1], "fahndung") && OW_FahndungSterne() < atoi(w[2]))
 +			{
 +				return true;
@@ -5893,6 +6378,15 @@ index 0000000..822c146
 +			{
 +				// "wert v_medi =1" sets, "wert koepfe +1" adds
 +				OWS_PutWert(w2, w3[0] == '=' ? atoi(w3 + 1) : OWS_GetWert(w2) + atoi(w3));
++			}
++			else if (!Q_stricmp(w1, "kopfgeld") && !Q_stricmp(w2, "bezahlen"))
++			{
++				OWD_Feedback(OW_KopfgeldBezahlen() ? "Kopfgeld bezahlt" : "Nicht genug Credits");
++			}
++			else if (!Q_stricmp(w1, "legion"))
++			{
++				OW_SetLegion(atoi(w2));
++				OWD_Feedback(va("Legion: %s", OW_LegionName(atoi(w2))));
 +			}
 +			else if (!Q_stricmp(w1, "fahndung"))
 +			{
@@ -6366,12 +6860,37 @@ index 0000000..822c146
 +			cgi_R_Font_DrawString(632 - tw, 8, t, red, fnt, -1, 0.7f);
 +		}
 +		const char* hass = OW_HassText();
++		int hud_y = st > 0 ? 26 : 8;
 +		if (hass[0] && !(owd_active && owd_journal))
 +		{
 +			// bad reputation: these factions attack on sight (stays after reloading, unlike the stars)
 +			const char* t = va("VERHASST: %s", hass);
 +			const int tw = cgi_R_Font_StrLenPixels(t, fnt, 0.55f);
-+			cgi_R_Font_DrawString(632 - tw, st > 0 ? 26 : 8, t, red, fnt, -1, 0.55f);
++			cgi_R_Font_DrawString(632 - tw, hud_y, t, red, fnt, -1, 0.55f);
++			hud_y += 16;
++		}
++		const int kg = OW_KopfgeldAufDich();
++		if (kg > 0 && !(owd_active && owd_journal))
++		{
++			// bounty ON the player: a separate thing from the wanted stars (hunters, not the law)
++			const vec4_t gold = { 1.0f, 0.75f, 0.2f, 0.95f };
++			const char* t = va("KOPFGELD AUF DICH: %d Cr (%s)", kg, OW_KopfgeldAuftraggeber());
++			const int tw = cgi_R_Font_StrLenPixels(t, fnt, 0.55f);
++			cgi_R_Font_DrawString(632 - tw, hud_y, t, gold, fnt, -1, 0.55f);
++		}
++		char nem[48];
++		float frac = 0;
++		int stufe = 0;
++		if (OW_NemesisHud(nem, sizeof nem, &frac, &stufe) && !(owd_active && owd_journal))
++		{
++			// the nemesis introduces himself: name and health bar, bottom middle (like a boss)
++			const vec4_t back = { 0.0f, 0.0f, 0.0f, 0.6f };
++			const vec4_t bar = { 0.85f, 0.15f, 0.1f, 0.95f };
++			const char* t = va("NEMESIS: %s  (Stufe %d)", nem, stufe);
++			const int tw = cgi_R_Font_StrLenPixels(t, fnt, 0.7f);
++			cgi_R_Font_DrawString(320 - tw / 2, 396, t, red, fnt, -1, 0.7f);
++			CG_FillRect(170, 418, 300, 8, back);
++			CG_FillRect(171, 419, 298.0f * (frac < 0 ? 0 : frac > 1 ? 1 : frac), 6, bar);
 +		}
 +		// quest marker: name, distance and direction of the current goal (top middle)
 +		vec3_t mp;
@@ -6547,10 +7066,10 @@ index 0000000..822c146
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..2c19a48
+index 0000000..e9b65c4
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,1946 @@
+@@ -0,0 +1,1990 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -6559,7 +7078,8 @@ index 0000000..2c19a48
 +
 +  quest NAME
 +  titel TEXT
-+  aera alle|klon|imperium
++  aera alle|klon|imperium|klonkriege|order66
++  klasse klon                                   (only for the class Klon)
 +  braucht quest ANDERE fertig
 +  figur KURZ TYP[|TYP2] KARTE ROLLE SEITE [ab N] [bis N] [einzig] [bei X Y Z YAW] [heisst ANZEIGENAME]
 +  ziel N rede KURZ | Tagebuch-Text
@@ -6584,6 +7104,12 @@ index 0000000..2c19a48
 +extern void OW_RufWortAdd(const char* seite, int n);
 +extern int OW_RufWort(const char* seite);
 +extern int OW_FahndungSterne();
++extern bool OW_KlasseKlon();
++extern int OW_KopfgeldAufDich();
++extern const char* OW_KopfgeldAuftraggeber();
++extern const char* OW_NemesisText();
++extern int OW_LegionNow();
++extern const char* OW_LegionName(int l);
 +
 +namespace
 +{
@@ -6854,7 +7380,8 @@ index 0000000..2c19a48
 +	{
 +		char name[32];
 +		char title[64];
-+		int era; // 0 alle, 1 klon, 2 imperium
++		int era; // 0 alle, 1 klon (ow_aera 1 and 3), 2 imperium, 3 only Klonkriege, 4 only after Order 66
++		bool klon; // "klasse klon": only for players of the class Klon
 +		char needs[32];
 +		owq_goal_t goals[OWQ_GOALS];
 +		int num_goals;
@@ -6874,11 +7401,23 @@ index 0000000..2c19a48
 +
 +	bool OWQ_EraOk(const owq_quest_t& q)
 +	{
++		const cvar_t* a = gi.cvar("ow_aera", "1", CVAR_ARCHIVE);
++		if (q.klon && !OW_KlasseKlon())
++		{
++			return false; // clone quests only for clones (Joel 2026-12-08)
++		}
 +		if (q.era == 0)
 +		{
 +			return true;
 +		}
-+		const cvar_t* a = gi.cvar("ow_aera", "1", CVAR_ARCHIVE);
++		if (q.era == 3)
++		{
++			return a->integer != 2 && a->integer != 3;
++		}
++		if (q.era == 4)
++		{
++			return a->integer == 3;
++		}
 +		return (a->integer == 2 ? 2 : 1) == q.era;
 +	}
 +
@@ -7171,7 +7710,12 @@ index 0000000..2c19a48
 +			}
 +			else if (!Q_stricmp(word, "aera"))
 +			{
-+				q->era = !Q_stricmp(rest, "klon") ? 1 : !Q_stricmp(rest, "imperium") ? 2 : 0;
++				q->era = !Q_stricmp(rest, "klon") ? 1 : !Q_stricmp(rest, "imperium") ? 2 : !Q_stricmp(rest, "klonkriege") ? 3
++					: !Q_stricmp(rest, "order66") ? 4 : 0;
++			}
++			else if (!Q_stricmp(word, "klasse"))
++			{
++				q->klon = !Q_stricmp(rest, "klon");
 +			}
 +			else if (!Q_stricmp(word, "braucht"))
 +			{
@@ -8034,6 +8578,11 @@ index 0000000..2c19a48
 +				rep = "";
 +			}
 +		}
++		else if (!Q_stricmpn(p, "$kopfgeld", 9))
++		{
++			rep = va("%d", OW_KopfgeldAufDich());
++			skip = 9;
++		}
 +		else if (!Q_stricmpn(p, "$rang", 5))
 +		{
 +			rep = owb_rang_name[OWB_Rang()];
@@ -8391,7 +8940,21 @@ index 0000000..2c19a48
 +		add(r < 4 ? va("^3GILDENRANG:^7 %s (%d Auftraege erledigt, naechster Rang ab %d)", owb_rang_name[r], g, owb_rang_ab[r + 1])
 +			: va("^3GILDENRANG:^7 %s (%d Auftraege erledigt)", owb_rang_name[r], g));
 +		const int st = OW_FahndungSterne();
-+		add(st > 0 ? va("^3FAHNDUNG:^1 %d Stern%s", st, st == 1 ? "" : "e") : "^3FAHNDUNG:^7 keine");
++		add(st > 0 ? va("^3FAHNDUNG:^1 %d Stern%s^7 (das Gesetz jagt dich, verstecken oder Karte wechseln hilft)", st, st == 1 ? "" : "e")
++			: "^3FAHNDUNG:^7 keine");
++		const int kg = OW_KopfgeldAufDich();
++		add(kg > 0 ? va("^3KOPFGELD AUF DICH:^1 %d Credits^7 (%s). Jaeger kommen bei der Ankunft. Nur Bezahlen bei Jabbas Vermittler hilft.",
++			kg, OW_KopfgeldAuftraggeber())
++			: "^3KOPFGELD AUF DICH:^7 keines (Hutten, Syndikate und Separatisten setzen eins aus, wenn du ihre Leute toetest)");
++		const char* nem = OW_NemesisText();
++		add(nem[0] ? va("^3NEMESIS:^1 %s", nem)
++			: "^3NEMESIS:^7 noch keiner. Ab 2000 Credits Kopfgeld auf dich kommt ein bekannter Jaeger - und er vergisst dich nicht.");
++		if (OW_KlasseKlon())
++		{
++			const int l = OW_LegionNow();
++			add(l > 0 ? va("^3KLASSE:^7 Klon, %s", OW_LegionName(l))
++				: "^3KLASSE:^7 Klon-Kadett. Ausbildung auf Kamino (Quest \"Vom Kadetten zum Veteranen\").");
++		}
 +		static const char* fr[] = { "republik", "separatisten", "imperium", "rebellen", "jedi", "sith", "hutten" };
 +		static const char* fn[] = { "Republik", "Separatisten", "Imperium", "Rebellen", "Jedi-Orden", "Sith", "Hutten" };
 +		char line[200] = "^3RUF:^7 ";
