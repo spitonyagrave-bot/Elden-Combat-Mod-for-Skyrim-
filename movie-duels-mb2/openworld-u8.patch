@@ -127,10 +127,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..61c33cb
+index 0000000..71d4cd0
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,5540 @@
+@@ -0,0 +1,6466 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -174,6 +174,7 @@ index 0000000..61c33cb
 +extern int OWS_GetWert(const char* name);
 +extern void OWF_Befehl();
 +extern void OWS_PutWert(const char* name, int n);
++extern void OWS_Zerfall(const char* prefix, int n);
 +extern bool OWQ_Check(const char* name, const char* what);
 +extern void OWQ_Command(const char* name, const char* arg, const char* arg2);
 +void OW_MakeHostile(int entnum);
@@ -214,6 +215,7 @@ index 0000000..61c33cb
 +		bool unique_dead; // died on this map
 +		int seite;        // faction (ow_seite_t): decides who attacks the player
 +		bool hidden;      // only used by encounters ("begegnung"), never picked by the normal spawner
++		int syn1;         // syndicate + 1 (0 = none): list word "syndikat NAME" or the owner's guards
 +	};
 +
 +	// factions. Light side friends: Republik, Jedi, Rebellen. Dark side friends: Imperium, Separatisten, Sith.
@@ -267,7 +269,7 @@ index 0000000..61c33cb
 +	constexpr int OW_MAX_FIX = 64;
 +	struct ow_fix_t
 +	{
-+		char alts[128];  // NPC types to try, "a|b|c"
++		char alts[512];  // NPC types to try, "a|b|c"
 +		int alt;         // which one is used now
 +		int type;        // index into ow_types
 +		char name[32];   // short name for dialogues and quests ("" = none)
@@ -581,6 +583,22 @@ index 0000000..61c33cb
 +		return f.name[0] ? f.name : ow_types[f.type].name;
 +	}
 +
++	// syndicate keys (same order as ow_syn further down) and the start values read from the list
++	const char* ow_syn_keys[] = { "hutten", "pykes", "blacksun", "deathwatch", "kollektiv", "nachtfalken", "superkommandos",
++		"crimsondawn", "piraten" };
++	int ow_syn_start_early[9];
++	int OW_SynIdxEarly(const char* w)
++	{
++		for (int i = 0; i < 9; i++)
++		{
++			if (!Q_stricmp(w, ow_syn_keys[i]))
++			{
++				return i;
++			}
++		}
++		return -1;
++	}
++
 +	// ------------------------------------------------------------------
 +	// List file
 +	// ------------------------------------------------------------------
@@ -764,6 +782,19 @@ index 0000000..61c33cb
 +			{
 +				ow_ruhig = true;
 +			}
++			else if (!Q_stricmp(word, "syndikat") && got >= 3 && OW_EraMatches(section_era))
++			{
++				// syndikat NAME START: influence of a syndicate on this map at the start (0..100)
++				const int si = OW_SynIdxEarly(name);
++				if (si >= 0)
++				{
++					ow_syn_start_early[si] = weight < 0 ? 0 : weight > 100 ? 100 : weight;
++				}
++			}
++			else if (!Q_stricmp(word, "planet"))
++			{
++				// planet KEY: for the star map (who controls the planet), read by OW_SynSternkarte
++			}
 +			else if (!Q_stricmp(word, "nurwachen"))
 +			{
 +				ow_nur_wachen = true;
@@ -820,6 +851,7 @@ index 0000000..61c33cb
 +					t.unique_dead = false;
 +					t.seite = side_idx[g] > 0 ? side_idx[g] : OW_SEITE_KEINE;
 +					t.hidden = true;
++					t.syn1 = 0;
 +					idx[g] = ow_num_types++;
 +				}
 +				if (idx[0] < 0 || (names2[1] && idx[1] < 0))
@@ -866,8 +898,22 @@ index 0000000..61c33cb
 +				{
 +					char copy[256];
 +					Q_strncpyz(copy, s, sizeof copy);
++					t.syn1 = 0;
++					bool syn_next = false;
 +					for (char* t2 = strtok(copy, " \t"); t2; t2 = strtok(nullptr, " \t"))
 +					{
++						if (syn_next)
++						{
++							// "npc TYP ... syndikat NAME": only there while NAME controls the map
++							t.syn1 = OW_SynIdxEarly(t2) + 1;
++							syn_next = false;
++							continue;
++						}
++						if (!Q_stricmp(t2, "syndikat"))
++						{
++							syn_next = true;
++							continue;
++						}
 +						const int sd = OW_SeiteFromWord(t2);
 +						if (sd > 0)
 +						{
@@ -1098,6 +1144,7 @@ index 0000000..61c33cb
 +		return e->inuse && e->client && e->NPC && e->targetname && !Q_stricmp(e->targetname, OW_TAG);
 +	}
 +
++	int OW_SynHerrNow();
 +	bool OW_TypeAvailable(const int idx)
 +	{
 +		const ow_type_t& t = ow_types[idx];
@@ -1108,6 +1155,10 @@ index 0000000..61c33cb
 +		if (t.seite == OW_SEITE_SEPARATISTEN && ow_aera && ow_aera->integer == 3)
 +		{
 +			return false; // the droid army was shut down after Order 66
++		}
++		if (t.syn1 && !t.hidden && OW_SynHerrNow() != t.syn1 - 1)
++		{
++			return false; // people of a syndicate that does not control this map (any more)
 +		}
 +		if (!t.unique)
 +		{
@@ -1497,6 +1548,562 @@ index 0000000..61c33cb
 +		return Distance(npc->currentOrigin, pl->currentOrigin) < 900.0f && OW_PlayerCanSee(pl, npc->currentOrigin);
 +	}
 +
++	// ------------------------------------------------------------------
++	// Syndicates (v2.27): influence per map, the owner shows in the world
++	// ------------------------------------------------------------------
++	// eras bits: 1 = Klonkriege, 2 = nach Order 66, 4 = Imperium
++	struct ow_syn_t
++	{
++		const char* key;
++		const char* show;    // "Pyke-Syndikat"
++		const char* kurz;    // "Pykes"
++		int seite;
++		int eras;
++		const char* typen;   // guards / members ("a|b": first one that exists)
++		const char* kaempfer; // fighters in turf wars
++	};
++	const ow_syn_t ow_syn[] = {
++		{ "hutten", "Hutten-Kartell", "Hutten", OW_SEITE_HUTTEN, 7, "gamorrean|Weequay", "Weequay|Weequay2" },
++		{ "pykes", "Pyke-Syndikat", "Pykes", OW_SEITE_BANDE, 7, "PykeA|PykeC|Rodian", "PykeC|PykeA|Rodian2" },
++		{ "blacksun", "Black Sun", "Black Sun", OW_SEITE_BANDE, 7, "human_merc_key|human_merc", "human_merc" },
++		{ "deathwatch", "Death Watch", "Death Watch", OW_SEITE_BANDE, 1, "md_mando_dw|slk_dw_mando", "slk_dw_mando|md_mando_dw" },
++		{ "kollektiv", "Schattenkollektiv", "Mauls Kollektiv", OW_SEITE_BANDE, 1, "md_mando_maul|md_mando_maul2", "md_mando_maul2|md_mando_maul" },
++		{ "nachtfalken", "Bo-Katans Nachtfalken", "Nachtfalken", OW_SEITE_BANDE, 7, "war_mando|md_mando_dw", "war_mando|md_mando_dw" },
++		{ "superkommandos", "Imperiale Super-Kommandos", "Super-Kommandos", OW_SEITE_BANDE, 6, "md_mando_maul3", "md_mando_maul3" },
++		{ "crimsondawn", "Crimson Dawn", "Crimson Dawn", OW_SEITE_BANDE, 6, "human_merc_key|human_merc", "human_merc|dev_merc" },
++		{ "piraten", "Piraten", "Piraten", OW_SEITE_BANDE, 7, "Weequay2|Weequay", "Weequay|human_merc" },
++	};
++	constexpr int OW_SYN_N = static_cast<int>(sizeof ow_syn / sizeof ow_syn[0]);
++	const char* ow_syn_rang[6] = { "kein Mitglied", "Laufbursche", "Vollstrecker", "Leutnant", "Vertrauter", "Rechte Hand" };
++
++	static_assert(OW_SYN_N == 9, "ow_syn_keys must match ow_syn");
++	int* ow_syn_start = ow_syn_start_early; // start value from the map list, -1 = not on this map
++	int ow_syn_herr = -1;         // who controls this map
++	int ow_syn_krieg = -1;        // second syndicate that fights for this map (turf war)
++	int ow_syn_alarm[OW_SYN_N];   // the player attacked this syndicate
++	int ow_syn_banner = 0;        // when the arrival banner is shown (0 = done)
++	int ow_syn_eintreiber = 0;    // when the protection money collector comes (0 = done)
++	char ow_syn_karte_key[32];
++
++	int OW_SynIdx(const char* w)
++	{
++		for (int i = 0; i < OW_SYN_N; i++)
++		{
++			if (!Q_stricmp(w, ow_syn[i].key))
++			{
++				return i;
++			}
++		}
++		return -1;
++	}
++
++	int OW_SynEraBit()
++	{
++		const int a = ow_aera ? ow_aera->integer : 1;
++		return a == 2 ? 4 : a == 3 ? 2 : 1;
++	}
++
++	bool OW_SynEra(const int s)
++	{
++		return s >= 0 && s < OW_SYN_N && (ow_syn[s].eras & OW_SynEraBit());
++	}
++
++	// rivals: their people go for each other, and for members of the other side
++	bool OW_SynRivalen(const int a, const int b)
++	{
++		if (a < 0 || b < 0 || a == b)
++		{
++			return false;
++		}
++		static const char* paare[][2] = {
++			{ "hutten", "pykes" }, { "hutten", "crimsondawn" }, { "hutten", "piraten" }, { "pykes", "blacksun" },
++			{ "pykes", "piraten" }, { "blacksun", "crimsondawn" }, { "deathwatch", "nachtfalken" },
++			{ "kollektiv", "nachtfalken" }, { "superkommandos", "nachtfalken" }, { "blacksun", "piraten" },
++		};
++		for (const auto& p : paare)
++		{
++			const int x = OW_SynIdx(p[0]), y = OW_SynIdx(p[1]);
++			if ((a == x && b == y) || (a == y && b == x))
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
++	// short key of a map for saved values: "mp/ffa_ilum" -> "ffa_ilum"
++	const char* OW_SynKey(const char* map)
++	{
++		static char k[32];
++		const char* m = strrchr(map, '/');
++		Q_strncpyz(k, m ? m + 1 : map, sizeof k);
++		for (char* c = k; *c; c++)
++		{
++			*c = static_cast<char>(tolower(*c));
++		}
++		return k;
++	}
++
++	// e_<map>_<syn>: earned in fights (slowly goes back), f_<map>_<syn> and f_alle_<syn>: story (stays)
++	int OW_SynEinflussVon(const char* mapkey, const int s, const int start)
++	{
++		const int e = OWS_GetWert(va("e_%s_%s", mapkey, ow_syn[s].key));
++		const int f = OWS_GetWert(va("f_%s_%s", mapkey, ow_syn[s].key));
++		if (start < 0 && !e && !f)
++		{
++			return -1; // not on this map
++		}
++		int v = (start < 0 ? 0 : start) + e + f + (start >= 0 ? OWS_GetWert(va("f_alle_%s", ow_syn[s].key)) : 0);
++		return v < 0 ? 0 : v > 100 ? 100 : v;
++	}
++
++	int OW_SynEinfluss(const int s)
++	{
++		return OW_SynEra(s) ? OW_SynEinflussVon(ow_syn_karte_key, s, ow_syn_start[s]) : -1;
++	}
++
++	int OW_SynHerrNeu()
++	{
++		int best = -1, bv = 24; // under 25 nobody really controls a map
++		for (int s = 0; s < OW_SYN_N; s++)
++		{
++			const int v = OW_SynEinfluss(s);
++			if (v > bv)
++			{
++				bv = v;
++				best = s;
++			}
++		}
++		return best;
++	}
++
++	int OW_SynMitglied()
++	{
++		const int m = OWS_GetWert("syn_mitglied") - 1;
++		return m >= 0 && m < OW_SYN_N ? m : -1;
++	}
++
++	int OW_SynRang()
++	{
++		if (OW_SynMitglied() < 0)
++		{
++			return 0;
++		}
++		static const int ab[] = { 0, 3, 7, 12, 18 };
++		const int p = OWS_GetWert("syn_punkte");
++		int r = 1;
++		for (int i = 1; i < 5; i++)
++		{
++			r = p >= ab[i] ? i + 1 : r;
++		}
++		return r;
++	}
++
++	int OW_SynSchutzgeld()
++	{
++		const int v = ow_syn_herr >= 0 ? OW_SynEinfluss(ow_syn_herr) : 0;
++		return (50 + v * 2) / 10 * 10;
++	}
++
++	// a figure that comes and goes (collector): no saved "gone" mark, gone for this map load
++	bool ow_fix_fluechtig[OW_MAX_FIX];
++	bool ow_fix_weg[OW_MAX_FIX];
++
++	void OW_SynHerrCheck(const bool melden)
++	{
++		const int neu = OW_SynHerrNeu();
++		if (neu != ow_syn_herr && melden)
++		{
++			if (neu >= 0)
++			{
++				OW_Holonetz(va("HOLONETZ: %s uebernehmen dieses Revier (%d %%).", ow_syn[neu].kurz, OW_SynEinfluss(neu)));
++			}
++			else
++			{
++				OW_Holonetz("HOLONETZ: Hier hat jetzt kein Syndikat mehr das Sagen.");
++			}
++		}
++		ow_syn_herr = neu;
++		gi.cvar_set("ow_syndikat", neu >= 0 ? ow_syn[neu].show : "");
++	}
++
++	// influence on this map (or every map of the syndicate with "alle"). dauer: story (stays) or fight (goes back)
++	void OW_SynAdd(const int s, const int n, const char* wo, const bool dauer)
++	{
++		if (s < 0 || s >= OW_SYN_N || !n)
++		{
++			return;
++		}
++		const char* mk = wo && wo[0] && Q_stricmp(wo, "hier") ? (!Q_stricmp(wo, "alle") ? "alle" : OW_SynKey(wo))
++			: ow_syn_karte_key;
++		char name[64];
++		Q_strncpyz(name, va("%s_%s_%s", dauer || !Q_stricmp(mk, "alle") ? "f" : "e", mk, ow_syn[s].key), sizeof name);
++		int v = OWS_GetWert(name) + n;
++		v = v > 100 ? 100 : v < -100 ? -100 : v;
++		OWS_PutWert(name, v);
++		if (!Q_stricmp(mk, ow_syn_karte_key) || !Q_stricmp(mk, "alle"))
++		{
++			if (ow_syn_start[s] < 0 && Q_stricmp(mk, "alle"))
++			{
++				ow_syn_start[s] = 0; // a syndicate moves in
++			}
++			OW_SynHerrCheck(true);
++		}
++	}
++
++	// the list was loaded: work out who rules here, put their people on the streets, turf war if two are strong
++	void OW_SynSetup()
++	{
++		Q_strncpyz(ow_syn_karte_key, OW_SynKey(level.mapname), sizeof ow_syn_karte_key);
++		memset(ow_syn_alarm, 0, sizeof ow_syn_alarm);
++		memset(ow_fix_fluechtig, 0, sizeof ow_fix_fluechtig);
++		memset(ow_fix_weg, 0, sizeof ow_fix_weg);
++		ow_syn_krieg = -1;
++		OW_SynHerrCheck(false);
++		ow_syn_banner = 0;
++		ow_syn_eintreiber = 0;
++		bool any = false;
++		for (int s = 0; s < OW_SYN_N; s++)
++		{
++			any = any || OW_SynEinfluss(s) >= 0;
++		}
++		if (!any)
++		{
++			return;
++		}
++		ow_syn_banner = level.time + 4000;
++		if (ow_syn_herr < 0)
++		{
++			return;
++		}
++		const int hv = OW_SynEinfluss(ow_syn_herr);
++		// the owner's people guard doors and walk the streets (unless the list names its own)
++		bool eigene = false;
++		for (int i = 0; i < ow_num_types; i++)
++		{
++			eigene = eigene || (!ow_types[i].hidden && ow_types[i].syn1 == ow_syn_herr + 1);
++		}
++		if (!eigene && ow_num_types < OW_MAX_TYPES)
++		{
++			ow_type_t& t = ow_types[ow_num_types];
++			memset(&t, 0, sizeof t);
++			Q_strncpyz(t.name, ow_syn[ow_syn_herr].typen, sizeof t.name);
++			int w = ow_total_weight * hv / 250;
++			t.weight = w < 2 ? 2 : w;
++			t.role = OW_WACHE;
++			t.era = OW_ERA_ALLE;
++			t.group = 1;
++			t.seite = ow_syn[ow_syn_herr].seite;
++			t.syn1 = ow_syn_herr + 1;
++			ow_total_weight += t.weight;
++			ow_num_types++;
++		}
++		// a second strong syndicate close behind: their people fight in the streets
++		int rival = -1, rv = 29;
++		for (int s = 0; s < OW_SYN_N; s++)
++		{
++			const int v = OW_SynEinfluss(s);
++			if (s != ow_syn_herr && v > rv && hv - v < 20)
++			{
++				rv = v;
++				rival = s;
++			}
++		}
++		if (rival >= 0 && ow_num_kampfe < OW_MAX_KAMPFE && ow_num_types + 2 <= OW_MAX_TYPES)
++		{
++			int idx[2];
++			const int who[2] = { ow_syn_herr, rival };
++			for (int g = 0; g < 2; g++)
++			{
++				ow_type_t& t = ow_types[ow_num_types];
++				memset(&t, 0, sizeof t);
++				Q_strncpyz(t.name, ow_syn[who[g]].kaempfer, sizeof t.name);
++				t.weight = 1;
++				t.role = OW_TRUPP;
++				t.era = OW_ERA_ALLE;
++				t.group = 1;
++				t.seite = ow_syn[who[g]].seite;
++				t.hidden = true;
++				t.syn1 = who[g] + 1;
++				idx[g] = ow_num_types++;
++			}
++			ow_kampf_t& k = ow_kampfe[ow_num_kampfe++];
++			k.a = idx[0];
++			k.na = 3;
++			k.b = idx[1];
++			k.nb = 3;
++			k.weight = 6;
++			ow_syn_krieg = rival;
++		}
++	}
++
++	// one of a syndicate's people died by the player's hand
++	void OW_SynKill(const int s)
++	{
++		if (s < 0 || s >= OW_SYN_N)
++		{
++			return;
++		}
++		OW_SynAdd(s, -1, "hier", false);
++		const int m = OW_SynMitglied();
++		if (m >= 0 && OW_SynRivalen(m, s))
++		{
++			OW_SynAdd(m, 1, "hier", false); // the player takes the turf for his own syndicate
++		}
++		if (m == s)
++		{
++			const int v = OWS_GetWert("syn_verrat") + 1;
++			OWS_PutWert("syn_verrat", v);
++			if (v >= 3)
++			{
++				OWS_PutWert("syn_mitglied", 0);
++				OWS_PutWert("syn_punkte", 0);
++				OWS_PutWert("syn_verrat", 0);
++				OW_KopfgeldPlus(s == OW_SynIdx("hutten") ? 0 : 1, 500);
++				OW_Holonetz(va("HOLONETZ: Du hast zu viele eigene Leute getoetet. %s werfen dich raus und setzen ein Kopfgeld aus.",
++					ow_syn[s].kurz));
++			}
++			else
++			{
++				OW_Holonetz(va("HOLONETZ: %s merken, dass du ihre Leute toetest (%d von 3). Noch einmal, und du bist raus.",
++					ow_syn[s].kurz, v));
++			}
++		}
++	}
++
++	// arrival banner and the protection money collector
++	void OW_SynThink(const gentity_t* player)
++	{
++		if (ow_syn_banner && level.time >= ow_syn_banner)
++		{
++			ow_syn_banner = 0;
++			const int m = OW_SynMitglied();
++			if (ow_syn_herr >= 0)
++			{
++				const char* zusatz = m == ow_syn_herr ? " Deine Leute. Sie lassen dich in Ruhe und helfen dir."
++					: m >= 0 && OW_SynRivalen(m, ow_syn_herr) ? " Rivalen deines Syndikats! Sie erkennen dich."
++					: " Wer hier Geschaefte macht, zahlt.";
++				OW_Holonetz(va("REVIER: %s (%d %%).%s", ow_syn[ow_syn_herr].show, OW_SynEinfluss(ow_syn_herr), zusatz));
++				if (ow_syn_krieg >= 0)
++				{
++					OW_Holonetz(va("REVIERKRIEG: %s gegen %s (%d %%). Auf den Strassen wird geschossen.", ow_syn[ow_syn_herr].kurz,
++						ow_syn[ow_syn_krieg].kurz, OW_SynEinfluss(ow_syn_krieg)));
++				}
++				// the collector: not for members, not again soon after paying here
++				const int bezahlt = OWS_GetWert(va("s_%s", ow_syn_karte_key));
++				const int chance = OW_SynEinfluss(ow_syn_herr) / 2;
++				if (m != ow_syn_herr && (!bezahlt || OWS_GetWert("reisen") - bezahlt >= 4) && Q_irand(1, 100) <= chance)
++				{
++					ow_syn_eintreiber = level.time + Q_irand(12000, 25000);
++				}
++			}
++			else
++			{
++				OW_Holonetz("REVIER: Niemandsland. Kein Syndikat hat hier das Sagen.");
++			}
++		}
++		if (ow_syn_eintreiber && level.time >= ow_syn_eintreiber && ow_syn_herr >= 0 && ow_num_fix < OW_MAX_FIX)
++		{
++			ow_syn_eintreiber = 0;
++			const int fi = ow_num_fix;
++			const vec3_t zero = { 0, 0, 0 };
++			OW_AddFixedImpl(ow_syn[ow_syn_herr].typen, "eintreiber", va("Eintreiber (%s)", ow_syn[ow_syn_herr].kurz), zero, 0,
++				true, "wache", OW_SeiteWort(ow_syn[ow_syn_herr].seite), false, -1, -1, -1);
++			if (ow_num_fix > fi)
++			{
++				ow_fix_fluechtig[fi] = true;
++				ow_types[ow_fix[fi].type].syn1 = ow_syn_herr + 1;
++				OW_Holonetz(va("HOLONETZ: Ein Eintreiber der %s ist in der Naehe und will mit dir reden.", ow_syn[ow_syn_herr].kurz));
++			}
++		}
++		// the collector walks up to the player
++		for (int i = 0; i < ow_num_fix; i++)
++		{
++			if (!ow_fix_fluechtig[i] || ow_fix_weg[i] || ow_fix[i].ent < 0)
++			{
++				continue;
++			}
++			gentity_t* e = &g_entities[ow_fix[i].ent];
++			if (e->inuse && e->NPC && e->health > 0 && !e->enemy &&
++				Distance(e->currentOrigin, player->currentOrigin) > 160.0f)
++			{
++				vec3_t goal;
++				VectorCopy(player->currentOrigin, goal);
++				NPC_SetMoveGoal(e, goal, 96, qfalse);
++				ow_next_roam[e->s.number] = 0x7fffffff;
++			}
++		}
++	}
++
++	int OW_SynHerrNow()
++	{
++		return ow_syn_herr;
++	}
++
++	// turf won or lost in fights slowly goes back to the start: one point per journey
++	void OW_SynZerfall()
++	{
++		const int reisen = OWS_GetWert("reisen");
++		if (OWS_GetWert("e_zerfall") == reisen)
++		{
++			return;
++		}
++		OWS_PutWert("e_zerfall", reisen);
++		OWS_Zerfall("e_", 1);
++	}
++
++	// maps on which each syndicate is present (for jobs), filled by OW_SynSternkarte
++	char ow_syn_maps[OW_SYN_N][16][40];
++	int ow_syn_nmaps[OW_SYN_N];
++
++	// star map: who controls which planet (reads every map list once per map load)
++	void OW_SynSternkarte()
++	{
++		memset(ow_syn_nmaps, 0, sizeof ow_syn_nmaps);
++		static char buf[16384];
++		const int n = gi.FS_GetFileList("openworld", ".txt", buf, sizeof buf);
++		struct planet_t
++		{
++			char key[24];
++			int sum[OW_SYN_N];
++			int maps[OW_SYN_N];
++		};
++		static planet_t pl[24];
++		int np = 0;
++		const char* name = buf;
++		for (int i = 0; i < n; i++, name += strlen(name) + 1)
++		{
++			char map[64];
++			Q_strncpyz(map, name, sizeof map);
++			if (char* dot = strrchr(map, '.'))
++			{
++				*dot = 0;
++			}
++			if (Q_stristr(map, "_wege") || Q_stristr(map, "_orte") || Q_stristr(map, "_plaetze") ||
++				!Q_stricmp(map, "quests") || !Q_stricmp(map, "dialoge") || !Q_stricmp(map, "spielstand"))
++			{
++				continue;
++			}
++			char* f = nullptr;
++			const long len = gi.FS_ReadFile(va("openworld/%s", name), reinterpret_cast<void**>(&f));
++			if (len <= 0 || !f)
++			{
++				continue;
++			}
++			int start[OW_SYN_N];
++			for (int& s : start)
++			{
++				s = -1;
++			}
++			char planet[24] = { 0 };
++			int era = OW_ERA_ALLE;
++			for (const char* p = f; *p;)
++			{
++				char line[160];
++				int k = 0;
++				while (*p && *p != '\n' && *p != '\r' && k < 159)
++				{
++					line[k++] = *p++;
++				}
++				line[k] = 0;
++				while (*p == '\n' || *p == '\r')
++				{
++					p++;
++				}
++				char w1[32] = { 0 }, w2[32] = { 0 };
++				int v = 0;
++				const int got = sscanf(line, "%31s %31s %d", w1, w2, &v);
++				if (got >= 2 && !Q_stricmp(w1, "aera"))
++				{
++					era = !Q_stricmp(w2, "klon") ? OW_ERA_KLON : !Q_stricmp(w2, "imperium") ? OW_ERA_IMPERIUM
++						: !Q_stricmp(w2, "klonkriege") ? OW_ERA_KK : !Q_stricmp(w2, "order66") ? OW_ERA_66 : OW_ERA_ALLE;
++				}
++				else if (got >= 2 && !Q_stricmp(w1, "planet"))
++				{
++					Q_strncpyz(planet, w2, sizeof planet);
++				}
++				else if (got >= 3 && !Q_stricmp(w1, "syndikat") && OW_EraMatches(era))
++				{
++					const int s = OW_SynIdx(w2);
++					if (s >= 0)
++					{
++						start[s] = v;
++					}
++				}
++			}
++			gi.FS_FreeFile(f);
++			if (!planet[0])
++			{
++				// no planet: still a place where syndicates are (for jobs)
++				for (int s = 0; s < OW_SYN_N; s++)
++				{
++					if (start[s] >= 0 && OW_SynEra(s) && ow_syn_nmaps[s] < 16)
++					{
++						Q_strncpyz(ow_syn_maps[s][ow_syn_nmaps[s]++], map, sizeof ow_syn_maps[0][0]);
++					}
++				}
++				continue;
++			}
++			int pi = -1;
++			for (int j = 0; j < np; j++)
++			{
++				pi = !Q_stricmp(pl[j].key, planet) ? j : pi;
++			}
++			if (pi < 0 && np < 24)
++			{
++				pi = np++;
++				memset(&pl[pi], 0, sizeof pl[pi]);
++				Q_strncpyz(pl[pi].key, planet, sizeof pl[pi].key);
++			}
++			if (pi < 0)
++			{
++				continue;
++			}
++			for (int s = 0; s < OW_SYN_N; s++)
++			{
++				const int e = OW_SynEra(s) ? OW_SynEinflussVon(OW_SynKey(map), s, start[s]) : -1;
++				if (e >= 0 && ow_syn_nmaps[s] < 16)
++				{
++					Q_strncpyz(ow_syn_maps[s][ow_syn_nmaps[s]++], map, sizeof ow_syn_maps[0][0]);
++				}
++				if (e >= 0)
++				{
++					pl[pi].sum[s] += e;
++					pl[pi].maps[s]++;
++				}
++			}
++		}
++		static const char* anzeige[][2] = { { "narshaddaa", "Nar Shaddaa" }, { "coruscant", "Coruscant" },
++			{ "tatooine", "Tatooine" }, { "corellia", "Corellia" }, { "mandalore", "Mandalore" }, { "kessel", "Kessel" },
++			{ "yalara", "Yalara" }, { "piraten", "Piratennest" }, { "taris", "Taris" }, { "bespin", "Bespin" },
++			{ "jedha", "Jedha" }, { "onderon", "Onderon" } };
++		char line1[256] = { 0 }, line2[256] = { 0 };
++		for (int j = 0; j < np; j++)
++		{
++			int best = -1, bv = 0;
++			for (int s = 0; s < OW_SYN_N; s++)
++			{
++				const int avg = pl[j].maps[s] ? pl[j].sum[s] / pl[j].maps[s] : 0;
++				if (avg > bv)
++				{
++					bv = avg;
++					best = s;
++				}
++			}
++			const char* txt = best >= 0 && bv >= 25 ? va("%s %d %%", ow_syn[best].kurz, bv) : "Niemandsland";
++			gi.cvar_set(va("ow_k_%s", pl[j].key), txt);
++			const char* pn = pl[j].key;
++			for (const auto& a : anzeige)
++			{
++				pn = !Q_stricmp(a[0], pl[j].key) ? a[1] : pn;
++			}
++			char* ziel = j < (np + 1) / 2 ? line1 : line2;
++			Q_strcat(ziel, sizeof line1, va("%s%s: %s", ziel[0] ? "   " : "", pn, txt));
++		}
++		gi.cvar_set("ow_kontrolle1", np ? va("REVIERE  %s", line1) : "");
++		gi.cvar_set("ow_kontrolle2", line2);
++	}
++
 +	void OW_ApplyTeam(gentity_t* npc, const int player_side)
 +	{
 +		const int n = npc->s.number;
@@ -1537,7 +2144,19 @@ index 0000000..61c33cb
 +		{
 +			ow_law_seen = level.time;
 +		}
-+		const bool alarm = t.seite < 16 && ow_alarm[t.seite] > level.time && dist < 2000.0f;
++		bool alarm = t.seite < 16 && ow_alarm[t.seite] > level.time && dist < 2000.0f;
++		const int syn = t.syn1 - 1;
++		const int mitglied = OW_SynMitglied();
++		if (syn >= 0)
++		{
++			// syndicates are not one big gang: only an attack on this syndicate alarms it
++			alarm = ow_syn_alarm[syn] > level.time && dist < 2000.0f;
++			// rivals recognise a known member of the other syndicate (rank 2 and up)
++			if (mitglied >= 0 && OW_SynRivalen(mitglied, syn) && OW_SynRang() >= 2 && OW_SeesPlayer(npc, 900.0f))
++			{
++				ow_hostile_until[n] = level.time + 6000;
++			}
++		}
 +		team_t want = TEAM_NEUTRAL;
 +		// the player attacked this NPC himself: he keeps fighting while the player is close (no green crosshair again)
 +		const bool hurt = ow_player_hurt[n] && level.time - ow_player_hurt[n] < 60000 && dist < 1800.0f;
@@ -1545,9 +2164,9 @@ index 0000000..61c33cb
 +		{
 +			want = TEAM_ENEMY;
 +		}
-+		else if (rel > 0)
++		else if (rel > 0 || (syn >= 0 && syn == mitglied))
 +		{
-+			want = TEAM_PLAYER;
++			want = TEAM_PLAYER; // own syndicate: they fight at the player's side
 +		}
 +		if (npc->client->playerTeam != want)
 +		{
@@ -2784,6 +3403,11 @@ index 0000000..61c33cb
 +
 +	bool OW_FixGone(const ow_fix_t& f)
 +	{
++		const int fi = static_cast<int>(&f - ow_fix);
++		if (fi >= 0 && fi < OW_MAX_FIX && ow_fix_fluechtig[fi])
++		{
++			return ow_fix_weg[fi];
++		}
 +		return (f.einzig || f.name[0]) && OWS_IsGone(OW_FixKey(f));
 +	}
 +
@@ -3421,9 +4045,10 @@ index 0000000..61c33cb
 +			if (st >= 3)
 +			{
 +				// two Jedi Knights, always different faces
-+				static const char* jedi[] = { "md_jed4", "md_jed8", "md_jed9", "md_jed15", "md_jed16", "md_jed6", "md_jed11", "md_jed13" };
-+				const int a = Q_irand(0, 7);
-+				const int b2 = (a + Q_irand(1, 7)) % 8;
++				static const char* jedi[] = { "md_jed4", "md_jed8", "md_jed9", "md_jed15", "md_jed16", "md_jed6", "md_jed11", "md_jed13",
++					"md_jed1", "md_jed2", "md_jed3", "md_jed5", "md_jed10", "md_jed_nikto", "md_jedi_warrior", "md_jediknight2_jt" };
++				const int a = Q_irand(0, 15);
++				const int b2 = (a + Q_irand(1, 15)) % 16;
 +				const int got = OW_EventAttack(player, jedi[a], 1, false, 3) + OW_EventAttack(player, jedi[b2], 1, false, 3);
 +				if (got && !ow_jaeger_kam)
 +				{
@@ -3820,6 +4445,7 @@ index 0000000..61c33cb
 +		OW_KopfgeldJaeger(player);
 +		OW_FahndungThink(player);
 +		OW_NemesisThink(player);
++		OW_SynThink(player);
 +		// reward for an event fight: paid when all attackers / enemies of the event are gone
 +		if (ow_event_pay > 0)
 +		{
@@ -4031,8 +4657,17 @@ index 0000000..61c33cb
 +	ow_num_orte = 0;
 +	ow_total_weight = 0;
 +	OWQ_Init(); // saved progress + quests.txt; the quest figures of this map become fixed NPCs
++	for (int& st : ow_syn_start_early)
++	{
++		st = -1;
++	}
++	ow_syn_herr = -1;
++	ow_syn_banner = ow_syn_eintreiber = 0;
++	OW_SynZerfall();
++	OW_SynSternkarte();
 +	if (!OW_LoadListFile(va("openworld/%s.txt", level.mapname)))
 +	{
++		OW_SynSetup(); // story can move a syndicate onto a map without a list: no people, but the value counts
 +		return;
 +	}
 +	OW_LoadListFile(OW_OrteFile()); // places Joel marked in game with ow_hier (only "ort" lines)
@@ -4043,6 +4678,7 @@ index 0000000..61c33cb
 +		OW_BuildOrtSpots(ow_orte[i]);
 +	}
 +
++	OW_SynSetup();
 +	for (int i = 0; i < ow_num_types; i++)
 +	{
 +		// "npc A|B": the first type that exists in the installed NPC files (B is the fallback without the pack)
@@ -4843,7 +5479,14 @@ index 0000000..61c33cb
 +						OW_FahndungAdd(15);
 +					}
 +				}
-+				ow_alarm[ow_types[ti].seite] = level.time + 30000;
++				if (ow_types[ti].syn1)
++				{
++					ow_syn_alarm[ow_types[ti].syn1 - 1] = level.time + 30000;
++				}
++				else
++				{
++					ow_alarm[ow_types[ti].seite] = level.time + 30000;
++				}
 +			}
 +			if (e->health < ow_last_hp[i] && e->enemy == player)
 +			{
@@ -4887,6 +5530,10 @@ index 0000000..61c33cb
 +				{
 +					// the player killed him: his faction likes the player less, their enemies more
 +					const int ks = ow_types[ow_type_of[i]].seite;
++					if (ow_types[ow_type_of[i]].syn1)
++					{
++						OW_SynKill(ow_types[ow_type_of[i]].syn1 - 1);
++					}
 +					OW_RufAddSeite(ks, -5);
 +					OW_RufAddSeite(OW_Gegenseite(ks), 2);
 +					// organisations put a price on your head (not the law: that is the wanted level)
@@ -4925,6 +5572,14 @@ index 0000000..61c33cb
 +				if (ow_fix_of[i] >= 0)
 +				{
 +					ow_fix_t& f = ow_fix[ow_fix_of[i]];
++					if (ow_fix_fluechtig[ow_fix_of[i]])
++					{
++						ow_fix_weg[ow_fix_of[i]] = true;
++						if (ow_syn_herr >= 0 && ow_player_hurt[i])
++						{
++							OW_SynAdd(ow_syn_herr, -3, "hier", false); // a collector less: the owner looks weak
++						}
++					}
 +					if (f.einzig)
 +					{
 +						OWS_SetGone(OW_FixKey(f));
@@ -5192,6 +5847,20 @@ index 0000000..61c33cb
 +	if (!Q_stricmp(cmd, "ow_befehl"))
 +	{
 +		OWF_Befehl();
++		return true;
++	}
++	if (!Q_stricmp(cmd, "ow_syndikat_auftrag"))
++	{
++		// star map button: a job of the player's syndicate
++		extern const char* OW_SynCommand(const char* w2, const char* w3, int npc);
++		if (OW_SynMitglied() < 0)
++		{
++			OW_Holonetz("Du gehoerst keinem Syndikat an. Kontakte: Jabbas Palast, Coruscant-Unterwelt (Nacht), Coruscant Heights, Nar Shaddaa Versteck (Klonkriege), Dex Diner und Sundari (Imperium).");
++		}
++		else
++		{
++			OW_SynCommand("auftrag", "", -1);
++		}
 +		return true;
 +	}
 +	if (!Q_stricmp(cmd, "ow_fahndung_weg"))
@@ -5507,6 +6176,35 @@ index 0000000..61c33cb
 +	const int quest, const int ab, const int bis, const char* near)
 +{
 +	const vec3_t zero = { 0, 0, 0 };
++	// Joel 2026-12-08: special NPCs (targets, Jedi in exile...) must not all look the same. "a|b|c" here is a pool:
++	// every figure starts with another installed type (fixed per figure name, so it looks the same after a reload)
++	char pool[32][48];
++	int np = 0;
++	char buf[512];
++	Q_strncpyz(buf, types, sizeof buf);
++	for (char* t = strtok(buf, "|"); t && np < 32; t = strtok(nullptr, "|"))
++	{
++		if (OW_NpcExists(t))
++		{
++			Q_strncpyz(pool[np++], t, sizeof pool[0]);
++		}
++	}
++	if (np > 1)
++	{
++		unsigned h = 2166136261u;
++		for (const char* c = name; c && *c; c++)
++		{
++			h = (h ^ static_cast<unsigned char>(*c)) * 16777619u;
++		}
++		h += static_cast<unsigned>(OWS_GetWert("naechster")) * 7u;
++		char out[512] = { 0 };
++		for (int k = 0; k < np; k++)
++		{
++			Q_strcat(out, sizeof out, va("%s%s", k ? "|" : "", pool[(h + k) % np]));
++		}
++		OW_AddFixedImpl(out, name, show, zero, 0, true, role, seite, true, quest, ab, bis, near);
++		return;
++	}
 +	OW_AddFixedImpl(types, name, show, zero, 0, true, role, seite, true, quest, ab, bis, near);
 +}
 +
@@ -5535,7 +6233,11 @@ index 0000000..61c33cb
 +	if (ow_fix_of[entnum] >= 0)
 +	{
 +		ow_fix_t& f = ow_fix[ow_fix_of[entnum]];
-+		if (f.einzig || f.name[0])
++		if (ow_fix_fluechtig[ow_fix_of[entnum]])
++		{
++			ow_fix_weg[ow_fix_of[entnum]] = true;
++		}
++		else if (f.einzig || f.name[0])
 +		{
 +			OWS_SetGone(OW_FixKey(f));
 +		}
@@ -5671,12 +6373,236 @@ index 0000000..61c33cb
 +	return va("%s, Stufe %d von 5. Flieht er, kommt er staerker wieder. Lebend zu Jabbas Vermittler: 2000 Credits.", r.name,
 +		OWS_GetWert(va("nemesis_%s", r.type)) + 1);
 +}
++
++// ----------------------------------------------------------------------
++// Syndicates for dialogues and quests (v2.27)
++// ----------------------------------------------------------------------
++// "braucht mitglied NAME|irgendein", "braucht kontrolle NAME|irgendein", "braucht syndikatsrang N"
++bool OW_SynCheck(const char* what, const char* arg)
++{
++	if (!Q_stricmp(what, "mitglied"))
++	{
++		const int m = OW_SynMitglied();
++		return !Q_stricmp(arg, "irgendein") ? m >= 0 : m >= 0 && m == OW_SynIdx(arg);
++	}
++	if (!Q_stricmp(what, "kontrolle"))
++	{
++		return !Q_stricmp(arg, "irgendein") ? ow_syn_herr >= 0 : ow_syn_herr >= 0 && ow_syn_herr == OW_SynIdx(arg);
++	}
++	if (!Q_stricmp(what, "syndikatsrang"))
++	{
++		return OW_SynRang() >= atoi(arg);
++	}
++	if (!Q_stricmp(what, "syndikatsaera"))
++	{
++		return OW_SynEra(OW_SynIdx(arg));
++	}
++	return false;
++}
++
++bool OW_SynIsCheck(const char* what)
++{
++	return !Q_stricmp(what, "mitglied") || !Q_stricmp(what, "kontrolle") || !Q_stricmp(what, "syndikatsrang") ||
++		!Q_stricmp(what, "syndikatsaera");
++}
++
++// "einfluss NAME +N [hier|alle|KARTE]": story moves a syndicate's influence for good
++void OW_SynEinflussCmd(const char* name, const char* n, const char* wo)
++{
++	const int s = !Q_stricmp(name, "herr") ? ow_syn_herr : OW_SynIdx(name);
++	OW_SynAdd(s, atoi(n), wo, true);
++}
++
++extern void OWS_SynAuftrag(int s);
++extern bool OWS_SynAuftragAktiv();
++
++// "syndikat beitreten NAME | austreten | punkte +N | schutzgeld | bluff | auftrag"
++const char* OW_SynCommand(const char* w2, const char* w3, const int npc)
++{
++	const int m = OW_SynMitglied();
++	if (!Q_stricmp(w2, "beitreten"))
++	{
++		const int s = OW_SynIdx(w3);
++		if (s < 0 || m == s)
++		{
++			return nullptr;
++		}
++		OWS_PutWert("syn_mitglied", s + 1);
++		OWS_PutWert("syn_punkte", 0);
++		OWS_PutWert("syn_verrat", 0);
++		OW_Holonetz(va("SYNDIKAT: Du gehoerst jetzt zu %s. Rang: Laufbursche. In ihrem Revier bist du sicher, ihre Rivalen merken sich dein Gesicht.",
++			ow_syn[s].show));
++		OW_SynHerrCheck(false);
++		return va("Mitglied: %s", ow_syn[s].kurz);
++	}
++	if (!Q_stricmp(w2, "wechsel"))
++	{
++		// story: the syndicate merges into another or the player follows a leader (Death Watch -> Kollektiv,
++		// Death Watch -> Bo-Katan). Rank and points stay, no bounty.
++		const int s = OW_SynIdx(w3);
++		if (s < 0 || m == s)
++		{
++			return nullptr;
++		}
++		OWS_PutWert("syn_mitglied", s + 1);
++		OWS_PutWert("syn_verrat", 0);
++		OW_Holonetz(va("SYNDIKAT: Du kaempfst jetzt fuer %s. Dein Rang bleibt: %s.", ow_syn[s].show, ow_syn_rang[OW_SynRang()]));
++		OW_SynHerrCheck(false);
++		return va("Mitglied: %s", ow_syn[s].kurz);
++	}
++	if (!Q_stricmp(w2, "austreten") && m >= 0)
++	{
++		OWS_PutWert("syn_mitglied", 0);
++		OWS_PutWert("syn_punkte", 0);
++		OW_RufAddSeite(ow_syn[m].seite, -20);
++		OW_KopfgeldPlus(m == OW_SynIdx("hutten") ? 0 : 1, 500);
++		OW_Holonetz(va("SYNDIKAT: Du hast %s verlassen. So etwas vergisst man dort nicht: ein Kopfgeld ist auf dich ausgesetzt.",
++			ow_syn[m].show));
++		return "Syndikat verlassen";
++	}
++	if (!Q_stricmp(w2, "punkte") && m >= 0)
++	{
++		const int vorher = OW_SynRang();
++		OWS_PutWert("syn_punkte", OWS_GetWert("syn_punkte") + atoi(w3));
++		const int nachher = OW_SynRang();
++		if (nachher > vorher)
++		{
++			OW_Holonetz(va("SYNDIKAT: Befoerdert! Du bist jetzt %s bei %s.", ow_syn_rang[nachher], ow_syn[m].kurz));
++			// the higher the rank, the more the rivals want the player dead
++			if (nachher >= 3)
++			{
++				OW_KopfgeldPlus(1, 150 * (nachher - 2));
++			}
++		}
++		return va("Syndikat %+d", atoi(w3));
++	}
++	if (!Q_stricmp(w2, "schutzgeld"))
++	{
++		OWS_PutWert(va("s_%s", ow_syn_karte_key), OWS_GetWert("reisen") > 0 ? OWS_GetWert("reisen") : 1);
++		if (ow_syn_herr >= 0)
++		{
++			OW_SynAdd(ow_syn_herr, 1, "hier", false);
++		}
++		return "Schutzgeld bezahlt";
++	}
++	if (!Q_stricmp(w2, "bluff"))
++	{
++		// a known face scares him off: rank in a rival syndicate, guild rank or a dark reputation help
++		int chance = 35 + OW_SynRang() * 10 + OWB_GildenRang() * 5 + (gi.cvar("ow_moral", "0", CVAR_ARCHIVE)->integer <= -30 ? 15 : 0);
++		chance = chance > 90 ? 90 : chance;
++		if (Q_irand(1, 100) <= chance)
++		{
++			OWS_PutWert(va("s_%s", ow_syn_karte_key), OWS_GetWert("reisen") > 0 ? OWS_GetWert("reisen") : 1);
++			OW_SendAway(npc);
++			return "Bluff gelungen";
++		}
++		OW_MakeHostile(npc);
++		if (npc >= MAX_CLIENTS && npc < MAX_GENTITIES && g_entities[npc].client && g_entities[npc].NPC)
++		{
++			gentity_t* e = &g_entities[npc];
++			e->client->playerTeam = TEAM_ENEMY;
++			e->client->enemyTeam = TEAM_PLAYER;
++			e->NPC->scriptFlags |= SCF_LOOK_FOR_ENEMIES;
++			G_SetEnemy(e, &g_entities[0]);
++		}
++		return "Bluff durchschaut!";
++	}
++	if (!Q_stricmp(w2, "auftrag"))
++	{
++		if (m < 0)
++		{
++			return "Kein Mitglied";
++		}
++		OWS_SynAuftrag(m);
++		return nullptr;
++	}
++	return nullptr;
++}
++
++// $syndikat $schutzgeld $einfluss $mitglied $srang
++const char* OW_SynPlatzhalter(const char* p, int* len)
++{
++	static const char* namen[] = { "$syndikat", "$schutzgeld", "$einfluss", "$mitglied", "$srang" };
++	for (int i = 0; i < 5; i++)
++	{
++		const int l = static_cast<int>(strlen(namen[i]));
++		if (Q_stricmpn(p, namen[i], l))
++		{
++			continue;
++		}
++		*len = l;
++		const int m = OW_SynMitglied();
++		switch (i)
++		{
++		case 0: return ow_syn_herr >= 0 ? ow_syn[ow_syn_herr].show : "niemand";
++		case 1: return va("%d", OW_SynSchutzgeld());
++		case 2: return va("%d", ow_syn_herr >= 0 ? OW_SynEinfluss(ow_syn_herr) : 0);
++		case 3: return m >= 0 ? ow_syn[m].show : "kein Syndikat";
++		default: return ow_syn_rang[OW_SynRang()];
++		}
++	}
++	return nullptr;
++}
++
++// for syndicate jobs (g_openworld_quest.cpp)
++const char* OW_SynShow(const int s)
++{
++	return s >= 0 && s < OW_SYN_N ? ow_syn[s].show : "";
++}
++
++const char* OW_SynKurz(const int s)
++{
++	return s >= 0 && s < OW_SYN_N ? ow_syn[s].kurz : "";
++}
++
++const char* OW_SynKeyOf(const int s)
++{
++	return s >= 0 && s < OW_SYN_N ? ow_syn[s].key : "";
++}
++
++const char* OW_SynTypen(const int s, const bool kaempfer)
++{
++	return s >= 0 && s < OW_SYN_N ? (kaempfer ? ow_syn[s].kaempfer : ow_syn[s].typen) : "human_merc";
++}
++
++int OW_SynRivaleVon(const int s, const unsigned seed)
++{
++	int r[OW_SYN_N], n = 0;
++	for (int i = 0; i < OW_SYN_N; i++)
++	{
++		if (OW_SynRivalen(s, i) && OW_SynEra(i))
++		{
++			r[n++] = i;
++		}
++	}
++	return n ? r[seed % n] : -1;
++}
++
++void OW_SynAuftragFertig(const int s, const char* map)
++{
++	OW_SynAdd(s, 8, map, false);
++	OW_SynCommand("punkte", "+1", -1);
++}
++
++int OW_SynRangNow()
++{
++	return OW_SynRang();
++}
++
++const char* OW_SynKarteFuer(const int s, const unsigned seed)
++{
++	if (s >= 0 && s < OW_SYN_N && ow_syn_nmaps[s] > 0)
++	{
++		return ow_syn_maps[s][(seed >> 3) % ow_syn_nmaps[s]];
++	}
++	return "2010_16";
++}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..d26889f
+index 0000000..bb46864
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,1387 @@
+@@ -0,0 +1,1412 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -5726,6 +6652,10 @@ index 0000000..d26889f
 +extern const char* OW_NpcRoleName(int entnum);
 +extern void OW_HoldNpc(int entnum);
 +extern const char* OW_FixName(int entnum);
++extern bool OW_SynCheck(const char* what, const char* arg);
++extern bool OW_SynIsCheck(const char* what);
++extern const char* OW_SynCommand(const char* w2, const char* w3, int npc);
++extern void OW_SynEinflussCmd(const char* name, const char* n, const char* wo);
 +extern void OW_SendAway(int entnum);
 +extern void OW_MakeHostile(int entnum);
 +extern void OWQ_Command(const char* name, const char* arg, const char* arg2);
@@ -5770,7 +6700,7 @@ index 0000000..d26889f
 +	{
 +		char target[32];
 +		char text[160];
-+		char cmds[240];
++		char cmds[400];
 +	};
 +
 +	struct owd_node_t
@@ -6107,7 +7037,7 @@ index 0000000..d26889f
 +	// quest conditions and quest items hide an answer completely (no "(...needed)" line for every quest)
 +	bool OWD_Hidden(const owd_answer_t& a)
 +	{
-+		char buf[240];
++		char buf[512];
 +		OWB_Expand(a.cmds, buf, sizeof buf, owd_npc);
 +		for (char* cmd = strtok(buf, ";"); cmd; cmd = strtok(nullptr, ";"))
 +		{
@@ -6136,6 +7066,14 @@ index 0000000..d26889f
 +			}
 +			if (!Q_stricmp(w[0], "braucht") && !Q_stricmp(w[1], "nicht") && !Q_stricmp(w[2], "klasse") &&
 +				!Q_stricmp(w[3], "klon") && OW_KlasseKlon())
++			{
++				return true;
++			}
++			if (!Q_stricmp(w[0], "braucht") && OW_SynIsCheck(w[1]) && !OW_SynCheck(w[1], w[2]))
++			{
++				return true;
++			}
++			if (!Q_stricmp(w[0], "braucht") && !Q_stricmp(w[1], "nicht") && OW_SynIsCheck(w[2]) && OW_SynCheck(w[2], w[3]))
 +			{
 +				return true;
 +			}
@@ -6190,7 +7128,7 @@ index 0000000..d26889f
 +	{
 +		reason[0] = 0;
 +		const gentity_t* player = &g_entities[0];
-+		char buf[240];
++		char buf[512];
 +		OWB_Expand(a.cmds, buf, sizeof buf, owd_npc);
 +		for (char* cmd = strtok(buf, ";"); cmd; cmd = strtok(nullptr, ";"))
 +		{
@@ -6265,7 +7203,7 @@ index 0000000..d26889f
 +	{
 +		gentity_t* player = &g_entities[0];
 +		gentity_t* npc = npc_num >= 0 ? &g_entities[npc_num] : nullptr;
-+		char buf[240];
++		char buf[512];
 +		OWB_Expand(cmds, buf, sizeof buf, npc_num);
 +		// strtok is not re-entrant and quest rewards run commands too: collect the commands first
 +		char list[16][240];
@@ -6382,6 +7320,19 @@ index 0000000..d26889f
 +			else if (!Q_stricmp(w1, "kopfgeld") && !Q_stricmp(w2, "bezahlen"))
 +			{
 +				OWD_Feedback(OW_KopfgeldBezahlen() ? "Kopfgeld bezahlt" : "Nicht genug Credits");
++			}
++			else if (!Q_stricmp(w1, "syndikat"))
++			{
++				if (const char* fb = OW_SynCommand(w2, w3, npc_num))
++				{
++					OWD_Feedback(fb);
++				}
++			}
++			else if (!Q_stricmp(w1, "einfluss"))
++			{
++				// einfluss NAME +N [hier|alle|KARTE]
++				OW_SynEinflussCmd(w2, w3, w[3]);
++				OWD_Feedback(va("Einfluss %s %+d", w2, atoi(w3)));
 +			}
 +			else if (!Q_stricmp(w1, "legion"))
 +			{
@@ -7066,10 +8017,10 @@ index 0000000..d26889f
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..e9b65c4
+index 0000000..7dfc315
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,1990 @@
+@@ -0,0 +1,2227 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -7110,6 +8061,15 @@ index 0000000..e9b65c4
 +extern const char* OW_NemesisText();
 +extern int OW_LegionNow();
 +extern const char* OW_LegionName(int l);
++extern const char* OW_SynPlatzhalter(const char* p, int* len);
++extern const char* OW_SynShow(int s);
++extern const char* OW_SynKurz(int s);
++extern const char* OW_SynKeyOf(int s);
++extern const char* OW_SynTypen(int s, bool kaempfer);
++extern int OW_SynRivaleVon(int s, unsigned seed);
++extern void OW_SynAuftragFertig(int s, const char* map);
++extern int OW_SynRangNow();
++extern const char* OW_SynKarteFuer(int s, unsigned seed);
 +
 +namespace
 +{
@@ -7140,10 +8100,10 @@ index 0000000..e9b65c4
 +	int ows_num_tot = 0;
 +
 +	// plain numbers: reisen (travels), gilde (finished contracts), naechster (next contract id) ...
-+	constexpr int OWS_MAX_WERT = 48;
++	constexpr int OWS_MAX_WERT = 256; // v2.27: syndicate influence per map needs many
 +	struct ows_wert_t
 +	{
-+		char name[32];
++		char name[48];
 +		int n;
 +	};
 +	ows_wert_t ows_wert[OWS_MAX_WERT];
@@ -7372,7 +8332,7 @@ index 0000000..e9b65c4
 +		char map[48];
 +	};
 +
-+	constexpr int OWQ_MAX = 64;
++	constexpr int OWQ_MAX = 96;
 +	constexpr int OWQ_GOALS = 12;
 +	constexpr int OWQ_FIGS = 8;
 +
@@ -7383,12 +8343,13 @@ index 0000000..e9b65c4
 +		int era; // 0 alle, 1 klon (ow_aera 1 and 3), 2 imperium, 3 only Klonkriege, 4 only after Order 66
 +		bool klon; // "klasse klon": only for players of the class Klon
 +		char needs[32];
++		int needs_end; // 0 = any end, 100 hell, 101 dunkel, 102 neutral ("braucht quest X dunkel")
 +		owq_goal_t goals[OWQ_GOALS];
 +		int num_goals;
 +		owq_fig_t figs[OWQ_FIGS];
 +		int num_figs;
 +		char end_text[3][200];
-+		char end_cmds[3][200];
++		char end_cmds[3][400];
 +		bool has_end[3];
 +		bool contract; // generated bounty board contract
 +		int frist;     // contract: travels left when accepted (0 = no deadline)
@@ -7458,12 +8419,82 @@ index 0000000..e9b65c4
 +			const char* map;
 +			const char* name;
 +		} names[] = {
-+			{ "ffa_ns_streets", "Nar Shaddaa (Strassen)" }, { "ffa_ns_hideout", "Nar Shaddaa (Versteck)" },
-+			{ "corheights2", "Coruscant Heights" }, { "2010_16", "Coruscant Unterwelt (Nacht)" },
-+			{ "2010_16a", "Coruscant Unterwelt (Tag)" }, { "tatooine_rpg", "Tatooine RPG" },
-+			{ "duel_mos_espa", "Mos Espa" }, { "duel_tatooine_outpost", "Tatooine Aussenposten" },
-+			{ "duel_jabba", "Jabbas Palast" }, { "the_academy_v3", "Jedi-Akademie" }, { "rpg_rift", "Rift-Enklave" },
-+			{ "duel_cloudcity", "Cloud City" }, { "duel_taris_horizons", "Taris" }, { "duel_tantiveiv", "Tantive IV" },
++			{ "ffa_ns_streets", "Nar Shaddaa: Strassen [Sternkarte Seite 1]" },
++			{ "ffa_ns_hideout", "Nar Shaddaa: Versteck [Sternkarte Seite 1]" },
++			{ "corheights2", "Coruscant Heights [Sternkarte Seite 1]" },
++			{ "2010_16", "Coruscant: Unterwelt (Nacht) [Sternkarte Seite 1]" },
++			{ "2010_16a", "Coruscant: Unterwelt (Tag) [Sternkarte Seite 1]" },
++			{ "tatooine_rpg", "Tatooine RPG [Sternkarte Seite 1]" },
++			{ "duel_mos_espa", "Tatooine: Mos Espa [Sternkarte Seite 1]" },
++			{ "duel_tatooine_outpost", "Tatooine: Aussenposten [Sternkarte Seite 1]" },
++			{ "duel_jabba", "Tatooine: Jabbas Palast [Sternkarte Seite 1]" },
++			{ "the_academy_v3", "Jedi-Akademie [Sternkarte Seite 1]" },
++			{ "rpg_rift", "Rift-Enklave [Sternkarte Seite 1]" },
++			{ "duel_cloudcity", "Bespin: Cloud City [Sternkarte Seite 1]" },
++			{ "duel_taris_horizons", "Taris [Sternkarte Seite 1]" },
++			{ "duel_tantiveiv", "Zum Schiff (Tantive IV) [Sternkarte Seite 1]" },
++			{ "bridgestreet_tcl", "Corellia: Bridge Street [Sternkarte Seite 2]" },
++			{ "cwtp", "Corellia: Wasserwerk [Sternkarte Seite 2]" },
++			{ "alzoc3", "Corellia: Raumhafen Coronet [Sternkarte Seite 2]" },
++			{ "mp/ffa_ilum", "Ilum: Kyber-Mine [Sternkarte Seite 2]" },
++			{ "duel_kamino", "Kamino: Tipoca City [Sternkarte Seite 2]" },
++			{ "the_citadel", "Kamino: Citadel (Training) [Sternkarte Seite 2]" },
++			{ "ffa_bespin_city", "Bespin: Cloud City [Sternkarte Seite 2]" },
++			{ "FFA_New_bespin", "Bespin: Cloud City Plattform [Sternkarte Seite 2]" },
++			{ "CoruscantStreets", "Coruscant: Strassen [Sternkarte Seite 2]" },
++			{ "dex_club", "Coruscant: Dex' Diner [Sternkarte Seite 2]" },
++			{ "EpIIIPalpatineRooftopFinalMap2", "Coruscant: Dach beim Kanzler [Sternkarte Seite 2]" },
++			{ "jedhacity", "Jedha: Heilige Stadt [Sternkarte Seite 2]" },
++			{ "duel_jedhacity", "Jedha (Movie Duels) [Sternkarte Seite 2]" },
++			{ "duel_theed", "Naboo: Theed [Sternkarte Seite 2]" },
++			{ "duel_onderon_palace", "Onderon: Palast von Iziz [Sternkarte Seite 2]" },
++			{ "duel_mandalore", "Mandalore: Sundari [Sternkarte Seite 2]" },
++			{ "mos_eisley_trap_v1", "Tatooine: Mos Eisley [Sternkarte Seite 3]" },
++			{ "SJC_JKG_PREVIEW", "Tatooine: Mos Kreetle [Sternkarte Seite 3]" },
++			{ "tatooine_nights_v2", "Tatooine: Stadt bei Nacht [Sternkarte Seite 3]" },
++			{ "ff_tatooine_v1", "Tatooine: Siedlung [Sternkarte Seite 3]" },
++			{ "JKG_Jawa_Fortress", "Tatooine: Jawa-Festung [Sternkarte Seite 3]" },
++			{ "JKG_Mos_Eisley_Arena", "Tatooine: Arena Mos Eisley [Sternkarte Seite 3]" },
++			{ "duel_tusken", "Tatooine: Tusken-Lager [Sternkarte Seite 3]" },
++			{ "duel_lars_homestead_day", "Tatooine: Lars-Gehoeft [Sternkarte Seite 3]" },
++			{ "rpg_yalara_2_5", "Yalara-Stadt [Sternkarte Seite 3]" },
++			{ "cavrilhu", "Piraten-Asteroid: Piratennest [Sternkarte Seite 3]" },
++			{ "Taris_RP", "Taris [Sternkarte Seite 3]" },
++			{ "mp/ffa_korac", "Korriban: Sith-Akademie [Sternkarte Seite 3]" },
++			{ "(x-sith)TEMPLE_v4", "Korriban: Sith-Tempel [Sternkarte Seite 3]" },
++			{ "korriban_holdout", "Korriban: Verlassene Festung [Sternkarte Seite 3]" },
++			{ "duel_korriban_sith_academy", "Korriban: Akademie (Movie Duels) [Sternkarte Seite 3]" },
++			{ "bacrana", "Bacrana [Sternkarte Seite 3]" },
++			{ "ffa_44", "Dark Spiral [Sternkarte Seite 3]" },
++			{ "yt2000e", "YT-2000 [Sternkarte Seite 3]" },
++			{ "duel_geonosis_battle", "Geonosis: Schlachtfeld [Sternkarte Seite 4]" },
++			{ "duel_geonosis_arena", "Geonosis: Arena [Sternkarte Seite 4]" },
++			{ "duel_geonosis_hangar", "Geonosis: Droidenfabrik [Sternkarte Seite 4]" },
++			{ "duel_tradefed", "Flaggschiff [Sternkarte Seite 4]" },
++			{ "mp/sith_vessel_mp", "Dookus Schiff [Sternkarte Seite 4]" },
++			{ "duel_dantooine_enclave", "Dantooine-Enklave [Sternkarte Seite 4]" },
++			{ "duel_malachor_trayus_academy", "Malachor V: Trayus-Akademie [Sternkarte Seite 4]" },
++			{ "duel_telos_citadel_station", "Telos: Citadel-Station [Sternkarte Seite 4]" },
++			{ "mp/siege_imperial_b4", "Festung [Sternkarte Seite 4]" },
++			{ "mp/siege_imperial_facility", "Anlage [Sternkarte Seite 4]" },
++			{ "ISF", "Imperiales Lager [Sternkarte Seite 5]" },
++			{ "impfact", "Forschungsanlage [Sternkarte Seite 5]" },
++			{ "JKG_ImperialBase", "Imperiale Basis [Sternkarte Seite 5]" },
++			{ "byss_outpost", "Byss Aussenposten [Sternkarte Seite 5]" },
++			{ "duel_vad_castle", "Mustafar: Vaders Festung [Sternkarte Seite 5]" },
++			{ "ROisd1sp", "Executrix [Sternkarte Seite 5]" },
++			{ "mp_ImpClass1_SD", "Sternzerstoerer-Bruecke [Sternkarte Seite 5]" },
++			{ "carrack", "Carrack-Kreuzer [Sternkarte Seite 5]" },
++			{ "mp_Imp_Exec", "Vaders Station [Sternkarte Seite 5]" },
++			{ "duel_executor", "Executor [Sternkarte Seite 5]" },
++			{ "ffa_sdstar", "Todesstern [Sternkarte Seite 5]" },
++			{ "duel_deathstar", "Todesstern (MD) [Sternkarte Seite 5]" },
++			{ "duel_scarif", "Scarif: Zitadelle [Sternkarte Seite 5]" },
++			{ "hoth_assault", "Hoth: Echo-Basis [Sternkarte Seite 5]" },
++			{ "duel_hoth", "Hoth: Echo-Basis (MD) [Sternkarte Seite 5]" },
++			{ "duel_yavin", "Yavin 4 [Sternkarte Seite 5]" },
++			{ "duel_profundity", "Profundity [Sternkarte Seite 5]" },
++			{ "duel_mandalore_night", "Mandalore: Sundari bei Nacht [Sternkarte Seite 2]" },
 +		};
 +		for (const auto& n : names)
 +		{
@@ -7637,7 +8668,7 @@ index 0000000..e9b65c4
 +		if (q.needs[0])
 +		{
 +			const int v = OWQ_Val(q.needs);
-+			return v >= 100;
++			return q.needs_end ? v == q.needs_end : v >= 100;
 +		}
 +		return true;
 +	}
@@ -7719,10 +8750,12 @@ index 0000000..e9b65c4
 +			}
 +			else if (!Q_stricmp(word, "braucht"))
 +			{
-+				char w2[32] = { 0 }, w3[32] = { 0 };
-+				if (sscanf(rest, "%31s %31s", w2, w3) == 2 && !Q_stricmp(w2, "quest"))
++				char w2[32] = { 0 }, w3[32] = { 0 }, w4[32] = { 0 };
++				if (sscanf(rest, "%31s %31s %31s", w2, w3, w4) >= 2 && !Q_stricmp(w2, "quest"))
 +				{
 +					Q_strncpyz(q->needs, w3, sizeof q->needs);
++					q->needs_end = !Q_stricmp(w4, "hell") ? 100 : !Q_stricmp(w4, "dunkel") ? 101
++						: !Q_stricmp(w4, "neutral") ? 102 : 0;
 +				}
 +			}
 +			else if (!Q_stricmp(word, "figur") && q->num_figs < OWQ_FIGS)
@@ -8002,7 +9035,7 @@ index 0000000..e9b65c4
 +	const owf_ziel_t owf_ziele[] = {
 +		{ 1, 4, "rebel2|rebel", "rebellen", "Rebellen-Anfuehrer", "Hebe eine Rebellenzelle aus. Schalte ihren Anfuehrer aus.", "rebel2|rebel", 3 },
 +		{ 1, 4, "human_merc|human_merc_key", "bande", "Waffenschmuggler", "Ein Schmuggler beliefert die Rebellen mit Waffen. Stoppe ihn.", "human_merc", 2 },
-+		{ 1, 2, "md_jed9|md_jed8|md_jed4", "jedi", "Jedi-Fluechtling", "Ein Jedi hat Order 66 ueberlebt. Finde und vernichte ihn.", "", 0 },
++		{ 1, 2, "md_jed1|md_jed2|md_jed3|md_jed4|md_jed5|md_jed6|md_jed8|md_jed9|md_jed10|md_jed11|md_jed13|md_jed15|md_jed16|md_jed_nikto|md_jed_nikto_robed|md_jedi_warrior|md_jediknight2_jt|md_jediveteran2_jt|md_jediveteran3_jt|md_jedibrute_jt|md_jed6_jt|md_jed7_jt|md_jed11_jt|md_jed12_jt|md_jed13_jt|md_jed14_jt", "jedi", "Jedi-Fluechtling", "Ein Jedi hat Order 66 ueberlebt. Finde und vernichte ihn.", "", 0 },
 +		{ 1, 2, "human_merc_key|human_merc", "bande", "Verraeter", "Ein Beamter verkauft Plaene der Garnison. Bring ihn zum Schweigen.", "human_merc", 1 },
 +		{ 2, 4, "ST_Officer|Imperial|stormtrooper", "imperium", "Imperialer Offizier", "Ein imperialer Offizier jagt unsere Zellen. Schalte ihn aus.", "stormtrooper", 2 },
 +		{ 2, 4, "stormtrooper", "imperium", "Patrouillenfuehrer", "Eine Sturmtruppen-Patrouille terrorisiert die Leute hier. Zerschlage sie.", "stormtrooper", 3 },
@@ -8011,11 +9044,11 @@ index 0000000..e9b65c4
 +		{ 3, 6, "human_merc|Weequay", "bande", "Jedi-Jaeger", "Ein Kopfgeldjaeger verkauft Jedi an das Imperium. Beende seine Jagd.", "human_merc", 1 },
 +		{ 4, 1, "bxdroid|battledroid", "separatisten", "Kommandodroide", "Ein Separatisten-Kommandotrupp bedroht die Leute hier. Zerstoere ihn.", "battledroid", 3 },
 +		{ 4, 1, "human_merc|Weequay", "bande", "Kopfgeldjaeger der Separatisten", "Ein Kopfgeldjaeger soll fuer Dooku einen Senator entfuehren. Halte ihn auf.", "human_merc", 1 },
-+		{ 5, 1, "md_jed9|md_jed8|md_jed4", "jedi", "Jedi-Spaeher", "Ein Jedi spioniert fuer den Rat. Mein Meister will ihn tot sehen.", "md_clo_red_player", 2 },
++		{ 5, 1, "md_jed1|md_jed2|md_jed3|md_jed4|md_jed5|md_jed6|md_jed8|md_jed9|md_jed10|md_jed11|md_jed13|md_jed15|md_jed16|md_jed_nikto|md_jed_nikto_robed|md_jedi_warrior|md_jediknight2_jt|md_jediveteran2_jt|md_jediveteran3_jt|md_jedibrute_jt|md_jed6_jt|md_jed7_jt|md_jed11_jt|md_jed12_jt|md_jed13_jt|md_jed14_jt", "jedi", "Jedi-Spaeher", "Ein Jedi spioniert fuer den Rat. Mein Meister will ihn tot sehen.", "md_clo_red_player", 2 },
 +		{ 5, 4, "rebel2|rebel", "rebellen", "Rebellen-Anfuehrer", "Lord Vader verlangt den Kopf eines Rebellenfuehrers. Enttaeusche ihn nicht.", "rebel2|rebel", 2 },
-+		{ 5, 6, "md_jed9|md_jed8|md_jed4", "jedi", "Jedi-Ueberlebender", "Ein Jedi lebt noch. Toete ihn und beweise deine Staerke.", "", 0 },
-+		{ 6, 6, "md_jed9|md_jed8|md_jed4", "jedi", "Jedi-Ueberlebender", "Eine Machtsignatur wurde hier gespuert. Finde den Jedi und vernichte ihn.", "", 0 },
-+		{ 6, 6, "md_jed4|md_jed8|md_jed9", "jedi", "Jedi-Meister im Versteck", "Ein Jedi-Meister versteckt sich mit Beschuetzern. Kein Jedi entkommt dem Inquisitorius.", "human_merc|rebel2", 2 },
++		{ 5, 6, "md_jed1|md_jed2|md_jed3|md_jed4|md_jed5|md_jed6|md_jed8|md_jed9|md_jed10|md_jed11|md_jed13|md_jed15|md_jed16|md_jed_nikto|md_jed_nikto_robed|md_jedi_warrior|md_jediknight2_jt|md_jediveteran2_jt|md_jediveteran3_jt|md_jedibrute_jt|md_jed6_jt|md_jed7_jt|md_jed11_jt|md_jed12_jt|md_jed13_jt|md_jed14_jt", "jedi", "Jedi-Ueberlebender", "Ein Jedi lebt noch. Toete ihn und beweise deine Staerke.", "", 0 },
++		{ 6, 6, "md_jed1|md_jed2|md_jed3|md_jed4|md_jed5|md_jed6|md_jed8|md_jed9|md_jed10|md_jed11|md_jed13|md_jed15|md_jed16|md_jed_nikto|md_jed_nikto_robed|md_jedi_warrior|md_jediknight2_jt|md_jediveteran2_jt|md_jediveteran3_jt|md_jedibrute_jt|md_jed6_jt|md_jed7_jt|md_jed11_jt|md_jed12_jt|md_jed13_jt|md_jed14_jt", "jedi", "Jedi-Ueberlebender", "Eine Machtsignatur wurde hier gespuert. Finde den Jedi und vernichte ihn.", "", 0 },
++		{ 6, 6, "md_jedimaster3_jt|md_jedimaster5_jt|md_jed4|md_jed15|md_jed1|md_jed_nikto_robed|md_jediveteran3_jt", "jedi", "Jedi-Meister im Versteck", "Ein Jedi-Meister versteckt sich mit Beschuetzern. Kein Jedi entkommt dem Inquisitorius.", "human_merc|rebel2", 2 },
 +		{ 6, 6, "human_merc_key|human_merc", "bande", "Jedi-Sympathisant", "Jemand versteckt Jedi. Bring ihn zum Reden oder zum Schweigen.", "", 0 },
 +	};
 +	const char* owf_karten[] = { "ffa_ns_streets", "ffa_ns_hideout", "2010_16", "2010_16a", "tatooine_rpg", "duel_mos_espa",
@@ -8043,8 +9076,13 @@ index 0000000..e9b65c4
 +		return n ? c[seed % n] : nullptr;
 +	}
 +
++	owq_quest_t* OWS_SynBuild(const owb_auftrag_t& a);
 +	owq_quest_t* OWF_Build(const owb_auftrag_t& a)
 +	{
++		if (a.kind >= 10)
++		{
++			return OWS_SynBuild(a);
++		}
 +		const owf_ziel_t* z = OWF_Pick(a.seed, a.kind);
 +		if (!z || owq_num >= OWQ_MAX)
 +		{
@@ -8084,6 +9122,72 @@ index 0000000..e9b65c4
 +		Q_strncpyz(q->end_cmds[1], va("credits +%d; ruf %s +5", lohn, owf_ruf[a.kind]), sizeof q->end_cmds[1]);
 +		return q;
 +	}
++	// ---------------- syndicate jobs (v2.27): kind 10 + syndicate ----------------
++	struct ows_job_t
++	{
++		const char* art;    // "Anfuehrer der %s" (%s = rival)
++		const char* befehl; // what to do (%s = rival)
++		int wachen;
++		bool rivale_ist_ziel; // the target is one of the rival's people (else a traitor / debtor)
++	};
++	const ows_job_t ows_jobs[] = {
++		{ "Anfuehrer der %s", "Revierkampf: Die %s machen sich in unserem Revier breit. Schalte ihren Anfuehrer aus.", 3, true },
++		{ "Beschuetzer der %s", "Schutzgeld: Ein Haendler zahlt jetzt an die %s. Zeig seinem Beschuetzer, wem das Revier gehoert.", 2, true },
++		{ "Waffenmeister der %s", "Sabotage: Ein Waffenmeister der %s hortet Waffen fuer einen Schlag gegen uns. Komm ihm zuvor.", 2, true },
++		{ "Verraeter", "Verrat: Einer unserer Leute verkauft Geheimnisse an die %s. Finde ihn, bevor er untertaucht.", 1, false },
++		{ "Schuldner", "Schulden: Ein Schuldner versteckt sich bei den %s. Treib die Schuld ein, so oder so.", 2, false },
++	};
++
++	owq_quest_t* OWS_SynBuild(const owb_auftrag_t& a)
++	{
++		const int s = a.kind - 10;
++		if (owq_num >= OWQ_MAX)
++		{
++			return nullptr;
++		}
++		const int r = OW_SynRivaleVon(s, a.seed);
++		const unsigned h = a.seed * 2654435761u;
++		const ows_job_t& j = ows_jobs[(h >> 4) % (sizeof ows_jobs / sizeof ows_jobs[0])];
++		const char* rkurz = r >= 0 ? OW_SynKurz(r) : "Konkurrenz";
++		const char* map = a.map[0] ? a.map : OW_SynKarteFuer(r >= 0 ? r : s, a.seed);
++		const char* nm = owf_namen[(h >> 16) % (sizeof owf_namen / sizeof owf_namen[0])];
++		const int lohn = 200 + 60 * OW_SynRangNow();
++		owq_quest_t* q = &owq[owq_num++];
++		memset(q, 0, sizeof * q);
++		Q_strncpyz(q->name, a.name, sizeof q->name);
++		char art[48];
++		Q_strncpyz(art, va(j.art, rkurz), sizeof art);
++		Q_strncpyz(q->title, va("Auftrag (%s): %s", OW_SynKurz(s), art), sizeof q->title);
++		q->contract = true;
++		q->start = a.start;
++		owq_fig_t& f = q->figs[q->num_figs++];
++		Q_strncpyz(f.name, a.name, sizeof f.name);
++		Q_strncpyz(f.show, va("%s %s", art, nm), sizeof f.show);
++		Q_strncpyz(f.map, map, sizeof f.map);
++		const int qi = static_cast<int>(q - owq);
++		const char* ziel_typen = j.rivale_ist_ziel && r >= 0 ? OW_SynTypen(r, false) : "human_merc_key|human_merc|Rodian";
++		const char* wach_typen = r >= 0 ? OW_SynTypen(r, true) : "human_merc";
++		if (!Q_stricmp(map, level.mapname))
++		{
++			OW_AddFixedNear(ziel_typen, a.name, f.show, "gegner", "bande", qi, 1, 1, nullptr);
++			for (int w = 0; w < j.wachen; w++)
++			{
++				OW_AddFixedNear(wach_typen, va("w%s_%d", a.name, w + 1), nullptr, "gegner", "bande", qi, 1, 1, a.name);
++			}
++		}
++		owq_goal_t* g = &q->goals[q->num_goals++];
++		g->n = 1;
++		g->type = OWQ_TOETE;
++		Q_strncpyz(g->fig, a.name, sizeof g->fig);
++		Q_strncpyz(g->text, va("%s Ziel: %s, auf %s. Er ist nicht allein (%d).", va(j.befehl, rkurz), f.show,
++			OWQ_MapName(map), j.wachen), sizeof g->text);
++		q->has_end[1] = true;
++		Q_strncpyz(q->end_text[1], va("Erledigt. %s merken sich, wer liefert. Ihr Einfluss auf %s waechst.", OW_SynKurz(s),
++			OWQ_MapName(map)), sizeof q->end_text[1]);
++		Q_strncpyz(q->end_cmds[1], va("credits +%d", lohn), sizeof q->end_cmds[1]);
++		return q;
++	}
++
 +	// builds the quest of an accepted contract (and its figures, if they are on this map)
 +	owq_quest_t* OWB_Build(const owb_auftrag_t& a)
 +	{
@@ -8165,7 +9269,7 @@ index 0000000..e9b65c4
 +		for (int i = 0; i < owb_num; i++)
 +		{
 +			const int v = OWQ_Val(owb[i].name);
-+			if (v >= 0 && v < 100 && owb[i].kind > 0)
++			if (v >= 0 && v < 100 && owb[i].kind > 0 && owb[i].kind < 10)
 +			{
 +				return i;
 +			}
@@ -8216,6 +9320,15 @@ index 0000000..e9b65c4
 +		if (ows_q_t* s = OWS_Q(q.name, false))
 +		{
 +			s->val = 0; // not saved any more
++		}
++		if (ok && kind >= 10)
++		{
++			for (int g = 0; g < q.num_figs; g++)
++			{
++				OW_SynAuftragFertig(kind - 10, q.figs[g].map);
++				break;
++			}
++			ok = false;
 +		}
 +		if (ok && kind > 0)
 +		{
@@ -8612,6 +9725,15 @@ index 0000000..e9b65c4
 +		{
 +			rep = npc >= 0 ? OW_FixName(npc) : "";
 +			skip = 6;
++		}
++		else
++		{
++			int l = 0;
++			if (const char* r2 = OW_SynPlatzhalter(p, &l))
++			{
++				rep = r2;
++				skip = l;
++			}
 +		}
 +		if (!rep)
 +		{
@@ -9059,6 +10181,72 @@ index 0000000..e9b65c4
 +{
 +	ows_num_q = ows_num_ding = ows_num_tot = ows_num_wert = owb_num = 0;
 +	OWS_Save();
++}
++
++// prefix "e_": every saved number with it moves n points back towards 0 (one save)
++void OWS_Zerfall(const char* prefix, const int n)
++{
++	const int l = static_cast<int>(strlen(prefix));
++	bool any = false;
++	for (int i = 0; i < ows_num_wert; i++)
++	{
++		if (Q_stricmpn(ows_wert[i].name, prefix, l) || !Q_stricmp(ows_wert[i].name, "e_zerfall") || !ows_wert[i].n)
++		{
++			continue;
++		}
++		ows_wert[i].n += ows_wert[i].n > 0 ? (ows_wert[i].n > n ? -n : -ows_wert[i].n) : (-ows_wert[i].n > n ? n : -ows_wert[i].n);
++		any = true;
++	}
++	if (any)
++	{
++		OWS_Save();
++	}
++}
++
++bool OWS_SynAuftragAktiv()
++{
++	for (int i = 0; i < owb_num; i++)
++	{
++		const int v = OWQ_Val(owb[i].name);
++		if (v >= 0 && v < 100 && owb[i].kind >= 10)
++		{
++			return true;
++		}
++	}
++	return false;
++}
++
++// dialogue command "syndikat auftrag": a job of the player's syndicate (one at a time)
++void OWS_SynAuftrag(const int s)
++{
++	if (OWS_SynAuftragAktiv())
++	{
++		OWQ_Notify("Erst den laufenden Syndikats-Auftrag erledigen (Holo-Questlog).");
++		return;
++	}
++	if (owb_num >= OWB_MAX)
++	{
++		return;
++	}
++	const int id = OWS_Wert("naechster") + 1;
++	owb_auftrag_t& a = owb[owb_num++];
++	memset(&a, 0, sizeof a);
++	Q_strncpyz(a.name, va("syn%d", id), sizeof a.name);
++	a.seed = static_cast<unsigned>(Q_irand(1, 0x7fffffff));
++	a.rang = OW_SynRangNow();
++	a.start = OWS_Wert("reisen");
++	a.kind = 10 + s;
++	OWS_SetWert("naechster", id);
++	owq_quest_t* q = OWB_Build(a);
++	if (!q)
++	{
++		owb_num--;
++		OWS_Save();
++		return;
++	}
++	Q_strncpyz(a.map, q->figs[0].map, sizeof a.map); // the map stays the same after a reload
++	OWQ_Set(*q, 1);
++	OWQ_Notify(va("Neuer Auftrag: %s", q->title));
 +}
 diff --git a/code/game/g_svcmds.cpp b/code/game/g_svcmds.cpp
 index b654da0..3508856 100644
