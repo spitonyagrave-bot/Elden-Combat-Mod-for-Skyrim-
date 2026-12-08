@@ -127,10 +127,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..901942c
+index 0000000..cfd740e
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,4584 @@
+@@ -0,0 +1,4628 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -1292,7 +1292,16 @@ index 0000000..901942c
 +	// the faction that hunts criminals: Republic in the Clone Wars (also after Order 66), else the Empire
 +	int OW_LawSeite()
 +	{
-+		return ow_aera && ow_aera->integer == 2 ? OW_SEITE_IMPERIUM : OW_SEITE_REPUBLIK;
++		if (ow_aera && ow_aera->integer == 2)
++		{
++			return OW_SEITE_IMPERIUM;
++		}
++		// Clone Wars: who plays for the Republic (light side, Jedi, clones) is hunted by the droid army instead
++		if ((!ow_aera || ow_aera->integer == 1) && OW_PlayerSide() == 1)
++		{
++			return OW_SEITE_SEPARATISTEN;
++		}
++		return OW_SEITE_REPUBLIK;
 +	}
 +
 +	int OW_Sterne()
@@ -1304,13 +1313,6 @@ index 0000000..901942c
 +
 +	void OW_FahndungAdd(const int n)
 +	{
-+		if (n > 0 && level.time < ow_star_lock)
-+		{
-+			const int cap = ow_fahndung / 100 * 100 + 99;
-+			ow_fahndung = ow_fahndung + n > cap ? cap : ow_fahndung + n;
-+			ow_law_seen = level.time;
-+			return;
-+		}
 +		// members of the ruling power are not hunted by their own troops
 +		const int k = OW_Fraktion();
 +		const bool own = (OW_LawSeite() == OW_SEITE_IMPERIUM && (k == 1 || k == 6)) ||
@@ -1320,9 +1322,16 @@ index 0000000..901942c
 +		{
 +			return;
 +		}
++		if (n > 0 && level.time < ow_star_lock)
++		{
++			const int cap = ow_fahndung / 100 * 100 + 99;
++			ow_fahndung = ow_fahndung + n > cap ? cap : ow_fahndung + n;
++			ow_law_seen = level.time;
++			return;
++		}
 +		ow_fahndung += n;
-+		// 6th (secret) star in every era: Vader (after Order 66, Empire) or Anakin Skywalker (Clone Wars)
-+		const int top = 699;
++		// 6th (secret) star only in the Empire era: Vader
++		const int top = ow_aera && ow_aera->integer == 2 ? 699 : 599;
 +		ow_fahndung = ow_fahndung < 0 ? 0 : ow_fahndung > top ? top : ow_fahndung;
 +		if (n > 0)
 +		{
@@ -3097,13 +3106,16 @@ index 0000000..901942c
 +				static const char* was[6] = { "", "Eine Patrouille sucht dich.", "Die Truppen kennen jetzt dein Gesicht.",
 +					"Sie suchen dich. Noch kannst du entkommen.", "Truppen der Inquisition sind unterwegs.",
 +					"Die Inquisitoren selbst jagen dich." };
-+				static const char* was_kk[6] = { "", "Eine Klon-Patrouille sucht dich.", "Die Klone kennen jetzt dein Gesicht.",
-+					"Klon-Kommandos suchen dich. Noch kannst du entkommen.", "Der Jedi-Orden schickt Ritter.",
-+					"Die 501. Legion jagt dich." };
++				static const char* was_kk[6] = { "", "Eine Klon-Patrouille sucht dich.", "Klon-Kommandos kennen jetzt dein Gesicht.",
++					"Der Jedi-Orden schickt Ritter. Noch kannst du entkommen.", "Anakin Skywalker ist hinter dir her.",
++					"Captain Rex und die 501. jagen dich." };
 +				static const char* was_66[6] = { "", "Eine Klon-Patrouille sucht dich.", "Die Klone kennen jetzt dein Gesicht.",
 +					"Die 501. Legion sucht dich. Noch kannst du entkommen.", "Purge Trooper sind unterwegs.",
 +					"Die Inquisitoren selbst jagen dich." };
-+				const char** w = OW_EraBit() == 1 ? was_kk : OW_EraBit() == 2 ? was_66 : was;
++				static const char* was_cis[6] = { "", "Kampfdroiden suchen dich.", "Superkampfdroiden kennen jetzt dein Gesicht.",
++					"Kommando-Droiden jagen dich. Noch kannst du entkommen.", "MagnaGuards sind unterwegs.",
++					"Dooku schickt seine Besten." };
++				const char** w = OW_LawSeite() == OW_SEITE_SEPARATISTEN ? was_cis : OW_EraBit() == 1 ? was_kk : OW_EraBit() == 2 ? was_66 : was;
 +				OW_Holonetz(va("FAHNDUNG: %d Stern%s. %s", st, st == 1 ? "" : "e", w[st > 5 ? 5 : st]));
 +			}
 +			else if (st == 0)
@@ -3130,51 +3142,60 @@ index 0000000..901942c
 +		ow_next_verfolger = level.time + 60000;
 +		ow_event_near = false;
 +		const int era = OW_EraBit(); // 1 Klonkriege, 2 nach Order 66, 4 Imperium
-+		// Same logic in every era, different faces (Joel):
-+		//            Klonkriege                 nach Order 66            Imperium
-+		//  1-2       clone patrol (map)         clone patrol (map)       stormtrooper patrol (map)
-+		//  3         3 clone commandos          3 of the 501st           3 Death Troopers
-+		//  4         2 Jedi Knights             1 hunter, 3 Purge        1 hunter, 3 Purge Troopers
-+		//  5         Rex, 2 of the 501st, Ahsoka  2 Inquisitors          2 Inquisitors
-+		//  6 secret  Anakin Skywalker 5000 HP   Vader (Ep. III) 5000 HP  Vader 5000 HP
-+		auto boss = [&](const char* vt, const char* msg)
++		// Same logic in every era, different faces (plan section 3, approved by Joel 2026-12-08):
++		//      Klonkriege (Republik jagt)   Klonkriege (Droiden jagen)  nach Order 66        Imperium
++		//  1   clone patrol of 2 (map)       2 B1                        clone patrol of 2    2 stormtroopers (map)
++		//  2   3 clone commandos             3 B2                        clone patrol of 3    3 stormtroopers (map)
++		//  3   2 Jedi Knights                3 commando droids           3 of the 501st       3 Death Troopers
++		//  4   Anakin Skywalker 5000 HP      2 MagnaGuards               3 Purge Troopers     1 hunter, then 3 Purge
++		//  5   Rex, 2 of the 501st, Ahsoka   Grievous or Ventress        2 Inquisitors        2 Inquisitors
++		//  6   -                             -                           -                    Vader 5000 HP (secret)
++		auto boss = [&](const char* vt, const char* msg, const int hp)
 +		{
 +			if (OW_LegendUsed(vt) || OW_EventAttack(player, vt, 1, true, 3) <= 0)
 +			{
 +				return false;
 +			}
-+			for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++			for (int i = MAX_CLIENTS; hp > 0 && i < globals.num_entities; i++)
 +			{
 +				gentity_t* e = &g_entities[i];
 +				if (OW_IsOurs(e) && e->health > 0 && e->NPC_type && !Q_stricmp(e->NPC_type, vt))
 +				{
-+					e->health = e->max_health = 5000;
-+					e->client->ps.stats[STAT_HEALTH] = e->client->ps.stats[STAT_MAX_HEALTH] = 5000;
++					e->health = e->max_health = hp;
++					e->client->ps.stats[STAT_HEALTH] = e->client->ps.stats[STAT_MAX_HEALTH] = hp;
 +				}
 +			}
 +			OW_Holonetz(msg);
 +			return true;
 +		};
-+		if (st >= 6 && !ow_vader_kam)
++		const int law = OW_LawSeite();
++		if (law == OW_SEITE_SEPARATISTEN)
 +		{
-+			ow_vader_kam = true;
-+			const bool ok = era == 1 ? boss("md_ani_tcw", "HOLONETZ: Anakin Skywalker hat den Auftrag, dich zu stellen.")
-+				: boss(era == 2 ? "md_vader_ep3" : "md_vader", "HOLONETZ: ... Darth Vader jagt dich.");
-+			if (ok)
++			if (st >= 5 && !ow_inquisitor_kam)
 +			{
-+				return;
++				ow_inquisitor_kam = true;
++				if (boss(Q_irand(0, 1) ? "md_grievous" : "md_ventress", "HOLONETZ: Graf Dooku hat einen seiner Besten auf dich angesetzt.", 0))
++				{
++					return;
++				}
 +			}
++			static const char* wave[5] = { "battledroid_comm|battledroid", "md_sbd_am", "bxdroid|bxdroid_vibrosword|bxdroid",
++				"md_magnaguard_tcw", "md_magnaguard_tcw" };
++			static const int size[5] = { 2, 3, 3, 2, 2 };
++			const int w = st > 5 ? 4 : st - 1;
++			OW_SpawnTrupp(player, wave[w], size[w], law);
++			return;
 +		}
-+		if (st >= 5 && !ow_inquisitor_kam)
++		if (era == 1)
 +		{
-+			ow_inquisitor_kam = true;
-+			if (era == 1)
++			if (st >= 5 && !ow_inquisitor_kam)
 +			{
-+				// Captain Rex with two men of the 501st, and Ahsoka Tano (Siege of Mandalore)
++				ow_inquisitor_kam = true;
++				// Captain Rex with two men of the 501st, and Ahsoka Tano (Siege of Mandalore, end of the war)
 +				int got = OW_LegendUsed("md_clo_rex") ? 0 : OW_EventAttack(player, "md_clo_rex", 1, true, 3);
 +				if (got > 0)
 +				{
-+					OW_SpawnTrupp(player, "md_clo1_jt", 2, OW_LawSeite());
++					OW_SpawnTrupp(player, "md_clo1_jt", 2, law);
 +				}
 +				if (!OW_LegendUsed("md_ahsoka_s7"))
 +				{
@@ -3186,8 +3207,47 @@ index 0000000..901942c
 +					return;
 +				}
 +			}
-+			else
++			if (st >= 4 && !ow_vader_kam)
 +			{
++				ow_vader_kam = true;
++				if (boss("md_ani_tcw", "HOLONETZ: Anakin Skywalker hat den Auftrag, dich zu stellen.", 5000))
++				{
++					return;
++				}
++			}
++			if (st >= 3)
++			{
++				// two Jedi Knights, always different faces
++				static const char* jedi[] = { "md_jed4", "md_jed8", "md_jed9", "md_jed15", "md_jed16", "md_jed6", "md_jed11", "md_jed13" };
++				const int a = Q_irand(0, 7);
++				const int b2 = (a + Q_irand(1, 7)) % 8;
++				const int got = OW_EventAttack(player, jedi[a], 1, false, 3) + OW_EventAttack(player, jedi[b2], 1, false, 3);
++				if (got && !ow_jaeger_kam)
++				{
++					ow_jaeger_kam = true;
++					OW_Holonetz("HOLONETZ: Der Jedi-Orden hat Ritter geschickt, um dich festzunehmen.");
++				}
++				return;
++			}
++			if (st == 2)
++			{
++				OW_SpawnTrupp(player, "md_clo_rc", 3, law);
++				return;
++			}
++		}
++		else
++		{
++			if (st >= 6 && era == 4 && !ow_vader_kam)
++			{
++				ow_vader_kam = true;
++				if (boss("md_vader", "HOLONETZ: ... Darth Vader jagt dich.", 5000))
++				{
++					return;
++				}
++			}
++			if (st >= 5 && !ow_inquisitor_kam)
++			{
++				ow_inquisitor_kam = true;
 +				static const char* inq3[] = { "md_inquisitor_rebels", "md_2ndsister", "md_reva", "md_5thbrother" };
 +				static const char* inq2[] = { "md_inquisitor_rebels", "md_5thbrother", "md_7thsister", "md_8thbrother", "md_2ndsister", "md_reva" };
 +				const char** list = era == 2 ? inq3 : inq2;
@@ -3206,60 +3266,44 @@ index 0000000..901942c
 +					return;
 +				}
 +			}
-+		}
-+		if (st >= 4 && era == 1)
-+		{
-+			// two Jedi Knights, always different faces
-+			static const char* jedi[] = { "md_jed4", "md_jed8", "md_jed9", "md_jed15", "md_jed16", "md_jed6", "md_jed11", "md_jed13" };
-+			const int a = Q_irand(0, 7);
-+			const int b = (a + Q_irand(1, 7)) % 8;
-+			int got = OW_EventAttack(player, jedi[a], 1, false, 3);
-+			got += OW_EventAttack(player, jedi[b], 1, false, 3);
-+			if (got && !ow_jaeger_kam)
++			// Empire era: exactly ONE known bounty hunter once per map load, alone (Joel: never a whole faction)
++			if (st >= 4 && era == 4 && !ow_jaeger_kam)
 +			{
 +				ow_jaeger_kam = true;
-+				OW_Holonetz("HOLONETZ: Der Jedi-Orden hat Ritter geschickt, um dich festzunehmen.");
-+			}
-+			return;
-+		}
-+		// 4: exactly ONE known bounty hunter once per map load, alone (Joel: never a whole faction)
-+		if (st >= 4 && !ow_jaeger_kam)
-+		{
-+			ow_jaeger_kam = true;
-+			int c[16], nc = 0;
-+			for (int r = 0; r < static_cast<int>(sizeof ow_rivalen / sizeof ow_rivalen[0]); r++)
-+			{
-+				if (OW_RivalFree(ow_rivalen[r]))
++				int c[16], nc = 0;
++				for (int r = 0; r < static_cast<int>(sizeof ow_rivalen / sizeof ow_rivalen[0]); r++)
 +				{
-+					c[nc++] = r;
++					if (OW_RivalFree(ow_rivalen[r]))
++					{
++						c[nc++] = r;
++					}
++				}
++				if (nc)
++				{
++					const ow_rivale_t& r = ow_rivalen[c[Q_irand(0, nc - 1)]];
++					if (OW_EventAttack(player, r.type, 1, true, 3) > 0)
++					{
++						OW_Holonetz(va("HOLONETZ: Ein Kopfgeld ist auf dich ausgesetzt. %s ist allein hinter dir her.", r.name));
++						return;
++					}
 +				}
 +			}
-+			if (nc)
++			if (st >= 4)
 +			{
-+				const ow_rivale_t& r = ow_rivalen[c[Q_irand(0, nc - 1)]];
-+				if (OW_EventAttack(player, r.type, 1, true, 3) > 0)
-+				{
-+					OW_Holonetz(va("HOLONETZ: Ein Kopfgeld ist auf dich ausgesetzt. %s ist allein hinter dir her.", r.name));
-+					return;
-+				}
++				OW_SpawnTrupp(player, "purge_trooper_comm|purge_trooper|purge_trooper_hammer|purge_trooper_dual", 3, law);
++				return;
 +			}
-+		}
-+		if (st >= 4)
-+		{
-+			OW_SpawnTrupp(player, "purge_trooper_comm|purge_trooper|purge_trooper_hammer|purge_trooper_dual", 3, OW_LawSeite());
-+			return;
-+		}
-+		if (st == 3)
-+		{
-+			OW_SpawnTrupp(player, era == 4 ? "md_deathtrooper_commander|md_deathtrooper" : era == 2 ? "md_clo2_jt|md_clo1_jt|md_clo4_rt" : "md_clo_rc",
-+				3, OW_LawSeite());
-+			return;
++			if (st == 3)
++			{
++				OW_SpawnTrupp(player, era == 4 ? "md_deathtrooper_commander|md_deathtrooper" : "md_clo2_jt|md_clo1_jt|md_clo4_rt", 3, law);
++				return;
++			}
 +		}
 +		// 1-2: a patrol of 2, then 3 soldiers of this map's law
 +		const int lt = OW_LawType();
 +		if (lt >= 0)
 +		{
-+			OW_SpawnTrupp(player, ow_types[lt].name, 1 + st, OW_LawSeite());
++			OW_SpawnTrupp(player, ow_types[lt].name, 1 + st, law);
 +		}
 +	}
 +
@@ -3693,7 +3737,7 @@ index 0000000..901942c
 +// name of the secret 6th star for the HUD
 +const char* OW_GeheimStern()
 +{
-+	return ow_aera && ow_aera->integer == 1 ? "ANAKIN" : "VADER";
++	return "VADER";
 +}
 +
 +// camp of an NPC that is not ours (spawned from the Movie Duels menu or placed by the map): 0 = unknown
