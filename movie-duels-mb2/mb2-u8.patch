@@ -473,19 +473,41 @@ index f568a2c..7a7ef9b 100644
  	//	pm.tracemask = MASK_PLAYERSOLID;	// used differently for navgen
  	pm.tracemask = ent->clipmask;
 diff --git a/code/game/g_svcmds.cpp b/code/game/g_svcmds.cpp
-index 7fc4268..6b60c70 100644
+index 7fc4268..f629383 100644
 --- a/code/game/g_svcmds.cpp
 +++ b/code/game/g_svcmds.cpp
-@@ -481,6 +481,8 @@ extern qboolean PM_SaberInAttack(int move);
+@@ -481,6 +481,10 @@ extern qboolean PM_SaberInAttack(int move);
  extern qboolean WP_SaberCanTurnOffSomeBlades(const saberInfo_t* saber);
  extern void NPC_SetAnim(gentity_t* ent, int set_anim_parts, int anim, int set_anim_flags, int i_blend = SETANIM_BLEND_DEFAULT);
  
 +extern qboolean MB2_StaffStanceCycle(gentity_t* self);
++extern qboolean MB2_DualStyleStep(gentity_t* self);
++extern void MB2_DualSaberWentOff(gentity_t* self);
 +
  static void Svcmd_SaberAttackCycle_f()
  {
  	gentity_t* self = G_GetSelfForPlayerCmd();
-@@ -593,6 +595,11 @@ static void Svcmd_SaberAttackCycle_f()
+@@ -539,6 +543,7 @@ static void Svcmd_SaberAttackCycle_f()
+ 						WP_SaberAddG2SaberModels(self, qfalse);
+ 					}
+ 					WP_SaberAddHolsteredG2SaberModels(self, qtrue);
++					MB2_DualSaberWentOff(self); // v38: one saber starts in blue, the key then cycles the styles
+ 					if (g_ActivateAnimationStyle && g_ActivateAnimationStyle->integer == 1)
+ 					{
+ 						if (SVC_Animationstyletable(self).isGalenMarek == qtrue)
+@@ -583,6 +588,11 @@ static void Svcmd_SaberAttackCycle_f()
+ 					self->client->ps.saber[0].Activate();
+ 				}
+ 			}
++			else if (MB2_DualStyleStep(self))
++			{
++				// v38: one saber: blue -> yellow -> red -> purple -> cyan, then the second saber comes back
++				return;
++			}
+ 			else
+ 			{
+ 				//turn on the second one
+@@ -593,6 +603,11 @@ static void Svcmd_SaberAttackCycle_f()
  			return;
  		}
  	}
@@ -702,17 +724,23 @@ index 9d0c690..5292c7c 100644
  			}
  		}
 diff --git a/code/game/wp_saberLoad.cpp b/code/game/wp_saberLoad.cpp
-index 9d13a6b..b686c11 100644
+index 9d13a6b..755ecbb 100644
 --- a/code/game/wp_saberLoad.cpp
 +++ b/code/game/wp_saberLoad.cpp
-@@ -542,8 +542,15 @@ qboolean WP_UseFirstValidSaberStyle(const gentity_t* ent, int* saberAnimLevel)
+@@ -542,8 +542,21 @@ qboolean WP_UseFirstValidSaberStyle(const gentity_t* ent, int* saberAnimLevel)
  	return qfalse;
  }
  
 +extern qboolean MB2_StaffSingleBlade(const playerState_t* ps);
++extern qboolean MB2_DualSingleSaber(const playerState_t* ps);
 +
  qboolean WP_SaberStyleValidForSaber(const gentity_t* ent, const int saberAnimLevel)
  {
++	if (ent && ent->client && MB2_DualSingleSaber(&ent->client->ps))
++	{
++		// v38: two sabers with the second one off = single saber, every single style is fine
++		return saberAnimLevel >= SS_FAST && saberAnimLevel <= SS_TAVION ? qtrue : qfalse;
++	}
 +	if (ent && ent->client && MB2_StaffSingleBlade(&ent->client->ps))
 +	{
 +		// v36: staff with one blade off = single saber, every single style is fine
@@ -723,10 +751,10 @@ index 9d13a6b..b686c11 100644
  		if (ent->client->ps.saber[0].Active()
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
 new file mode 100644
-index 0000000..c6c970c
+index 0000000..1bb8d68
 --- /dev/null
 +++ b/code/game/wp_saber_mb2.cpp
-@@ -0,0 +1,2299 @@
+@@ -0,0 +1,2368 @@
 +/*
 +===========================================================================
 +MB2-style saber blocking layer for Movie Duels (SP).
@@ -2964,6 +2992,75 @@ index 0000000..c6c970c
 +		ps->saberAnimLevel = cur;
 +	}
 +	return qtrue;
++}
++
++// ---------------------------------------------------------------------------
++// v38 (Joel, Inquisitor Starkiller with two sabers): like the staff, dual
++// sabers get every single-saber style. The stance key cycles: both sabers ->
++// one saber blue -> yellow -> red -> purple -> cyan -> both sabers again.
++// Before, the key only switched the second saber on and off, and one saber
++// always used the fast (blue) style. g_MB2DualAllStances 0 = old behaviour.
++// ---------------------------------------------------------------------------
++qboolean MB2_DualAllStances()
++{
++	static cvar_t* c = nullptr;
++	if (!c)
++	{
++		c = gi.cvar("g_MB2DualAllStances", "1", CVAR_ARCHIVE);
++	}
++	return c->integer ? qtrue : qfalse;
++}
++
++// Two sabers, only the first one on: a plain single saber, every single style is fine
++qboolean MB2_DualSingleSaber(const playerState_t* ps)
++{
++	if (!ps || !MB2_DualAllStances() || !ps->dualSabers)
++	{
++		return qfalse;
++	}
++	return ps->saber[0].Active() && !ps->saber[1].Active() ? qtrue : qfalse;
++}
++
++// Stance key with two sabers and only the first one on (player). qtrue: the key only changed the style;
++// qfalse: the caller switches the second saber back on (after cyan, or when the style is not a single one).
++qboolean MB2_DualStyleStep(gentity_t* self)
++{
++	if (!self || !self->client || !MB2_DualSingleSaber(&self->client->ps))
++	{
++		return qfalse;
++	}
++	playerState_t* ps = &self->client->ps;
++	const int cur = self->s.number ? ps->saberAnimLevel : cg.saberAnimLevelPending;
++	if (cur < SS_FAST || cur >= SS_TAVION)
++	{
++		return qfalse;
++	}
++	if (!self->s.number)
++	{
++		cg.saberAnimLevelPending = cur + 1;
++	}
++	else
++	{
++		ps->saberAnimLevel = cur + 1;
++	}
++	return qtrue;
++}
++
++// After the second saber went off: start at blue
++void MB2_DualSaberWentOff(gentity_t* self)
++{
++	if (!self || !self->client || !MB2_DualSingleSaber(&self->client->ps))
++	{
++		return;
++	}
++	if (!self->s.number)
++	{
++		cg.saberAnimLevelPending = SS_FAST;
++	}
++	else
++	{
++		self->client->ps.saberAnimLevel = SS_FAST;
++	}
 +}
 +
 +// ---------------------------------------------------------------------------
