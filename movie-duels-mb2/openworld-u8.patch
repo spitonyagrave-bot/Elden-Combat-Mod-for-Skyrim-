@@ -138,10 +138,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..4510f70
+index 0000000..7826325
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,7653 @@
+@@ -0,0 +1,7712 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -428,6 +428,9 @@ index 0000000..4510f70
 +	cvar_t* ow_moral_cv = nullptr;
 +	cvar_t* ow_ereignis = nullptr;    // percent: something happens shortly after arriving on a map
 +
++	bool ow_kadett[MAX_GENTITIES];     // follows the player (cadets, companions)
++	int ow_begl_slot[MAX_GENTITIES];  // companion: 1 or 2, 0 = none
++	bool ow_begl_wait[MAX_GENTITIES]; // companion told to wait
 +	// arrival events
 +	int ow_event_time = 0;   // when the dice are rolled (0 = done)
 +	int ow_event_npc[MAX_GENTITIES]; // 1 = reward when killed near the player, 2 = rival bounty hunter
@@ -3036,7 +3039,7 @@ index 0000000..4510f70
 +		for (int j = MAX_CLIENTS; j < globals.num_entities; j++)
 +		{
 +			gentity_t* jedi = &g_entities[j];
-+			if (!OW_IsOurs(jedi) || jedi->health <= 0 || !jedi->client || !jedi->NPC || ow_kampf_side[j] ||
++			if (!OW_IsOurs(jedi) || jedi->health <= 0 || !jedi->client || !jedi->NPC || ow_kampf_side[j] || ow_kadett[j] ||
 +				ow_fix_of[j] >= 0 || ow_type_of[j] < 0 || ow_types[ow_type_of[j]].seite != OW_SEITE_JEDI)
 +			{
 +				continue;
@@ -4763,8 +4766,9 @@ index 0000000..4510f70
 +		return true;
 +	}
 +
-+	bool ow_kadett[MAX_GENTITIES];
-+	int ow_begl_slot[MAX_GENTITIES]; // companion: 1 or 2, 0 = none
++	int ow_begl_fix_next[MAX_GENTITIES];
++	int ow_seen_next[MAX_GENTITIES];
++	bool ow_seen_cache[MAX_GENTITIES];
 +
 +	void OW_LotseThink(gentity_t* player)
 +	{
@@ -4778,7 +4782,13 @@ index 0000000..4510f70
 +				continue;
 +			}
 +			const float dist = Distance(e->currentOrigin, player->currentOrigin);
-+			const bool seen = OW_SeesPlayer(e, 2600.0f);
++			// v2.29: the sight trace ran for every NPC in every frame; now every 300 ms per NPC (spread out)
++			if (level.time >= ow_seen_next[i])
++			{
++				ow_seen_next[i] = level.time + 250 + (i % 5) * 20;
++				ow_seen_cache[i] = OW_SeesPlayer(e, 2600.0f);
++			}
++			const bool seen = ow_seen_cache[i];
 +			if (seen || !ow_seen_at[i])
 +			{
 +				ow_seen_at[i] = level.time;
@@ -4789,6 +4799,35 @@ index 0000000..4510f70
 +				if (ow_begl_slot[i] && e->client->playerTeam != TEAM_PLAYER)
 +				{
 +					OW_SetTeam(e, TEAM_PLAYER, true);
++				}
++				// v2.29: companions always come back to following. Verified: a saber user that follows switches to
++				// the temporary behaviour "hunt and kill" when he gets an enemy (NPC_BSFollowLeader_AttackEnemy),
++				// and "folgen" did not reset it. Now: no live enemy close by, or the player far away -> follow again.
++				if (ow_begl_slot[i] && !ow_begl_wait[i] && e->NPC && level.time >= ow_begl_fix_next[i])
++				{
++					ow_begl_fix_next[i] = level.time + 500;
++					const gentity_t* en = e->enemy;
++					const bool fight = en && en->inuse && en->health > 0 &&
++						Distance(en->currentOrigin, e->currentOrigin) < 700.0f && dist < 700.0f;
++					if (!fight)
++					{
++						if (en)
++						{
++							e->svFlags &= ~SVF_LOCKEDENEMY;
++							G_ClearEnemy(e);
++						}
++						e->NPC->tempBehavior = BS_DEFAULT;
++					}
++					ow_kampf_side[i] = 0;
++					ow_kampf_id[i] = 0;
++					e->client->leader = player;
++					e->NPC->behaviorState = e->NPC->defaultBehavior = BS_FOLLOW_LEADER;
++					e->NPC->scriptFlags &= ~SCF_WALKING;
++					e->NPC->scriptFlags |= SCF_LOOK_FOR_ENEMIES;
++					if (!fight && e->NPC->goalEntity && e->NPC->goalEntity != player)
++					{
++						e->NPC->goalEntity = nullptr;
++					}
 +				}
 +				if (e->client->leader == player && dist > 650.0f && !seen && on_ground && level.time >= ow_leash_next[i])
 +				{
@@ -5008,7 +5047,6 @@ index 0000000..4510f70
 +	};
 +	ow_begl_t ow_begl[OW_BEGL_MAX];
 +	int ow_num_begl = 0;
-+	bool ow_begl_wait[MAX_GENTITIES];
 +	int ow_begl_zeit = 0; // spawned on this map at
 +	int ow_begl_check = 0;
 +
@@ -5499,6 +5537,8 @@ index 0000000..4510f70
 +	ow_begl_check = 0;
 +	memset(ow_seen_at, 0, sizeof ow_seen_at);
 +	memset(ow_fehde_until, 0, sizeof ow_fehde_until);
++	memset(ow_seen_next, 0, sizeof ow_seen_next);
++	memset(ow_begl_fix_next, 0, sizeof ow_begl_fix_next);
 +	memset(ow_lotse_next, 0, sizeof ow_lotse_next);
 +	memset(ow_hop_next, 0, sizeof ow_hop_next);
 +	memset(ow_form_next, 0, sizeof ow_form_next);
@@ -7098,6 +7138,7 @@ index 0000000..4510f70
 +	}
 +	if (!Q_stricmp(w2, "folgen"))
 +	{
++		e->NPC->tempBehavior = BS_DEFAULT;
 +		OW_BeglFollow(e, ow_begl_slot[npc]);
 +		e->client->leader = player;
 +		return "folgt";
@@ -7666,6 +7707,24 @@ index 0000000..4510f70
 +	return nullptr;
 +}
 +
++// Holo-Questlog (v2.29): syndicate membership and companions as one line each
++const char* OW_JournalSyndikat()
++{
++	const int m = OW_SynMitglied();
++	return m >= 0 ? va("%s (Rang: %s)", ow_syn[m].show, ow_syn_rang[OW_SynRang()]) : "";
++}
++
++const char* OW_JournalBegleiter()
++{
++	static char buf[200];
++	buf[0] = 0;
++	for (int k = 0; k < ow_num_begl; k++)
++	{
++		Q_strcat(buf, sizeof buf, va("%s%s", k ? ", " : "", ow_begl[k].name[0] ? ow_begl[k].name : ow_begl[k].type));
++	}
++	return buf;
++}
++
 +// for syndicate jobs (g_openworld_quest.cpp)
 +const char* OW_SynShow(const int s)
 +{
@@ -7797,10 +7856,10 @@ index 0000000..4510f70
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..4725325
+index 0000000..0bb8dc0
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,1903 @@
+@@ -0,0 +1,2596 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -7845,6 +7904,7 @@ index 0000000..4725325
 +#include "Q3_Interface.h"
 +#include "b_local.h"
 +#include "g_functions.h"
++#include "g_openworld_journal.h"
 +
 +extern void G_SetWeapon(gentity_t* self, int wp);
 +extern const char* OW_NpcRoleName(int entnum);
@@ -9191,12 +9251,681 @@ index 0000000..4725325
 +	}
 +}
 +
++
++static bool owd_eat_buttons = false; // after a dialogue: the click that closed it must not punch or swing
++
++// ----------------------------------------------------------------------
++// Holo-Questlog window (v2.29): tabs, quest list, details, clickable with the mouse cursor
++// ----------------------------------------------------------------------
++namespace
++{
++	bool owj_open = false; // the journal box shows the Holo-Questlog (not the loot list)
++	int owj_tab = 0;       // 0 Quests, 1 Status, 2 Erledigt, 3 Dinge
++	int owj_sel[4] = { 0, 0, 0, 0 };
++	int owj_lscroll[4] = { 0, 0, 0, 0 }; // first entry shown in the list
++	int owj_dscroll[4] = { 0, 0, 0, 0 }; // first line shown in the detail / page
++	bool owj_cursor_fresh = true;
++	char owj_flash[80];   // short message in the window ("Wird jetzt verfolgt")
++	int owj_flash_until = 0;
++
++	enum
++	{
++		OWJ_A_TAB,
++		OWJ_A_SEL,
++		OWJ_A_TRACK,
++		OWJ_A_CLOSE,
++		OWJ_A_LUP,
++		OWJ_A_LDOWN,
++		OWJ_A_DUP,
++		OWJ_A_DDOWN
++	};
++	struct owj_hit_t
++	{
++		float x, y, w, h;
++		int act, arg;
++	};
++	owj_hit_t owj_hits[64];
++	int owj_nhits = 0;
++	// what the list shows (rebuilt when drawing, used by the input on the next frame)
++	owj_quest_t owj_list[48];
++	int owj_nlist = 0;     // entries of the list of the current tab (tab 0: entry 0 = automatic)
++	int owj_lmax_first = 0; // largest useful list scroll
++	int owj_dmax_first = 0; // largest useful detail scroll
++
++	void OWJ_Hit(const float x, const float y, const float w, const float h, const int act, const int arg)
++	{
++		if (owj_nhits < 64)
++		{
++			owj_hits[owj_nhits++] = { x, y, w, h, act, arg };
++		}
++	}
++
++	int OWJ_HitAt(const float cx, const float cy)
++	{
++		for (int i = owj_nhits - 1; i >= 0; i--)
++		{
++			const owj_hit_t& h = owj_hits[i];
++			if (cx >= h.x && cx <= h.x + h.w && cy >= h.y && cy <= h.y + h.h)
++			{
++				return i;
++			}
++		}
++		return -1;
++	}
++
++	// list of the current tab: quests (0) or finished (2)
++	void OWJ_BuildList()
++	{
++		owj_nlist = 0;
++		if (owj_tab == 0)
++		{
++			Q_strncpyz(owj_list[0].name, "", sizeof owj_list[0].name);
++			Q_strncpyz(owj_list[0].title, "Naechstes Ziel automatisch", sizeof owj_list[0].title);
++			owj_list[0].contract = 0;
++			owj_list[0].result = 0;
++			owj_nlist = 1 + OWQ_JQuests(owj_list + 1, 47, false);
++			bool any = false;
++			for (int i = 1; i < owj_nlist; i++)
++			{
++				any = any || owj_list[i].tracked;
++			}
++			owj_list[0].tracked = any ? 0 : 1;
++		}
++		else if (owj_tab == 2)
++		{
++			owj_nlist = OWQ_JQuests(owj_list, 48, true);
++		}
++		if (owj_sel[owj_tab] >= owj_nlist)
++		{
++			owj_sel[owj_tab] = owj_nlist > 0 ? owj_nlist - 1 : 0;
++		}
++	}
++
++	void OWJ_Track()
++	{
++		if (owj_tab != 0 || owj_sel[0] >= owj_nlist)
++		{
++			return;
++		}
++		OWQ_SetTracked(owj_list[owj_sel[0]].name);
++		Q_strncpyz(owj_flash, owj_sel[0] == 0 ? "Zielpfeil folgt wieder dem naechsten Ziel." : "Wird jetzt verfolgt. Der Zielpfeil oben zeigt den Weg.",
++			sizeof owj_flash);
++		owj_flash_until = level.time + 2500;
++	}
++
++	void OWJ_SetTab(const int t)
++	{
++		owj_tab = (t + 4) % 4;
++	}
++
++	void OWJ_Do(const int act, const int arg)
++	{
++		switch (act)
++		{
++		case OWJ_A_TAB:
++			OWJ_SetTab(arg);
++			break;
++		case OWJ_A_SEL:
++			if (owj_sel[owj_tab] == arg && owj_tab == 0)
++			{
++				OWJ_Track(); // second click on the same quest: follow it
++			}
++			owj_sel[owj_tab] = arg;
++			owj_dscroll[owj_tab] = 0;
++			break;
++		case OWJ_A_TRACK:
++			OWJ_Track();
++			break;
++		case OWJ_A_CLOSE:
++			OWD_Close();
++			owj_open = false;
++			break;
++		case OWJ_A_LUP:
++			owj_lscroll[owj_tab] = owj_lscroll[owj_tab] > 0 ? owj_lscroll[owj_tab] - 1 : 0;
++			break;
++		case OWJ_A_LDOWN:
++			owj_lscroll[owj_tab] = owj_lscroll[owj_tab] < owj_lmax_first ? owj_lscroll[owj_tab] + 1 : owj_lmax_first;
++			break;
++		case OWJ_A_DUP:
++			owj_dscroll[owj_tab] = owj_dscroll[owj_tab] > 2 ? owj_dscroll[owj_tab] - 3 : 0;
++			break;
++		case OWJ_A_DDOWN:
++			owj_dscroll[owj_tab] = owj_dscroll[owj_tab] + 3 < owj_dmax_first ? owj_dscroll[owj_tab] + 3 : owj_dmax_first;
++			break;
++		default:
++			break;
++		}
++	}
++
++	// input while the Holo-Questlog is open
++	void OWJ_Input(gentity_t* ent, usercmd_t* ucmd, const int pressed, const int fwd, const int up)
++	{
++		static int prev_side = 0;
++		const int side = ucmd->rightmove > 64 ? 1 : ucmd->rightmove < -64 ? -1 : 0;
++		// mouse: moves the cursor, the view stays where it was (same as the dialogue box)
++		if (owj_cursor_fresh)
++		{
++			owj_cursor_fresh = false;
++			VectorCopy(ent->client->ps.viewangles, owd_view);
++			owd_prev_ang[0] = ucmd->angles[PITCH];
++			owd_prev_ang[1] = ucmd->angles[YAW];
++			owd_cur_x = 320.0f;
++			owd_cur_y = 240.0f;
++			prev_side = side;
++		}
++		else
++		{
++			const float dp = SHORT2ANGLE(static_cast<short>(ucmd->angles[PITCH] - owd_prev_ang[0]));
++			const float dy = SHORT2ANGLE(static_cast<short>(ucmd->angles[YAW] - owd_prev_ang[1]));
++			owd_prev_ang[0] = ucmd->angles[PITCH];
++			owd_prev_ang[1] = ucmd->angles[YAW];
++			owd_cur_x -= dy * 12.0f;
++			owd_cur_y += dp * 12.0f;
++			owd_cur_x = owd_cur_x < 0 ? 0 : owd_cur_x > 636 ? 636 : owd_cur_x;
++			owd_cur_y = owd_cur_y < 0 ? 0 : owd_cur_y > 476 ? 476 : owd_cur_y;
++		}
++		for (int i = 0; i < 3; i++)
++		{
++			ent->client->ps.delta_angles[i] = ANGLE2SHORT(owd_view[i]) - ucmd->angles[i] & 0xffff;
++		}
++		if (ent->health <= 0 || (up && !owd_prev_up))
++		{
++			OWD_Close();
++			owj_open = false;
++		}
++		else
++		{
++			// keys: W/S choose (or scroll a page), A/D change the tab, use follows the chosen quest
++			if (fwd != owd_prev_fwd && fwd != 0)
++			{
++				if (owj_tab == 0 || owj_tab == 2)
++				{
++					if (owj_nlist > 0)
++					{
++						owj_sel[owj_tab] = (owj_sel[owj_tab] + (fwd > 0 ? -1 : 1) + owj_nlist) % owj_nlist;
++						owj_dscroll[owj_tab] = 0;
++					}
++				}
++				else
++				{
++					OWJ_Do(fwd > 0 ? OWJ_A_DUP : OWJ_A_DDOWN, 0);
++				}
++			}
++			if (side != prev_side && side != 0)
++			{
++				OWJ_SetTab(owj_tab + side);
++			}
++			if (pressed & BUTTON_ATTACK)
++			{
++				const int h = OWJ_HitAt(owd_cur_x, owd_cur_y);
++				if (h >= 0)
++				{
++					OWJ_Do(owj_hits[h].act, owj_hits[h].arg);
++				}
++			}
++			else if (pressed & BUTTON_USE)
++			{
++				if (owj_tab == 0)
++				{
++					OWJ_Track();
++				}
++				else
++				{
++					OWD_Close();
++					owj_open = false;
++				}
++				owd_eat_buttons = true;
++			}
++		}
++		prev_side = side;
++		ucmd->forwardmove = 0;
++		ucmd->rightmove = 0;
++		ucmd->upmove = 0;
++		ucmd->buttons &= ~(BUTTON_ATTACK | BUTTON_ALT_ATTACK | BUTTON_USE | BUTTON_USE_FORCE | BUTTON_FORCEGRIP |
++			BUTTON_FORCE_LIGHTNING | BUTTON_FORCE_DRAIN | BUTTON_KICK);
++	}
++
++	// ---------------- drawing ----------------
++	constexpr int OWJ_WRAP = 24;
++
++	// wraps text (with ^ colour codes) into lines no wider than w; the colour goes on to the next line
++	int OWJ_Wrap(const char* text, const float w, const int font, const float scale, char out[][256], const int max)
++	{
++		int n = 0;
++		const char* s = text;
++		char color[3] = { 0 };
++		while (*s && n < max)
++		{
++			while (*s == ' ')
++			{
++				s++;
++			}
++			if (!*s)
++			{
++				break;
++			}
++			char line[256];
++			Q_strncpyz(line, color, sizeof line);
++			int len = static_cast<int>(strlen(line));
++			const int base = len;
++			int last_space = -1;
++			const char* last_space_src = nullptr;
++			char color_at_space[3] = { 0 };
++			char cur_color[3];
++			Q_strncpyz(cur_color, color, sizeof cur_color);
++			while (*s && len < 254)
++			{
++				if (*s == '^' && s[1] >= '0' && s[1] <= '9')
++				{
++					cur_color[0] = '^';
++					cur_color[1] = s[1];
++					cur_color[2] = 0;
++					line[len++] = *s++;
++					line[len++] = *s++;
++					line[len] = 0;
++					continue;
++				}
++				line[len] = *s;
++				line[len + 1] = 0;
++				if (*s == ' ')
++				{
++					last_space = len;
++					last_space_src = s;
++					Q_strncpyz(color_at_space, cur_color, sizeof color_at_space);
++				}
++				if (cgi_R_Font_StrLenPixels(line, font, scale) > w)
++				{
++					if (last_space > base)
++					{
++						line[last_space] = 0;
++						s = last_space_src + 1;
++						Q_strncpyz(cur_color, color_at_space, sizeof cur_color);
++					}
++					else
++					{
++						line[len] = 0; // one very long word: cut it
++					}
++					break;
++				}
++				len++;
++				s++;
++			}
++			Q_strncpyz(out[n++], line, 256);
++			Q_strncpyz(color, cur_color, sizeof color);
++		}
++		return n;
++	}
++
++	const vec4_t owj_white = { 1, 1, 1, 1 };
++	const vec4_t owj_gold = { 1.0f, 0.82f, 0.35f, 1 };
++	const vec4_t owj_grey = { 0.6f, 0.6f, 0.6f, 1 };
++	const vec4_t owj_dim = { 0.45f, 0.45f, 0.45f, 1 };
++	const vec4_t owj_green = { 0.5f, 1.0f, 0.5f, 1 };
++	const vec4_t owj_border = { 0.85f, 0.65f, 0.25f, 0.9f };
++	const vec4_t owj_selbg = { 0.85f, 0.65f, 0.25f, 0.28f };
++	const vec4_t owj_hovbg = { 0.85f, 0.65f, 0.25f, 0.12f };
++	const vec4_t owj_panel = { 0.0f, 0.0f, 0.0f, 0.35f };
++
++	bool OWJ_Hover(const float x, const float y, const float w, const float h)
++	{
++		return owd_cur_x >= x && owd_cur_x <= x + w && owd_cur_y >= y && owd_cur_y <= y + h;
++	}
++
++	// a small clickable button with a frame
++	void OWJ_Button(const float x, const float y, const float w, const float h, const char* label, const int act,
++		const int arg, const bool on, const int font, const float scale)
++	{
++		CG_FillRect(x, y, w, h, on ? owj_selbg : OWJ_Hover(x, y, w, h) ? owj_hovbg : owj_panel);
++		CG_DrawRect(x, y, w, h, 1.0f, owj_border);
++		const int tw = cgi_R_Font_StrLenPixels(label, font, scale);
++		const int th = cgi_R_Font_HeightPixels(font, scale);
++		cgi_R_Font_DrawString(static_cast<int>(x + (w - tw) * 0.5f), static_cast<int>(y + (h - th) * 0.5f), label,
++			on ? owj_gold : owj_white, font, -1, scale);
++		OWJ_Hit(x, y, w, h, act, arg);
++	}
++
++	// rows (label + wrapped text) into the area x..x+w, from y to y_end; returns the number of lines in total
++	int OWJ_DrawRows(const owj_row_t* rows, const int nrows, const float x, const float w, const float y, const float y_end,
++		const float label_w, const int first_line)
++	{
++		const int font = cgs.media.qhFontMedium;
++		const float sc = 0.44f, sc_head = 0.56f, sc_note = 0.40f;
++		const int lh = static_cast<int>(cgi_R_Font_HeightPixels(font, sc)) + 3;
++		const int lh_head = static_cast<int>(cgi_R_Font_HeightPixels(font, sc_head)) + 5;
++		int line = 0;
++		float cy = y;
++		auto visible = [&](const int h)
++		{
++			return line >= first_line && cy + h <= y_end;
++		};
++		for (int r = 0; r < nrows; r++)
++		{
++			const owj_row_t& row = rows[r];
++			char wl[OWJ_WRAP][256];
++			if (row.kind == OWJ_GAP)
++			{
++				if (visible(lh / 2))
++				{
++					cy += lh / 2;
++				}
++				line++;
++				continue;
++			}
++			if (row.kind == OWJ_HEAD)
++			{
++				const int n = OWJ_Wrap(row.text, w, font, sc_head, wl, OWJ_WRAP);
++				for (int i = 0; i < n; i++, line++)
++				{
++					if (visible(lh_head))
++					{
++						cgi_R_Font_DrawString(static_cast<int>(x), static_cast<int>(cy), wl[i], owj_gold, font, -1, sc_head);
++						cy += lh_head;
++					}
++				}
++				continue;
++			}
++			if (row.kind == OWJ_NOTE)
++			{
++				const int n = OWJ_Wrap(row.text, w, font, sc_note, wl, OWJ_WRAP);
++				for (int i = 0; i < n; i++, line++)
++				{
++					if (visible(lh))
++					{
++						cgi_R_Font_DrawString(static_cast<int>(x), static_cast<int>(cy), wl[i], owj_grey, font, -1, sc_note);
++						cy += lh;
++					}
++				}
++				continue;
++			}
++			if (row.kind == OWJ_DONE)
++			{
++				const int n = OWJ_Wrap(row.text, w - 18, font, sc_note, wl, OWJ_WRAP);
++				for (int i = 0; i < n; i++, line++)
++				{
++					if (visible(lh))
++					{
++						if (i == 0)
++						{
++							cgi_R_Font_DrawString(static_cast<int>(x + 2), static_cast<int>(cy), "+", owj_green, font, -1, sc_note);
++						}
++						cgi_R_Font_DrawString(static_cast<int>(x + 16), static_cast<int>(cy), wl[i], owj_dim, font, -1, sc_note);
++						cy += lh;
++					}
++				}
++				continue;
++			}
++			// label + text; reputation rows get a bar between them
++			float tx = x + label_w;
++			if (row.bar != OWJ_NOBAR)
++			{
++				tx += 110.0f;
++			}
++			const int n = OWJ_Wrap(row.text, x + w - tx, font, sc, wl, OWJ_WRAP);
++			for (int i = 0; i < n; i++, line++)
++			{
++				if (!visible(lh))
++				{
++					continue;
++				}
++				if (i == 0)
++				{
++					cgi_R_Font_DrawString(static_cast<int>(x), static_cast<int>(cy), row.label, owj_gold, font, -1, sc);
++					if (row.bar != OWJ_NOBAR)
++					{
++						const float bx = x + label_w, bw = 100.0f, by = cy + lh * 0.25f, bh = lh * 0.45f;
++						const vec4_t back = { 0.2f, 0.2f, 0.2f, 0.8f };
++						const vec4_t good = { 0.3f, 0.85f, 0.3f, 0.95f };
++						const vec4_t bad = { 0.9f, 0.25f, 0.2f, 0.95f };
++						CG_FillRect(bx, by, bw, bh, back);
++						const float v = row.bar < -100 ? -100.0f : row.bar > 100 ? 100.0f : static_cast<float>(row.bar);
++						if (v >= 0)
++						{
++							CG_FillRect(bx + bw * 0.5f, by, bw * 0.5f * v / 100.0f, bh, good);
++						}
++						else
++						{
++							CG_FillRect(bx + bw * 0.5f * (1.0f + v / 100.0f), by, -bw * 0.5f * v / 100.0f, bh, bad);
++						}
++						CG_FillRect(bx + bw * 0.5f, by - 1, 1, bh + 2, owj_white);
++					}
++				}
++				cgi_R_Font_DrawString(static_cast<int>(tx), static_cast<int>(cy), wl[i], owj_white, font, -1, sc);
++				cy += lh;
++			}
++		}
++		return line;
++	}
++
++	// scroll arrows at the right edge of an area, only when there is more to see
++	void OWJ_ScrollArrows(const float x, const float y, const float y_end, const bool up_on, const bool down_on,
++		const int act_up, const int act_down)
++	{
++		const int font = cgs.media.qhFontMedium;
++		if (up_on)
++		{
++			OWJ_Button(x, y, 16, 14, "^", act_up, 0, false, font, 0.40f);
++		}
++		if (down_on)
++		{
++			OWJ_Button(x, y_end - 14, 16, 14, "v", act_down, 0, false, font, 0.40f);
++		}
++	}
++
++	void OWJ_Draw()
++	{
++		owj_nhits = 0;
++		OWJ_BuildList();
++		const int font = cgs.media.qhFontMedium;
++		const float x0 = 20.0f, w0 = 600.0f, y0 = 26.0f, h0 = 428.0f;
++		const vec4_t bg = { 0.02f, 0.03f, 0.06f, 0.92f };
++		CG_FillRect(x0, y0, w0, h0, bg);
++		CG_DrawRect(x0, y0, w0, h0, 1.0f, owj_border);
++		cgi_R_Font_DrawString(static_cast<int>(x0 + 12), static_cast<int>(y0 + 6), "HOLO-QUESTLOG", owj_gold, font, -1, 0.66f);
++		{
++			const int moral = ow_moral ? ow_moral->integer : 0;
++			const char* status = va("%d Credits    %s %d", ow_credits ? ow_credits->integer : 0,
++				moral > 0 ? "Hell" : moral < 0 ? "Dunkel" : "Neutral", moral < 0 ? -moral : moral);
++			const int sw = cgi_R_Font_StrLenPixels(status, font, 0.42f);
++			cgi_R_Font_DrawString(static_cast<int>(x0 + w0 - 40 - sw), static_cast<int>(y0 + 9), status, owj_grey, font, -1, 0.42f);
++			OWJ_Button(x0 + w0 - 30, y0 + 6, 22, 18, "X", OWJ_A_CLOSE, 0, false, font, 0.46f);
++		}
++		// tabs
++		int nact = 0, ndone = 0;
++		{
++			owj_quest_t tmp[48];
++			nact = OWQ_JQuests(tmp, 48, false);
++			ndone = OWQ_JQuests(tmp, 48, true);
++		}
++		char dinge[48][48];
++		const int nd = OWQ_JDinge(dinge, 48);
++		const char* tabs[4] = { va("Quests (%d)", nact), "Status", va("Erledigt (%d)", ndone), va("Dinge (%d)", nd) };
++		char tabtext[4][32];
++		for (int t = 0; t < 4; t++)
++		{
++			Q_strncpyz(tabtext[t], tabs[t], sizeof tabtext[t]);
++		}
++		for (int t = 0; t < 4; t++)
++		{
++			OWJ_Button(x0 + 12 + t * 118, y0 + 32, 112, 20, tabtext[t], OWJ_A_TAB, t, owj_tab == t, font, 0.44f);
++		}
++		const float top = y0 + 60, bottom = y0 + h0 - 24;
++		CG_FillRect(x0 + 8, top - 4, w0 - 16, 1, owj_border);
++		const char* help = "Maus + Klick, oder: W/S waehlen   A/D Reiter   Benutzen: verfolgen   Springen: schliessen";
++
++		if (owj_tab == 0 || owj_tab == 2)
++		{
++			// left: the list; right: details of the chosen quest
++			const float lx = x0 + 10, lw = 196.0f, dx = x0 + 222, dw = w0 - 222 - 26;
++			CG_FillRect(lx, top, lw, bottom - top, owj_panel);
++			CG_FillRect(dx - 8, top, 1, bottom - top, owj_border);
++			const float sc = 0.42f;
++			const int lh = static_cast<int>(cgi_R_Font_HeightPixels(font, sc)) + 2;
++			// heights of the entries (titles wrap into at most 3 lines)
++			char wl[3][256];
++			int eh[48];
++			for (int i = 0; i < owj_nlist; i++)
++			{
++				eh[i] = OWJ_Wrap(owj_list[i].title, lw - 26, font, sc, wl, 3) * lh + 6;
++			}
++			// keep the chosen entry visible
++			int& first = owj_lscroll[owj_tab];
++			const int sel = owj_sel[owj_tab];
++			if (sel < first)
++			{
++				first = sel;
++			}
++			for (;;)
++			{
++				float hsum = 0;
++				for (int i = first; i <= sel && i < owj_nlist; i++)
++				{
++					hsum += eh[i];
++				}
++				if (hsum <= bottom - top - 4 || first >= sel)
++				{
++					break;
++				}
++				first++;
++			}
++			// largest first entry that still fills the list
++			owj_lmax_first = 0;
++			{
++				float hsum = 0;
++				int i = owj_nlist - 1;
++				for (; i >= 0; i--)
++				{
++					hsum += eh[i];
++					if (hsum > bottom - top - 4)
++					{
++						break;
++					}
++				}
++				owj_lmax_first = i + 1 > 0 ? i + 1 : 0;
++			}
++			first = first > owj_lmax_first ? owj_lmax_first : first;
++			float cy = top + 2;
++			int last_shown = first - 1;
++			for (int i = first; i < owj_nlist; i++)
++			{
++				if (cy + eh[i] > bottom)
++				{
++					break;
++				}
++				const owj_quest_t& q = owj_list[i];
++				if (i == sel)
++				{
++					CG_FillRect(lx + 2, cy, lw - 4, eh[i] - 2, owj_selbg);
++				}
++				else if (OWJ_Hover(lx, cy, lw, eh[i] - 2))
++				{
++					CG_FillRect(lx + 2, cy, lw - 4, eh[i] - 2, owj_hovbg);
++				}
++				OWJ_Hit(lx, cy, lw, eh[i] - 2, OWJ_A_SEL, i);
++				if (q.tracked && owj_tab == 0)
++				{
++					cgi_R_Font_DrawString(static_cast<int>(lx + 4), static_cast<int>(cy + 3), ">>", owj_green, font, -1, sc);
++				}
++				const int n = OWJ_Wrap(q.title, lw - 26, font, sc, wl, 3);
++				const float* col = owj_tab == 2 ? (q.result == 103 ? owj_dim : owj_grey) : q.contract ? owj_gold : owj_white;
++				for (int k = 0; k < n; k++)
++				{
++					cgi_R_Font_DrawString(static_cast<int>(lx + 22), static_cast<int>(cy + 3 + k * lh), wl[k], col, font, -1, sc);
++				}
++				cy += eh[i];
++				last_shown = i;
++			}
++			if (!owj_nlist)
++			{
++				cgi_R_Font_DrawString(static_cast<int>(lx + 8), static_cast<int>(top + 6), "Noch nichts.", owj_grey, font, -1, sc);
++			}
++			OWJ_ScrollArrows(lx + lw - 18, top + 2, bottom - 2, first > 0, last_shown < owj_nlist - 1, OWJ_A_LUP, OWJ_A_LDOWN);
++
++			// details
++			static owj_row_t rows[48];
++			int nr = 0;
++			if (owj_nlist > 0)
++			{
++				nr = OWQ_JDetail(owj_list[sel].name, rows, 48);
++			}
++			else if (owj_tab == 0)
++			{
++				nr = OWQ_JDetail("", rows, 48);
++			}
++			const bool can_track = owj_tab == 0 && owj_nlist > 0;
++			const float d_end = can_track ? bottom - 30 : bottom;
++			const int total = OWJ_DrawRows(rows, nr, dx, dw, top + 4, d_end, 92.0f, owj_dscroll[owj_tab]);
++			owj_dmax_first = total > 3 ? total - 3 : 0;
++			{
++				const int lhd = static_cast<int>(cgi_R_Font_HeightPixels(font, 0.44f)) + 3;
++				const int fit = static_cast<int>((d_end - top - 4) / lhd);
++				OWJ_ScrollArrows(dx + dw + 4, top + 2, d_end, owj_dscroll[owj_tab] > 0, total - owj_dscroll[owj_tab] > fit,
++					OWJ_A_DUP, OWJ_A_DDOWN);
++			}
++			if (can_track)
++			{
++				const bool on = owj_list[sel].tracked != 0;
++				OWJ_Button(dx, bottom - 24, 150, 20, on ? "Wird verfolgt" : "Verfolgen", OWJ_A_TRACK, 0, on, font, 0.46f);
++			}
++		}
++		else if (owj_tab == 1)
++		{
++			static owj_row_t rows[48];
++			const int nr = OWQ_JStatus(rows, 48);
++			const float dx = x0 + 16, dw = w0 - 32 - 20;
++			const int total = OWJ_DrawRows(rows, nr, dx, dw, top + 4, bottom, 120.0f, owj_dscroll[1]);
++			const int lhd = static_cast<int>(cgi_R_Font_HeightPixels(font, 0.44f)) + 3;
++			const int fit = static_cast<int>((bottom - top - 4) / lhd);
++			owj_dmax_first = total > 3 ? total - 3 : 0;
++			OWJ_ScrollArrows(dx + dw + 4, top + 2, bottom, owj_dscroll[1] > 0, total - owj_dscroll[1] > fit, OWJ_A_DUP, OWJ_A_DDOWN);
++		}
++		else
++		{
++			// things in two columns
++			const float sc = 0.44f;
++			const int lh = static_cast<int>(cgi_R_Font_HeightPixels(font, sc)) + 4;
++			if (!nd)
++			{
++				cgi_R_Font_DrawString(static_cast<int>(x0 + 16), static_cast<int>(top + 6), "Du traegst keine Quest-Gegenstaende.", owj_grey, font, -1, sc);
++			}
++			const int per_col = static_cast<int>((bottom - top - 8) / lh);
++			for (int i = 0; i < nd && i < per_col * 2; i++)
++			{
++				const float cx = x0 + 16 + (i / per_col) * (w0 * 0.5f - 8);
++				const float cy = top + 6 + (i % per_col) * lh;
++				cgi_R_Font_DrawString(static_cast<int>(cx), static_cast<int>(cy), "-", owj_gold, font, -1, sc);
++				cgi_R_Font_DrawString(static_cast<int>(cx + 14), static_cast<int>(cy), dinge[i], owj_white, font, -1, sc);
++			}
++		}
++		// bottom line: help or a short confirmation
++		if (owj_flash_until > level.time)
++		{
++			cgi_R_Font_DrawString(static_cast<int>(x0 + 12), static_cast<int>(y0 + h0 - 18), owj_flash, owj_green, font, -1, 0.40f);
++		}
++		else
++		{
++			const int hw = cgi_R_Font_StrLenPixels(help, font, 0.36f);
++			cgi_R_Font_DrawString(static_cast<int>(x0 + w0 - 12 - hw), static_cast<int>(y0 + h0 - 17), help, owj_dim, font, -1, 0.36f);
++		}
++		// the mouse cursor
++		const vec4_t black = { 0, 0, 0, 0.9f };
++		for (int r = 0; r < 12; r++)
++		{
++			const float len = r < 9 ? static_cast<float>(r + 1) : static_cast<float>(12 - r);
++			CG_FillRect(owd_cur_x - 1, owd_cur_y + r - 1, len + 2, 3, black);
++		}
++		for (int r = 0; r < 12; r++)
++		{
++			const float len = r < 9 ? static_cast<float>(r + 1) : static_cast<float>(12 - r);
++			CG_FillRect(owd_cur_x, owd_cur_y + r, len, 1, owj_gold);
++		}
++	}
++}
++
 +// ----------------------------------------------------------------------
 +// Called from ClientThink for the player before the move is done.
 +// Opens a conversation on a use press at one of our NPCs, and while one is open
 +// it takes the keys for the answer list and keeps the player still.
 +// ----------------------------------------------------------------------
-+static bool owd_eat_buttons = false; // after a dialogue: the click that closed it must not punch or swing
 +
 +void OW_DialogInput(gentity_t* ent, usercmd_t* ucmd)
 +{
@@ -9240,12 +9969,17 @@ index 0000000..4725325
 +				owd_jnum = n;
 +				owd_jnsel = 0;
 +				owd_jtitle = "BEUTE";
++				owj_open = false;
 +				owd_journal = true;
 +				owd_active = true;
 +				owd_npc = -1;
 +				ucmd->buttons &= ~BUTTON_USE;
 +			}
 +		}
++	}
++	else if (owd_journal && owj_open)
++	{
++		OWJ_Input(ent, ucmd, pressed, fwd, up);
 +	}
 +	else if (owd_journal)
 +	{
@@ -9378,14 +10112,25 @@ index 0000000..4725325
 +	{
 +		return; // talking to someone
 +	}
-+	owd_jnum = OWQ_JournalLines(owd_jlines, 40, owd_jsel_line, owd_jsel_name, &owd_jnsel);
-+	owd_jtitle = "HOLO-QUESTLOG";
-+	owd_jsel = 0;
-+	for (int i = 0; i < owd_jnsel; i++)
++	if (owd_active && owd_journal && owj_open)
 +	{
-+		if (owd_jsel_line[i] < owd_jnum && strstr(owd_jlines[owd_jsel_line[i]], ">>"))
++		OWD_Close(); // the same key again closes the window
++		owj_open = false;
++		return;
++	}
++	owj_open = true;
++	owj_cursor_fresh = true;
++	owj_flash_until = 0;
++	// start on the quest that is followed now
++	OWJ_BuildList();
++	if (owj_tab == 0)
++	{
++		for (int i = 0; i < owj_nlist; i++)
 +		{
-+			owd_jsel = i; // start on the quest that is followed now
++			if (owj_list[i].tracked)
++			{
++				owj_sel[0] = i;
++			}
 +		}
 +	}
 +	owd_journal = true;
@@ -9571,7 +10316,14 @@ index 0000000..4725325
 +	}
 +	if (owd_active && owd_journal)
 +	{
-+		OWD_DrawJournal();
++		if (owj_open)
++		{
++			OWJ_Draw();
++		}
++		else
++		{
++			OWD_DrawJournal();
++		}
 +		return;
 +	}
 +	if (!owd_active || owd_node < 0 || owd_npc < 0)
@@ -9704,12 +10456,55 @@ index 0000000..4725325
 +		CG_FillRect(owd_cur_x, owd_cur_y + r, len, 1, gold);
 +	}
 +}
+diff --git a/code/game/g_openworld_journal.h b/code/game/g_openworld_journal.h
+new file mode 100644
+index 0000000..4b70812
+--- /dev/null
++++ b/code/game/g_openworld_journal.h
+@@ -0,0 +1,37 @@
++#pragma once
++// Holo-Questlog window: rows filled by g_openworld_quest.cpp, drawn and clicked in g_openworld_dialog.cpp
++
++// one row of the window: a label (gold, left column) and a text (wrapped in the right column)
++struct owj_row_t
++{
++	char label[40];
++	char text[320];
++	int bar;  // reputation bar -100..100, OWJ_NOBAR = none
++	int kind; // OWJ_*
++};
++
++constexpr int OWJ_NOBAR = -1000;
++enum
++{
++	OWJ_TEXT,    // label + text
++	OWJ_HEAD,    // big heading over the whole width
++	OWJ_GAP,     // empty half line
++	OWJ_DONE,    // finished goal (grey, with a check mark)
++	OWJ_NOTE     // grey small text over the whole width
++};
++
++// a quest in the list on the left
++struct owj_quest_t
++{
++	char name[32];
++	char title[80];
++	int contract; // 1 = bounty board contract
++	int tracked;  // 1 = followed now
++	int result;   // 0 active, 100 hell, 101 dunkel, 102 neutral, 103 gescheitert
++};
++
++int OWQ_JStatus(owj_row_t* rows, int max);
++int OWQ_JQuests(owj_quest_t* out, int max, bool done);
++int OWQ_JDetail(const char* name, owj_row_t* rows, int max);
++int OWQ_JDinge(char out[][48], int max);
++bool OWQ_JIsTracked(const char* name);
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..cd4ca43
+index 0000000..4b2a326
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,2230 @@
+@@ -0,0 +1,2557 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -9734,6 +10529,7 @@ index 0000000..cd4ca43
 +*/
 +
 +#include "g_local.h"
++#include "g_openworld_journal.h"
 +
 +extern void OW_AddFixed(const char* types, const char* name, const char* show, const vec3_t pos, float yaw, bool autopos,
 +	const char* role, const char* seite, bool einzig, int quest, int ab, int bis);
@@ -11332,6 +12128,12 @@ index 0000000..cd4ca43
 +	{
 +		return nullptr;
 +	}
++	// v2.29 (Joel: bounties instead of orders as Jedi in exile): verified cause, the license is kept forever and this
++	// arrival event handed out bounties to everyone who ever had it. Now only for bounty hunters (no faction).
++	if (gi.cvar("ow_fraktion", "0", CVAR_ARCHIVE)->integer > 0)
++	{
++		return nullptr;
++	}
 +	bool fits = false;
 +	for (const char* m : owb_karten)
 +	{
@@ -11864,6 +12666,326 @@ index 0000000..cd4ca43
 +	{
 +		add("");
 +		add(line);
++	}
++	return n;
++}
++
++
++// ----------------------------------------------------------------------
++// Holo-Questlog window v2.29 (rows for g_openworld_dialog.cpp, which wraps and draws them)
++// ----------------------------------------------------------------------
++namespace
++{
++	int owj_n, owj_max;
++	owj_row_t* owj_rows;
++
++	void OWJ_Add(const int kind, const char* label, const char* text, const int bar = OWJ_NOBAR)
++	{
++		if (owj_n >= owj_max)
++		{
++			return;
++		}
++		owj_row_t& r = owj_rows[owj_n++];
++		Q_strncpyz(r.label, label ? label : "", sizeof r.label);
++		Q_strncpyz(r.text, text ? text : "", sizeof r.text);
++		r.bar = bar;
++		r.kind = kind;
++	}
++
++	// "Corellia: Bridge Street [Sternkarte Seite 2]" -> "Corellia: Bridge Street" and "2"
++	void OWJ_SplitMap(const char* map, char* name, const int nlen, char* page, const int plen)
++	{
++		Q_strncpyz(name, OWQ_MapName(map), nlen);
++		page[0] = 0;
++		if (char* b = strstr(name, " [Sternkarte Seite "))
++		{
++			Q_strncpyz(page, b + 19, plen);
++			if (char* e = strchr(page, ']'))
++			{
++				*e = 0;
++			}
++			*b = 0;
++		}
++	}
++
++	// "credits +400; moral +3; item lizenz 1" -> "400 Credits, Moral +3 (hell), Lizenz"
++	void OWJ_Reward(const char* cmds, char* out, const int len)
++	{
++		out[0] = 0;
++		char copy[400];
++		Q_strncpyz(copy, cmds, sizeof copy);
++		for (char* c = strtok(copy, ";"); c; c = strtok(nullptr, ";"))
++		{
++			char w1[32] = { 0 }, w2[48] = { 0 }, w3[32] = { 0 };
++			const int got = sscanf(c, "%31s %47s %31s", w1, w2, w3);
++			const char* part = nullptr;
++			if (got >= 2 && !Q_stricmp(w1, "credits") && atoi(w2) > 0)
++			{
++				part = va("^2%d Credits^7", atoi(w2));
++			}
++			else if (got >= 2 && !Q_stricmp(w1, "moral") && atoi(w2) != 0)
++			{
++				part = atoi(w2) > 0 ? va("Moral %+d (hell)", atoi(w2)) : va("Moral %+d (dunkel)", atoi(w2));
++			}
++			else if (got >= 2 && !Q_stricmp(w1, "item"))
++			{
++				char shown[48];
++				Q_strncpyz(shown, w2, sizeof shown);
++				for (char* s = shown; *s; s++)
++				{
++					*s = *s == '_' ? ' ' : *s;
++				}
++				shown[0] = static_cast<char>(toupper(static_cast<unsigned char>(shown[0])));
++				part = got >= 3 && atoi(w3) > 1 ? va("%s x%d", shown, atoi(w3)) : va("%s", shown);
++			}
++			else if (got >= 3 && !Q_stricmp(w1, "ruf"))
++			{
++				char shown[48];
++				Q_strncpyz(shown, w2, sizeof shown);
++				shown[0] = static_cast<char>(toupper(static_cast<unsigned char>(shown[0])));
++				part = va("Ruf %s %+d", shown, atoi(w3));
++			}
++			else if (got >= 1 && !Q_stricmp(w1, "waffe"))
++			{
++				part = va("Waffe: %s", w2);
++			}
++			else if (got >= 1 && !Q_stricmp(w1, "begleiter"))
++			{
++				part = "ein Begleiter";
++			}
++			if (part)
++			{
++				Q_strcat(out, len, va("%s%s", out[0] ? ", " : "", part));
++			}
++		}
++	}
++
++	const owq_quest_t* OWJ_Find(const char* name)
++	{
++		for (int i = 0; i < owq_num; i++)
++		{
++			if (!Q_stricmp(owq[i].name, name))
++			{
++				return &owq[i];
++			}
++		}
++		return nullptr;
++	}
++}
++
++extern const char* OW_JournalSyndikat();  // g_openworld.cpp: "Hutten-Kartell (Rang: Leutnant)" or ""
++extern const char* OW_JournalBegleiter(); // g_openworld.cpp: "Kel Varro (folgt), ..." or ""
++
++bool OWQ_JIsTracked(const char* name)
++{
++	return name && name[0] && !Q_stricmp(name, OWQ_Tracked());
++}
++
++int OWQ_JStatus(owj_row_t* rows, const int max)
++{
++	owj_rows = rows;
++	owj_max = max;
++	owj_n = 0;
++	const int r = OWB_Rang();
++	const int g = OWS_Wert("gilde");
++	OWJ_Add(OWJ_HEAD, "", "DEIN STAND");
++	OWJ_Add(OWJ_TEXT, "Gildenrang", r < 4 ? va("%s. %d Auftraege erledigt, naechster Rang ab %d.", owb_rang_name[r], g, owb_rang_ab[r + 1])
++		: va("%s. %d Auftraege erledigt.", owb_rang_name[r], g));
++	const int fk = gi.cvar("ow_fraktion", "0", CVAR_ARCHIVE)->integer;
++	if (fk > 0 && fk <= 6)
++	{
++		const int befehle = OWS_Wert(va("frang_%d", fk));
++		if (fk == 5)
++		{
++			// Sith ranks (v2.29): acolyte, apprentice, lord, darth
++			static const char* sr[] = { "Akolyth", "Schueler", "Sith-Lord", "Darth" };
++			static const int ab[] = { 0, 3, 8, 15, 9999 };
++			int k = 0;
++			while (k < 3 && befehle >= ab[k + 1])
++			{
++				k++;
++			}
++			OWJ_Add(OWJ_TEXT, "Fraktion", k < 3 ? va("Sith, Rang ^3%s^7. %d Befehle ausgefuehrt, naechster Rang ab %d.", sr[k], befehle, ab[k + 1])
++				: va("Sith, Rang ^3%s^7. %d Befehle ausgefuehrt.", sr[k], befehle));
++		}
++		else
++		{
++			OWJ_Add(OWJ_TEXT, "Fraktion", va("%s. %d Befehle ausgefuehrt.", owf_name[fk], befehle));
++		}
++	}
++	if (OW_KlasseKlon())
++	{
++		const int l = OW_LegionNow();
++		OWJ_Add(OWJ_TEXT, "Klasse", l > 0 ? va("Klon, %s", OW_LegionName(l))
++			: "Klon-Kadett. Ausbildung auf Kamino (Quest \"Vom Kadetten zum Veteranen\").");
++	}
++	const char* syn = OW_JournalSyndikat();
++	if (syn[0])
++	{
++		OWJ_Add(OWJ_TEXT, "Syndikat", syn);
++	}
++	const char* begl = OW_JournalBegleiter();
++	OWJ_Add(OWJ_TEXT, "Begleiter", begl[0] ? begl : "keine (Leute ansprechen und ins Team holen, hoechstens 2)");
++	OWJ_Add(OWJ_GAP, "", "");
++	OWJ_Add(OWJ_HEAD, "", "GEFAHR");
++	const int st = OW_FahndungSterne();
++	OWJ_Add(OWJ_TEXT, "Fahndung", st > 0 ? va("^1%d Stern%s.^7 Das Gesetz jagt dich. Verstecken oder die Karte wechseln hilft.", st, st == 1 ? "" : "e")
++		: "keine");
++	const int kg = OW_KopfgeldAufDich();
++	OWJ_Add(OWJ_TEXT, "Kopfgeld", kg > 0 ? va("^1%d Credits^7 (%s). Jaeger kommen bei der Ankunft. Nur Bezahlen bei Jabbas Vermittler hilft.",
++		kg, OW_KopfgeldAuftraggeber())
++		: "keines. Hutten, Syndikate und Separatisten setzen eins aus, wenn du ihre Leute toetest.");
++	const char* nem = OW_NemesisText();
++	OWJ_Add(OWJ_TEXT, "Nemesis", nem[0] ? va("^1%s", nem)
++		: "noch keiner. Ab 2000 Credits Kopfgeld auf dich kommt ein bekannter Jaeger, und er vergisst dich nicht.");
++	OWJ_Add(OWJ_GAP, "", "");
++	OWJ_Add(OWJ_HEAD, "", "RUF");
++	static const char* fr[] = { "republik", "separatisten", "imperium", "rebellen", "jedi", "sith", "hutten" };
++	static const char* fn[] = { "Republik", "Separatisten", "Imperium", "Rebellen", "Jedi-Orden", "Sith", "Hutten" };
++	int nr = 0;
++	for (int i = 0; i < 7; i++)
++	{
++		const int v = OW_RufWort(fr[i]);
++		if (v)
++		{
++			const char* wort = v >= 50 ? "^2verbuendet^7" : v >= 15 ? "freundlich" : v > -15 ? "neutral" : v > -50 ? "misstrauisch" : "^1verhasst^7";
++			OWJ_Add(OWJ_TEXT, fn[i], va("%+d  %s", v, wort), v);
++			nr++;
++		}
++	}
++	if (!nr)
++	{
++		OWJ_Add(OWJ_NOTE, "", "Noch kennt dich niemand.");
++	}
++	return owj_n;
++}
++
++int OWQ_JQuests(owj_quest_t* out, const int max, const bool done)
++{
++	int n = 0;
++	const char* tracked = OWQ_Tracked();
++	for (int i = 0; i < owq_num && n < max; i++)
++	{
++		const owq_quest_t& q = owq[i];
++		const int v = OWQ_Val(q.name);
++		const bool is_done = v >= 100 || v < 0;
++		if ((done && !is_done) || (!done && (v <= 0 || v >= 100)))
++		{
++			continue;
++		}
++		owj_quest_t& o = out[n++];
++		Q_strncpyz(o.name, q.name, sizeof o.name);
++		Q_strncpyz(o.title, q.title, sizeof o.title);
++		o.contract = q.contract ? 1 : 0;
++		o.tracked = !done && tracked[0] && !Q_stricmp(q.name, tracked) ? 1 : 0;
++		o.result = !is_done ? 0 : v < 0 ? 103 : v;
++	}
++	return n;
++}
++
++int OWQ_JDetail(const char* name, owj_row_t* rows, const int max)
++{
++	owj_rows = rows;
++	owj_max = max;
++	owj_n = 0;
++	const owq_quest_t* qp = OWJ_Find(name);
++	if (!qp)
++	{
++		OWJ_Add(OWJ_HEAD, "", "Naechstes Ziel automatisch");
++		OWJ_Add(OWJ_NOTE, "", "Der Zielpfeil oben zeigt immer auf das naechste Ziel aller Quests. Waehle links eine Quest, um nur ihr zu folgen.");
++		return owj_n;
++	}
++	const owq_quest_t& q = *qp;
++	const int v = OWQ_Val(q.name);
++	OWJ_Add(OWJ_HEAD, "", q.title);
++	if (v >= 100 || v < 0)
++	{
++		OWJ_Add(OWJ_TEXT, "Ausgang", v == 100 ? "hell" : v == 101 ? "dunkel" : v == 102 ? "neutral" : "^1gescheitert^7");
++		const int k = v - 100;
++		if (k >= 0 && k <= 2 && q.end_text[k][0])
++		{
++			OWJ_Add(OWJ_TEXT, "Ende", q.end_text[k]);
++		}
++		for (int i = 0; i < q.num_goals; i++)
++		{
++			OWJ_Add(OWJ_DONE, "", q.goals[i].text);
++		}
++		return owj_n;
++	}
++	OWJ_Add(OWJ_TEXT, "Art", q.contract ? "Kopfgeld-Auftrag" : "Quest");
++	const owq_goal_t* g = OWQ_Goal(q, v);
++	OWJ_Add(OWJ_TEXT, "Jetzt", g ? va("^3%s", g->text) : "...");
++	const char* where = g ? OWQ_GoalMap(*g) : "";
++	if (where[0])
++	{
++		char mname[96], page[16];
++		OWJ_SplitMap(where, mname, sizeof mname, page, sizeof page);
++		const bool hier = !Q_stricmp(where, level.mapname);
++		OWJ_Add(OWJ_TEXT, "Ort", hier ? va("%s  ^2(du bist hier)^7", mname) : mname);
++		if (!hier && page[0])
++		{
++			OWJ_Add(OWJ_TEXT, "Sternkarte", va("Seite %s, Knopf \"%s\"", page, mname));
++		}
++	}
++	if (q.contract && q.frist)
++	{
++		const int left = q.frist - (OWS_Wert("reisen") - q.start);
++		OWJ_Add(OWJ_TEXT, "Frist", left > 0 ? va("noch %d Reise%s", left, left == 1 ? "" : "n") : "^1letzte Gelegenheit^7");
++	}
++	// rewards of every possible end
++	static const char* endname[3] = { "hell", "dunkel", "neutral" };
++	int ends = 0;
++	for (int k = 0; k < 3; k++)
++	{
++		ends += q.has_end[k] ? 1 : 0;
++	}
++	for (int k = 0; k < 3; k++)
++	{
++		if (!q.has_end[k])
++		{
++			continue;
++		}
++		char rw[300];
++		OWJ_Reward(q.end_cmds[k], rw, sizeof rw);
++		if (!rw[0])
++		{
++			continue;
++		}
++		OWJ_Add(OWJ_TEXT, ends > 1 ? va("Lohn (%s)", endname[k]) : "Belohnung", rw);
++	}
++	// what is already done
++	bool any = false;
++	for (int i = 0; i < q.num_goals; i++)
++	{
++		if (q.goals[i].n < v)
++		{
++			if (!any)
++			{
++				OWJ_Add(OWJ_GAP, "", "");
++				OWJ_Add(OWJ_NOTE, "", "Bisher geschafft:");
++				any = true;
++			}
++			OWJ_Add(OWJ_DONE, "", q.goals[i].text);
++		}
++	}
++	return owj_n;
++}
++
++int OWQ_JDinge(char out[][48], const int max)
++{
++	int n = 0;
++	for (int i = 0; i < ows_num_ding && n < max; i++)
++	{
++		if (ows_ding[i].n > 0)
++		{
++			char shown[32];
++			Q_strncpyz(shown, ows_ding[i].name, sizeof shown);
++			for (char* c = shown; *c; c++)
++			{
++				*c = *c == '_' ? ' ' : *c;
++			}
++			Q_strncpyz(out[n++], va("%s  x%d", shown, ows_ding[i].n), 48);
++		}
 +	}
 +	return n;
 +}
