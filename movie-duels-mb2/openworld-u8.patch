@@ -150,10 +150,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..9161c08
+index 0000000..30640cc
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,9812 @@
+@@ -0,0 +1,9846 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -340,7 +340,9 @@ index 0000000..9161c08
 +	constexpr int OW_MAX_ENTFERNE = 16;
 +	char ow_entferne[OW_MAX_ENTFERNE][48];
 +	int ow_num_entferne = 0;
-+	int ow_fz_haufen = 0; // v2.37b list word "fahrzeughaufen N": parked vehicles with N or more others close by go
++	int ow_fz_haufen = 0;
++	int ow_hartmax = 0;            // v2.37b list word "hartmax N": never more than N of our NPCs alive here (Korriban tombs: 4)
++	bool ow_spawn_vorrang = false; // quest figures and companions may still come (they count, but are never refused) // v2.37b list word "fahrzeughaufen N": parked vehicles with N or more others close by go
 +	int ow_next_entferne = 0;
 +
 +	// alarm: the player attacked someone of this faction, the faction fights him for a while
@@ -925,6 +927,10 @@ index 0000000..9161c08
 +			else if (!Q_stricmp(word, "planet"))
 +			{
 +				// planet KEY: for the star map (who controls the planet), read by OW_SynSternkarte
++			}
++			else if (!Q_stricmp(word, "hartmax") && got >= 2)
++			{
++				ow_hartmax = atoi(name);
 +			}
 +			else if (!Q_stricmp(word, "fahrzeughaufen") && got >= 2)
 +			{
@@ -2644,6 +2650,19 @@ index 0000000..9161c08
 +	// Spawns one NPC of this type at pos. Returns nullptr if it did not work.
 +	gentity_t* OW_SpawnAt(ow_type_t* type, const vec3_t pos, const float yaw)
 +	{
++		if (ow_hartmax > 0 && !ow_spawn_vorrang)
++		{
++			int lebend = 0;
++			for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++			{
++				const gentity_t* e = &g_entities[i];
++				lebend += e->inuse && e->client && e->health > 0 && !ow_begl_slot[i] && OW_IsOurs(e) ? 1 : 0;
++			}
++			if (lebend >= ow_hartmax)
++			{
++				return nullptr; // full: no crowd, encounter or event spawns any more (the type stays usable)
++			}
++		}
 +		gentity_t* spawner = G_Spawn();
 +		if (!spawner)
 +		{
@@ -3988,7 +4007,9 @@ index 0000000..9161c08
 +					}
 +				}
 +			}
++			ow_spawn_vorrang = true; // quest and story figures always come
 +			gentity_t* npc = OW_SpawnAt(&t, at, f.yaw);
++			ow_spawn_vorrang = false;
 +			if (!npc)
 +			{
 +				if (t.weight <= 0)
@@ -5937,7 +5958,7 @@ index 0000000..9161c08
 +	{
 +		// v2.37b (Joel 9.12.: Magnaguards fehlten nach dem Kartenwechsel): bisher gab es nur EINEN Versuch 3 s nach
 +		// der Ankunft. Klappte der Platz oder das Erscheinen nicht, blieb der Begleiter auf dieser Karte weg (er ist
-+		// aber nicht tot und bleibt gespeichert). Jetzt: alle 2 s neuer Versuch fuer jeden fehlenden, bis 40 s.
++		// aber nicht tot und bleibt gespeichert). Jetzt: hoechstens 6 weitere Versuche (alle 3 s), dann Schluss.
 +		static int begl_retry = 0;
 +		static bool begl_meldung = false;
 +		static char begl_hier[OW_BEGL_MAX][48];
@@ -5949,14 +5970,24 @@ index 0000000..9161c08
 +			begl_n = 0;
 +		}
 +		const bool erster = !ow_begl_zeit && level.time - ow_level_start > 3000;
-+		const bool nochmal = ow_begl_zeit && level.time >= begl_retry && level.time - ow_begl_zeit < 40000;
++		// at most 6 more tries per map (every 3 s), then it stops for good: nothing piles up
++		static int begl_versuche = 0;
++		if (!ow_begl_zeit)
++		{
++			begl_versuche = 0;
++		}
++		const bool nochmal = ow_begl_zeit && level.time >= begl_retry && begl_versuche < 6;
 +		if (erster || nochmal)
 +		{
 +			if (erster)
 +			{
 +				ow_begl_zeit = level.time;
 +			}
-+			begl_retry = level.time + 2000;
++			begl_retry = level.time + 3000;
++			if (!erster)
++			{
++				begl_versuche++;
++			}
 +			OW_BeglLoad();
 +			int got = 0;
 +			int fehlt = 0;
@@ -5993,7 +6024,9 @@ index 0000000..9161c08
 +				{
 +					continue;
 +				}
++				ow_spawn_vorrang = true;
 +				gentity_t* e = OW_SpawnAt(&ow_types[ti], pos, player->client->ps.viewangles[YAW]);
++				ow_spawn_vorrang = false;
 +				if (!e)
 +				{
 +					continue;
@@ -6015,7 +6048,7 @@ index 0000000..9161c08
 +			{
 +				OW_Holonetz("BEGLEITER: Deine Gefaehrten haben dich eingeholt.");
 +			}
-+			if (fehlt > 0 && !begl_meldung && level.time - ow_begl_zeit > 30000)
++			if (fehlt > 0 && !begl_meldung && begl_versuche >= 6)
 +			{
 +				begl_meldung = true; // a test hint: which one could not appear here, and why
 +				for (int k = 0; k < ow_num_begl; k++)
@@ -6512,6 +6545,7 @@ index 0000000..9161c08
 +	ow_num_sperren = 0;
 +	ow_num_entferne = 0;
 +	ow_fz_haufen = 0;
++	ow_hartmax = 0;
 +	ow_next_entferne = 0;
 +	memset(ow_alarm, 0, sizeof ow_alarm);
 +	memset(ow_hostile_until, 0, sizeof ow_hostile_until);
