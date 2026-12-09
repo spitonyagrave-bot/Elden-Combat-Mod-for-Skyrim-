@@ -43,3 +43,13 @@ Lieferung: OpenWorld-v2.37.zip + Sternkarte-v22.zip, UNGETESTET.
   Figuren a_sidious, s_sidious in quests_o66.txt. Kandidat md_sidious_ep3_red (Vermutung, Modell nicht angesehen; auch md_sidious_tcw existiert).
 - Palpatine + Garden stehen auf duel_office unten am Empfang statt im Buero. Vermutung: Auto-Platz nahe Ankunft.
   Loesung: fester Platz im Buero (messen) oder Sternkarte-Knopf "Figuren hierher" (ow_platz) fuer Joel ohne Konsole.
+
+## v2.37b (9.12. ~23:45, DLL commit c810016, OpenWorld-v2.37b.zip + Sternkarte-v23.zip, ungetestet)
+- OWE_SCHLAEGER + OWQ_Rot (Typ-Rotation je Wache), Listen: human_merc ersetzt/gesenkt (Backup der Listen nur im Container).
+- OWQ_Garde: md_clo_red_player nur auf Coruscant-Karten, sonst md_clo_212th (Auftrags-Figuren).
+- Begleiter: Neuversuch alle 2 s bis 40 s nach Ankunft, Meldung + Konsole nach 30 s. Ursache des Fehlens nicht bewiesen
+  (Vermutung: Platz/Erscheinen blockiert, es gab nur einen Versuch).
+- Listenwort "fahrzeughaufen N" (CoruscantStreets 6): TEST, wirkt nur bei Fahrzeug-Figuren, nicht bei fest gebauten Modellen.
+- Korriban: OWE_InformantTypes/OWE_KorribanTypes -> cultist/Reborn; Listen Graeber/Akademien mit Machtsuchenden.
+- Palpatine md_sidious_ep3_red zuerst (Vermutung rote Robe); Konsole/Sternkarte ow_hierher NAME... (garde1/garde2 in duel_office).
+- Expertenrunde 8 Verhoer (A 3 Runden, B Beschatten, C Gefallen, D Umhoeren): plan/experten-runde-8-verhoer-wege.md, wartet auf Joels OK.
