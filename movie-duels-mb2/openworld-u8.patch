@@ -52,10 +52,22 @@ index e1f9b20..6984b46 100644
  	if (!enemy->inuse)
  	{
 diff --git a/code/game/NPC_reactions.cpp b/code/game/NPC_reactions.cpp
-index e196924..9469254 100644
+index e196924..37176be 100644
 --- a/code/game/NPC_reactions.cpp
 +++ b/code/game/NPC_reactions.cpp
-@@ -579,7 +579,8 @@ void NPC_Pain(gentity_t* self, gentity_t* inflictor, gentity_t* other, const vec
+@@ -480,6 +480,11 @@ void NPC_Pain(gentity_t* self, gentity_t* inflictor, gentity_t* other, const vec
+ 	if (other == self)
+ 		return;
+ 
++	{
++		extern void OW_NemesisTreffer(const gentity_t* self, const gentity_t* other, int mod);
++		OW_NemesisTreffer(self, other, mod); // open world v2.32: nemesis scars, Emperor's truce
++	}
++
+ 	other = G_CheckControlledTurretEnemy(self, other, qfalse);
+ 	if (!other)
+ 	{
+@@ -579,7 +584,8 @@ void NPC_Pain(gentity_t* self, gentity_t* inflictor, gentity_t* other, const vec
  				self->NPC->scriptFlags |= SCF_CHASE_ENEMIES | SCF_NO_MIND_TRICK;
  				//NOTE: we also stop ICARUS altogether
  				stop_icarus = qtrue;
@@ -65,7 +77,7 @@ index e196924..9469254 100644
  				{
  					killPlayerTimer = level.time + 10000;
  				}
-@@ -611,6 +612,10 @@ void NPC_Pain(gentity_t* self, gentity_t* inflictor, gentity_t* other, const vec
+@@ -611,6 +617,10 @@ void NPC_Pain(gentity_t* self, gentity_t* inflictor, gentity_t* other, const vec
  			//if it's an eweb or emplaced gun, get mad at the owner, not the gun
  			NPC_CheckAttacker(other, mod);
  		}
@@ -138,10 +150,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..8f8e19d
+index 0000000..47ce0ae
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,7941 @@
+@@ -0,0 +1,8684 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -166,6 +178,7 @@ index 0000000..8f8e19d
 +#include "g_local.h"
 +#include "b_local.h"
 +#include "g_functions.h"
++#include <ctime>
 +
 +extern gentity_t* NPC_Spawn_Do(gentity_t* ent, qboolean fullSpawnNow);
 +extern void NPC_PrecacheByClassName(const char* type);
@@ -190,6 +203,12 @@ index 0000000..8f8e19d
 +extern void OWQ_Command(const char* name, const char* arg, const char* arg2);
 +void OW_MakeHostile(int entnum);
 +void OW_SendAway(int entnum);
++void OW_HoldNpc(int entnum);
++void OW_FixGroupHostile(const char* lead);
++extern const char* OW_KartenTitel(); // g_openworld_dialog.cpp (v2.31)
++int OW_FahndungSterne();
++void OW_RufWortAdd(const char* seite, int n);
++void OW_FahndungDialog(int n);
 +
 +static bool OW_NpcExists(const char* name);
 +namespace
@@ -466,6 +485,16 @@ index 0000000..8f8e19d
 +	int ow_gun_of[MAX_GENTITIES]; // citizens walk unarmed and draw this gun when they turn hostile
 +	bool ow_vader_kam = false;
 +	int ow_nemesis_ent = -1, ow_nemesis_stufe = 0, ow_nemesis_ri = 0;
++	// v2.32 Nemesis 2.0
++	int ow_nem_any = -1;     // the nemesis on this map (also after he gave up)
++	int ow_nem_kapitul = -1; // a random nemesis gave up: talk to him ("dialog figur nemesis")
++	int ow_nem_mod = 0;      // how the player hurt him last (MOD_*): decides his scar
++	char ow_nem_name[64];    // shown name (HUD, messages)
++	// v2.32 Emperor scenario (Joel 9.12.: a surprise when an exiled Jedi visits Palpatine)
++	bool ow_kaiser_ruhe = false;  // the Emperor ordered his guards to let the exiled Jedi pass
++	bool ow_kaiser_checked = false;
++	int ow_kaiser_vader = -1;
++	bool ow_kaiser_weg = false;
 +
 +	// loot: 1 = already searched. A bounty target's corpse holds his head (proof for the reward)
 +	// reputation and wanted level
@@ -2437,6 +2466,17 @@ index 0000000..8f8e19d
 +		gi.cvar_set("ow_kontrolle2", line2);
 +	}
 +
++	// v2.32: Palpatine (and his red guards) in the Clone Wars
++	bool OW_PalpFrieden(const gentity_t* e)
++	{
++		if (!e || !e->NPC_type || (ow_aera && ow_aera->integer != 1))
++		{
++			return false;
++		}
++		const char* t = e->NPC_type;
++		return Q_stristr(t, "palpatine") || Q_stristr(t, "sidious") || Q_stristr(t, "emperor") || Q_stristr(t, "royal");
++	}
++
 +	void OW_ApplyTeam(gentity_t* npc, const int player_side)
 +	{
 +		const int n = npc->s.number;
@@ -2448,6 +2488,23 @@ index 0000000..8f8e19d
 +		const ow_type_t& t = ow_types[idx];
 +		if (t.role == OW_GEGNER || t.seite == OW_SEITE_KEINE)
 +		{
++			return;
++		}
++		// v2.32 (Joel 9.12.): in the Clone Wars Palpatine plays every side. He and his guards are nobody's enemy:
++		// Jedi, clones, Sith and Separatists can all walk up to him. Only an attack makes them fight back.
++		// The same while the Emperor lets an exiled Jedi come to him (ow_kaiser_ruhe).
++		if ((OW_PalpFrieden(npc) || (ow_kaiser_ruhe && (t.seite == OW_SEITE_IMPERIUM || t.seite == OW_SEITE_SITH))) &&
++			!(npc->enemy && npc->enemy->s.number == 0 && ow_player_hurt[n]))
++		{
++			if (npc->client->playerTeam != TEAM_NEUTRAL)
++			{
++				OW_SetTeam(npc, TEAM_NEUTRAL, false);
++			}
++			if (npc->enemy && npc->enemy->s.number == 0)
++			{
++				G_ClearEnemy(npc);
++			}
++			ow_hostile_until[n] = 0;
 +			return;
 +		}
 +		const int rel = OW_Relation(t.seite, player_side);
@@ -4498,7 +4555,262 @@ index 0000000..8f8e19d
 +		}
 +	}
 +
-+	// the nemesis flees at low health and comes back stronger; the 5th time he gives up and is caught
++	// ==================================================================
++	// v2.32 Nemesis 2.0 (Joel 9.12., Gemini N1-N6, mindmap "rein"):
++	// - known hunters (Cad Bane, Bossk ...) stay bounty hunters forever, only RANDOM nemeses change
++	// - a random nemesis is built from a seed: name, species, title (era), character
++	// - how you beat him leaves a scar (name + armour); humans may awaken in the Force -> dark acolyte
++	// - he remembers how you beat him; the 5th time he gives up and you decide (prisoner, spare, hire, end)
++	// - a chronicle in openworld/nemesis.txt; pause 15 min after each appearance, max 2 per hour, never on story maps
++	// - if he dies, a brother may swear revenge
++	// Values (spielstand "wert"): nemesis (100 = random), nem_seed, nem_aera, nem_stufe, nem_narben, nem_macht,
++	// nem_letzte, nem_rache, nem_t1, nem_t2, nem_zahl
++	// ==================================================================
++	struct ow_nemgen_t
++	{
++		char name[40];
++		char titel[48];
++		char typ[32];
++		int charakter; // 0 stolz 1 feige 2 ehrenhaft 3 grausam 4 gierig 5 verbissen
++		bool mensch;
++		bool latent;   // can awaken in the Force (humans only)
++	};
++	const char* ow_nm_vor[] = { "Dax", "Korvin", "Rehn", "Teral", "Vosk", "Jorrin", "Kade", "Marek", "Brask", "Orrin", "Sevrik", "Halvar" };
++	const char* ow_nm_nach[] = { "Tarrow", "Kesh", "Moran", "Drell", "Haskin", "Corvax", "Rusk", "Telmar", "Branik", "Osse", "Vantor", "Dravic" };
++	const char* ow_nm_tran[] = { "Gharrsk", "Vossk", "Krassk", "Ssorvak", "Thrassk", "Grakkos", "Sszarn", "Hrovsk" };
++	const char* ow_nm_weq[] = { "Kahdor", "Rokkar", "Treevo", "Sorrok", "Mosk", "Gorrin", "Taldo", "Brikka" };
++	const char* ow_nm_gran[] = { "Mak Ruul", "Seeb Tarno", "Ruun Kaal", "Teeb Ossa", "Grakk Mulo", "Neeb Varra" };
++	struct ow_nemtitel_t
++	{
++		const char* t;
++		int eras;     // 1 Klonkriege, 2 nach Order 66, 4 Imperium
++		bool mensch;  // only for humans
++	};
++	const ow_nemtitel_t ow_nm_titel[] = {
++		{ "der Vollstrecker der Hutten", 7, false }, { "der Gewuerzjaeger", 7, false }, { "der Schatten von Mos Eisley", 7, false },
++		{ "der Gildenjaeger", 7, false }, { "der Jaeger aus der Unterstadt", 7, false }, { "der Soeldner der Black Sun", 7, false },
++		{ "der Soeldner der Separatisten", 1, false }, { "der Klon-Deserteur", 3, true }, { "der Jaeger mit imperialer Lizenz", 6, false },
++		{ "der Pyke-Vollstrecker", 7, false }, { "der Agent von Crimson Dawn", 6, false }, { "der Sklavenjaeger", 7, false },
++	};
++	constexpr int OW_NM_TITEL = static_cast<int>(sizeof ow_nm_titel / sizeof ow_nm_titel[0]);
++	// character lines: 0 first meeting, 1 back again, 2 flees, 3 gives up
++	const char* ow_nm_satz[6][4] = {
++		{ "Merk dir meinen Namen. Es ist der letzte, den du hoerst.", "Du hast meinen Stolz verletzt. Heute hole ich ihn mir zurueck.",
++			"Das ist nicht vorbei! Hoerst du? NICHT VORBEI!", "...Du hast gewonnen. Sag es niemandem." },
++		{ "Ich, aeh... das Kopfgeld ist einfach zu hoch, um es liegen zu lassen!", "Diesmal bin ich vorbereitet! ...Glaube ich.",
++			"Nicht heute! Nicht heute!", "Nicht schiessen! Ich ergebe mich! Bitte!" },
++		{ "Ich jage offen, nicht aus dem Schatten. Zieh deine Waffe.", "Wir sind noch nicht fertig miteinander. Ein ehrlicher Kampf.",
++			"Ein guter Kampf. Der naechste wird besser.", "Du bist der Bessere. Ich beuge mich deinem Urteil." },
++		{ "Ich habe deine Spur gelesen. Jetzt lese ich deine Angst.", "Ich habe von dir getraeumt. Jede Nacht.",
++			"Lauf ruhig. Ich finde dich. Immer.", "Na los. Tu es. Oder hast du nicht den Mut?" },
++		{ "Nichts Persoenliches. Du bist nur sehr viele Credits wert.", "Dein Preis ist gestiegen. Meiner auch.",
++			"Der Preis fuer dich hat sich gerade verdoppelt!", "Lass uns reden. Ueber Geld. Ich habe welches." },
++		{ "Ich habe nichts anderes mehr als diese Jagd. Bringen wir es zu Ende.", "Ich gebe nicht auf. Ich gebe nie auf.",
++			"Ich komme wieder. Ich komme IMMER wieder.", "...Genug. Ich kann nicht mehr." },
++	};
++	// scars by how you beat him (1 lightsaber, 2 blaster, 3 fire/explosion, 4 lightning, 5 grip/drain, 6 fall/fists)
++	const char* ow_nm_narbe_name[7] = { "", "mit der Kunsthand", "das Narbengesicht", "der Verbrannte", "der Gezeichnete",
++		"mit der heiseren Stimme", "der Hinkende" };
++	const char* ow_nm_narbe_text[7] = { "", "Dein Lichtschwert hat ihm die Hand genommen. Jetzt traegt er eine Prothese.",
++		"Dein Blasterschuss hat eine Narbe quer ueber sein Gesicht gebrannt.", "Das Feuer hat ihn gezeichnet. Er atmet durch eine Maske.",
++		"Blitznarben ziehen sich ueber seine Haut. Seine Hand zittert.", "Seit deinem Wuergegriff spricht er nur noch heiser.",
++		"Seit dem Sturz hinkt er. Vergessen hat er ihn nicht." };
++	const char* ow_nm_rache[7] = { "", "Du hast mir die Hand genommen. Heute nehme ich mir deine.",
++		"Siehst du die Narbe? Ich sehe sie jeden Morgen. Und dich darin.", "Ich atme durch eine Maske, deinetwegen. Du wirst gar nicht mehr atmen.",
++		"Meine Hand zittert noch. Aber nicht, wenn ich abdruecke.", "(Heiser) Erinnerst du dich an meine Kehle? Ich an deine.",
++		"Ich hinke. Du wirst kriechen." };
++
++	int OW_NemArt(const int mod)
++	{
++		switch (mod)
++		{
++		case MOD_SABER:
++			return 1;
++		case MOD_ROCKET: case MOD_ROCKET_ALT: case MOD_THERMAL: case MOD_THERMAL_ALT: case MOD_DETPACK: case MOD_LASERTRIP:
++		case MOD_LASERTRIP_ALT: case MOD_FLECHETTE_ALT: case MOD_CONC: case MOD_CONC_ALT: case MOD_EXPLOSIVE:
++		case MOD_EXPLOSIVE_SPLASH: case MOD_LAVA: case MOD_BURNING: case MOD_EMPLACED:
++			return 3;
++		case MOD_FORCE_LIGHTNING: case MOD_ELECTROCUTE: case MOD_LIGHTNING_STRIKE: case MOD_DEMP2: case MOD_DEMP2_ALT:
++			return 4;
++		case MOD_FORCE_GRIP: case MOD_FORCE_DRAIN:
++			return 5;
++		case MOD_MELEE: case MOD_FALLING: case MOD_CRUSH: case MOD_IMPACT: case MOD_KNOCKOUT: case MOD_TRIGGER_HURT:
++			return 6;
++		case MOD_UNKNOWN:
++			return 0;
++		default:
++			return mod > MOD_SABER && mod <= MOD_FLECHETTE ? 2 : mod == MOD_HEADSHOT || mod == MOD_BODYSHOT ? 2 : 0;
++		}
++	}
++
++	unsigned OW_NemHash(const unsigned seed, const unsigned k)
++	{
++		unsigned h = seed * 2654435761u + k * 40503u;
++		h ^= h >> 15;
++		h *= 2246822519u;
++		h ^= h >> 13;
++		return h;
++	}
++
++	void OW_NemGenFrom(const int seed, const int rache, const int aera, ow_nemgen_t& g)
++	{
++		memset(&g, 0, sizeof g);
++		const unsigned s0 = static_cast<unsigned>(rache > 0 ? rache : seed);
++		const unsigned art = OW_NemHash(s0, 1) % 10; // the brother has the same species
++		const unsigned h = static_cast<unsigned>(seed);
++		g.mensch = art < 5;
++		if (g.mensch)
++		{
++			static const char* typen[] = { "human_merc", "human_merc_bow", "human_merc_rep", "human_merc_cnc", "human_merc_flc" };
++			Q_strncpyz(g.typ, typen[OW_NemHash(h, 2) % 5], sizeof g.typ);
++			if (!OW_NpcExists(g.typ))
++			{
++				Q_strncpyz(g.typ, "human_merc", sizeof g.typ);
++			}
++			Q_strncpyz(g.name, va("%s %s", ow_nm_vor[OW_NemHash(h, 3) % 12], ow_nm_nach[OW_NemHash(s0, 4) % 12]), sizeof g.name);
++		}
++		else if (art < 7)
++		{
++			Q_strncpyz(g.typ, "Trandoshan", sizeof g.typ);
++			Q_strncpyz(g.name, ow_nm_tran[OW_NemHash(h, 3) % 8], sizeof g.name);
++		}
++		else if (art < 9)
++		{
++			Q_strncpyz(g.typ, "Weequay", sizeof g.typ);
++			Q_strncpyz(g.name, ow_nm_weq[OW_NemHash(h, 3) % 8], sizeof g.name);
++		}
++		else
++		{
++			Q_strncpyz(g.typ, OW_NpcExists("GranShooter") ? "GranShooter" : "Gran", sizeof g.typ);
++			Q_strncpyz(g.name, ow_nm_gran[OW_NemHash(h, 3) % 6], sizeof g.name);
++		}
++		if (rache > 0)
++		{
++			ow_nemgen_t alt;
++			OW_NemGenFrom(rache, 0, aera, alt);
++			if (!Q_stricmp(alt.name, g.name))
++			{
++				Q_strncpyz(g.name, g.mensch ? va("%s %s", ow_nm_vor[(OW_NemHash(h, 3) + 1) % 12], ow_nm_nach[OW_NemHash(s0, 4) % 12])
++					: va("%s der Juengere", alt.name), sizeof g.name);
++			}
++			Q_strncpyz(g.titel, va("Bruder von %s", alt.name), sizeof g.titel);
++		}
++		else
++		{
++			int pick[OW_NM_TITEL], np = 0;
++			for (int i = 0; i < OW_NM_TITEL; i++)
++			{
++				if (ow_nm_titel[i].eras & (aera ? aera : 7) && (g.mensch || !ow_nm_titel[i].mensch))
++				{
++					pick[np++] = i;
++				}
++			}
++			Q_strncpyz(g.titel, np ? ow_nm_titel[pick[OW_NemHash(h, 5) % np]].t : "der Kopfgeldjaeger", sizeof g.titel);
++		}
++		g.charakter = static_cast<int>(OW_NemHash(h, 6) % 6);
++		g.latent = g.mensch && OW_NemHash(h, 7) % 100 < 50;
++	}
++
++	void OW_NemGen(ow_nemgen_t& g)
++	{
++		OW_NemGenFrom(OWS_GetWert("nem_seed"), OWS_GetWert("nem_rache"), OWS_GetWert("nem_aera"), g);
++	}
++
++	bool OW_NemZufall()
++	{
++		return OWS_GetWert("nemesis") == 100 && OWS_GetWert("nem_seed") > 0;
++	}
++
++	// the dark side robe he wears after he awakened, by era
++	const char* OW_NemMachtTyp()
++	{
++		static const char* kw[] = { "cultist_saber_all", "cultist_saber2", "reborn" };
++		static const char* sp[] = { "rebornforceuser", "reborn", "rebornfencer" };
++		const bool kk = OWS_GetWert("nem_aera") == 1;
++		for (const char* t : kk ? kw : sp)
++		{
++			if (OW_NpcExists(t))
++			{
++				return t;
++			}
++		}
++		return nullptr;
++	}
++
++	const char* OW_NemMachtTitel()
++	{
++		return OWS_GetWert("nem_aera") == 1 ? "Dunkler Akolyth" : "Dunkler Jedi";
++	}
++
++	// "Gharrsk der Verbrannte", "Dax Tarrow, Dunkler Akolyth"
++	const char* OW_NemAnzeige()
++	{
++		ow_nemgen_t g;
++		OW_NemGen(g);
++		const int letzte = OWS_GetWert("nem_letzte");
++		const int narben = OWS_GetWert("nem_narben");
++		const char* n = g.name;
++		if (letzte > 0 && letzte < 7 && narben & 1 << letzte)
++		{
++			n = va("%s %s", g.name, ow_nm_narbe_name[letzte]);
++		}
++		if (OWS_GetWert("nem_macht"))
++		{
++			n = va("%s, %s", n, OW_NemMachtTitel());
++		}
++		return n;
++	}
++
++	void OW_NemChronik(const char* text)
++	{
++		fileHandle_t f = 0;
++		gi.FS_FOpenFile("openworld/nemesis.txt", &f, FS_APPEND);
++		if (f)
++		{
++			const char* l = va("%s: %s\n", OW_KartenTitel(), text);
++			gi.FS_Write(l, strlen(l), f);
++			gi.FS_FCloseFile(f);
++		}
++	}
++
++	// story maps where no nemesis turns up, and the pause between two appearances (real time)
++	bool OW_NemDarf()
++	{
++		static const char* story[] = { "duel_emperor", "md_ch_palp", "md_ch_palp_ep9", "the_academy_v3", "duel_jabba", "yt2000e" };
++		for (const char* m : story)
++		{
++			if (!Q_stricmp(level.mapname, m))
++			{
++				return false;
++			}
++		}
++		const int now = static_cast<int>(time(nullptr));
++		return now - OWS_GetWert("nem_t1") >= 900 && now - OWS_GetWert("nem_t2") >= 3600;
++	}
++
++	void OW_NemZeit()
++	{
++		OWS_PutWert("nem_t2", OWS_GetWert("nem_t1"));
++		OWS_PutWert("nem_t1", static_cast<int>(time(nullptr)));
++	}
++
++	// the current random nemesis is finished (caught, spared, hired, dead)
++	void OW_NemEnde(const bool bruder)
++	{
++		const int seed = OWS_GetWert("nem_seed");
++		OWS_PutWert("nemesis", 0);
++		OWS_PutWert("nem_seed", 0);
++		OWS_PutWert("nem_stufe", 0);
++		OWS_PutWert("nem_narben", 0);
++		OWS_PutWert("nem_macht", 0);
++		OWS_PutWert("nem_letzte", 0);
++		OWS_PutWert("nem_rache", bruder ? seed : 0);
++		ow_nem_any = -1;
++		ow_nem_kapitul = -1;
++		ow_nemesis_ent = -1;
++	}
++
++	// the nemesis flees at low health and comes back stronger; the 5th time he gives up
 +	void OW_NemesisThink(const gentity_t* player)
 +	{
 +		if (ow_nemesis_ent < 0)
@@ -4515,26 +4827,80 @@ index 0000000..8f8e19d
 +		{
 +			return;
 +		}
-+		const ow_rivale_t& r = ow_rivalen[ow_nemesis_ri];
 +		const int n = ow_nemesis_ent;
 +		ow_nemesis_ent = -1;
 +		ow_event_npc[n] = 0;
 +		ow_hostile_until[n] = 0;
 +		OW_SetTeam(e, TEAM_NEUTRAL, false);
 +		G_ClearEnemy(e);
-+		if (ow_nemesis_stufe >= 4)
++		if (OW_NemZufall())
 +		{
-+			// caught: off to Jabba (gone from the galaxy for good)
-+			OWS_SetGone(r.type);
-+			OWS_AddDing(va("Gefangener_%s", !Q_stricmpn(r.type, "md_", 3) ? r.type + 3 : r.type), 1);
-+			OWS_PutWert("nemesis", 0);
-+			OWS_PutWert("nemesis_gefangen", OWS_GetWert("nemesis_gefangen") + 1);
-+			OW_Holonetz(va("NEMESIS: %s gibt auf und ergibt sich! Bring ihn zu Jabbas Vermittler, er zahlt 2000 Credits.", r.name));
++			ow_nemgen_t g;
++			OW_NemGen(g);
++			const int art = OW_NemArt(ow_nem_mod);
++			ow_nem_mod = 0;
++			if (ow_nemesis_stufe >= 4)
++			{
++				// the 5th time: he gives up, the player decides (dialog figur nemesis)
++				ow_nem_kapitul = n;
++				OW_HoldNpc(n);
++				if (e->NPC)
++				{
++					e->NPC->scriptFlags &= ~SCF_LOOK_FOR_ENEMIES;
++					NPC_SetMoveGoal(e, e->currentOrigin, 16, qfalse);
++				}
++				OW_Holonetz(va("NEMESIS: %s wirft die Waffe weg. \"%s\" Sprich mit ihm: gefangen nehmen, verschonen, anheuern - oder es beenden.",
++					ow_nem_name, ow_nm_satz[g.charakter][3]));
++				OW_NemChronik(va("%s gibt beim 5. Kampf auf.", ow_nem_name));
++				return;
++			}
++			int narben = OWS_GetWert("nem_narben");
++			const char* narbe = "";
++			if (art > 0 && !(narben & 1 << art))
++			{
++				narben |= 1 << art;
++				OWS_PutWert("nem_narben", narben);
++				narbe = ow_nm_narbe_text[art];
++			}
++			OWS_PutWert("nem_letzte", art);
++			OWS_PutWert("nem_stufe", ow_nemesis_stufe + 1);
++			if (g.latent && !OWS_GetWert("nem_macht") && ow_nemesis_stufe >= 1 && OW_NemMachtTyp())
++			{
++				// Joel: a random one suddenly becomes Force-sensitive
++				OWS_PutWert("nem_macht", 1);
++				OW_Holonetz(va("NEMESIS: Ein Machtstoss bricht aus %s heraus - Kisten fliegen, Glas zerspringt. Er starrt auf seine Haende. Dann flieht er.",
++					g.name));
++				OW_NemChronik(va("%s entkommt. Etwas ist in ihm erwacht: die Macht. %s", g.name, narbe));
++			}
++			else
++			{
++				OW_Holonetz(va("NEMESIS: %s flieht. \"%s\" %s (Er kommt wieder: Stufe %d von 5.)", ow_nem_name, ow_nm_satz[g.charakter][2],
++					narbe, ow_nemesis_stufe + 2));
++				OW_NemChronik(va("%s entkommt (Kampf %d). %s", ow_nem_name, ow_nemesis_stufe + 1, narbe));
++			}
 +		}
 +		else
 +		{
-+			OWS_PutWert(va("nemesis_%s", r.type), ow_nemesis_stufe + 1);
-+			OW_Holonetz(va("NEMESIS: %s entkommt und schwoert Rache. Er kommt wieder (Stufe %d von 5).", r.name, ow_nemesis_stufe + 2));
++			const ow_rivale_t& r = ow_rivalen[ow_nemesis_ri];
++			if (ow_nemesis_stufe >= 4)
++			{
++				// caught: off to Jabba (gone from the galaxy for good)
++				OWS_SetGone(r.type);
++				OWS_AddDing(va("Gefangener_%s", !Q_stricmpn(r.type, "md_", 3) ? r.type + 3 : r.type), 1);
++				OWS_PutWert("nemesis", 0);
++				OWS_PutWert("nemesis_gefangen", OWS_GetWert("nemesis_gefangen") + 1);
++				OW_Holonetz(va("NEMESIS: %s gibt auf und ergibt sich! Bring ihn zu Jabbas Vermittler, er zahlt 2000 Credits.", r.name));
++				OW_NemChronik(va("%s ergibt sich und wird dein Gefangener.", r.name));
++				ow_nem_any = -1;
++			}
++			else
++			{
++				// known hunters keep their look: they come back with better gear, never with scars or the Force
++				OWS_PutWert(va("nemesis_%s", r.type), ow_nemesis_stufe + 1);
++				OW_Holonetz(va("NEMESIS: %s entkommt und schwoert Rache. Er kommt wieder, besser ausgeruestet (Stufe %d von 5).", r.name,
++					ow_nemesis_stufe + 2));
++				OW_NemChronik(va("%s entkommt (Kampf %d).", r.name, ow_nemesis_stufe + 1));
++			}
 +		}
 +		// walks off and vanishes
 +		ow_leaving[n] = level.time + 3000;
@@ -4553,13 +4919,127 @@ index 0000000..8f8e19d
 +		}
 +	}
 +
++	// sets the nemesis entity up: name, health, armour from scars
++	void OW_NemSetup(const int stufe, const char* name, const int extra_hp, const int armor)
++	{
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			gentity_t* e = &g_entities[i];
++			if (ow_event_npc[i] == 2 && OW_IsOurs(e) && e->health > 0 && i != ow_nem_any)
++			{
++				e->fullName = G_NewString(name);
++				const int hp = 300 + stufe * 150 + extra_hp;
++				e->health = e->max_health = hp;
++				e->client->ps.stats[STAT_HEALTH] = e->client->ps.stats[STAT_MAX_HEALTH] = hp;
++				e->client->ps.stats[STAT_ARMOR] = armor;
++				ow_nemesis_ent = i;
++				ow_nem_any = i;
++				ow_nemesis_stufe = stufe;
++				return;
++			}
++		}
++	}
++
++	bool OW_NemRandomKommt(const gentity_t* player, const bool neu)
++	{
++		ow_nemgen_t g;
++		OW_NemGen(g);
++		const int stufe = OWS_GetWert("nem_stufe");
++		const int macht = OWS_GetWert("nem_macht");
++		const int narben = OWS_GetWert("nem_narben");
++		const char* typ = g.typ;
++		if (macht && OW_NemMachtTyp())
++		{
++			typ = OW_NemMachtTyp();
++		}
++		ow_event_near = stufe >= 4;
++		const int got = OW_EventAttack(player, typ, 1, false, 2);
++		ow_event_near = false;
++		if (got <= 0)
++		{
++			return false;
++		}
++		int nn = 0;
++		for (int b = 1; b < 7; b++)
++		{
++			nn += narben & 1 << b ? 1 : 0;
++		}
++		Q_strncpyz(ow_nem_name, OW_NemAnzeige(), sizeof ow_nem_name);
++		OW_NemSetup(stufe, ow_nem_name, macht ? 150 : 0, nn * 40 > 200 ? 200 : nn * 40);
++		if (stufe >= 3)
++		{
++			OW_EventAttack(player, "human_merc", stufe >= 4 ? 3 : 2, false, 0); // his helpers
++		}
++		const int letzte = OWS_GetWert("nem_letzte");
++		if (neu && OWS_GetWert("nem_rache") > 0)
++		{
++			OW_Holonetz(va("NEMESIS: %s, %s. Er hat geschworen, seinen Bruder zu raechen. \"%s\"", g.name, g.titel, ow_nm_satz[g.charakter][0]));
++			OW_NemChronik(va("Neue Nemesis: %s, %s.", g.name, g.titel));
++		}
++		else if (neu)
++		{
++			OW_Holonetz(va("NEMESIS: %s, %s, hat es auf dich abgesehen. \"%s\"", g.name, g.titel, ow_nm_satz[g.charakter][0]));
++			OW_NemChronik(va("Neue Nemesis: %s, %s.", g.name, g.titel));
++		}
++		else if (macht == 1)
++		{
++			OWS_PutWert("nem_macht", 2);
++			OW_Holonetz(va("NEMESIS: %s ist zurueck - in der Robe eines %s. Rote Klinge. Dieselben Augen. \"Jetzt verstehe ich, was in mir war.\"",
++				g.name, OW_NemMachtTitel()));
++			OW_NemChronik(va("%s kehrt als %s zurueck.", g.name, OW_NemMachtTitel()));
++		}
++		else
++		{
++			const char* satz = letzte > 0 && letzte < 7 && narben & 1 << letzte ? ow_nm_rache[letzte] : ow_nm_satz[g.charakter][1];
++			OW_Holonetz(va("NEMESIS: %s ist zurueck (zum %d. Mal). \"%s\"%s", ow_nem_name, stufe + 1, satz,
++				stufe >= 4 ? " Ein Hinterhalt!" : ""));
++			OW_NemChronik(va("%s taucht wieder auf (Kampf %d).", ow_nem_name, stufe + 1));
++		}
++		return true;
++	}
 +
 +	// the nemesis comes: introduced on the screen (name + health bar), stronger each time, flees at 25 %
-+	bool OW_NemesisKommt(const gentity_t* player, const int ri)
++	bool OW_NemesisKommt(const gentity_t* player, int ri)
 +	{
-+		if (OWS_GetWert("nemesis") <= 0)
++		if (!OW_NemDarf())
 +		{
-+			OWS_PutWert("nemesis", ri + 1);
++			return false;
++		}
++		int wert = OWS_GetWert("nemesis");
++		const bool neu = wert <= 0;
++		if (neu)
++		{
++			// a new one: random (60 %, a brother out for revenge always) or a known hunter of the era
++			if (OWS_GetWert("nem_rache") > 0 || Q_irand(1, 100) <= 60)
++			{
++				OWS_PutWert("nem_seed", Q_irand(1, 0x3fffffff));
++				OWS_PutWert("nem_aera", OW_EraBit());
++				OWS_PutWert("nem_stufe", 0);
++				OWS_PutWert("nem_narben", 0);
++				OWS_PutWert("nem_macht", 0);
++				OWS_PutWert("nem_letzte", 0);
++				wert = 100;
++			}
++			else
++			{
++				wert = ri + 1;
++			}
++			OWS_PutWert("nemesis", wert);
++			OWS_PutWert("nem_zahl", OWS_GetWert("nem_zahl") + 1);
++		}
++		if (wert == 100)
++		{
++			if (!OW_NemRandomKommt(player, neu))
++			{
++				return false;
++			}
++			OW_NemZeit();
++			return true;
++		}
++		ri = wert - 1;
++		if (ri < 0 || ri >= static_cast<int>(sizeof ow_rivalen / sizeof ow_rivalen[0]))
++		{
++			return false;
 +		}
 +		const ow_rivale_t& r = ow_rivalen[ri];
 +		const int stufe = OWS_GetWert(va("nemesis_%s", r.type));
@@ -4570,24 +5050,9 @@ index 0000000..8f8e19d
 +		{
 +			return false;
 +		}
-+		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
-+		{
-+			gentity_t* e = &g_entities[i];
-+			if (ow_event_npc[i] == 2 && OW_IsOurs(e) && e->health > 0)
-+			{
-+				if (!e->fullName)
-+				{
-+					e->fullName = G_NewString(r.name);
-+				}
-+				// stronger every time he comes back
-+				const int hp = 300 + stufe * 150;
-+				e->health = e->max_health = hp;
-+				e->client->ps.stats[STAT_HEALTH] = e->client->ps.stats[STAT_MAX_HEALTH] = hp;
-+				ow_nemesis_ent = i;
-+				ow_nemesis_stufe = stufe;
-+				ow_nemesis_ri = ri;
-+			}
-+		}
++		Q_strncpyz(ow_nem_name, r.name, sizeof ow_nem_name);
++		OW_NemSetup(stufe, r.name, 0, stufe * 25); // better gear every time
++		ow_nemesis_ri = ri;
 +		if (stufe >= 3)
 +		{
 +			OW_EventAttack(player, "human_merc", stufe >= 4 ? 3 : 2, false, 0); // his helpers
@@ -4598,12 +5063,14 @@ index 0000000..8f8e19d
 +		}
 +		else if (stufe > 0)
 +		{
-+			OW_Holonetz(va("NEMESIS: %s ist zurueck (zum %d. Mal) und staerker als vorher. Er will Rache.", r.name, stufe + 1));
++			OW_Holonetz(va("NEMESIS: %s ist zurueck (zum %d. Mal), mit besserer Ausruestung. Er will Rache.", r.name, stufe + 1));
 +		}
 +		else
 +		{
 +			OW_Holonetz(va("NEMESIS: %s hat es auf dich abgesehen. Besiege ihn - oder er kommt immer wieder.", r.name));
 +		}
++		OW_NemChronik(neu ? va("Neue Nemesis: %s.", r.name) : va("%s taucht wieder auf (Kampf %d).", r.name, stufe + 1));
++		OW_NemZeit();
 +		return true;
 +	}
 +
@@ -4706,7 +5173,13 @@ index 0000000..8f8e19d
 +		{
 +			return;
 +		}
-+		if (nem >= 0 && Q_irand(1, 100) <= 30)
++		// v2.32: 5 wanted stars = he comes for sure (after his pause); a random nemesis has no entry in the list
++		const bool sicher = OW_FahndungSterne() >= 5;
++		if (nem == 99 && (sicher || Q_irand(1, 100) <= 30) && OW_NemesisKommt(player, 0))
++		{
++			return;
++		}
++		if (nem >= 0 && nem != 99 && (sicher || Q_irand(1, 100) <= 30))
 +		{
 +			for (int k = 0; k < nf; k++)
 +			{
@@ -5439,6 +5912,142 @@ index 0000000..8f8e19d
 +		}
 +	}
 +
++	// v2.32: entity of a named figure on this map (-1 if none or dead)
++	int OW_FixEnt(const char* name)
++	{
++		for (int i = 0; i < ow_num_fix; i++)
++		{
++			const int n = ow_fix[i].ent;
++			if (n >= MAX_CLIENTS && n < MAX_GENTITIES && !Q_stricmp(ow_fix[i].name, name) && g_entities[n].inuse &&
++				g_entities[n].health > 0)
++			{
++				return n;
++			}
++		}
++		return -1;
++	}
++
++	// v2.32 (Joel 9.12.): Palpatine does not fight to the death in the open world. Hurt badly, he withdraws.
++	void OW_PalpRueckzug(const char* name)
++	{
++		const int n = OW_FixEnt(name);
++		if (n < 0 || ow_kaiser_weg)
++		{
++			return;
++		}
++		gentity_t* e = &g_entities[n];
++		if (e->health >= e->max_health * 70 / 100)
++		{
++			return;
++		}
++		ow_kaiser_weg = true;
++		OW_SetTeam(e, TEAM_NEUTRAL, false);
++		G_ClearEnemy(e);
++		OW_SendAway(n);
++		OW_Holonetz(!Q_stricmp(name, "kanzler")
++			? "CORUSCANT: \"Wachen!\" Der Kanzler zieht sich hinter seine Rotgardisten zurueck. Das wird Folgen haben."
++			: "CORUSCANT: (Ein kaltes Laecheln.) \"Ihr seid nicht der Erste, der es versucht.\" Der Imperator verschwindet in seinem Shuttle.");
++	}
++
++	// v2.32 surprise: an exiled Jedi walks up to the Emperor. The guards step aside, because he WANTS to see him.
++	void OW_KaiserThink(const gentity_t* player)
++	{
++		// the nemesis who gave up waits for the player's decision
++		if (ow_nem_kapitul >= 0)
++		{
++			const gentity_t* k = &g_entities[ow_nem_kapitul];
++			if (OW_IsOurs(k) && k->health > 0)
++			{
++				OW_HoldNpc(ow_nem_kapitul);
++			}
++			else
++			{
++				ow_nem_kapitul = -1;
++			}
++		}
++		OW_PalpRueckzug("kanzler");
++		OW_PalpRueckzug("kaiser");
++		const int szene = OWS_GetWert("kaiser_szene");
++		if (!ow_kaiser_checked && OW_Fraktion() == 3 && szene != 2 && szene != 4)
++		{
++			const int k = OW_FixEnt("kaiser");
++			if (k >= 0 && Distance(player->currentOrigin, g_entities[k].currentOrigin) < 1600.0f)
++			{
++				ow_kaiser_checked = true;
++				ow_kaiser_ruhe = true;
++				OW_Holonetz("CORUSCANT: Die Rotgardisten senken ihre Lanzen und treten zur Seite. Eine Stimme in deinem Kopf, alt und "
++					"freundlich: \"Komm naeher, junger Jedi. Ich habe lange auf dich gewartet.\"");
++			}
++		}
++		// Vader's duel: at 35 % he breaks it off (a legend never dies here)
++		if (ow_kaiser_vader >= 0)
++		{
++			gentity_t* v = &g_entities[ow_kaiser_vader];
++			if (!v->inuse || !v->client)
++			{
++				ow_kaiser_vader = -1;
++				return;
++			}
++			if (v->health > 0 && v->health > v->max_health * 35 / 100)
++			{
++				return;
++			}
++			const int n = ow_kaiser_vader;
++			ow_kaiser_vader = -1;
++			OWS_PutWert("kaiser_szene", 4);
++			OW_RufWortAdd("jedi", 25);
++			OW_RufWortAdd("exil", 25);
++			int m = gi.cvar("ow_moral", "0", CVAR_ARCHIVE)->integer + 10;
++			gi.cvar_set("ow_moral", va("%d", m > 100 ? 100 : m));
++			OW_FahndungDialog(150);
++			OWS_AddDing("Vaders_Umhangfetzen", 1);
++			if (v->health > 0)
++			{
++				ow_event_npc[n] = 0;
++				ow_hostile_until[n] = 0;
++				OW_SetTeam(v, TEAM_NEUTRAL, false);
++				G_ClearEnemy(v);
++				OW_SendAway(n);
++				OW_Holonetz("CORUSCANT: Vader taumelt zurueck. Sein Atem rasselt. \"Das ist... noch nicht vorbei.\" Er zieht sich zurueck. "
++					"Du hast Darth Vader standgehalten. Im ganzen Untergrund fluestern die Ueberlebenden deinen Namen. (+25 Ruf bei den Jedi, Fahndung steigt)");
++			}
++			else
++			{
++				OW_Holonetz("CORUSCANT: Die Maske zerbricht nicht, aber die Ruestung gibt nach. Vader faellt. Der Imperator wird einen neuen "
++					"finden... doch heute hat ein Jedi gesiegt. (+25 Ruf bei den Jedi, Fahndung steigt)");
++			}
++		}
++	}
++
++	// the Vader of the surprise: spawned close, much stronger than a wanted-level Vader
++	int OW_KaiserVader(const gentity_t* player)
++	{
++		const char* typ = OW_NpcExists("md_vader_ep3") ? "md_vader_ep3" : "md_vader";
++		bool vorher[MAX_GENTITIES];
++		for (int i = 0; i < globals.num_entities; i++)
++		{
++			vorher[i] = g_entities[i].inuse;
++		}
++		ow_event_near = true;
++		const int got = OW_EventAttack(player, typ, 1, false, 4);
++		ow_event_near = false;
++		if (got <= 0)
++		{
++			return -1;
++		}
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			gentity_t* e = &g_entities[i];
++			if (e->inuse && !vorher[i] && e->client && e->NPC_type && Q_stristr(e->NPC_type, "vader"))
++			{
++				e->health = e->max_health = 2000;
++				e->client->ps.stats[STAT_HEALTH] = e->client->ps.stats[STAT_MAX_HEALTH] = 2000;
++				return i;
++			}
++		}
++		return -1;
++	}
++
 +	void OW_EventThink(const gentity_t* player)
 +	{
 +		OW_KadettenThink(const_cast<gentity_t*>(player));
@@ -5446,6 +6055,7 @@ index 0000000..8f8e19d
 +		OW_KopfgeldJaeger(player);
 +		OW_FahndungThink(player);
 +		OW_NemesisThink(player);
++		OW_KaiserThink(player);
 +		OW_SynThink(player);
 +		// reward for an event fight: paid when all attackers / enemies of the event are gone
 +		if (ow_event_pay > 0)
@@ -5628,6 +6238,13 @@ index 0000000..8f8e19d
 +	memset(ow_leash_next, 0, sizeof ow_leash_next);
 +	ow_klon_start_done = false;
 +	ow_nemesis_ent = -1;
++	ow_nem_any = -1;
++	ow_nem_kapitul = -1;
++	ow_nem_mod = 0;
++	ow_kaiser_ruhe = false;
++	ow_kaiser_checked = false;
++	ow_kaiser_vader = -1;
++	ow_kaiser_weg = false;
 +	ow_num_legend = 0;
 +	ow_vader_kam = false;
 +	ow_star_lock = 0;
@@ -5885,6 +6502,20 @@ index 0000000..8f8e19d
 +			continue;
 +		}
 +		team_t& pt = e->client->playerTeam;
++		if (OW_PalpFrieden(e) && ow_foreign_angry[i] <= level.time)
++		{
++			// v2.32: Palpatine in the Clone Wars is nobody's enemy (he plays every side)
++			if (pt != TEAM_NEUTRAL)
++			{
++				pt = TEAM_NEUTRAL;
++				e->client->enemyTeam = TEAM_NEUTRAL;
++			}
++			if (e->enemy == pl)
++			{
++				G_ClearEnemy(e);
++			}
++			continue;
++		}
 +		if (pt != TEAM_ENEMY && pt != TEAM_PLAYER)
 +		{
 +			continue;
@@ -6593,8 +7224,20 @@ index 0000000..8f8e19d
 +				else if (ow_event_npc[i] == 2)
 +				{
 +					OWS_PutWert("rivalen_besiegt", OWS_GetWert("rivalen_besiegt") + 1);
++					if (i == ow_nem_any && OW_NemZufall())
++					{
++						// v2.32: a random nemesis is dead. Sometimes his brother swears revenge.
++						const bool bruder = Q_irand(1, 100) <= 50;
++						OW_NemChronik(va("%s ist gefallen.%s", ow_nem_name, bruder ? " Man sagt, er hatte einen Bruder..." : ""));
++						OW_NemEnde(bruder);
++					}
++					else if (i == ow_nem_any)
++					{
++						OW_NemChronik(va("%s ist gefallen.", ow_nem_name));
++					}
 +					OWS_PutWert("nemesis", 0); // a new nemesis may come
 +					ow_nemesis_ent = -1;
++					ow_nem_any = -1;
 +					gi.cvar_set("ow_credits", va("%d", gi.cvar("ow_credits", "0", CVAR_ARCHIVE)->integer + 250));
 +					OW_Holonetz(va("HOLONETZ: Die Gilde meldet: %s ist gefallen. Seine Beute gehoert dir: 250 Credits.",
 +						e->fullName ? e->fullName : "Dein Rivale"));
@@ -7566,6 +8209,10 @@ index 0000000..8f8e19d
 +// short name of a named figure ("" if none), for "dialog figur NAME"
 +const char* OW_FixName(const int entnum)
 +{
++	if (entnum >= MAX_CLIENTS && entnum == ow_nem_kapitul)
++	{
++		return "nemesis"; // v2.32: the nemesis gave up, "dialog figur nemesis"
++	}
 +	if (entnum < MAX_CLIENTS || entnum >= MAX_GENTITIES || ow_fix_of[entnum] < 0)
 +	{
 +		return "";
@@ -7747,7 +8394,7 @@ index 0000000..8f8e19d
 +	{
 +		return false;
 +	}
-+	Q_strncpyz(name, ow_rivalen[ow_nemesis_ri].name, size);
++	Q_strncpyz(name, ow_nem_name[0] ? ow_nem_name : ow_rivalen[ow_nemesis_ri].name, size);
 +	*frac = e->max_health > 0 ? static_cast<float>(e->health) / static_cast<float>(e->max_health) : 0.0f;
 +	*stufe = ow_nemesis_stufe + 1;
 +	return true;
@@ -7756,6 +8403,22 @@ index 0000000..8f8e19d
 +// for the quest log: the current nemesis (name, level), "" = none yet
 +const char* OW_NemesisText()
 +{
++	if (OW_NemZufall())
++	{
++		ow_nemgen_t g;
++		OW_NemGen(g);
++		char narben[200] = { 0 };
++		const int nb = OWS_GetWert("nem_narben");
++		for (int b = 1; b < 7; b++)
++		{
++			if (nb & 1 << b)
++			{
++				Q_strcat(narben, sizeof narben, va("%s%s", narben[0] ? ", " : "", ow_nm_narbe_name[b]));
++			}
++		}
++		return va("%s, %s. Kampf %d von 5.%s%s%s Beim 5. Mal gibt er auf.", OW_NemAnzeige(), g.titel, OWS_GetWert("nem_stufe") + 1,
++			narben[0] ? " Narben: " : "", narben, OWS_GetWert("nem_macht") ? " Die Macht ist in ihm erwacht." : "");
++	}
 +	const int nem = OWS_GetWert("nemesis") - 1;
 +	if (nem < 0 || nem >= static_cast<int>(sizeof ow_rivalen / sizeof ow_rivalen[0]))
 +	{
@@ -8083,12 +8746,104 @@ index 0000000..8f8e19d
 +		helpers++;
 +	}
 +}
++
++
++// v2.32: dialog commands "kaiser X" (the exiled Jedi meets the Emperor) and "nemesis X" (the nemesis gave up)
++void OW_KaiserCmd(const char* what, const int npc)
++{
++	const gentity_t* player = &g_entities[0];
++	if (!Q_stricmp(what, "vader") || !Q_stricmp(what, "kampf"))
++	{
++		ow_kaiser_ruhe = false;
++		OWS_PutWert("kaiser_szene", 1);
++		OW_FixGroupHostile("kaiser");
++		if (npc >= MAX_CLIENTS && npc < MAX_GENTITIES)
++		{
++			ow_hostile_until[npc] = 0;
++			OW_SetTeam(&g_entities[npc], TEAM_NEUTRAL, false);
++			G_ClearEnemy(&g_entities[npc]);
++			OW_SendAway(npc);
++			ow_kaiser_weg = true;
++		}
++		ow_kaiser_vader = OW_KaiserVader(player);
++		OW_Holonetz(ow_kaiser_vader >= 0
++			? "CORUSCANT: Der Imperator hebt eine Hand. \"Lord Vader. Zeigt unserem Gast, was aus seinem Orden geworden ist.\" Schwere Schritte. Ein Atemzug, den jeder Jedi kennt."
++			: "CORUSCANT: \"Wachen.\" Die Rotgardisten greifen an.");
++	}
++	else if (!Q_stricmp(what, "inquisitor"))
++	{
++		gi.cvar_set("ow_fraktion", "6");
++		int m = gi.cvar("ow_moral", "0", CVAR_ARCHIVE)->integer - 40;
++		gi.cvar_set("ow_moral", va("%d", m < -100 ? -100 : m));
++		OWS_PutWert("kaiser_szene", 2);
++		OW_Holonetz("CORUSCANT: Du kniest. Etwas in dir wird still und kalt. Du bist jetzt Inquisitor. Der Grossinquisitor erwartet dich in Vaders Festung.");
++	}
++	else if (!Q_stricmp(what, "gehen"))
++	{
++		OWS_PutWert("kaiser_szene", 3);
++		OW_Holonetz("CORUSCANT: Er laesst dich gehen. Warum? Vielleicht, weil er weiss, dass du wiederkommst.");
++	}
++}
++
++void OW_NemesisCmd(const char* what, const int npc)
++{
++	if (npc < MAX_CLIENTS || npc != ow_nem_kapitul)
++	{
++		return;
++	}
++	gentity_t* e = &g_entities[npc];
++	const char* name = ow_nem_name[0] ? ow_nem_name : "Die Nemesis";
++	if (!Q_stricmp(what, "gefangen"))
++	{
++		OWS_AddDing("Gefangener_Nemesis", 1);
++		OW_NemChronik(va("%s wird dein Gefangener.", name));
++		OW_Holonetz(va("NEMESIS: %s ergibt sich. Bring den Gefangenen zu einem Auftraggeber deiner Wahl.", name));
++		OW_NemEnde(false);
++		ow_leaving[npc] = level.time + 1500;
++		ow_next_roam[npc] = 0x7fffffff;
++	}
++	else if (!Q_stricmp(what, "verschont"))
++	{
++		OW_NemChronik(va("Du verschonst %s. Er geht.", name));
++		OW_NemEnde(false);
++		OW_SendAway(npc);
++	}
++	else if (!Q_stricmp(what, "begleiter"))
++	{
++		OW_NemChronik(va("%s schliesst sich dir an.", name));
++		OW_NemEnde(false);
++	}
++	else if (!Q_stricmp(what, "ende"))
++	{
++		OW_NemChronik(va("Du beendest es. %s faellt.", name));
++		OW_NemEnde(false);
++		G_Damage(e, &g_entities[0], &g_entities[0], nullptr, e->currentOrigin, e->health + 100, DAMAGE_NO_PROTECTION, MOD_SABER);
++	}
++}
++
++// v2.32: NPC_Pain hook: how the player hurt the nemesis (scar), and an attack ends the Emperor's truce
++void OW_NemesisTreffer(const gentity_t* self, const gentity_t* other, const int mod)
++{
++	if (!ow_aktiv || !ow_aktiv->integer || !self || !other || other->s.number != 0)
++	{
++		return;
++	}
++	if (self->s.number == ow_nem_any)
++	{
++		ow_nem_mod = mod;
++	}
++	if (ow_kaiser_ruhe && OW_IsOurs(self))
++	{
++		ow_kaiser_ruhe = false;
++		OW_Holonetz("CORUSCANT: Die Rotgardisten heben ihre Lanzen. Die Audienz ist vorbei.");
++	}
++}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..07cceeb
+index 0000000..4a713ca
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,3073 @@
+@@ -0,0 +1,3089 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -8160,6 +8915,8 @@ index 0000000..07cceeb
 +extern int OW_RufWort(const char* seite);
 +extern void OW_RufWortAdd(const char* seite, int n);
 +extern void OW_FahndungDialog(int n);
++extern void OW_NemesisCmd(const char* what, int npc);
++extern void OW_KaiserCmd(const char* what, int npc);
 +extern int OW_FahndungSterne();
 +extern const char* OW_HassText();
 +extern const char* OW_GeheimStern();
@@ -9011,6 +9768,14 @@ index 0000000..07cceeb
 +			else if (!Q_stricmp(w1, "verhoer") && npc_num >= 0)
 +			{
 +				OWV_Command(w2, npc_num); // v2.30 interrogation (goes on at the node it picks)
++			}
++			else if (!Q_stricmp(w1, "nemesis"))
++			{
++				OW_NemesisCmd(w2, npc_num); // v2.32: the nemesis gave up
++			}
++			else if (!Q_stricmp(w1, "kaiser"))
++			{
++				OW_KaiserCmd(w2, npc_num); // v2.32: exiled Jedi meets the Emperor
 +			}
 +			else if (!Q_stricmp(w1, "einsatz"))
 +			{
@@ -11161,6 +11926,12 @@ index 0000000..07cceeb
 +		const float len = r < 9 ? static_cast<float>(r + 1) : static_cast<float>(12 - r);
 +		CG_FillRect(owd_cur_x, owd_cur_y + r, len, 1, gold);
 +	}
++}
++
++// v2.32: readable name of this map, for the nemesis chronicle (g_openworld.cpp)
++const char* OW_KartenTitel()
++{
++	return OWM_Here();
 +}
 diff --git a/code/game/g_openworld_journal.h b/code/game/g_openworld_journal.h
 new file mode 100644
