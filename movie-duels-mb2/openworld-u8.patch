@@ -150,10 +150,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..a39b0ba
+index 0000000..29b6b9c
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,9319 @@
+@@ -0,0 +1,9340 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -1583,6 +1583,19 @@ index 0000000..a39b0ba
 +		return mode == 1 ? t.role == OW_BUERGER || t.role == OW_WACHE : t.role == OW_BUERGER;
 +	}
 +
++	int OW_Fraktion();
++	// v2.35c (Joel 9.12.): a Separatist in the Clone Wars meets many more clone patrols and posts, but only on maps whose
++	// list has clones at all (Coruscant, Kamino ...). Other maps stay as they are.
++	int OW_TypeWeight(const ow_type_t& t)
++	{
++		if (t.seite == OW_SEITE_REPUBLIK && (t.role == OW_TRUPP || t.role == OW_WACHE) && OW_Fraktion() == 7 &&
++			(!ow_aera || ow_aera->integer == 1))
++		{
++			return t.weight * 3;
++		}
++		return t.weight;
++	}
++
 +	const ow_type_t* OW_PickType(const int for_ort = 0)
 +	{
 +		int total = 0;
@@ -1590,7 +1603,7 @@ index 0000000..a39b0ba
 +		{
 +			if (!ow_types[i].hidden && OW_TypeFitsMode(ow_types[i], for_ort) && OW_TypeAvailable(i))
 +			{
-+				total += ow_types[i].weight;
++				total += OW_TypeWeight(ow_types[i]);
 +			}
 +		}
 +		if (total <= 0)
@@ -1602,7 +1615,7 @@ index 0000000..a39b0ba
 +		{
 +			if (!ow_types[i].hidden && OW_TypeFitsMode(ow_types[i], for_ort) && OW_TypeAvailable(i))
 +			{
-+				r -= ow_types[i].weight;
++				r -= OW_TypeWeight(ow_types[i]);
 +				if (r <= 0)
 +				{
 +					return &ow_types[i];
@@ -1700,8 +1713,9 @@ index 0000000..a39b0ba
 +
 +	int OW_PlayerSide()
 +	{
-+		// a clone serves the Republic in the Clone Wars and (by the chip) the Empire afterwards
-+		if (OW_Klasse())
++		// a clone serves the Republic in the Clone Wars and (by the chip) the Empire afterwards.
++		// v2.35c: not as a member of the Separatists (Joel 9.12.: clones ignored him as Separatist)
++		if (OW_Klasse() && !(OW_Fraktion() == 7 && (!ow_aera || ow_aera->integer == 1)))
 +		{
 +			return !ow_aera || ow_aera->integer == 1 ? 1 : 2;
 +		}
@@ -2537,8 +2551,9 @@ index 0000000..a39b0ba
 +		// (lightsaber ignited close by and in sight), or when he attacked their faction in the last minute.
 +		const int ruf = OW_Ruf(t.seite);
 +		const bool law = t.seite == OW_LawSeite();
-+		// good reputation (50+): guards let the player pass even with a drawn weapon
-+		if (rel < 0 && ruf < 50 && OW_SeesSaber(npc))
++		// good reputation (50+): guards let the player pass even with a drawn weapon. v2.35c: only without a faction;
++		// a member of the enemy faction (Separatist vs. clones) is recognised whatever his old reputation was
++		if (rel < 0 && (ruf < 50 || OW_Fraktion() != 0) && OW_SeesSaber(npc))
 +		{
 +			if (law && ow_hostile_until[n] < level.time)
 +			{
@@ -7720,6 +7735,12 @@ index 0000000..a39b0ba
 +		OWF_Befehl();
 +		return true;
 +	}
++	if (!Q_stricmp(cmd, "ow_auftrag"))
++	{
++		extern void OWF_FreierAuftrag();
++		OWF_FreierAuftrag(); // v2.35c
++		return true;
++	}
 +	if (!Q_stricmp(cmd, "ow_syndikat_auftrag"))
 +	{
 +		// star map button: a job of the player's syndicate
@@ -9104,14 +9125,14 @@ index 0000000..a39b0ba
 +		{
 +			seite = a == 1 ? OW_SEITE_REPUBLIK : OW_SEITE_IMPERIUM;
 +			const int l = OW_Legion();
-+			return l > 0 && ow_legionen[l].types[0] ? ow_legionen[l].types : "md_clo_ep2|md_clo1_jt";
++			return l > 0 && ow_legionen[l].types[0] ? ow_legionen[l].types : "md_clo_212th|md_clo1_jt";
 +		}
 +		switch (OW_Fraktion())
 +		{
-+		case 1: seite = OW_SEITE_IMPERIUM; return a == 3 ? "md_clo1_jt|md_clo_ep2" : "stormtrooper|stormtrooper";
++		case 1: seite = OW_SEITE_IMPERIUM; return a == 3 ? "md_clo1_jt|md_clo_212th" : "stormtrooper|stormtrooper";
 +		case 2: seite = OW_SEITE_REBELLEN; return "rebel2|rebel";
 +		case 3: seite = OW_SEITE_REBELLEN; return "rebel2|human_merc"; // the Hidden Path: helpers, no army
-+		case 4: seite = OW_SEITE_REPUBLIK; return "md_clo_ep2|md_clo1_jt";
++		case 4: seite = OW_SEITE_REPUBLIK; return "md_clo_212th|md_clo1_jt"; // Joel 9.12.: only phase 2 clones
 +		case 5: seite = a == 1 ? OW_SEITE_SEPARATISTEN : OW_SEITE_IMPERIUM;
 +			return a == 1 ? "battledroid|md_sbd_am" : "stormtrooper|stormtrooper";
 +		case 6: seite = OW_SEITE_IMPERIUM; return "purge_trooper|purge_trooper";
@@ -12697,10 +12718,10 @@ index 0000000..e8899ea
 +bool OWQ_JIsTracked(const char* name);
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..5617782
+index 0000000..eb0d038
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,4989 @@
+@@ -0,0 +1,5019 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -13767,7 +13788,7 @@ index 0000000..5617782
 +	enum { OWE_AUS = 0, OWE_LEBEND, OWE_BERGEN, OWE_FALLE };
 +	enum { OWE_F_LUEGE = 1, OWE_F_TIPP = 2, OWE_F_TOT = 4, OWE_F_SPURTOT = 8, OWE_F_GNADE = 16, OWE_F_LAUFEN = 32,
 +		OWE_F_HAFT = 64, OWE_F_FINALE = 128, OWE_F_JAGD = 8192,
-+		OWE_F_RIVALE = 16384, OWE_F_FLUCHT = 32768 }; // v2.35: rival was faster / the Jedi fled once // bits 8..12, 16..26: chapter (OWE_FMake)
++		OWE_F_RIVALE = 16384, OWE_F_FLUCHT = 32768, OWE_F_FREI = 1 << 27 }; // v2.35c: free order (no chapter) // v2.35: rival was faster / the Jedi fled once // bits 8..12, 16..26: chapter (OWE_FMake)
 +	// v2.33 (Joel 9.12.: "zu viel Kartenwechsel, Faden A->B->C"): an order stays on ONE planet. Planet + 1 in bits 8..12,
 +	// chapter in bits 16..23, number in the chapter (1..5) in bits 24..26. Old orders have none of these bits.
 +	constexpr int OWE_KAP_LEN = 5; // Joel 9.12.: 5 orders per chapter
@@ -13931,11 +13952,11 @@ index 0000000..5617782
 +		{ 6, 6, OWE_FALLE, "Ein Angebot", "Ein Informant bietet an, uns ein Jedi-Versteck zu verraten. Triff ihn.", "Informant", OWE_HEHLER, "bande", "human_merc|rebel2", "bande", 3, K_STADT, nullptr },
 +		// v2.32 Separatisten (Konfoederation unabhaengiger Systeme, nur Klonkriege). Auftraggeber: General Grievous,
 +		// jeder dritte Bericht geht an Graf Dooku (Joel 9.12.: "FRAKTION CIS IST IMMER NOCH NICHT IM SPIEL")
-+		{ 7, 1, OWE_AUS, "Der Jedi-General", "Ein Jedi-General fuehrt seine Klone gegen unsere Fabriken. Toete ihn und bring mir sein Lichtschwert. *hust*", "Jedi-General", OWE_JEDI, "jedi", "md_clo_ep2", "republik", 3, K_STADT | K_KK, nullptr },
-+		{ 7, 1, OWE_BERGEN, "Die Kommando-Codes", "Ein Kurier der Republik traegt die Codes der Klon-Kommandokette. Hol mir die Datenkarte.", "Kurier der Republik", "md_clo_red_player", "republik", "md_clo_ep2", "republik", 2, K_STADT | K_KK, "Datenkarte" },
++		{ 7, 1, OWE_AUS, "Der Jedi-General", "Ein Jedi-General fuehrt seine Klone gegen unsere Fabriken. Toete ihn und bring mir sein Lichtschwert. *hust*", "Jedi-General", OWE_JEDI, "jedi", "md_clo_212th", "republik", 3, K_STADT | K_KK, nullptr },
++		{ 7, 1, OWE_BERGEN, "Die Kommando-Codes", "Ein Kurier der Republik traegt die Codes der Klon-Kommandokette. Hol mir die Datenkarte.", "Kurier der Republik", "md_clo_red_player", "republik", "md_clo_212th", "republik", 2, K_STADT | K_KK, "Datenkarte" },
 +		{ 7, 1, OWE_LEBEND, "Der wankende Senator", "Ein Senator der Konfoederation will zur Republik ueberlaufen. Der Graf will ihn lebend. Bring ihn zurueck.", "Abtruenniger Senator", "human_merc_key|Merchant", "keine", "md_clo_red_player", "republik", 2, K_STADT, nullptr },
 +		{ 7, 1, OWE_FALLE, "Die Plaene von Kamino", "Ein Waffenschieber bietet Plaene der Klonfabrik auf Kamino an. Triff ihn. Graf Dooku traut ihm nicht.", "Waffenschieber", OWE_HEHLER, "bande", "human_merc", "bande", 3, K_STADT | K_WILD, nullptr },
-+		{ 7, 1, OWE_AUS, "Der Klon-Kommandant", "Ein Klon-Kommandant jagt unsere Droidenkommandos. Beende seine Jagd.", "Klon-Kommandant", "md_clo_ep2", "republik", "md_clo_ep2", "republik", 3, K_STADT | K_KK, nullptr },
++		{ 7, 1, OWE_AUS, "Der Klon-Kommandant", "Ein Klon-Kommandant jagt unsere Droidenkommandos. Beende seine Jagd.", "Klon-Kommandant", "md_clo_212th", "republik", "md_clo_212th", "republik", 3, K_STADT | K_KK, nullptr },
 +		{ 7, 1, OWE_AUS, "Der Blockadebrecher", "Ein Schmuggler fliegt Nachschub fuer die Republik durch unsere Blockade. Er fliegt nie wieder.", "Blockadebrecher", OWE_HEHLER, "bande", "human_merc", "bande", 2, K_STADT | K_WILD, nullptr },
 +	};
 +	// v2.33: written chapter finales (the 5th order of a chapter). Separatist story "Die Schattenhand", chapters 1-4
@@ -13962,7 +13983,7 @@ index 0000000..5617782
 +		{ 7, 4, "duel_kamino", { 7, 1, OWE_AUS, "Der Ueberfall auf Kamino",
 +			"Wir greifen Tipoca City an, die Klonfabrik der Republik. Ich binde ihre Flotte. Du gehst hinein und toetest den "
 +			"Kommandanten der Verteidigung. Ohne ihn faellt die Stadt. *hust*",
-+			"Kommandant der Verteidigung", "md_clo_ep2", "republik", "md_clo_ep2", "republik", 4, K_KK, nullptr } },
++			"Kommandant der Verteidigung", "md_clo_212th", "republik", "md_clo_212th", "republik", 4, K_KK, nullptr } },
 +		// v2.35: Separatisten Kapitel 5-8 (Runde 6). Lore: TCW Staffel 3 (Ventress), Staffel 5 (Onderon), Episode III (Mustafar)
 +		{ 7, 5, "duel_tradefed", { 7, 1, OWE_AUS, "Grievous' Pruefung",
 +			"Graf Dooku haelt viel von dir. Ich nicht. *hust* Komm auf mein Flaggschiff und zeig mir, was du kannst. Ich werde "
@@ -14425,7 +14446,8 @@ index 0000000..5617782
 +		}
 +		else
 +		{
-+			Q_strncpyz(q->title, va("%s: %s", owf_name[a.kind], z->titel), sizeof q->title);
++			Q_strncpyz(q->title, fl & OWE_F_FREI ? va("Auftrag (%s): %s", owf_name[a.kind], z->titel)
++				: va("%s: %s", owf_name[a.kind], z->titel), sizeof q->title);
 +		}
 +		q->contract = true;
 +		q->start = a.start;
@@ -14742,12 +14764,13 @@ index 0000000..5617782
 +		return n;
 +	}
 +
-+	int OWF_Active()
++	// v2.35c (Joel 9.12.: story missions AND normal orders as before): frei = the free order slot, else the story slot
++	int OWF_Active(const bool frei = false)
 +	{
 +		for (int i = 0; i < owb_num; i++)
 +		{
 +			const int v = OWQ_Val(owb[i].name);
-+			if (v >= 0 && v < 100 && owb[i].kind > 0 && owb[i].kind < 10 &&
++			if (v >= 0 && v < 100 && owb[i].kind > 0 && owb[i].kind < 10 && ((owb[i].flags & OWE_F_FREI) != 0) == frei &&
 +				owb[i].kind == gi.cvar("ow_fraktion", "0", CVAR_ARCHIVE)->integer)
 +			{
 +				return i; // v2.32: only an order of the CURRENT faction blocks a new one
@@ -15162,13 +15185,14 @@ index 0000000..5617782
 +		}
 +		return nullptr;
 +	}
-+	const int act = OWF_Active();
++	const bool frei = (flags & OWE_F_FREI) != 0;
++	const int act = OWF_Active(frei);
 +	if (act >= 0)
 +	{
 +		if (!quiet)
 +		{
 +			const owq_quest_t* q = OWQ_Find(owb[act].name);
-+			OWQ_Notify(va("Erst den laufenden Befehl erledigen: %s", q ? q->title : "..."));
++			OWQ_Notify(va("Erst den laufenden %s erledigen: %s", frei ? "Auftrag" : "Story-Befehl", q ? q->title : "..."));
 +		}
 +		return nullptr;
 +	}
@@ -15186,10 +15210,17 @@ index 0000000..5617782
 +		return nullptr;
 +	}
 +	// v2.33 (Joel 9.12.): the order belongs to the faction's chapter: 5 orders on one planet, the 5th is the finale
-+	int kap = OWS_Wert(va("kap_%d", k));
++	int kap = frei ? 0 : OWS_Wert(va("kap_%d", k));
 +	int planet = OWS_Wert(va("kapp_%d", k)) - 1;
 +	int nr = OWS_Wert(va("kapn_%d", k)) + 1;
-+	if (kap <= 0 || !OWE_PlanetPasst(planet))
++	if (frei)
++	{
++		// v2.35c: a free order like before the chapters, but on the planet you are on (no galaxy hopping)
++		const int hier = OWE_PlanetVon(level.mapname);
++		planet = OWE_PlanetPasst(hier) ? hier : -1;
++		nr = 0;
++	}
++	else if (kap <= 0 || !OWE_PlanetPasst(planet))
 +	{
 +		const bool erstes = kap <= 0;
 +		planet = OWE_KapitelPlanet(k, erstes ? -1 : planet);
@@ -15206,9 +15237,9 @@ index 0000000..5617782
 +			OW_Holonetz(va("^3%s^7", OWE_KapitelName(kap, planet)));
 +		}
 +	}
-+	nr = nr < 1 ? 1 : nr > OWE_KAP_LEN ? OWE_KAP_LEN : nr;
++	nr = frei ? 0 : nr < 1 ? 1 : nr > OWE_KAP_LEN ? OWE_KAP_LEN : nr;
 +	// v2.34: the Force trail of this planet is complete: this order leads to the Jedi's hiding place
-+	const bool jagd = planet >= 0 && (k == 1 || k == 5 || k == 6) && OWF_EraBit() != 1 && OWQ_SpurWert(planet) >= 100 &&
++	const bool jagd = !frei && planet >= 0 && (k == 1 || k == 5 || k == 6) && OWF_EraBit() != 1 && OWQ_SpurWert(planet) >= 100 &&
 +		!(nr == OWE_KAP_LEN && OWE_Finale(k, kap));
 +	if (planet >= 0)
 +	{
@@ -15241,8 +15272,8 @@ index 0000000..5617782
 +	}
 +	if (planet >= 0)
 +	{
-+		a.flags |= OWE_FMake(planet, kap, nr) | (nr == OWE_KAP_LEN ? OWE_F_FINALE : 0);
-+		if (nr == OWE_KAP_LEN)
++		a.flags |= OWE_FMake(planet, kap, nr) | (!frei && nr == OWE_KAP_LEN ? OWE_F_FINALE : 0);
++		if (!frei && nr == OWE_KAP_LEN)
 +		{
 +			if (const owe_finale_t* fin = OWE_Finale(k, kap))
 +			{
@@ -15441,6 +15472,11 @@ index 0000000..5617782
 +		return;
 +	}
 +	OWE_KapitelWeiter(kind, fl, wer);
++	if (fl & OWE_F_FREI)
++	{
++		OWQ_Notify("Auftrag erledigt. Neue freie Auftraege gibt es bei jedem Auftraggeber deiner Fraktion (Sternkarte: Freier Auftrag).");
++		return;
++	}
 +	const int n = OWS_Wert(va("frang_%d", kind));
 +	OWQ_Notify(va("Naechstes: %s hat einen neuen Befehl fuer dich (sprich ihn an oder Sternkarte: Befehl holen). "
 +		"Erledigte Befehle: %d.", wer, n));
@@ -15666,6 +15702,11 @@ index 0000000..5617782
 +		OWF_Neu(0, false);
 +		return;
 +	}
++	if (!Q_stricmp(what, "auftrag"))
++	{
++		OWF_Neu(OWE_F_FREI, false); // v2.35c: a free order (no chapter)
++		return;
++	}
 +	if (!Q_stricmp(what, "bericht"))
 +	{
 +		OWE_Bericht(npc);
@@ -15737,6 +15778,10 @@ index 0000000..5617782
 +	if (!Q_stricmp(what, "frei"))
 +	{
 +		return OWF_Active() < 0;
++	}
++	if (!Q_stricmp(what, "auftragfrei"))
++	{
++		return OWF_Active(true) < 0;
 +	}
 +	if (!Q_stricmp(what, "pruefung"))
 +	{
@@ -16084,6 +16129,12 @@ index 0000000..5617782
 +void OWF_Befehl()
 +{
 +	OWF_Neu(0, false);
++}
++
++// v2.35c star map button "Freier Auftrag holen" (console ow_auftrag)
++void OWF_FreierAuftrag()
++{
++	OWF_Neu(OWE_F_FREI, false);
 +}
 +
 +// "brett nimm N" / "brett abgeben"
