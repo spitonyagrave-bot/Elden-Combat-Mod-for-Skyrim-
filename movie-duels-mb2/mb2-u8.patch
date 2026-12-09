@@ -104,7 +104,7 @@ index e0c7a90..6b97b4d 100644
  	"${SPDir}/game/wp_stun_baton.cpp"
  	"${SPDir}/game/wp_thermal.cpp"
 diff --git a/code/game/bg_panimate.cpp b/code/game/bg_panimate.cpp
-index 97f7dfc..1ac1886 100644
+index 97f7dfc..6ed9c1b 100644
 --- a/code/game/bg_panimate.cpp
 +++ b/code/game/bg_panimate.cpp
 @@ -720,6 +720,8 @@ qboolean PM_VelocityForBlockedMove(const playerState_t* ps, vec3_t throw_dir)
@@ -116,8 +116,11 @@ index 97f7dfc..1ac1886 100644
  
  static int PM_AnimLevelForSaberAnim(const int anim_in)
  {
-@@ -3504,6 +3506,11 @@ saberMoveName_t PM_AttackForEnemyPos(const qboolean allow_fb, const qboolean all
+@@ -3502,8 +3504,21 @@ saberMoveName_t PM_AttackForEnemyPos(const qboolean allow_fb, const qboolean all
+ 	return auto_move;
+ }
  
++extern qboolean MB2_DualSingleSaber(const playerState_t* ps);
  qboolean PM_InSecondaryStyle()
  {
 +	if (MB2_StaffSingleBlade(pm->ps))
@@ -125,10 +128,17 @@ index 97f7dfc..1ac1886 100644
 +		// v36: a staff with one blade off is a full single saber (all styles, specials allowed)
 +		return qfalse;
 +	}
++	if (MB2_DualSingleSaber(pm->ps))
++	{
++		// v40 (Joel 9.12.): two sabers with only the first on and a single stance (v38) = a full single saber.
++		// Verified cause: this check returned qtrue for "dual with second saber off", which blocked every
++		// special (jump attacks with space, flips, lunge, katas) in the single stances of two sabers.
++		return qfalse;
++	}
  	if (pm->ps->saber[0].numBlades > 1
  		&& pm->ps->saber[0].singleBladeStyle
  		&& pm->ps->saber[0].stylesForbidden & 1 << pm->ps->saber[0].singleBladeStyle
-@@ -6355,6 +6362,9 @@ extern qboolean PM_InSaberAnim(int anim);
+@@ -6355,6 +6370,9 @@ extern qboolean PM_InSaberAnim(int anim);
  // 1) The invalid bitwise-OR anim exclusion check
  // 2) Parentheses around fatigue flag tests
  //======================================================================
@@ -138,7 +148,7 @@ index 97f7dfc..1ac1886 100644
  void PM_SaberStartTransAnim(const int saberAnimLevel,
  	const int anim_in,
  	float* animSpeed,
-@@ -6381,6 +6391,18 @@ void PM_SaberStartTransAnim(const int saberAnimLevel,
+@@ -6381,6 +6399,18 @@ void PM_SaberStartTransAnim(const int saberAnimLevel,
  		return;
  	}
  
@@ -157,7 +167,7 @@ index 97f7dfc..1ac1886 100644
  	//======================================================================
  	// 1. Base JKA speeds for all modes
  	//======================================================================
-@@ -6820,6 +6842,11 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+@@ -6820,6 +6850,11 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
  	const int anim_hold_m_sec = anim_holdless && time_scale_mod == 1.0f
  		? (anim_dur_m_sec > 1 ? anim_dur_m_sec - 1 : anim_fps)
  		: anim_dur_m_sec;
@@ -170,18 +180,20 @@ index 97f7dfc..1ac1886 100644
  	int anim_start = cur_anim.firstFrame;
  	int anim_end = cur_anim.firstFrame + animations[anim].numFrames;
 diff --git a/code/game/bg_pmove.cpp b/code/game/bg_pmove.cpp
-index ef68241..318a517 100644
+index ef68241..e635f57 100644
 --- a/code/game/bg_pmove.cpp
 +++ b/code/game/bg_pmove.cpp
-@@ -108,6 +108,7 @@ extern saberMoveName_t PM_SaberBackflipAttackMove();
+@@ -108,6 +108,9 @@ extern saberMoveName_t PM_SaberBackflipAttackMove();
  extern qboolean PM_CheckBackflipAttackMove();
  extern saberMoveName_t PM_SaberLungeAttackMove(qboolean fallback_to_normal_lunge);
  extern qboolean PM_InSecondaryStyle();
 +extern qboolean MB2_StaffSingleBlade(const playerState_t* ps);
++extern void MB2_KeepSingleStance(gentity_t* self);
++extern qboolean MB2_InSingleStanceOfPair(const playerState_t* ps);
  extern qboolean PM_KnockDownAnimExtended(int anim);
  extern void G_StartMatrixEffect(const gentity_t* ent, int me_flags = 0, int length = 1000, float time_scale = 0.0f, int spin_time = 0);
  extern void WP_ForcePowerStop(gentity_t* self, forcePowers_t force_power);
-@@ -204,6 +205,10 @@ pmove_t* pm;
+@@ -204,6 +207,10 @@ pmove_t* pm;
  pml_t pml;
  
  // movement parameters
@@ -192,7 +204,7 @@ index ef68241..318a517 100644
  constexpr float pm_stopspeed = 100.0f;
  constexpr float pm_duckScale = 0.50f;
  constexpr float pm_swimScale = 0.50f;
-@@ -1513,7 +1518,7 @@ static qboolean PM_CheckJump()
+@@ -1513,7 +1520,7 @@ static qboolean PM_CheckJump()
  	}
  
  #if METROID_JUMP
@@ -201,7 +213,7 @@ index ef68241..318a517 100644
  	{
  		//  turn off force levitation if grapple is used
  		// also remove protection from a fall
-@@ -4177,11 +4182,11 @@ static void PM_AirMove()
+@@ -4177,11 +4184,11 @@ static void PM_AirMove()
  	if (DotProduct(pm->ps->velocity, wishdir) < 0.0f)
  	{
  		//Encourage deceleration away from the current velocity
@@ -215,7 +227,7 @@ index ef68241..318a517 100644
  	if (p_veh && p_veh->m_pVehicleInfo->type == VH_SPEEDER)
  	{
  		//speeders have more control in air
-@@ -4478,7 +4483,7 @@ static void PM_WalkMove()
+@@ -4478,7 +4485,7 @@ static void PM_WalkMove()
  	}
  	else
  	{
@@ -224,7 +236,7 @@ index ef68241..318a517 100644
  
  		// Wind Affects Acceleration
  		//===================================================
-@@ -15541,7 +15546,7 @@ static void PM_Footsteps()
+@@ -15541,7 +15548,7 @@ static void PM_Footsteps()
  
  				if (pm->ps->weapon == WP_SABER)
  				{
@@ -233,7 +245,7 @@ index ef68241..318a517 100644
  						pm->ps->sprintFuel > 15)
  					{
  						const int sprintAnim = PM_GetSprintAnim(pm);
-@@ -15559,7 +15564,7 @@ static void PM_Footsteps()
+@@ -15559,7 +15566,7 @@ static void PM_Footsteps()
  				} // NON SABER WEAPONS RUNNING
  				else if (pm->ps->weapon == WP_MELEE || pm->ps->weapon == WP_NONE)
  				{
@@ -242,7 +254,7 @@ index ef68241..318a517 100644
  					{
  						if (g_ActivateAnimationStyle && g_ActivateAnimationStyle->integer == 1)
  						{
-@@ -15684,7 +15689,7 @@ static void PM_Footsteps()
+@@ -15684,7 +15691,7 @@ static void PM_Footsteps()
  						if (pm->gent && pm->gent->weaponModel[1] > 0) //they do this themselves
  						{
  							//dual blaster pistols
@@ -251,7 +263,7 @@ index ef68241..318a517 100644
  							{
  								if (g_ActivateAnimationStyle && g_ActivateAnimationStyle->integer == 1)
  								{
-@@ -15727,7 +15732,7 @@ static void PM_Footsteps()
+@@ -15727,7 +15734,7 @@ static void PM_Footsteps()
  						}
  						else
  						{
@@ -260,7 +272,7 @@ index ef68241..318a517 100644
  							{
  								if (g_ActivateAnimationStyle && g_ActivateAnimationStyle->integer == 1)
  								{
-@@ -15780,7 +15785,7 @@ static void PM_Footsteps()
+@@ -15780,7 +15787,7 @@ static void PM_Footsteps()
  						pm->ps->weapon == WP_REBELRIFLE ||
  						pm->ps->weapon == WP_REPEATER)
  					{
@@ -269,7 +281,7 @@ index ef68241..318a517 100644
  						{
  							if (g_ActivateAnimationStyle && g_ActivateAnimationStyle->integer == 1)
  							{
-@@ -15835,7 +15840,7 @@ static void PM_Footsteps()
+@@ -15835,7 +15842,7 @@ static void PM_Footsteps()
  						pm->ps->weapon == WP_DEMP2 ||
  						pm->ps->weapon == WP_Z6_ROTARY_CANNON)
  					{
@@ -278,7 +290,7 @@ index ef68241..318a517 100644
  						{
  							if (g_ActivateAnimationStyle && g_ActivateAnimationStyle->integer == 1)
  							{
-@@ -15887,7 +15892,7 @@ static void PM_Footsteps()
+@@ -15887,7 +15894,7 @@ static void PM_Footsteps()
  						pm->ps->weapon == WP_DET_PACK ||
  						pm->ps->weapon == WP_TRIP_MINE)
  					{
@@ -287,7 +299,30 @@ index ef68241..318a517 100644
  						{
  							if (g_ActivateAnimationStyle && g_ActivateAnimationStyle->integer == 1)
  							{
-@@ -27205,6 +27210,9 @@ static qboolean InSaberDelayAnimation(const int move)
+@@ -24168,8 +24175,8 @@ void PM_SetSaberMove(saberMoveName_t new_move)
+ 					pm->ps->SaberBladeActivate(0, 0);
+ 				}
+ 			}
+-			else
+-			{//turn on all blades on all sabers
++			else if (!((pm->ps->clientNum < MAX_CLIENTS || PM_ControlledByPlayer()) && MB2_InSingleStanceOfPair(pm->ps)))
++			{//turn on all blades on all sabers (v40: not from a single stance of two sabers / staff)
+ 				pm->ps->SaberActivate();
+ 			}
+ 			break;
+@@ -24196,6 +24203,11 @@ void PM_SetSaberMove(saberMoveName_t new_move)
+ 		case LS_DUAL_SPIN_PROTECT:
+ 		case LS_STAFF_SOULCAL:
+ 			//FIXME: probably more...
++			if ((pm->ps->clientNum < MAX_CLIENTS || PM_ControlledByPlayer()) && MB2_InSingleStanceOfPair(pm->ps))
++			{
++				// v40: a special from a single stance of two sabers / staff keeps the stance (first saber/blade is on)
++				break;
++			}
+ 			pm->ps->SaberActivate();
+ 			if (pm->ps->dualSabers && pm->gent->weaponModel[1] == -1)
+ 			{
+@@ -27205,6 +27217,9 @@ static qboolean InSaberDelayAnimation(const int move)
  	return qfalse;
  }
  
@@ -297,7 +332,7 @@ index ef68241..318a517 100644
  static qboolean PM_SaberBlocking()
  {
  	const qboolean is_holding_block_button_and_attack = ((pm->ps->ManualBlockingFlags & (1 << MBF_HOLDINGBLOCKANDATTACK)) != 0) ? qtrue : qfalse;
-@@ -27303,7 +27311,8 @@ static qboolean PM_SaberBlocking()
+@@ -27303,7 +27318,8 @@ static qboolean PM_SaberBlocking()
  					}
  					else if (pm->ps->userInt3 & 1 << FLAG_SLOWBOUNCE && !(pm->ps->userInt3 & 1 <<
  						FLAG_OLDSLOWBOUNCE)
@@ -307,7 +342,7 @@ index ef68241..318a517 100644
  					{
  						//already in the bounce, go into an attack or transition to ready.. should never get here since can't be blocked in a bounce!
  						int next_move = 0;
-@@ -27659,7 +27668,8 @@ static qboolean PM_SaberBlocking()
+@@ -27659,7 +27675,8 @@ static qboolean PM_SaberBlocking()
  						//an actual bounce?  Other bounces before this are actually transitions?
  						pm->ps->saberBlocked = BLOCKED_NONE;
  					}
@@ -317,7 +352,7 @@ index ef68241..318a517 100644
  					{
  						//already in the bounce, go into an attack or transition to ready.. should never get here since can't be blocked in a bounce!
  						int next_move = 0;
-@@ -28238,6 +28248,9 @@ While this is a little different than the Quake 3 code, there is no clean way of
+@@ -28238,6 +28255,9 @@ While this is a little different than the Quake 3 code, there is no clean way of
  // Ultimate goal is to set the sabermove to the proper next location
  // Note that if the resultant animation is NONE, then the animation is essentially "idle", and is set in WP_TorsoAnim
  
@@ -327,7 +362,7 @@ index ef68241..318a517 100644
  int PM_ReturnforQuad(const int quad)
  {
  	switch (quad)
-@@ -29129,6 +29142,7 @@ static void PM_KataAnimationStyle(void)
+@@ -29129,6 +29149,7 @@ static void PM_KataAnimationStyle(void)
  
  static void PM_WeaponLightsaber(void)
  {
@@ -335,7 +370,7 @@ index ef68241..318a517 100644
  	// ----------------------------------------------------------------------
  	// Local state and precomputed flags
  	// ----------------------------------------------------------------------
-@@ -29175,6 +29189,20 @@ static void PM_WeaponLightsaber(void)
+@@ -29175,6 +29196,20 @@ static void PM_WeaponLightsaber(void)
  		return;
  	}
  
@@ -356,7 +391,18 @@ index ef68241..318a517 100644
  	// ----------------------------------------------------------------------
  	// Camera / preblock interruption logic
  	// ----------------------------------------------------------------------
-@@ -29281,8 +29309,24 @@ static void PM_WeaponLightsaber(void)
+@@ -29266,6 +29301,10 @@ static void PM_WeaponLightsaber(void)
+ 	// ----------------------------------------------------------------------
+ 	// Saber style overrides based on weapons and saber configuration.
+ 	// ----------------------------------------------------------------------
++	if (pm->gent && (pm->ps->clientNum < MAX_CLIENTS || PM_ControlledByPlayer()))
++	{
++		MB2_KeepSingleStance(pm->gent); // v40: stance stays after knockdown / push / saber off
++	}
+ 	if ((pm->ps->weapon == WP_SCEPTER) &&
+ 		!pm->ps->dualSabers &&
+ 		pm->gent &&
+@@ -29281,8 +29320,24 @@ static void PM_WeaponLightsaber(void)
  		!pm->ps->saber[0].blade[1].active)
  	{
  		// Single-blade staff: force specified single-blade style.
@@ -383,7 +429,7 @@ index ef68241..318a517 100644
  	}
  	else if (pm->gent
  		&& (pm->ps->clientNum < MAX_CLIENTS || PM_ControlledByPlayer()) // bug fix 2026-11-10: cg.saberAnimLevelPending is the player's style; for NPCs it skipped the checks below, so a dual / staff NPC kept a single-saber style (e.g. fast) whenever the player used dual or staff
-@@ -30026,7 +30070,7 @@ static void PM_WeaponLightsaber(void)
+@@ -30026,7 +30081,7 @@ static void PM_WeaponLightsaber(void)
  			if (curmove >= LS_S_TL2BR && curmove <= LS_S_T2B)
  			{
  				// NPCs never do attack fakes, they always follow through.
@@ -392,7 +438,7 @@ index ef68241..318a517 100644
  				{
  					// NPC: convert start-swing to actual attack swing.
  					newmove = LS_A_TL2BR + (curmove - LS_S_TL2BR);
-@@ -30047,7 +30091,7 @@ static void PM_WeaponLightsaber(void)
+@@ -30047,7 +30102,7 @@ static void PM_WeaponLightsaber(void)
  			else if (PM_SaberInTransition(curmove))
  			{
  				// In a transition, must play sequential attack or exit.
@@ -401,7 +447,7 @@ index ef68241..318a517 100644
  				{
  					// NPCs never stop attacking mid-attack, just follow through.
  					newmove = saberMoveData[curmove].chain_attack;
-@@ -30385,7 +30429,13 @@ static void PM_WeaponLightsaber(void)
+@@ -30385,7 +30440,13 @@ static void PM_WeaponLightsaber(void)
  						// ------------------------------------------------------------------
  						// Prevent repeating blocked attacks when fatigue is low.
  						// ------------------------------------------------------------------
@@ -416,7 +462,7 @@ index ef68241..318a517 100644
  						{
  							if ((PM_SaberInBounce(curmove) || PM_SaberInBrokenParry(curmove)) &&
  								saberMoveData[newmove].startQuad == saberMoveData[curmove].endQuad)
-@@ -30431,9 +30481,12 @@ static void PM_WeaponLightsaber(void)
+@@ -30431,9 +30492,12 @@ static void PM_WeaponLightsaber(void)
  				// ----------------------------------------------------------------------
  				if (newmove != LS_NONE)
  				{
@@ -473,22 +519,23 @@ index f568a2c..7a7ef9b 100644
  	//	pm.tracemask = MASK_PLAYERSOLID;	// used differently for navgen
  	pm.tracemask = ent->clipmask;
 diff --git a/code/game/g_svcmds.cpp b/code/game/g_svcmds.cpp
-index 7fc4268..b654da0 100644
+index 7fc4268..44cfb60 100644
 --- a/code/game/g_svcmds.cpp
 +++ b/code/game/g_svcmds.cpp
-@@ -481,6 +481,11 @@ extern qboolean PM_SaberInAttack(int move);
+@@ -481,6 +481,12 @@ extern qboolean PM_SaberInAttack(int move);
  extern qboolean WP_SaberCanTurnOffSomeBlades(const saberInfo_t* saber);
  extern void NPC_SetAnim(gentity_t* ent, int set_anim_parts, int anim, int set_anim_flags, int i_blend = SETANIM_BLEND_DEFAULT);
  
 +extern qboolean MB2_StaffStanceCycle(gentity_t* self);
 +extern qboolean MB2_DualStyleStep(gentity_t* self);
 +extern void MB2_DualSaberWentOff(gentity_t* self);
++extern void MB2_ForgetSingleStance();
 +extern qboolean MB2_BackhandStance(gentity_t* self, qboolean at_last_single_style);
 +
  static void Svcmd_SaberAttackCycle_f()
  {
  	gentity_t* self = G_GetSelfForPlayerCmd();
-@@ -496,6 +501,11 @@ static void Svcmd_SaberAttackCycle_f()
+@@ -496,6 +502,11 @@ static void Svcmd_SaberAttackCycle_f()
  		return;
  	}
  
@@ -500,7 +547,7 @@ index 7fc4268..b654da0 100644
  	if (self->client->ps.dualSabers)
  	{
  		//can't cycle styles with dualSabers, so just toggle second saber on/off
-@@ -539,6 +549,7 @@ static void Svcmd_SaberAttackCycle_f()
+@@ -539,6 +550,7 @@ static void Svcmd_SaberAttackCycle_f()
  						WP_SaberAddG2SaberModels(self, qfalse);
  					}
  					WP_SaberAddHolsteredG2SaberModels(self, qtrue);
@@ -508,7 +555,7 @@ index 7fc4268..b654da0 100644
  					if (g_ActivateAnimationStyle && g_ActivateAnimationStyle->integer == 1)
  					{
  						if (SVC_Animationstyletable(self).isGalenMarek == qtrue)
-@@ -583,6 +594,16 @@ static void Svcmd_SaberAttackCycle_f()
+@@ -583,9 +595,20 @@ static void Svcmd_SaberAttackCycle_f()
  					self->client->ps.saber[0].Activate();
  				}
  			}
@@ -525,7 +572,11 @@ index 7fc4268..b654da0 100644
  			else
  			{
  				//turn on the second one
-@@ -593,6 +614,11 @@ static void Svcmd_SaberAttackCycle_f()
++				MB2_ForgetSingleStance(); // v40: both sabers chosen on purpose
+ 				self->client->ps.saber[1].Activate();
+ 				G_RemoveHolsterModels(self);
+ 				WP_SaberAddG2SaberModels(self, qtrue);
+@@ -593,6 +616,11 @@ static void Svcmd_SaberAttackCycle_f()
  			return;
  		}
  	}
@@ -769,10 +820,10 @@ index 9d13a6b..755ecbb 100644
  		if (ent->client->ps.saber[0].Active()
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
 new file mode 100644
-index 0000000..1bb9fed
+index 0000000..173f40e
 --- /dev/null
 +++ b/code/game/wp_saber_mb2.cpp
-@@ -0,0 +1,2489 @@
+@@ -0,0 +1,2581 @@
 +/*
 +===========================================================================
 +MB2-style saber blocking layer for Movie Duels (SP).
@@ -2949,6 +3000,7 @@ index 0000000..1bb9fed
 +}
 +
 +static qboolean MB2_StaffPairSwap(gentity_t* self, qboolean at_last_single_style);
++void MB2_ForgetSingleStance();
 +
 +// Stance key with a staff (player). Returns qtrue when it handled the key.
 +qboolean MB2_StaffStanceCycle(gentity_t* self)
@@ -3001,6 +3053,7 @@ index 0000000..1bb9fed
 +			}
 +			G_SoundIndexOnEnt(self, CHAN_WEAPON, ps->saber[0].soundOn);
 +			cur = SS_STAFF;
++			MB2_ForgetSingleStance();
 +		}
 +		else
 +		{
@@ -3122,6 +3175,7 @@ index 0000000..1bb9fed
 +{
 +	const int hp = self->health;
 +	const int fp = self->client->ps.forcePower;
++	MB2_ForgetSingleStance();
 +	WP_RemoveSaber(self, 0);
 +	WP_RemoveSecondSaber(self, 1);
 +	G_ChangePlayerModel(self, npc);
@@ -3183,6 +3237,95 @@ index 0000000..1bb9fed
 +		return qtrue;
 +	}
 +	return qfalse;
++}
++
++// ---------------------------------------------------------------------------
++// v40 (Joel 9.12.: "nach Hinfallen/Wegstecken springt die Haltung zurueck").
++// Verified cause: every automatic re-activation (draw after a knockdown or a push, block, lunge, kata...)
++// calls ps.SaberActivate(), which turns on ALL blades of BOTH sabers. With both on, the style code forces
++// SS_DUAL / SS_STAFF and writes it back into cg.saberAnimLevelPending, so the chosen single stance was lost.
++// Now the player's single stance (dual sabers with one on, or staff with one blade) is remembered; when the
++// saber went off and comes back with everything on, the extra saber/blade goes off again and the stance
++// returns. Switching to both on purpose (stance key) forgets the remembered stance.
++// ---------------------------------------------------------------------------
++static int mb2_keep_style = 0;
++static qboolean mb2_keep_was_off = qfalse;
++extern void WP_SaberAddG2SaberModels(gentity_t* ent, int specific_saber_num);
++extern void WP_SaberAddHolsteredG2SaberModels(gentity_t* ent, int specific_saber_num);
++extern qboolean WP_SaberCanTurnOffSomeBlades(const saberInfo_t* saber);
++
++void MB2_ForgetSingleStance()
++{
++	mb2_keep_style = 0;
++}
++
++void MB2_KeepSingleStance(gentity_t* self)
++{
++	if (!self || self->s.number != 0 || !self->client)
++	{
++		return;
++	}
++	playerState_t* ps = &self->client->ps;
++	if (ps->weapon != WP_SABER)
++	{
++		mb2_keep_was_off = qtrue;
++		return;
++	}
++	const qboolean dual = ps->dualSabers ? qtrue : qfalse;
++	const qboolean staff = !dual && ps->saber[0].numBlades > 1 && WP_SaberCanTurnOffSomeBlades(&ps->saber[0]) ? qtrue : qfalse;
++	if ((!dual || !MB2_DualAllStances()) && (!staff || !MB2_StaffAllStances()))
++	{
++		mb2_keep_style = 0;
++		mb2_keep_was_off = ps->SaberActive() ? qfalse : qtrue;
++		return;
++	}
++	if (!ps->SaberActive() || ps->saberInFlight)
++	{
++		mb2_keep_was_off = ps->SaberActive() ? mb2_keep_was_off : qtrue;
++		return;
++	}
++	const qboolean single = dual ? MB2_DualSingleSaber(ps) : MB2_StaffSingleBlade(ps);
++	if (single)
++	{
++		const int want = cg.saberAnimLevelPending >= SS_FAST && cg.saberAnimLevelPending <= SS_TAVION
++			? cg.saberAnimLevelPending : ps->saberAnimLevel;
++		if (want >= SS_FAST && want <= SS_TAVION)
++		{
++			mb2_keep_style = want;
++		}
++	}
++	else if (mb2_keep_was_off && mb2_keep_style)
++	{
++		// came back on with everything: back to the single stance
++		if (dual)
++		{
++			ps->saber[1].Deactivate();
++			G_RemoveWeaponModels(self);
++			G_RemoveHolsterModels(self);
++			WP_SaberAddG2SaberModels(self, 0);
++			WP_SaberAddHolsteredG2SaberModels(self, 1);
++		}
++		else
++		{
++			for (int b = 1; b < ps->saber[0].numBlades; b++)
++			{
++				ps->saber[0].BladeActivate(b, qfalse);
++			}
++		}
++		ps->saberAnimLevel = mb2_keep_style;
++		cg.saberAnimLevelPending = mb2_keep_style;
++	}
++	else
++	{
++		mb2_keep_style = 0; // both on while the saber stayed on: the player chose it
++	}
++	mb2_keep_was_off = qfalse;
++}
++
++// v40: a special move started from a single stance must not switch on the second saber / blade
++qboolean MB2_InSingleStanceOfPair(const playerState_t* ps)
++{
++	return MB2_DualSingleSaber(ps) || MB2_StaffSingleBlade(ps) ? qtrue : qfalse;
 +}
 +
 +// After the second saber went off: start at blue
