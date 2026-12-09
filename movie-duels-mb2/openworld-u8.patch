@@ -150,10 +150,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..cff807b
+index 0000000..9c6dd00
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,8996 @@
+@@ -0,0 +1,9088 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -189,6 +189,7 @@ index 0000000..cff807b
 +extern void OWQ_Frame();
 +extern bool OWQ_FigureWanted(int quest, int ab, int bis);
 +extern void OWQ_FigureDied(const char* fig, bool einzig);
++extern void OWQ_SpurAdd(const char* map, int n); // v2.34 Machtspur (g_openworld_quest.cpp)
 +extern void OWQ_Reset();
 +extern void OW_OpenJournal();
 +extern int OWB_GildenRang();
@@ -495,6 +496,14 @@ index 0000000..cff807b
 +	// v2.32 Emperor scenario (Joel 9.12.: a surprise when an exiled Jedi visits Palpatine)
 +	bool ow_kaiser_ruhe = false;  // the Emperor ordered his guards to let the exiled Jedi pass
 +	bool ow_kaiser_checked = false;
++	// v2.34 (Joel 9.12.: "Gemetzel lockt Jedi an", Angst-Wert auch bei Sith und Imperium): fear on this map
++	int ow_angst = 0;            // 0..100, killed citizens drive it up
++	int ow_angst_ruf_zeit = 0;   // when the cries were heard (helpers come a little later)
++	bool ow_angst_helfer = false; // helpers came on this map visit
++	bool ow_angst_flucht = false; // "nobody talks here any more" was said
++	bool ow_helfer[MAX_GENTITIES]; // a Jedi (or Rebel) who came to help the people
++	gentity_t* ow_last_trupp[8];
++	int ow_last_trupp_n = 0;
 +	int ow_kaiser_vader = -1;
 +	bool ow_kaiser_weg = false;
 +
@@ -4196,7 +4205,9 @@ index 0000000..cff807b
 +			all[i]->NPC->scriptFlags &= ~SCF_WALKING;
 +			ow_event_npc[all[i]->s.number] = 3; // pursuer
 +			G_SetEnemy(all[i], const_cast<gentity_t*>(player));
++			ow_last_trupp[i] = all[i];
 +		}
++		ow_last_trupp_n = k;
 +		return k;
 +	}
 +
@@ -5986,6 +5997,74 @@ index 0000000..cff807b
 +		return -1;
 +	}
 +
++	// v2.34: the player killed NPC i. A citizen spreads fear; a Jedi who came to help leaves a trail in the Force.
++	void OW_AngstTod(const int i)
++	{
++		const int fk = OW_Fraktion();
++		const bool dunkel = fk == 1 || fk == 5 || fk == 6; // Imperium, Sith, Inquisitorius (Joel 9.12.)
++		if (ow_helfer[i])
++		{
++			ow_helfer[i] = false;
++			if (dunkel)
++			{
++				OWQ_SpurAdd(level.mapname, 30);
++			}
++			if (g_entities[i].client && g_entities[i].client->ps.weapon == WP_SABER)
++			{
++				OWS_AddDing("Lichtschwert_eines_Jedi", 1);
++				OW_Holonetz("JAGD: Der Jedi, der den Leuten helfen wollte, ist gefallen. Du nimmst sein Lichtschwert an dich (Trophaee).");
++			}
++			return;
++		}
++		if (ow_role_of[i] != OW_BUERGER || !dunkel)
++		{
++			return;
++		}
++		ow_angst = ow_angst + 20 > 100 ? 100 : ow_angst + 20;
++		if (ow_angst >= 60 && !ow_angst_helfer && !ow_angst_ruf_zeit)
++		{
++			ow_angst_ruf_zeit = level.time;
++			OW_Holonetz("ANGST: Schreie hallen durch die Strassen. Irgendwo hat jemand sie gehoert... und kommt, um zu helfen.");
++		}
++		if (ow_angst >= 100 && !ow_angst_flucht)
++		{
++			ow_angst_flucht = true;
++			OW_Holonetz("ANGST: Die Leute fliehen vor dir. Hier wird dir heute niemand mehr etwas erzaehlen.");
++		}
++	}
++
++	// v2.34: some seconds after the cries the helpers come: Jedi help where they can (Klonkriege: Jedi of the Order,
++	// after Order 66: survivors, Imperium: a Jedi with Rebels)
++	void OW_AngstThink(const gentity_t* player)
++	{
++		if (!ow_angst_ruf_zeit || ow_angst_helfer || level.time - ow_angst_ruf_zeit < 9000)
++		{
++			return;
++		}
++		ow_angst_helfer = true;
++		const int era = OW_EraBit();
++		const char* jedi = "md_jed1|md_jed2|md_jed3|md_jed4|md_jed5|md_jed6|md_jed8|md_jed9|md_jed10|md_jed11|md_jed13|"
++			"md_jed15|md_jedi_warrior|md_jediknight2_jt|md_jediveteran2_jt";
++		ow_last_trupp_n = 0;
++		OW_SpawnTrupp(player, jedi, era == 1 ? 2 : 1, OW_SEITE_JEDI);
++		for (int k = 0; k < ow_last_trupp_n; k++)
++		{
++			ow_helfer[ow_last_trupp[k]->s.number] = true;
++		}
++		if (era == 4)
++		{
++			ow_last_trupp_n = 0;
++			OW_SpawnTrupp(player, "rebel2|rebel", 2, OW_SEITE_REBELLEN);
++			for (int k = 0; k < ow_last_trupp_n; k++)
++			{
++				ow_helfer[ow_last_trupp[k]->s.number] = true;
++			}
++		}
++		OW_Holonetz(era == 1 ? "ANGST: Zwei Jedi des Ordens stellen sich vor die Leute. \"Das endet hier.\""
++			: era == 2 ? "ANGST: Ein Jedi wirft seine Tarnung ab, um die Leute zu schuetzen. Er hat Order 66 ueberlebt."
++			: "ANGST: Ein Jedi und zwei Rebellen stellen sich dir in den Weg. \"Lauft! Wir halten ihn auf!\"");
++	}
++
 +	// v2.32 (Joel 9.12.): Palpatine does not fight to the death in the open world. Hurt badly, he withdraws.
 +	void OW_PalpRueckzug(const char* name)
 +	{
@@ -6026,6 +6105,7 @@ index 0000000..cff807b
 +		}
 +		OW_PalpRueckzug("kanzler");
 +		OW_PalpRueckzug("kaiser");
++		OW_AngstThink(player);
 +		const int szene = OWS_GetWert("kaiser_szene");
 +		if (!ow_kaiser_checked && OW_Fraktion() == 3 && szene != 2 && szene != 4)
 +		{
@@ -6303,6 +6383,11 @@ index 0000000..cff807b
 +	ow_nem_mod = 0;
 +	ow_kaiser_ruhe = false;
 +	ow_kaiser_checked = false;
++	ow_angst = 0;
++	ow_angst_ruf_zeit = 0;
++	ow_angst_helfer = false;
++	ow_angst_flucht = false;
++	memset(ow_helfer, 0, sizeof ow_helfer);
 +	ow_kaiser_vader = -1;
 +	ow_kaiser_weg = false;
 +	ow_num_legend = 0;
@@ -7285,6 +7370,7 @@ index 0000000..cff807b
 +					}
 +					OW_RufAddSeite(ks, -5);
 +					OW_RufAddSeite(OW_Gegenseite(ks), 2);
++					OW_AngstTod(i);
 +					// organisations put a price on your head (not the law: that is the wanted level)
 +					// v2.32 (Joel 9.12.: "das Kopfgeld fuellt sich zu schnell", 3950 Cr from droids): far less per
 +					// kill, and at most 600 Cr per map visit from kills (OW_KopfgeldKill)
@@ -9150,12 +9236,18 @@ index 0000000..cff807b
 +		}
 +	}
 +}
++
++// v2.34: a named fixed figure's entity for g_openworld_quest.cpp (informant targets), -1 if not alive here
++int OW_FixEntPub(const char* name)
++{
++	return OW_FixEnt(name);
++}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..48586a1
+index 0000000..5514297
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,3135 @@
+@@ -0,0 +1,3172 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -9257,6 +9349,9 @@ index 0000000..48586a1
 +extern const char* OWV_TakeGoto();
 +extern void OWE_Command(const char* what, int npc);
 +extern bool OWE_Check(const char* what, int npc);
++extern int OWP_Liste(char text[][160], char cmds[][64], int max); // v2.34 informants
++extern bool OWP_Check(const char* what, const char* arg);
++extern void OWP_Command(const char* what, const char* arg, int npc);
 +
 +namespace
 +{
@@ -9324,6 +9419,9 @@ index 0000000..48586a1
 +	owd_answer_t owd_answers[OWD_MAX_ANSWERS];
 +	int owd_num_answers = 0;
 +	bool owd_loaded = false;
++	// v2.34: answers of the screen "sp_liste" are made when it opens (the informant's list of known figures)
++	constexpr int OWD_SP_RES = 48;
++	int owd_sp_first = -1;
 +
 +	// the open conversation
 +	bool owd_active = false;
@@ -9559,6 +9657,12 @@ index 0000000..48586a1
 +			}
 +		}
 +		gi.FS_FreeFile(buf);
++		owd_sp_first = -1;
++		if (owd_num_answers + OWD_SP_RES <= OWD_MAX_ANSWERS)
++		{
++			owd_sp_first = owd_num_answers;
++			owd_num_answers += OWD_SP_RES;
++		}
 +		gi.Printf("[OpenWorld] Dialoge: %d Dialoge, %d Knoten, %d Antworten, %d Stil-Varianten, %d Anreden\n",
 +			owd_num_dialogs, owd_num_nodes, owd_num_answers, owd_num_vars, owd_num_anr);
 +	}
@@ -9770,6 +9874,10 @@ index 0000000..48586a1
 +					else if (!Q_stricmp(what, "einsatz"))
 +					{
 +						r = OWE_Check(arg, owd_npc); // v2.30: frei, bericht, lebend, gnade, falle
++					}
++					else if (!Q_stricmp(what, "spitzel"))
++					{
++						r = OWP_Check(arg, neg ? w[4] : w[3]); // v2.34: frei, kat N, geld
 +					}
 +					if (r >= 0 && (neg ? r == 1 : r == 0))
 +					{
@@ -10094,6 +10202,10 @@ index 0000000..48586a1
 +			{
 +				OWE_Command(w2, npc_num); // v2.30 orders: neu, bericht, gefangen, gnade, falle
 +			}
++			else if (!Q_stricmp(w1, "spitzel"))
++			{
++				OWP_Command(w2, w3, npc_num); // v2.34 informants: kat N, wahl I, kaufen, drohen
++			}
 +			else if (!Q_stricmp(w1, "begleiter") && npc_num >= 0)
 +			{
 +				const char* r = OW_BeglCmd(w2, npc_num);
@@ -10371,6 +10483,23 @@ index 0000000..48586a1
 +
 +	void OWD_EnterNode(const int node)
 +	{
++		if (!Q_stricmp(owd_nodes[node].name, "sp_liste") && owd_sp_first >= 0)
++		{
++			// v2.34: one answer per known figure of the chosen group, then "back"
++			static char tx[OWD_SP_RES][160];
++			static char cm[OWD_SP_RES][64];
++			const int n = OWP_Liste(tx, cm, OWD_SP_RES - 1);
++			for (int i = 0; i <= n; i++)
++			{
++				owd_answer_t& a = owd_answers[owd_sp_first + i];
++				memset(&a, 0, sizeof a);
++				Q_strncpyz(a.target, i < n ? "sp_preis" : "sp_kat", sizeof a.target);
++				Q_strncpyz(a.text, i < n ? tx[i] : "Jemand anderes...", sizeof a.text);
++				Q_strncpyz(a.cmds, i < n ? cm[i] : "", sizeof a.cmds);
++			}
++			owd_nodes[node].first_answer = owd_sp_first;
++			owd_nodes[node].num_answers = n + 1;
++		}
 +		owd_node = node;
 +		owd_sel = 0;
 +		const owd_node_t& n = owd_nodes[node];
@@ -12337,10 +12466,10 @@ index 0000000..e8899ea
 +bool OWQ_JIsTracked(const char* name);
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..f2d5a82
+index 0000000..343232b
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,4010 @@
+@@ -0,0 +1,4568 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -12393,6 +12522,8 @@ index 0000000..f2d5a82
 +extern const char* OW_SynKarteFuer(int s, unsigned seed);
 +
 +void OW_FeedPush(const char* text); // g_openworld_dialog.cpp (v2.28 message list)
++void OWQ_SpurAdd(const char* map, int n); // v2.34
++extern int OW_FixEntPub(const char* name);
 +
 +namespace
 +{
@@ -13393,7 +13524,7 @@ index 0000000..f2d5a82
 +	// the order. He reacts to how it went, pays and names the next step.
 +	enum { OWE_AUS = 0, OWE_LEBEND, OWE_BERGEN, OWE_FALLE };
 +	enum { OWE_F_LUEGE = 1, OWE_F_TIPP = 2, OWE_F_TOT = 4, OWE_F_SPURTOT = 8, OWE_F_GNADE = 16, OWE_F_LAUFEN = 32,
-+		OWE_F_HAFT = 64, OWE_F_FINALE = 128 };
++		OWE_F_HAFT = 64, OWE_F_FINALE = 128, OWE_F_JAGD = 8192 }; // bits 8..12, 16..26: chapter (OWE_FMake)
 +	// v2.33 (Joel 9.12.: "zu viel Kartenwechsel, Faden A->B->C"): an order stays on ONE planet. Planet + 1 in bits 8..12,
 +	// chapter in bits 16..23, number in the chapter (1..5) in bits 24..26. Old orders have none of these bits.
 +	constexpr int OWE_KAP_LEN = 5; // Joel 9.12.: 5 orders per chapter
@@ -13519,6 +13650,7 @@ index 0000000..f2d5a82
 +		{ 1, 4, OWE_LEBEND, "Der ISB-Maulwurf", "Ein Offizier verkauft Flottenplaene an die Rebellen. Das ISB will ihn lebend.", "Verraeterischer Offizier", "ImpOfficer|ST_Officer|Imperial", "keine", "human_merc", "bande", 2, K_STADT | K_IMP, nullptr },
 +		{ 1, 6, OWE_BERGEN, "Gestohlene Plaene", "Ein Schmuggler hat Konstruktionsplaene aus einer Werft gestohlen. Hol die Datenkarte zurueck.", "Schmuggler", OWE_HEHLER, "bande", "human_merc", "bande", 2, K_STADT | K_WILD, "Datenkarte" },
 +		{ 1, 2, OWE_AUS, "Jedi-Fluechtling", "Ein Jedi hat Order 66 ueberlebt. Finde ihn. Das Imperium vergisst nicht.", "Jedi-Fluechtling", OWE_JEDI, "jedi", "", "keine", 0, K_VERSTECK, nullptr },
++		{ 1, 6, OWE_LEBEND, "Ein Jedi fuer das Inquisitorius", "Das Inquisitorius verlangt einen lebenden Jedi. Finden Sie ihn und uebergeben Sie ihn.", "Jedi-Fluechtling", OWE_JEDI, "keine", "human_merc|rebel2", "bande", 2, K_VERSTECK, nullptr },
 +		{ 1, 6, OWE_FALLE, "Der Waffenhaendler", "Ein Waffenhaendler will uns die Lage von Rebellenlagern verkaufen. Triff ihn und hol die Daten ab.", "Waffenhaendler", OWE_HEHLER, "bande", "human_merc", "bande", 3, K_STADT | K_WILD, nullptr },
 +		// Rebellen
 +		{ 2, 4, OWE_AUS, "Der Verhoeroffizier", "Ein imperialer Offizier jagt unsere Zellen und foltert Gefangene. Beende das.", "Imperialer Verhoeroffizier", "ImpOfficer|ST_Officer|Imperial", "imperium", "stormtrooper", "imperium", 3, K_STADT | K_IMP, nullptr },
@@ -13550,6 +13682,8 @@ index 0000000..f2d5a82
 +		{ 6, 6, OWE_AUS, "Meister im Versteck", "Ein Jedi-Meister versteckt sich mit Beschuetzern. Kein Jedi entkommt dem Inquisitorius.", "Jedi-Meister im Versteck", "md_jedimaster3_jt|md_jedimaster5_jt|md_jed4|md_jed15|md_jed1|md_jed_nikto_robed|md_jediveteran3_jt", "jedi", "human_merc|rebel2", "bande", 2, K_VERSTECK, nullptr },
 +		{ 6, 6, OWE_LEBEND, "Der Sympathisant", "Jemand versteckt Jedi. Bring ihn lebend in die Festung. Er wird uns alles erzaehlen.", "Jedi-Sympathisant", "human_merc_key|human_merc|Rodian", "keine", "human_merc", "bande", 1, K_STADT, nullptr },
 +		{ 6, 6, OWE_BERGEN, "Das Holocron", "Ein Jedi-Holocron ist auf dem Schwarzmarkt aufgetaucht. Es gehoert dem Imperator.", "Hehler", OWE_HEHLER, "bande", "human_merc", "bande", 2, K_STADT, "Holocron" },
++		// v2.34 Jedi-Jagd: lebend fangen (Lord Vader will ihn brechen; Lore: so entstand das Inquisitorius)
++		{ 6, 6, OWE_LEBEND, "Lebend fuer Lord Vader", "Lord Vader will diesen Jedi lebend. Gebrochen verraet er uns die anderen.", "Jedi-Fluechtling", OWE_JEDI, "keine", "human_merc|rebel2", "bande", 2, K_VERSTECK, nullptr },
 +		{ 6, 6, OWE_FALLE, "Ein Angebot", "Ein Informant bietet an, uns ein Jedi-Versteck zu verraten. Triff ihn.", "Informant", OWE_HEHLER, "bande", "human_merc|rebel2", "bande", 3, K_STADT, nullptr },
 +		// v2.32 Separatisten (Konfoederation unabhaengiger Systeme, nur Klonkriege). Auftraggeber: General Grievous,
 +		// jeder dritte Bericht geht an Graf Dooku (Joel 9.12.: "FRAKTION CIS IST IMMER NOCH NICHT IM SPIEL")
@@ -14412,6 +14546,8 @@ index 0000000..f2d5a82
 +// ----------------------------------------------------------------------
 +// Called from OW_Init (before the map list is read)
 +// ----------------------------------------------------------------------
++void OWP_Reise();
++void OWP_Frame();
 +void OWQ_Init()
 +{
 +	OWS_Load();
@@ -14436,6 +14572,7 @@ index 0000000..f2d5a82
 +			OWQ_Fail(*q); // deadline missed
 +		}
 +	}
++	OWP_Reise(); // v2.34: the informants report
 +}
 +
 +// ----------------------------------------------------------------------
@@ -14592,6 +14729,9 @@ index 0000000..f2d5a82
 +	return nullptr;
 +}
 +
++int OWQ_SpurWert(int planet);
++void OWQ_SpurSet(int planet, int n);
++
 +// a new order of the player's faction (star map button or the giver). flags: OWE_F_TIPP etc.
 +static owq_quest_t* OWF_Neu(const int flags, const bool quiet)
 +{
@@ -14649,13 +14789,16 @@ index 0000000..f2d5a82
 +		}
 +	}
 +	nr = nr < 1 ? 1 : nr > OWE_KAP_LEN ? OWE_KAP_LEN : nr;
++	// v2.34: the Force trail of this planet is complete: this order leads to the Jedi's hiding place
++	const bool jagd = planet >= 0 && (k == 1 || k == 5 || k == 6) && OWF_EraBit() != 1 && OWQ_SpurWert(planet) >= 100 &&
++		!(nr == OWE_KAP_LEN && OWE_Finale(k, kap));
 +	if (planet >= 0)
 +	{
 +		// a target that fits the planet (a Rebel leader is not hiding in a Sith tomb)
-+		for (int t = 0; t < 24; t++)
++		for (int t = 0; t < 64; t++)
 +		{
 +			const owe_tpl_t* z = OWF_Pick(seed, k);
-+			if (z && OWE_PlanetHatPool(planet, z->pools))
++			if (z && (OWE_PlanetHatPool(planet, z->pools) || t >= 40) && (!jagd || !Q_stricmp(z->types, OWE_JEDI)))
 +			{
 +				break;
 +			}
@@ -14671,6 +14814,13 @@ index 0000000..f2d5a82
 +	a.start = OWS_Wert("reisen");
 +	a.kind = k;
 +	a.flags = flags;
++	if (jagd)
++	{
++		a.flags |= OWE_F_JAGD;
++		OWQ_SpurSet(planet, 0);
++		OW_Holonetz(va("^3MACHTSPUR %s:^7 Die Spur ist vollstaendig. Dieser Befehl fuehrt dich zum Versteck eines Jedi.",
++			owe_planeten[planet].name));
++	}
 +	if (planet >= 0)
 +	{
 +		a.flags |= OWE_FMake(planet, kap, nr) | (nr == OWE_KAP_LEN ? OWE_F_FINALE : 0);
@@ -14777,6 +14927,30 @@ index 0000000..f2d5a82
 +	{
 +		Q_strcat(extra, sizeof extra, " Dass der Informant sterben musste, gefaellt mir nicht.");
 +		moral -= 2;
++	}
++	if (z->typ == OWE_LEBEND && !Q_stricmp(z->types, OWE_JEDI) && !(fl & (OWE_F_TOT | OWE_F_GNADE)))
++	{
++		// v2.34: what becomes of the captured Jedi (Lore: some broke and became Inquisitors)
++		const int was = static_cast<int>(OWE_Hash(a->seed, 9) % 3);
++		const int naechster = OWE_KapitelPlanet(a->kind, OWE_FPlanet(fl));
++		if (was == 0 && naechster >= 0)
++		{
++			OWQ_SpurSet(naechster, OWQ_SpurWert(naechster) + 50);
++			Q_strcat(extra, sizeof extra, va(" Der Gefangene hat geredet: Ein weiterer Jedi versteckt sich auf %s (Machtspur +50).",
++				owe_planeten[naechster].name));
++		}
++		else if (was == 1)
++		{
++			Q_strcat(extra, sizeof extra, " Der Gefangene wurde gebrochen. Das Inquisitorius hat einen neuen Bruder.");
++		}
++		else
++		{
++			Q_strcat(extra, sizeof extra, " Der Gefangene hat geschwiegen. Bis zum Ende.");
++		}
++	}
++	if ((a->kind == 1 || a->kind == 5 || a->kind == 6) && OWF_EraBit() != 1 && OWE_FPlanet(fl) >= 0 && !(fl & OWE_F_JAGD))
++	{
++		OWQ_SpurSet(OWE_FPlanet(fl), OWQ_SpurWert(OWE_FPlanet(fl)) + 10); // every order on the planet: more traces
 +	}
 +	if (strafe && !holo && !Q_stricmp(gb->name, "geber_vader"))
 +	{
@@ -15021,6 +15195,13 @@ index 0000000..f2d5a82
 +	void OWV_Spricht(const int npc)
 +	{
 +		const bool luegt = owv_luegt[npc] && owv_gelesen[npc] == 0;
++		{
++			const int fk = gi.cvar("ow_fraktion", "0", CVAR_ARCHIVE)->integer;
++			if (!luegt && (fk == 1 || fk == 5 || fk == 6) && OWF_EraBit() != 1)
++			{
++				OWQ_SpurAdd(level.mapname, 15); // v2.34: what he says is a piece of the Force trail
++			}
++		}
 +		const char* sicher = owv_gelesen[npc] ? " (Du durchschaust ihn: Das ist die Wahrheit.)" : "";
 +		owq_quest_t* q = nullptr;
 +		owb_auftrag_t* a = nullptr;
@@ -15368,6 +15549,7 @@ index 0000000..f2d5a82
 +}
 +
 +// text placeholders in dialogues: $brett1..$brett5, $rang, $gilde, $figur (short name of the NPC), $auftraege
++const char* OWP_Text();
 +void OWB_Expand(const char* in, char* out, const int size, const int npc)
 +{
 +	out[0] = 0;
@@ -15437,6 +15619,11 @@ index 0000000..f2d5a82
 +		{
 +			rep = OWE_BerichtText();
 +			skip = 9;
++		}
++		else if (!Q_stricmpn(p, "$spitzel", 8))
++		{
++			rep = OWP_Text();
++			skip = 8;
 +		}
 +		else if (!Q_stricmpn(p, "$figur", 6))
 +		{
@@ -15642,6 +15829,7 @@ index 0000000..f2d5a82
 +		return;
 +	}
 +	OWE_HoloFrame();
++	OWP_Frame();
 +	OWQ_UpdateMarker(pl);
 +	for (int i = 0; i < owq_num; i++)
 +	{
@@ -16009,6 +16197,7 @@ index 0000000..f2d5a82
 +	return name && name[0] && !Q_stricmp(name, OWQ_Tracked());
 +}
 +
++void OWP_StatusZeilen();
 +int OWQ_JStatus(owj_row_t* rows, const int max)
 +{
 +	owj_rows = rows;
@@ -16049,6 +16238,7 @@ index 0000000..f2d5a82
 +				OWE_KapitelName(kap, OWS_Wert(va("kapp_%d", fk)) - 1), n, OWE_KAP_LEN, OWE_KAP_LEN));
 +		}
 +	}
++	OWP_StatusZeilen(); // v2.34: Machtspur + informants
 +	if (OW_KlasseKlon())
 +	{
 +		const int l = OW_LegionNow();
@@ -16350,6 +16540,503 @@ index 0000000..f2d5a82
 +	Q_strncpyz(a.map, q->figs[0].map, sizeof a.map); // the map stays the same after a reload
 +	OWQ_Set(*q, 1);
 +	OWQ_Notify(va("Neuer Auftrag: %s", q->title));
++}
++
++// ----------------------------------------------------------------------
++// v2.34 Machtspur (Joel 9.12., Inquisitor-Jedi-Jagd): a trail in the Force per planet, 0..100 %. Interrogations,
++// orders on the planet, a fallen Jedi helper and informants fill it. At 100 % the next order of the Inquisitorius,
++// the Sith or the Empire leads to a Jedi's hiding place (OWF_Neu).
++// ----------------------------------------------------------------------
++int OWQ_SpurWert(const int planet)
++{
++	return planet >= 0 && planet < OWE_NPLANET ? OWS_Wert(va("spur_%d", planet)) : 0;
++}
++
++void OWQ_SpurSet(const int planet, int n)
++{
++	if (planet < 0 || planet >= OWE_NPLANET)
++	{
++		return;
++	}
++	n = n < 0 ? 0 : n > 100 ? 100 : n;
++	const int alt = OWQ_SpurWert(planet);
++	OWS_SetWert(va("spur_%d", planet), n);
++	if (n > alt)
++	{
++		OW_Holonetz(va("^3MACHTSPUR %s:^7 %d %%%s", owe_planeten[planet].name, n,
++			n >= 100 ? ". Genug! Dein naechster Befehl fuehrt zum Versteck eines Jedi." : ""));
++	}
++}
++
++void OWQ_SpurAdd(const char* map, const int n)
++{
++	const int p = OWE_PlanetVon(map);
++	if (p >= 0)
++	{
++		OWQ_SpurSet(p, OWQ_SpurWert(p) + n);
++	}
++}
++
++// ----------------------------------------------------------------------
++// v2.34 Informanten (Joel 9.12.): ask any citizen "Ich brauche Augen und Ohren", pick a known figure from a list
++// (only figures alive in your era), pay (or threaten). The citizen becomes your informant and reports with every
++// journey: 1 the planet, 2 the place and a habit, 3 "he is there NOW" for 2 journeys. Then you confront him.
++// Known characters never die here (lore): beaten below 30 % they flee. The great ones (Yoda, Vader, the Emperor ...)
++// only give rumours. An informant can be found out (dead), a threatened one may sell you (an ambush).
++// ----------------------------------------------------------------------
++namespace
++{
++	struct owp_fig_t
++	{
++		const char* show;
++		const char* types;
++		int eras;          // 1 Klonkriege, 2 nach Order 66, 4 Imperium
++		int kat;           // owp_katname
++		const char* seite;
++		const char* orte;  // "|" maps where he shows up, nullptr = cities and hideouts of the era
++		bool geruecht;     // too great: only rumours
++	};
++	const char* owp_katname[6] = { "Jedi", "Sith und Inquisitoren", "Separatisten", "Imperium", "Rebellen",
++		"Kopfgeldjaeger und Unterwelt" };
++	const owp_fig_t owp_fig[] = {
++		// Jedi (Klonkriege)
++		{ "Meister Yoda", "md_yoda_cw|md_yoda", 1, 0, "jedi", nullptr, true },
++		{ "Mace Windu", "md_windu_tcw|md_windu", 1, 0, "jedi", nullptr, false },
++		{ "Obi-Wan Kenobi", "md_obi_tcw|md_obi_cw", 1, 0, "jedi", nullptr, false },
++		{ "Plo Koon", "md_plo_tcw|md_plo_koon", 1, 0, "jedi", nullptr, false },
++		{ "Aayla Secura", "md_aayla", 1, 0, "jedi", nullptr, false },
++		{ "Luminara Unduli", "md_luminara", 1, 0, "jedi", nullptr, false },
++		{ "Shaak Ti", "md_shaak_ti", 1, 0, "jedi", nullptr, false },
++		{ "Ki-Adi-Mundi", "md_mundi", 1, 0, "jedi", nullptr, false },
++		{ "Quinlan Vos", "md_quinlan", 1, 0, "jedi", "ffa_ns_streets|2010_16|2010_16a|ffa_ns_hideout", false },
++		{ "Ahsoka Tano", "md_ahsoka_tcw", 1, 0, "jedi", nullptr, false },
++		{ "Depa Billaba", "md_depa", 1, 0, "jedi", nullptr, false },
++		{ "Stass Allie", "md_stass_allie", 1, 0, "jedi", nullptr, false },
++		{ "Barriss Offee", "md_barriss_tcw", 1, 0, "jedi", nullptr, false },
++		// Jedi (nach Order 66 / Imperium)
++		{ "Obi-Wan Kenobi (Exil)", "md_obi_exile|md_obi_preanh_desert", 6, 0, "jedi",
++			"duel_tatooine_outpost|ff_tatooine_v1|duel_lars_homestead_day", false },
++		{ "Meister Yoda (Exil)", "md_yoda_ot", 6, 0, "jedi", nullptr, true },
++		{ "Caleb Dume", "md_caleb", 2, 0, "jedi", nullptr, false },
++		{ "Cere Junda", "md_cere", 6, 0, "jedi", nullptr, true },
++		// Sith und Inquisitoren
++		{ "Graf Dooku", "md_dooku_tcw", 1, 1, "sith", nullptr, true },
++		{ "Darth Sidious", "md_sidious_tcw", 1, 1, "sith", nullptr, true },
++		{ "Asajj Ventress", "md_ventress", 1, 1, "sith", nullptr, false },
++		{ "Savage Opress", "md_savage", 1, 1, "sith", "duel_mandalore|duel_mandalore_night|ffa_ns_streets|ffa_ns_hideout", false },
++		{ "Darth Maul", "md_maul_tcw|md_mando_maul", 1, 1, "sith", "duel_mandalore|duel_mandalore_night|ffa_ns_streets|ffa_ns_hideout", false },
++		{ "Darth Vader", "md_vader", 6, 1, "sith", nullptr, true },
++		{ "Imperator Palpatine", "md_emperor", 6, 1, "sith", nullptr, true },
++		{ "Grossinquisitor", "md_inquisitor_rebels", 6, 1, "sith", nullptr, false },
++		{ "Zweite Schwester", "md_2ndsister", 6, 1, "sith", nullptr, false },
++		{ "Fuenfter Bruder", "md_5thbrother", 6, 1, "sith", nullptr, false },
++		{ "Siebte Schwester", "md_7thsister", 6, 1, "sith", nullptr, false },
++		{ "Achter Bruder", "md_8thbrother", 6, 1, "sith", nullptr, false },
++		{ "Neunte Schwester", "md_9thsister", 6, 1, "sith", nullptr, false },
++		{ "Reva (Dritte Schwester)", "md_reva", 6, 1, "sith", "tatooine_rpg|mos_eisley_trap_v1|duel_mos_espa|SJC_JKG_PREVIEW", false },
++		// Separatisten
++		{ "General Grievous", "md_grievous", 1, 2, "separatisten", nullptr, true },
++		{ "Nute Gunray", "md_gunray", 1, 2, "separatisten", "duel_tradefed|duel_onderon_palace", false },
++		{ "Wat Tambor", "md_wat_tambor", 1, 2, "separatisten", "duel_tradefed|duel_geonosis_hangar", false },
++		// Imperium
++		{ "Grossmoff Tarkin", "md_tarkin", 6, 3, "imperium", nullptr, true },
++		{ "Direktor Krennic", "md_krennic", 4, 3, "imperium", "duel_scarif|impfact|ISF", false },
++		{ "Grossadmiral Thrawn", "md_thrawn", 4, 3, "imperium", "ROisd1sp|mp_ImpClass1_SD", false },
++		// Rebellen
++		{ "Ahsoka Tano (Fulcrum)", "md_ahsoka_rebels", 4, 4, "rebellen", nullptr, false },
++		{ "Kanan Jarrus", "md_kanan", 4, 4, "rebellen", nullptr, false },
++		{ "Ezra Bridger", "md_ezra", 4, 4, "rebellen", nullptr, false },
++		{ "Hera Syndulla", "md_hera", 4, 4, "rebellen", nullptr, false },
++		{ "Sabine Wren", "md_sabine", 4, 4, "rebellen", nullptr, false },
++		{ "Cassian Andor", "md_cassian", 4, 4, "rebellen", nullptr, false },
++		{ "Jyn Erso", "md_jyn_erso", 4, 4, "rebellen", nullptr, false },
++		{ "Han Solo", "md_han_anh", 4, 4, "rebellen", "mos_eisley_trap_v1|JKG_Mos_Eisley_Arena|ffa_ns_streets|ffa_bespin_city", false },
++		{ "Luke Skywalker", "md_luke_yavin", 4, 4, "rebellen", nullptr, true },
++		{ "Prinzessin Leia", "md_leia_anh", 4, 4, "rebellen", nullptr, true },
++		// Kopfgeldjaeger und Unterwelt
++		{ "Cad Bane", "md_cadbane", 7, 5, "bande", nullptr, false },
++		{ "Bossk", "md_bossk", 7, 5, "bande", nullptr, false },
++		{ "Embo", "md_embo", 1, 5, "bande", nullptr, false },
++		{ "Hondo Ohnaka", "md_hondo", 7, 5, "bande", "cavrilhu|ffa_ns_streets|ffa_ns_hideout", false },
++		{ "Pre Vizsla", "md_mando_vizsla", 1, 5, "bande", "duel_mandalore|duel_mandalore_night", false },
++	};
++	constexpr int OWP_NFIG = sizeof owp_fig / sizeof owp_fig[0];
++	constexpr int OWP_SLOTS = 3;
++	const char* owp_gewohnheit[] = { "trinkt jede Nacht in derselben Cantina", "trifft sich mit einem Waffenhaendler",
++		"meidet die Hauptstrassen", "wartet auf ein Schiff", "sucht einen Heiler", "kauft Vorraete fuer eine lange Reise" };
++	int owp_kat = 0;
++	int owp_wahl = -1;
++	int owp_preis = 0;
++	char owp_text[400];
++
++	int OWP_Wert(const int slot, const char* w)
++	{
++		return OWS_Wert(va("sp%d_%s", slot, w));
++	}
++
++	void OWP_Set(const int slot, const char* w, const int n)
++	{
++		OWS_SetWert(va("sp%d_%s", slot, w), n);
++	}
++
++	bool OWP_Beobachtet(const int fig)
++	{
++		for (int s = 1; s <= OWP_SLOTS; s++)
++		{
++			if (OWP_Wert(s, "fig") == fig + 1)
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
++	int OWP_FreierSlot()
++	{
++		for (int s = 1; s <= OWP_SLOTS; s++)
++		{
++			if (OWP_Wert(s, "fig") <= 0)
++			{
++				return s;
++			}
++		}
++		return 0;
++	}
++
++	bool OWP_Waehlbar(const int i)
++	{
++		return i >= 0 && i < OWP_NFIG && owp_fig[i].eras & OWF_EraBit() && !OWP_Beobachtet(i);
++	}
++
++	// where the figure shows up (the map changes when he moves on)
++	const char* OWP_Karte(const int fig, const unsigned salt)
++	{
++		const owp_fig_t& f = owp_fig[fig];
++		const char* c[64];
++		int n = 0;
++		static char buf[512];
++		if (f.orte)
++		{
++			Q_strncpyz(buf, f.orte, sizeof buf);
++			for (char* t = strtok(buf, "|"); t && n < 64; t = strtok(nullptr, "|"))
++			{
++				c[n++] = t;
++			}
++		}
++		else
++		{
++			for (const auto& k : owe_karten)
++			{
++				if (k.eras & OWF_EraBit() && k.pools & (K_STADT | K_VERSTECK | K_WILD) && n < 64)
++				{
++					c[n++] = k.map;
++				}
++			}
++		}
++		return n ? c[OWE_Hash(static_cast<unsigned>(fig) * 31u + 7u, salt) % n] : "ffa_ns_streets";
++	}
++
++	const char* OWP_Ort(const char* map)
++	{
++		const int p = OWE_PlanetVon(map);
++		return p >= 0 ? owe_planeten[p].name : OWQ_MapName(map);
++	}
++
++	void OWP_Frei(const int slot)
++	{
++		static const char* w[] = { "fig", "stufe", "reise", "salt", "bis", "name", "droh", "verrat", "id" };
++		for (const char* x : w)
++		{
++			OWP_Set(slot, x, 0);
++		}
++	}
++
++	const char* OWP_Name(const int slot)
++	{
++		return owf_namen[OWP_Wert(slot, "name") % static_cast<int>(sizeof owf_namen / sizeof owf_namen[0])];
++	}
++}
++
++const char* OWP_Text()
++{
++	return owp_text;
++}
++
++// the generated answers of the dialogue screen "sp_liste" (g_openworld_dialog.cpp)
++int OWP_Liste(char text[][160], char cmds[][64], const int max)
++{
++	int n = 0;
++	for (int i = 0; i < OWP_NFIG && n < max; i++)
++	{
++		if (owp_fig[i].kat == owp_kat && OWP_Waehlbar(i))
++		{
++			Com_sprintf(text[n], 160, "%s%s", owp_fig[i].show, owp_fig[i].geruecht ? "  (nur Geruechte)" : "");
++			Com_sprintf(cmds[n], 64, "spitzel wahl %d", i);
++			n++;
++		}
++	}
++	return n;
++}
++
++// "braucht spitzel frei|kat N|geld"
++bool OWP_Check(const char* what, const char* arg)
++{
++	if (!Q_stricmp(what, "frei"))
++	{
++		return OWP_FreierSlot() > 0;
++	}
++	if (!Q_stricmp(what, "kat"))
++	{
++		const int k = atoi(arg);
++		for (int i = 0; i < OWP_NFIG; i++)
++		{
++			if (owp_fig[i].kat == k && OWP_Waehlbar(i))
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++	if (!Q_stricmp(what, "geld"))
++	{
++		return gi.cvar("ow_credits", "0", CVAR_ARCHIVE)->integer >= owp_preis;
++	}
++	return false;
++}
++
++// "spitzel kat N | wahl I | kaufen | drohen"
++void OWP_Command(const char* what, const char* arg, const int npc)
++{
++	if (!Q_stricmp(what, "kat"))
++	{
++		owp_kat = atoi(arg);
++		Com_sprintf(owp_text, sizeof owp_text, "%s... wen genau? (Nur wer in dieser Zeit lebt.)", owp_katname[owp_kat % 6]);
++		return;
++	}
++	if (!Q_stricmp(what, "wahl"))
++	{
++		owp_wahl = atoi(arg);
++		if (!OWP_Waehlbar(owp_wahl))
++		{
++			owp_wahl = -1;
++			Q_strncpyz(owp_text, "Den kenne ich nicht.", sizeof owp_text);
++			return;
++		}
++		static const int preis[6] = { 250, 300, 200, 250, 200, 150 };
++		const owp_fig_t& f = owp_fig[owp_wahl];
++		owp_preis = f.geruecht ? 100 : preis[f.kat % 6];
++		Com_sprintf(owp_text, sizeof owp_text, f.geruecht
++			? "%s? (Er wird blass.) An den kommt niemand heran. Ich kann hoeren, was man sich erzaehlt. Mehr nicht. %d Credits."
++			: "%s... Ich kenne Leute, die Leute kennen. Ich halte die Augen offen und melde mich, sobald ich etwas weiss. %d Credits.",
++			f.show, owp_preis);
++		return;
++	}
++	if (!Q_stricmp(what, "kaufen") || !Q_stricmp(what, "drohen"))
++	{
++		const int slot = OWP_FreierSlot();
++		if (!slot || !OWP_Waehlbar(owp_wahl))
++		{
++			Q_strncpyz(owp_text, "Ich kann nicht noch mehr Leute beobachten.", sizeof owp_text);
++			return;
++		}
++		const bool droh = !Q_stricmp(what, "drohen");
++		if (!droh)
++		{
++			const int cr = gi.cvar("ow_credits", "0", CVAR_ARCHIVE)->integer;
++			if (cr < owp_preis)
++			{
++				Q_strncpyz(owp_text, "Ohne Credits keine Augen.", sizeof owp_text);
++				return;
++			}
++			gi.cvar_set("ow_credits", va("%d", cr - owp_preis));
++		}
++		else
++		{
++			const int m = gi.cvar("ow_moral", "0", CVAR_ARCHIVE)->integer - 3;
++			gi.cvar_set("ow_moral", va("%d", m < -100 ? -100 : m));
++		}
++		const int id = OWS_Wert("sp_id") + 1;
++		OWS_SetWert("sp_id", id);
++		OWP_Frei(slot);
++		OWP_Set(slot, "fig", owp_wahl + 1);
++		OWP_Set(slot, "stufe", 0);
++		OWP_Set(slot, "reise", OWS_Wert("reisen"));
++		OWP_Set(slot, "salt", Q_irand(1, 30000));
++		OWP_Set(slot, "name", Q_irand(0, 999));
++		OWP_Set(slot, "droh", droh ? 1 : 0);
++		OWP_Set(slot, "id", id);
++		Com_sprintf(owp_text, sizeof owp_text, droh
++			? "(Er schluckt.) Schon gut, schon gut! Ich finde %s fuer dich. Ich melde mich. Bitte... tu mir nichts."
++			: "Abgemacht. Ich melde mich ueber das Holonetz, sobald ich etwas ueber %s hoere. Halte dich bereit.",
++			owp_fig[owp_wahl].show);
++		OW_Holonetz(va("INFORMANT: %s beobachtet jetzt fuer dich: %s.", OWP_Name(slot), owp_fig[owp_wahl].show));
++		owp_wahl = -1;
++		return;
++	}
++}
++
++// every journey: the informants come one step closer (or are found out)
++void OWP_Reise()
++{
++	const int reisen = OWS_Wert("reisen");
++	for (int s = 1; s <= OWP_SLOTS; s++)
++	{
++		const int fig = OWP_Wert(s, "fig") - 1;
++		if (fig < 0 || fig >= OWP_NFIG)
++		{
++			continue;
++		}
++		const owp_fig_t& f = owp_fig[fig];
++		const char* wer = OWP_Name(s);
++		if (!(f.eras & OWF_EraBit()))
++		{
++			OW_Holonetz(va("INFORMANT %s: %s lebt nicht in dieser Zeit. Ich gebe auf.", wer, f.show));
++			OWP_Frei(s);
++			continue;
++		}
++		int stufe = OWP_Wert(s, "stufe");
++		const bool droh = OWP_Wert(s, "droh") != 0;
++		const unsigned salt = static_cast<unsigned>(OWP_Wert(s, "salt"));
++		if (stufe < 3 && reisen > OWP_Wert(s, "reise"))
++		{
++			if (Q_irand(1, 100) <= (droh ? 20 : 8))
++			{
++				if (droh && Q_irand(0, 1))
++				{
++					OWP_Set(s, "verrat", 1); // he sold you: the meeting place is a trap
++				}
++				else
++				{
++					OW_Holonetz(va("INFORMANT: %s meldet sich nicht mehr. Man fand ihn in einer Gasse. %s weiss jetzt, dass "
++						"jemand nach ihm sucht.", wer, f.show));
++					OWP_Frei(s);
++					continue;
++				}
++			}
++			stufe++;
++			OWP_Set(s, "stufe", stufe);
++			OWP_Set(s, "reise", reisen);
++			const char* map = OWP_Karte(fig, salt);
++			if (f.geruecht && stufe >= 2)
++			{
++				OW_Holonetz(va("INFORMANT %s: Man erzaehlt sich, %s sei zuletzt bei %s gewesen. Mehr findet niemand heraus. "
++					"Wer zu viele Fragen stellt, verschwindet.", wer, f.show, OWP_Ort(map)));
++				OWP_Frei(s);
++				continue;
++			}
++			if (stufe == 1)
++			{
++				OW_Holonetz(va("INFORMANT %s: Ich habe etwas gehoert. %s ist auf %s.", wer, f.show, OWP_Ort(map)));
++			}
++			else if (stufe == 2)
++			{
++				OW_Holonetz(va("INFORMANT %s: %s %s. Man sieht ihn oft hier: %s.", wer, f.show,
++					owp_gewohnheit[salt % (sizeof owp_gewohnheit / sizeof owp_gewohnheit[0])], OWQ_MapName(map)));
++			}
++			else
++			{
++				OWP_Set(s, "bis", reisen + 2);
++				OW_Holonetz(va("^3INFORMANT %s:^7 JETZT! %s ist hier: %s. Er bleibt nicht lange (noch 2 Reisen).", wer, f.show,
++					OWQ_MapName(map)));
++			}
++		}
++		else if (stufe == 3 && reisen > OWP_Wert(s, "bis"))
++		{
++			OWP_Set(s, "salt", static_cast<int>(salt) + 101);
++			OWP_Set(s, "stufe", 1);
++			OWP_Set(s, "reise", reisen);
++			OW_Holonetz(va("INFORMANT %s: Zu spaet, %s ist weitergezogen. Jetzt ist er auf %s. Ich bleibe dran.", wer, f.show,
++				OWP_Ort(OWP_Karte(fig, salt + 101))));
++			continue;
++		}
++		if (OWP_Wert(s, "stufe") == 3 && !Q_stricmp(OWP_Karte(fig, salt), level.mapname))
++		{
++			const int id = OWP_Wert(s, "id");
++			if (OWP_Wert(s, "verrat"))
++			{
++				for (int w = 0; w < 4; w++)
++				{
++					OW_AddFixedNear("human_merc|Trandoshan|Weequay", va("spf%d_%d", id, w), w ? nullptr : "Haescher", "gegner", "bande",
++						-1, -1, -1, nullptr);
++				}
++				OW_Holonetz(va("INFORMANT: %s ist nicht hier. %s hat dich verkauft. Das ist eine Falle!", f.show, wer));
++				OWP_Frei(s);
++				continue;
++			}
++			OW_AddFixedNear(f.types, va("spz%d", id), f.show, "gegner", f.seite, -1, -1, -1, nullptr);
++			OW_Holonetz(va("^3INFORMANT %s:^7 %s ist hier, irgendwo in der Naehe. Finde ihn.", wer, f.show));
++		}
++	}
++}
++
++// the confrontation: a known figure never dies here (lore). Beaten below 30 % he flees, and you have won.
++void OWP_Frame()
++{
++	for (int s = 1; s <= OWP_SLOTS; s++)
++	{
++		const int fig = OWP_Wert(s, "fig") - 1;
++		if (fig < 0 || fig >= OWP_NFIG || OWP_Wert(s, "stufe") != 3)
++		{
++			continue;
++		}
++		const int ent = OW_FixEntPub(va("spz%d", OWP_Wert(s, "id")));
++		if (ent < 0)
++		{
++			continue;
++		}
++		gentity_t* e = &g_entities[ent];
++		e->flags |= FL_UNDYING;
++		const int max = e->client ? e->client->ps.stats[STAT_MAX_HEALTH] : 100;
++		if (e->health * 10 > max * 3)
++		{
++			continue;
++		}
++		const owp_fig_t& f = owp_fig[fig];
++		OW_SendAway(ent);
++		const int fk = gi.cvar("ow_fraktion", "0", CVAR_ARCHIVE)->integer;
++		gi.cvar_set("ow_credits", va("%d", gi.cvar("ow_credits", "0", CVAR_ARCHIVE)->integer + 300));
++		if (fk > 0 && fk <= 7)
++		{
++			OW_RufWortAdd(owf_ruf[fk], 5);
++		}
++		OW_Holonetz(va("^3GESTELLT:^7 %s ist geschlagen und flieht schwer verwundet. Die Geschichte wird sich an diesen Tag "
++			"erinnern. +300 Credits.", f.show));
++		if (f.kat == 0 && (fk == 1 || fk == 5 || fk == 6))
++		{
++			OWQ_SpurAdd(level.mapname, 25);
++		}
++		OWS_SetWert("gestellt", OWS_Wert("gestellt") + 1);
++		OWP_Frei(s);
++	}
++}
++
++// Holo-Questlog, tab Status
++void OWP_StatusZeilen()
++{
++	for (int p = 0; p < OWE_NPLANET; p++)
++	{
++		const int v = OWQ_SpurWert(p);
++		if (v > 0)
++		{
++			OWJ_Add(OWJ_TEXT, "Machtspur", va("%s: %d %%%s", owe_planeten[p].name, v, v >= 100 ? " (naechster Befehl: Jedi-Versteck)" : ""));
++		}
++	}
++	const int reisen = OWS_Wert("reisen");
++	for (int s = 1; s <= OWP_SLOTS; s++)
++	{
++		const int fig = OWP_Wert(s, "fig") - 1;
++		if (fig < 0 || fig >= OWP_NFIG)
++		{
++			continue;
++		}
++		const int stufe = OWP_Wert(s, "stufe");
++		const char* map = OWP_Karte(fig, static_cast<unsigned>(OWP_Wert(s, "salt")));
++		OWJ_Add(OWJ_TEXT, "Informant", va("%s beobachtet %s. %s", OWP_Name(s), owp_fig[fig].show,
++			stufe <= 0 ? "Noch keine Spur (meldet sich nach der naechsten Reise)."
++			: stufe == 1 ? va("Stufe 1 von 3: auf %s.", OWP_Ort(map))
++			: stufe == 2 ? va("Stufe 2 von 3: oft hier: %s.", OWQ_MapName(map))
++			: va("Stufe 3 von 3: JETZT hier: %s (noch %d Reisen).", OWQ_MapName(map), OWP_Wert(s, "bis") - reisen + 1)));
++	}
 +}
 diff --git a/code/game/g_svcmds.cpp b/code/game/g_svcmds.cpp
 index 44cfb60..65c68bd 100644
