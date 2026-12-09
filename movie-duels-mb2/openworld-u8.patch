@@ -150,10 +150,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..a647174
+index 0000000..ca624e4
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,9431 @@
+@@ -0,0 +1,9648 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -195,6 +195,8 @@ index 0000000..a647174
 +extern void OWH_Laden(int n);
 +extern void OWH_Neu();
 +extern void OWH_InfoAlle();
++extern bool OWQ_HatKampf(int quest);      // v2.37 (g_openworld_quest.cpp)
++extern void OWO_Start(const char* sicht); // v2.37 Order 66 views
 +static void OW_KyberBeute();
 +extern void OW_OpenJournal();
 +extern int OWB_GildenRang();
@@ -1722,6 +1724,10 @@ index 0000000..a647174
 +		// v2.35c: not as a member of the Separatists (Joel 9.12.: clones ignored him as Separatist)
 +		if (OW_Klasse() && !(OW_Fraktion() == 7 && (!ow_aera || ow_aera->integer == 1)))
 +		{
++			if (OWS_GetWert("klon_deserteur") > 0 && ow_aera && ow_aera->integer != 1)
++			{
++				return 1; // v2.37: refused Order 66 (Rex, Gregor): the army hunts him
++			}
 +			return !ow_aera || ow_aera->integer == 1 ? 1 : 2;
 +		}
 +		// a faction decides the side: Imperium, Sith, Inquisitors dark; Rebels and Jedi light
@@ -1890,7 +1896,7 @@ index 0000000..a647174
 +		const bool own = (OW_LawSeite() == OW_SEITE_IMPERIUM && (k == 1 || k == 6)) ||
 +			(OW_LawSeite() == OW_SEITE_REPUBLIK && ((ow_aera && ow_aera->integer == 3 && (k == 1 || k == 6)) ||
 +				(ow_aera && ow_aera->integer == 1 && k == 4)));
-+		if (n > 0 && (own || (OW_Klasse() && OW_LawSeite() != OW_SEITE_SEPARATISTEN)))
++		if (n > 0 && (own || (OW_Klasse() && OW_LawSeite() != OW_SEITE_SEPARATISTEN && OWS_GetWert("klon_deserteur") <= 0)))
 +		{
 +			return; // a clone is never hunted by his own army
 +		}
@@ -2111,6 +2117,7 @@ index 0000000..a647174
 +	// a figure that comes and goes (collector): no saved "gone" mark, gone for this map load
 +	bool ow_fix_fluechtig[OW_MAX_FIX];
 +	bool ow_fix_weg[OW_MAX_FIX];
++	bool ow_fix_tot[OW_MAX_FIX]; // v2.37: a figure of a fight goal ("kampf") died: gone for this map load
 +
 +	void OW_SynHerrCheck(const bool melden)
 +	{
@@ -2161,6 +2168,7 @@ index 0000000..a647174
 +		memset(ow_syn_alarm, 0, sizeof ow_syn_alarm);
 +		memset(ow_fix_fluechtig, 0, sizeof ow_fix_fluechtig);
 +		memset(ow_fix_weg, 0, sizeof ow_fix_weg);
++		memset(ow_fix_tot, 0, sizeof ow_fix_tot);
 +		ow_syn_krieg = -1;
 +		OW_SynHerrCheck(false);
 +		ow_syn_banner = 0;
@@ -3883,6 +3891,10 @@ index 0000000..a647174
 +	bool OW_FixGone(const ow_fix_t& f)
 +	{
 +		const int fi = static_cast<int>(&f - ow_fix);
++		if (fi >= 0 && fi < OW_MAX_FIX && ow_fix_tot[fi])
++		{
++			return true;
++		}
 +		if (fi >= 0 && fi < OW_MAX_FIX && ow_fix_fluechtig[fi])
 +		{
 +			return ow_fix_weg[fi];
@@ -5763,7 +5775,12 @@ index 0000000..a647174
 +		ow_next_roam[n] = 0x7fffffff;
 +		ow_leader_of[n] = 0;
 +		ow_event_npc[n] = 0;
++		if (ow_fix_of[n] >= 0 && ow_fix_of[n] < OW_MAX_FIX)
++		{
++			ow_fix_weg[ow_fix_of[n]] = true; // v2.37: a figure that joins you is not spawned a second time here
++		}
 +		ow_fix_of[n] = -1;
++		ow_hostile_until[n] = 0;
 +		e->client->leader = player;
 +		OW_SetTeam(e, TEAM_PLAYER, true);
 +		e->NPC->scriptFlags &= ~SCF_WALKING;
@@ -7491,6 +7508,10 @@ index 0000000..a647174
 +					{
 +						OWS_SetGone(OW_FixKey(f));
 +					}
++					if (f.quest >= 0 && OWQ_HatKampf(f.quest))
++					{
++						ow_fix_tot[ow_fix_of[i]] = true; // v2.37: stays dead until the next map load
++					}
 +					if (!Q_stricmpn(f.name, "auftrag", 7) && f.show[0])
 +					{
 +						// "Kopf_Neeto_Raal": the proof for Jabba
@@ -7872,6 +7893,11 @@ index 0000000..a647174
 +	if (!Q_stricmp(cmd, "ow_held_laden"))
 +	{
 +		OWH_Laden(gi.argc() > 1 ? atoi(gi.argv(1)) : 0);
++		return true;
++	}
++	if (!Q_stricmp(cmd, "ow_o66"))
++	{
++		OWO_Start(gi.argc() > 1 ? gi.argv(1) : "");
 +		return true;
 +	}
 +	if (!Q_stricmp(cmd, "ow_held_neu"))
@@ -9173,7 +9199,8 @@ index 0000000..a647174
 +		case 3: seite = OW_SEITE_REBELLEN; return "rebel2|human_merc"; // the Hidden Path: helpers, no army
 +		case 4: seite = OW_SEITE_REPUBLIK; return "md_clo_212th|md_clo1_jt"; // Joel 9.12.: only phase 2 clones
 +		case 5: seite = a == 1 ? OW_SEITE_SEPARATISTEN : OW_SEITE_IMPERIUM;
-+			return a == 1 ? "battledroid|md_sbd_am" : "stormtrooper|stormtrooper";
++			// v2.37 (Joel 9.12.): after Order 66 the clones obey the Sith
++			return a == 1 ? "battledroid|md_sbd_am" : a == 3 ? "md_clo1_jt|md_clo_212th" : "stormtrooper|stormtrooper";
 +		case 6: seite = OW_SEITE_IMPERIUM; return "purge_trooper|purge_trooper";
 +		case 7: seite = OW_SEITE_SEPARATISTEN; return "battledroid|md_sbd_am";
 +		default: seite = OW_SEITE_BANDE; return "human_merc|Weequay";
@@ -9585,12 +9612,202 @@ index 0000000..a647174
 +		G_SetEnemy(e, &g_entities[b]);
 +	}
 +}
++
++
++// ======================================================================
++// v2.37 (Joel 9.12.): Order 66 from every view. Helpers for the scenes in quests_o66.txt
++// ======================================================================
++
++// a quest figure with "nahe KURZ": stands with KURZ (same group: "feind" and "kampf" take them all)
++void OW_AddFixedQ(const char* types, const char* name, const char* show, const vec3_t pos, const float yaw,
++	const bool autopos, const char* role, const char* seite, const bool einzig, const int quest, const int ab,
++	const int bis, const char* near)
++{
++	OW_AddFixedImpl(types, name, show, pos, yaw, autopos, role, seite, einzig, quest, ab, bis, near);
++}
++
++// "kampf KURZ": how many of the group are still standing. -1 = the group is not on this map.
++// Followers of the player (a clone who refused the order and joined you) do not count.
++int OW_FixGroupLeft(const char* lead)
++{
++	int li = -1;
++	for (int i = 0; i < ow_num_fix; i++)
++	{
++		if (lead && lead[0] && !Q_stricmp(ow_fix[i].name, lead))
++		{
++			li = i;
++		}
++	}
++	if (li < 0)
++	{
++		return -1;
++	}
++	int n = 0;
++	for (int i = 0; i < ow_num_fix; i++)
++	{
++		const ow_fix_t& f = ow_fix[i];
++		if ((i != li && f.near != li) || f.broken || ow_fix_tot[i] || ow_fix_weg[i])
++		{
++			continue;
++		}
++		if (!OWQ_FigureWanted(f.quest, f.ab, f.bis))
++		{
++			continue;
++		}
++		if (f.ent >= 0)
++		{
++			const gentity_t* e = &g_entities[f.ent];
++			if (!e->inuse || e->health <= 0)
++			{
++				continue;
++			}
++			if (e->client && e->client->leader == &g_entities[0])
++			{
++				continue;
++			}
++		}
++		n++;
++	}
++	return n;
++}
++
++// is the group there at all (somebody of it spawned)? A fight goal only counts once the fight was seen.
++bool OW_FixGroupDa(const char* lead)
++{
++	int li = -1;
++	for (int i = 0; i < ow_num_fix; i++)
++	{
++		if (lead && lead[0] && !Q_stricmp(ow_fix[i].name, lead))
++		{
++			li = i;
++		}
++	}
++	if (li < 0)
++	{
++		return false;
++	}
++	for (int i = 0; i < ow_num_fix; i++)
++	{
++		if ((i == li || ow_fix[i].near == li) && (ow_fix[i].ent >= 0 || ow_fix_tot[i]))
++		{
++			return true;
++		}
++	}
++	return false;
++}
++
++// "stirbt KURZ": a known figure falls in the story (Ki-Adi-Mundi on Mygeeto, the Separatist Council)
++bool OW_FixStirbt(const char* name)
++{
++	for (int i = 0; i < ow_num_fix; i++)
++	{
++		ow_fix_t& f = ow_fix[i];
++		if (Q_stricmp(f.name, name) || f.ent < 0)
++		{
++			continue;
++		}
++		gentity_t* e = &g_entities[f.ent];
++		if (!e->inuse || e->health <= 0)
++		{
++			return false;
++		}
++		ow_fix_tot[i] = true;
++		G_Damage(e, nullptr, nullptr, nullptr, e->currentOrigin, e->health + 1000, DAMAGE_NO_PROTECTION, MOD_UNKNOWN);
++		return true;
++	}
++	return false;
++}
++
++// the figure stays out of the fight (Mundi watches, the council cowers) until "feind" or "stirbt"
++void OW_FixFriedlich(const char* name)
++{
++	const int n = OW_FixEnt(name);
++	if (n >= 0 && g_entities[n].client && g_entities[n].NPC)
++	{
++		ow_hostile_until[n] = 0;
++	}
++}
++
++// "trupp TYPEN N": soldiers that come with the player for this map (Anakin with the 501st on Mustafar)
++int OW_TruppRuf(const char* types, int anzahl, const char* seite_wort)
++{
++	gentity_t* player = &g_entities[0];
++	if (!player->inuse || !player->client || !ow_aktiv || !ow_aktiv->integer)
++	{
++		return 0;
++	}
++	char list[6][48];
++	int nt = 0;
++	char buf[256];
++	Q_strncpyz(buf, types, sizeof buf);
++	for (char* t = strtok(buf, "|"); t && nt < 6; t = strtok(nullptr, "|"))
++	{
++		if (OW_NpcExists(t))
++		{
++			Q_strncpyz(list[nt++], t, sizeof list[0]);
++		}
++	}
++	vec3_t at;
++	if (!nt || !OW_EventSpot(player, at))
++	{
++		return 0;
++	}
++	const int seite = OW_SeiteFromWord(seite_wort) > 0 ? OW_SeiteFromWord(seite_wort) : OW_SEITE_REPUBLIK;
++	vec3_t dir;
++	VectorSubtract(player->currentOrigin, at, dir);
++	dir[2] = 0;
++	VectorNormalize(dir);
++	const float yaw = vectoyaw(dir);
++	const vec3_t right = { dir[1], -dir[0], 0 };
++	anzahl = anzahl < 1 ? 1 : anzahl > 6 ? 6 : anzahl;
++	int got = 0;
++	for (int m = 0; m < anzahl; m++)
++	{
++		vec3_t c, fl;
++		const float side = (m % 2 ? 1.0f : -1.0f) * 55.0f * ((m + 1) / 2);
++		VectorMA(at, side, right, c);
++		c[0] -= 40.0f * dir[0] * (m / 2);
++		c[1] -= 40.0f * dir[1] * (m / 2);
++		c[2] += 24;
++		if (!(m && OW_SpotFits(c) && OW_DropToFloor(c, fl) && fabs(fl[2] - at[2]) < 64.0f))
++		{
++			VectorCopy(at, fl);
++			fl[0] -= 50.0f * m * dir[0];
++			fl[1] -= 50.0f * m * dir[1];
++		}
++		const int ti = OW_EventType(list[m % nt], false, seite);
++		if (ti < 0)
++		{
++			continue;
++		}
++		gentity_t* e = OW_SpawnAt(&ow_types[ti], fl, yaw);
++		if (!e)
++		{
++			continue;
++		}
++		const int n = e->s.number;
++		ow_kadett[n] = true; // the spawner leaves them alone
++		ow_role_of[n] = OW_TRUPP;
++		ow_next_roam[n] = 0x7fffffff;
++		ow_leader_of[n] = 0;
++		ow_event_npc[n] = 0;
++		ow_fix_of[n] = -1;
++		e->client->leader = player;
++		OW_SetTeam(e, TEAM_PLAYER, true);
++		e->NPC->scriptFlags &= ~SCF_WALKING;
++		e->NPC->followDist = 110.0f + 45.0f * m;
++		e->NPC->behaviorState = e->NPC->defaultBehavior = BS_FOLLOW_LEADER;
++		e->NPC->goalEntity = nullptr;
++		got++;
++	}
++	return got;
++}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..2b19bff
+index 0000000..d198442
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,3178 @@
+@@ -0,0 +1,3226 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -9695,6 +9912,7 @@ index 0000000..2b19bff
 +extern bool OWE_Check(const char* what, int npc);
 +extern int OWP_Liste(char text[][160], char cmds[][64], int max); // v2.34 informants
 +extern bool OWP_Check(const char* what, const char* arg);
++extern bool OWO_Befehl(const char* cmd, int npc); // v2.37 (g_openworld_quest.cpp)
 +extern void OWP_Command(const char* what, const char* arg, int npc);
 +
 +namespace
@@ -10397,6 +10615,10 @@ index 0000000..2b19bff
 +		bool leave = false;
 +		for (int c = 0; c < nl; c++)
 +		{
++			if (OWO_Befehl(list[c], npc_num))
++			{
++				continue; // v2.37 Order 66 scene commands
++			}
 +			char w[6][48];
 +			OWD_Words(list[c], w);
 +			const char* w1 = w[0];
@@ -10854,6 +11076,49 @@ index 0000000..2b19bff
 +		const owd_node_t& n = owd_nodes[node];
 +		owd_said[0] = 0;
 +		const char* anr = nullptr;
++		if (OW_AeraIs("order66"))
++		{
++			// v2.37 (Joel 9.12.): after Order 66 the same people speak darker; Coruscant celebrates the Empire.
++			// "anrede o66_STIL" (how they treat you), "anrede o66cor" (Coruscant), "anrede o66" (everywhere else).
++			static const char* cor[] = { "corheights2", "2010_16", "2010_16a", "CoruscantStreets", "dex_club",
++				"EpIIIPalpatineRooftopFinalMap2", "md_ch_palp", "duel_coruscantcity", "duel_coruscantlp", "duel_senate",
++				"duel_office", "duel_jeditemple", "duel_jt_garden", "duel_jt_outside", "duel_jt_training", "duel_jt_tfu" };
++			bool coruscant = false;
++			for (const char* c : cor)
++			{
++				coruscant = coruscant || !Q_stricmp(c, level.mapname);
++			}
++			char st[8][16];
++			const int ns = OW_StilListe(st, 8);
++			char keys[10][24];
++			int nk = 0;
++			for (int k = 0; k < ns && nk < 8; k++)
++			{
++				Com_sprintf(keys[nk++], sizeof keys[0], "o66_%s", st[k]);
++			}
++			if (coruscant)
++			{
++				Q_strncpyz(keys[nk++], "o66cor", sizeof keys[0]);
++			}
++			Q_strncpyz(keys[nk++], "o66", sizeof keys[0]);
++			for (int k = 0; k < nk && !anr; k++)
++			{
++				const char* pick[16];
++				int np = 0;
++				for (int a = 0; a < owd_num_anr && np < 16; a++)
++				{
++					if (owd_anr[a].node == node && !Q_stricmp(owd_anr[a].stil, keys[k]))
++					{
++						pick[np++] = owd_anr[a].text;
++					}
++				}
++				if (np)
++				{
++					anr = pick[Q_irand(0, np - 1)];
++				}
++			}
++		}
++		if (!anr)
 +		{
 +			char st[8][16];
 +			const int ns = OW_StilListe(st, 8);
@@ -12815,10 +13080,10 @@ index 0000000..e8899ea
 +bool OWQ_JIsTracked(const char* name);
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..d7af298
+index 0000000..023c9ee
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,5260 @@
+@@ -0,0 +1,5903 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -12849,6 +13114,8 @@ index 0000000..d7af298
 +extern void OW_AddFixed(const char* types, const char* name, const char* show, const vec3_t pos, float yaw, bool autopos,
 +	const char* role, const char* seite, bool einzig, int quest, int ab, int bis);
 +extern void OW_RunCommandString(const char* cmds, int npc);
++extern void OW_AddFixedQ(const char* types, const char* name, const char* show, const vec3_t pos, float yaw, bool autopos,
++	const char* role, const char* seite, bool einzig, int quest, int ab, int bis, const char* near);
 +extern void OW_AddFixedNear(const char* types, const char* name, const char* show, const char* role, const char* seite,
 +	int quest, int ab, int bis, const char* near);
 +extern const char* OW_FixName(int entnum);
@@ -13125,8 +13392,12 @@ index 0000000..d7af298
 +		OWQ_REDE,
 +		OWQ_BRINGE,
 +		OWQ_TOETE,
-+		OWQ_ORT
++		OWQ_ORT,
++		OWQ_KAMPF, // v2.37: the figure and everyone standing with him ("nahe") are down
++		OWQ_KARTE, // v2.37: done when the player arrives on this map ("reise": he is taken there)
++		OWQ_SCHLUSS // v2.37: the quest ends here (fig = hell|dunkel|neutral)
 +	};
++	int owo_gesetzt_q = -1, owo_gesetzt_zeit = -1; // v2.37: the quest goal set last (for "karte KARTE reise")
 +
 +	struct owq_goal_t
 +	{
@@ -13291,6 +13562,18 @@ index 0000000..d7af298
 +			{ "duel_mustafar", "Mustafar: Separatisten-Bunker [Sternkarte 5: Klonkriege]" }, // v2.35
 +			{ "duel_utapau", "Utapau: Pau City [Sternkarte 5: Klonkriege]" },
 +			{ "duel_utapau_lp", "Utapau: Landeplattform [Sternkarte 5: Klonkriege]" },
++			// v2.37: Order 66 maps (star map page 11)
++			{ "duel_jeditemple", "Coruscant: Jedi-Tempel [Sternkarte 11: Order 66]" },
++			{ "duel_jt_garden", "Coruscant: Tempelgarten [Sternkarte 11: Order 66]" },
++			{ "duel_jt_outside", "Coruscant: vor dem Tempel [Sternkarte 11: Order 66]" },
++			{ "duel_jt_training", "Coruscant: Tempel-Trainingshalle [Sternkarte 11: Order 66]" },
++			{ "duel_jt_tfu", "Coruscant: Tempel-Archiv [Sternkarte 11: Order 66]" },
++			{ "duel_office", "Coruscant: Buero des Kanzlers [Sternkarte 11: Order 66]" },
++			{ "duel_senate", "Coruscant: Senatsrotunde [Sternkarte 11: Order 66]" },
++			{ "duel_coruscantcity", "Coruscant: obere Ebenen [Sternkarte 11: Order 66]" },
++			{ "duel_coruscantlp", "Coruscant: Tempel-Landeplattform [Sternkarte 11: Order 66]" },
++			{ "duel_mygeeto", "Mygeeto: Kristallstadt [Sternkarte 11: Order 66]" },
++			{ "duel_mus_both", "Mustafar: Lavafluss [Sternkarte 11: Order 66]" },
 +			{ "duel_mandalore", "Mandalore: Sundari [Sternkarte 5: Klonkriege]" },
 +			{ "mos_eisley_trap_v1", "Tatooine: Mos Eisley [Sternkarte 2: Tatooine]" },
 +			{ "SJC_JKG_PREVIEW", "Tatooine: Mos Kreetle [Sternkarte 2: Tatooine]" },
@@ -13370,7 +13653,7 @@ index 0000000..d7af298
 +	// which map a goal happens on ("" if unknown)
 +	const char* OWQ_GoalMap(const owq_goal_t& g)
 +	{
-+		if (g.type == OWQ_ORT)
++		if (g.type == OWQ_ORT || g.type == OWQ_KARTE)
 +		{
 +			return g.map;
 +		}
@@ -13440,6 +13723,8 @@ index 0000000..d7af298
 +		const bool was_new = s->val == 0;
 +		s->val = goal;
 +		OWS_Save();
++		owo_gesetzt_q = static_cast<int>(&q - owq);
++		owo_gesetzt_zeit = level.time;
 +		const owq_goal_t* g = OWQ_Goal(q, goal);
 +		const char* where = g ? OWQ_GoalMap(*g) : "";
 +		const char* travel = where[0] && Q_stricmp(where, level.mapname)
@@ -13520,11 +13805,10 @@ index 0000000..d7af298
 +		return true;
 +	}
 +
-+	void OWQ_Load()
++	void OWQ_LoadFile(const char* path)
 +	{
-+		owq_num = 0;
 +		char* buf = nullptr;
-+		const long len = gi.FS_ReadFile("openworld/quests.txt", reinterpret_cast<void**>(&buf));
++		const long len = gi.FS_ReadFile(path, reinterpret_cast<void**>(&buf));
 +		if (len <= 0 || !buf)
 +		{
 +			return;
@@ -13629,6 +13913,7 @@ index 0000000..d7af298
 +				Q_strncpyz(f.map, tok[2], sizeof f.map);
 +				Q_strncpyz(f.show, show[0] ? show : tok[0], sizeof f.show);
 +				int ab = -1, bis = -1;
++				const char* nahe = nullptr;
 +				bool einzig = false, autopos = true;
 +				vec3_t pos = { 0, 0, 0 };
 +				float yaw = 0;
@@ -13646,6 +13931,10 @@ index 0000000..d7af298
 +					{
 +						einzig = true;
 +					}
++					else if (!Q_stricmp(tok[i], "nahe") && i + 1 < nt)
++					{
++						nahe = tok[++i]; // v2.37: stands with this figure (same group)
++					}
 +					else if (!Q_stricmp(tok[i], "bei") && i + 4 < nt)
 +					{
 +						VectorSet(pos, static_cast<float>(atof(tok[i + 1])), static_cast<float>(atof(tok[i + 2])),
@@ -13660,8 +13949,8 @@ index 0000000..d7af298
 +					// figures of quests from another era never show up
 +					if (OWQ_EraOk(*q))
 +					{
-+						OW_AddFixed(tok[1], f.name, f.show, pos, yaw, autopos, tok[3], tok[4], einzig,
-+							static_cast<int>(q - owq), ab, bis);
++						OW_AddFixedQ(tok[1], f.name, f.show, pos, yaw, autopos, tok[3], tok[4], einzig,
++							static_cast<int>(q - owq), ab, bis, nahe);
 +					}
 +				}
 +			}
@@ -13700,6 +13989,25 @@ index 0000000..d7af298
 +				else if (!Q_stricmp(t, "toete"))
 +				{
 +					g.type = OWQ_TOETE;
++					sscanf(rest, "%*d %*s %47s", a1);
++					Q_strncpyz(g.fig, a1, sizeof g.fig);
++				}
++				else if (!Q_stricmp(t, "kampf"))
++				{
++					g.type = OWQ_KAMPF;
++					sscanf(rest, "%*d %*s %47s", a1);
++					Q_strncpyz(g.fig, a1, sizeof g.fig);
++				}
++				else if (!Q_stricmp(t, "karte"))
++				{
++					g.type = OWQ_KARTE;
++					sscanf(rest, "%*d %*s %47s %47s", a1, a2);
++					Q_strncpyz(g.map, a1, sizeof g.map);
++					Q_strncpyz(g.fig, !Q_stricmp(a2, "reise") ? "reise" : "", sizeof g.fig);
++				}
++				else if (!Q_stricmp(t, "schluss"))
++				{
++					g.type = OWQ_SCHLUSS;
 +					sscanf(rest, "%*d %*s %47s", a1);
 +					Q_strncpyz(g.fig, a1, sizeof g.fig);
 +				}
@@ -13751,6 +14059,13 @@ index 0000000..d7af298
 +			}
 +		}
 +		gi.FS_FreeFile(buf);
++	}
++
++	void OWQ_Load()
++	{
++		owq_num = 0;
++		OWQ_LoadFile("openworld/quests.txt");
++		OWQ_LoadFile("openworld/quests_o66.txt"); // v2.37 Order 66 (in the pk3)
 +		gi.Printf("[OpenWorld] Quests: %d geladen\n", owq_num);
 +	}
 +
@@ -15058,7 +15373,13 @@ index 0000000..d7af298
 +// ----------------------------------------------------------------------
 +void OWP_Reise();
 +void OWP_Frame();
-+static int owe_duell_art = 0; // v2.35: 1 Grievous' test, 2 Ventress, 3 Vader on Mustafar
++static int owe_duell_art = 0; // v2.35: 1 Grievous' test, 2 Ventress, 3 Vader on Mustafar, 10 a scene duel (v2.37)
++static void OWO_DuellEnde(int r);
++namespace
++{
++	void OWO_Frame();
++}
++static void OWO_KapitelHaken(int k, int kap_fertig);
 +
 +void OWQ_Init()
 +{
@@ -15418,6 +15739,7 @@ index 0000000..d7af298
 +		OWS_SetWert(va("kapn_%d", k), 0);
 +		OW_Holonetz(va("^3KAPITEL %d ABGESCHLOSSEN.^7 Weiter mit ^3%s^7. %s hat den ersten Befehl fuer dich.", kap,
 +			OWE_KapitelName(kap + 1, p), gbshow));
++		OWO_KapitelHaken(k, kap); // v2.37: the Clone Wars stories lead into Order 66
 +	}
 +	else
 +	{
@@ -15657,7 +15979,7 @@ index 0000000..d7af298
 +	if (!Q_stricmp(wahl, "imperium"))
 +	{
 +		gi.cvar_set("ow_fraktion", "1");
-+		text = "MUSTAFAR: Du oeffnest die Tore des Kontrollraums. Ein Mann in schwarzer Ruestung tritt ein. Hinter dir verstummen "
++		text = "MUSTAFAR: Du oeffnest die Tore des Kontrollraums. Ein junger Mann in schwarzer Robe tritt ein. Hinter dir verstummen "
 +			"die Schreie des Separatistenrats. Spaeter sagt eine kalte Stimme im Holo: \"Das Imperium belohnt Loyalitaet.\" "
 +			"Du dienst jetzt dem Imperium.";
 +		cmds = "moral -10; ruf imperium +15";
@@ -15698,11 +16020,12 @@ index 0000000..d7af298
 +{
 +	if (!Q_stricmp(wahl, "rache"))
 +	{
-+		if (OW_DuellStart(nullptr, "md_vader_ep3|md_vader", 2000, 50, true) >= 0)
++		// v2.37 lore fix: on Mustafar Vader is still Anakin, without the armour (that comes after the duel with Kenobi)
++		if (OW_DuellStart(nullptr, "md_ani_sith|md_ani_sith_robed|md_vader_ep3", 2000, 50, true) >= 0)
 +		{
 +			owe_duell_art = 3;
-+			OW_Holonetz("^3MUSTAFAR:^7 Schwere Schritte. Ein Atemzug, den bald die ganze Galaxis kennt. Darth Vader zuendet sein "
-+				"Lichtschwert. Gunray kreischt und versteckt sich.");
++			OW_Holonetz("^3MUSTAFAR:^7 Ein junger Mann in schwarzer Robe, die Kapuze tief im Gesicht. Anakin Skywalker, jetzt Darth "
++				"Vader, zuendet sein blaues Lichtschwert. Gunray kreischt und versteckt sich.");
 +			OW_SendAway(npc);
 +			return;
 +		}
@@ -15720,6 +16043,11 @@ index 0000000..d7af298
 +	{
 +		const int art = owe_duell_art;
 +		owe_duell_art = 0;
++		if (art == 10)
++		{
++			OWO_DuellEnde(r);
++			return;
++		}
 +		owb_auftrag_t* a = nullptr;
 +		owq_quest_t* q = OWE_StoryAktiv(art, &a);
 +		if (q && a && art == 1)
@@ -16630,6 +16958,7 @@ index 0000000..d7af298
 +	}
 +	OWE_HoloFrame();
 +	OWE_StoryFrame(); // v2.35
++	OWO_Frame();      // v2.37 Order 66 scenes
 +	OWP_Frame();
 +	OWQ_UpdateMarker(pl);
 +	for (int i = 0; i < owq_num; i++)
@@ -18078,6 +18407,585 @@ index 0000000..d7af298
 +		gi.cvar(va("ow_held%d", n), "", CVAR_ARCHIVE);
 +		gi.cvar(va("ow_held%d_info", n), "leer", CVAR_ARCHIVE);
 +	}
++}
++
++// ======================================================================
++// v2.37 (Joel 9.12.): ORDER 66 as a world event, playable from every view.
++// The scenes are quests in openworld/quests_o66.txt (pk3) with dialogues in dialoge.txt. This part gives them
++// the commands they need: the night itself, role changes (Anakin, a clone), story duels, troops, travel.
++// Views: jedi (Mygeeto, twist: the inhibitor chip), klon (Utapau), anakin (office, temple, Mustafar),
++// cis (Mustafar, the whole council in one room), sith (you give the order), and the missions after the night.
++// ======================================================================
++extern int OW_FixGroupLeft(const char* lead);
++extern bool OW_FixGroupDa(const char* lead);
++extern bool OW_FixStirbt(const char* name);
++extern void OW_FixFriedlich(const char* name);
++extern int OW_TruppRuf(const char* types, int anzahl, const char* seite);
++extern bool OW_KyberEinsetzen(const char* farbe);
++
++namespace
++{
++	char owo_reise[64];
++	int owo_reise_zeit = 0;
++	char owo_duell_q[32];
++	int owo_duell_sieg = 0, owo_duell_nieder = 0;
++	int owo_last_time = 0;
++	int owo_ankunft = 0;   // level.time of the arrival on this map
++	bool owo_trupp_done = false;
++
++	struct owo_sicht_t
++	{
++		const char* wort;   // ow_o66 WORT
++		const char* quest;
++		const char* karte;  // first map
++		int aera;           // era at the start (1 = before the night, 3 = after)
++		int fraktion;       // -1 = keep
++		const char* rolle;  // "" = your own hero
++		const char* text;
++	};
++	const owo_sicht_t owo_sichten[] = {
++		{ "jedi", "o66_jedi", "duel_mygeeto", 1, 4, "",
++			"ORDER 66 - JEDI: Mygeeto, an der Seite von Meister Ki-Adi-Mundi und der 21. Nova." },
++		{ "klon", "o66_klon", "duel_utapau", 1, -1, "klon",
++			"ORDER 66 - KLON: Utapau, mit Kommandant Cody und der 212. General Kenobi jagt Grievous." },
++		{ "anakin", "o66_anakin", "duel_office", 1, 0, "anakin",
++			"ORDER 66 - ANAKIN: Palpatines Buero. Meister Windu ist gekommen, um den Kanzler zu verhaften." },
++		{ "cis", "o66_cis", "duel_mustafar", 3, 7, "",
++			"ORDER 66 - SEPARATIST: Mustafar. Der ganze Separatistenrat wartet im Kontrollraum auf Sidious' neuen Schueler." },
++		{ "sith", "o66_sith", "duel_office", 1, 5, "",
++			"ORDER 66 - SITH: Der Kanzler erwartet dich in seinem Buero. Die Klone werden dir gehorchen." },
++		{ "fives", "o66_fives", "duel_kamino", 1, -1, "",
++			"KLONKRIEGE: Fives' Warnung. Kamino, Tipoca City. Ein Klon will dir etwas zeigen." },
++		{ "saeuberung", "o66_saeuberung", "2010_16a", 3, -1, "",
++			"NACH ORDER 66: Saeuberung eines Sektors in der Unterwelt von Coruscant." },
++		{ "belagerung", "o66_belagerung", "ISF", 3, -1, "",
++			"NACH ORDER 66: Die Belagerung. Im imperialen Lager sind machtsensitive Gefangene." },
++		{ "transport", "o66_transport", "ISF", 3, -1, "",
++			"NACH ORDER 66: Der Gefangenentransport. Halte das Lager, bis die Inquisitoren kommen." },
++	};
++
++	const owo_sicht_t* OWO_Sicht(const char* w)
++	{
++		for (const auto& s : owo_sichten)
++		{
++			if (!Q_stricmp(s.wort, w) || !Q_stricmp(s.quest, w))
++			{
++				return &s;
++			}
++		}
++		return nullptr;
++	}
++
++	void OWO_Titel(const char* text)
++	{
++		gi.SendServerCommand(0, va("cp \"%s\"", text));
++	}
++
++	void OWO_Reise(const char* map, const int ms)
++	{
++		Q_strncpyz(owo_reise, map, sizeof owo_reise);
++		owo_reise_zeit = level.time + ms;
++	}
++
++	// sandbox replay: the figures of this quest come back (a named figure that left is remembered as gone)
++	void OWO_Ungone(const owq_quest_t& q)
++	{
++		bool changed = false;
++		for (int f = 0; f < q.num_figs; f++)
++		{
++			for (int i = 0; i < ows_num_tot; i++)
++			{
++				if (!Q_stricmp(ows_tot[i], q.figs[f].name))
++				{
++					memmove(&ows_tot[i], &ows_tot[i + 1], (ows_num_tot - i - 1) * sizeof ows_tot[0]);
++					ows_num_tot--;
++					i--;
++					changed = true;
++				}
++			}
++		}
++		if (changed)
++		{
++			OWS_Save();
++		}
++	}
++
++	// ---- roles: for one night you are Anakin, or a clone. Your own hero is kept and comes back after. ----
++	const char* owo_rcvars[] = { "ow_spieler", "ow_fraktion", "ow_seite", "ow_klasse", "ow_legion", "g_saber_color",
++		"g_saber2_color" };
++
++	void OWO_Rolle(const char* wer)
++	{
++		char aktiv[64] = { 0 };
++		gi.cvar("ow_rolle", "", CVAR_ARCHIVE);
++		gi.Cvar_VariableStringBuffer("ow_rolle", aktiv, sizeof aktiv);
++		if (!Q_stricmp(wer, "zurueck"))
++		{
++			if (!aktiv[0])
++			{
++				return;
++			}
++			char v[MAX_CVAR_VALUE_STRING];
++			for (const char* c : owo_rcvars)
++			{
++				v[0] = 0;
++				gi.Cvar_VariableStringBuffer(va("ow_rolle_%s", c), v, sizeof v);
++				gi.cvar_set(c, v);
++			}
++			gi.Cvar_VariableStringBuffer("ow_rolle_ow_spieler", v, sizeof v);
++			if (v[0])
++			{
++				gi.SendConsoleCommand(va("playermodel %s\n", v));
++			}
++			char c1[64] = { 0 };
++			gi.Cvar_VariableStringBuffer("ow_rolle_g_saber_color", c1, sizeof c1);
++			if (c1[0])
++			{
++				gi.SendConsoleCommand(va("saberColor 1 %s %s %s %s\n", c1, c1, c1, c1));
++			}
++			gi.cvar_set("ow_rolle", "");
++			char karte[64] = { 0 };
++			gi.Cvar_VariableStringBuffer("ow_rolle_karte", karte, sizeof karte);
++			OW_Holonetz("^3ROLLE BEENDET.^7 Du bist wieder dein eigener Held. Die Welt bleibt, wie die Nacht sie gemacht hat.");
++			if (karte[0] && Q_stricmp(karte, level.mapname))
++			{
++				OWO_Reise(karte, 6000);
++			}
++			return;
++		}
++		if (!aktiv[0])
++		{
++			// remember your own hero (only once: Anakin -> Darth Vader is the same role)
++			char v[MAX_CVAR_VALUE_STRING];
++			for (const char* c : owo_rcvars)
++			{
++				v[0] = 0;
++				gi.Cvar_VariableStringBuffer(c, v, sizeof v);
++				gi.cvar(va("ow_rolle_%s", c), "", CVAR_ARCHIVE);
++				gi.cvar_set(va("ow_rolle_%s", c), v);
++			}
++			gi.cvar("ow_rolle_karte", "", CVAR_ARCHIVE);
++			gi.cvar_set("ow_rolle_karte", level.mapname);
++		}
++		gi.cvar_set("ow_rolle", wer);
++		if (!Q_stricmp(wer, "anakin"))
++		{
++			gi.cvar_set("ow_fraktion", "0");
++			gi.cvar_set("ow_seite", "1"); // still a Jedi: the clones and the Jedi are his friends
++			gi.cvar_set("ow_klasse", "0");
++			gi.SendConsoleCommand("playermodel md_ani_ep3\n");
++			OW_KyberEinsetzen("blau");
++		}
++		else if (!Q_stricmp(wer, "vader"))
++		{
++			// "Henceforth you shall be known as Darth Vader." Same blue blade (canon: on Mustafar too)
++			gi.cvar_set("ow_fraktion", "0");
++			gi.cvar_set("ow_seite", "2");
++			gi.SendConsoleCommand("playermodel md_ani_sith\n");
++			OW_KyberEinsetzen("blau");
++		}
++		else if (!Q_stricmp(wer, "klon"))
++		{
++			gi.cvar_set("ow_fraktion", "0");
++			gi.cvar_set("ow_seite", "0");
++			gi.cvar_set("ow_klasse", "1");
++			gi.cvar_set("ow_legion", "2");
++			gi.SendConsoleCommand("playermodel md_clo_212th\n");
++		}
++	}
++
++	void OWO_Nacht()
++	{
++		gi.cvar_set("ow_aera", "3");
++		OWO_Titel("^1ORDER 66");
++		if (OWS_GetWert("o66_nacht") > 0)
++		{
++			return;
++		}
++		OWS_PutWert("o66_nacht", 1);
++		OW_Holonetz("^1HOLONETZ:^7 Die Jedi haben versucht, den Kanzler zu ermorden. Der Verrat wurde niedergeschlagen. "
++			"Ueberall in der Galaxis haben die Klone den Befehl ausgefuehrt.");
++		OW_Holonetz("^1HOLONETZ:^7 Kanzler Palpatine ruft vor dem Senat das Erste Galaktische Imperium aus. Der Senat jubelt. "
++			"\"So stirbt die Freiheit... mit donnerndem Applaus.\"");
++		OW_Holonetz("^1HOLONETZ:^7 Belohnung fuer Hinweise auf fluechtige Jedi. Wer Verraeter versteckt, ist selbst ein Verraeter.");
++		OW_Holonetz("^3DIE WELT HAT SICH VERAENDERT:^7 Aera jetzt \"Klonkriege nach Order 66\". Coruscant feiert, am Rand der "
++			"Galaxis herrscht Angst. Der Jedi-Tempel brennt (Sternkarte Seite 1).");
++	}
++
++	// the Sith view: you sent the order to three units. What became of their Jedi (canon outcomes)
++	void OWO_Bericht()
++	{
++		struct ziel_t
++		{
++			const char* wert;
++			const char* text;
++			bool entkommt;
++			int planet; // Machtspur when he escapes (-1 none)
++		};
++		const ziel_t ziele[] = {
++			{ "o66_z_aayla", "FELUCIA: Die 327. eroeffnet das Feuer. Aayla Secura faellt im Dschungel.", false, -1 },
++			{ "o66_z_plo", "CATO NEIMOIDIA: Plo Koons Jaeger wird von seinen eigenen Fliegern abgeschossen.", false, -1 },
++			{ "o66_z_mundi", "MYGEETO: Ki-Adi-Mundi faellt auf der Bruecke, unter den Schuessen der 21. Nova.", false, -1 },
++			{ "o66_z_yoda", "KASHYYYK: Meister Yoda spuert den Verrat und toetet seine Schuetzen. Er ist verschwunden.", true, -1 },
++			{ "o66_z_kenobi", "UTAPAU: Kenobi stuerzt mit seinem Varactyl in die Tiefe. Keine Leiche. Die Spur fuehrt "
++				"spaeter nach Tatooine.", true, P_TAT },
++			{ "o66_z_depa", "KALLER: Depa Billaba faellt. Ihr Padawan Caleb Dume entkommt in den Wald.", true, P_NS },
++		};
++		bool einer = false;
++		for (const auto& z : ziele)
++		{
++			if (OWS_GetWert(z.wert) <= 0)
++			{
++				continue;
++			}
++			OW_Holonetz(va("^3BERICHT:^7 %s", z.text));
++			if (z.entkommt)
++			{
++				einer = true;
++				if (z.planet >= 0)
++				{
++					OWQ_SpurSet(z.planet, 100);
++				}
++			}
++		}
++		if (!einer)
++		{
++			// lore: somebody always escapes (Kenobi, Yoda, Kanan, Ahsoka, Cere)
++			OW_Holonetz("^3BERICHT:^7 KALLER, nicht auf deiner Liste: Ein Padawan namens Caleb Dume entkommt. Es entkommt immer einer.");
++			OWQ_SpurSet(P_NS, 100);
++		}
++		OW_Holonetz("^3MACHTSPUR:^7 Wer entkommen ist, wird dein erster Jagd-Auftrag (Reiter Status, Machtspur 100 %).");
++	}
++
++	void OWO_Frame()
++	{
++		if (level.time < owo_last_time || !owo_ankunft)
++		{
++			owo_ankunft = level.time ? level.time : 1;
++			owo_trupp_done = false;
++			owo_reise[0] = 0;
++			owo_reise_zeit = 0;
++			owo_duell_q[0] = 0;
++		}
++		owo_last_time = level.time;
++		if (owo_reise[0] && level.time >= owo_reise_zeit)
++		{
++			const std::string m = owo_reise;
++			owo_reise[0] = 0;
++			gi.SendConsoleCommand(va("maptransition %s\n", m.c_str()));
++			return;
++		}
++		// soldiers that wait for you on this map ("begleittrupp")
++		if (!owo_trupp_done && level.time - owo_ankunft > 3000)
++		{
++			owo_trupp_done = true;
++			char t[160] = { 0 };
++			gi.cvar("ow_o66_trupp", "", CVAR_ARCHIVE);
++			gi.Cvar_VariableStringBuffer("ow_o66_trupp", t, sizeof t);
++			char map[64] = { 0 }, types[96] = { 0 }, seite[32] = { 0 };
++			int n = 0;
++			if (t[0] && sscanf(t, "%63s %95s %d %31s", map, types, &n, seite) >= 3 && !Q_stricmp(map, level.mapname))
++			{
++				gi.cvar_set("ow_o66_trupp", "");
++				if (OW_TruppRuf(types, n, seite[0] ? seite : "republik") > 0)
++				{
++					OW_Holonetz("^3DIE 501.:^7 Deine Klone sind gelandet und folgen dir.");
++				}
++			}
++		}
++		// fight goals and arrival goals
++		for (int i = 0; i < owq_num; i++)
++		{
++			owq_quest_t& q = owq[i];
++			const int v = OWQ_Val(q.name);
++			if (v <= 0 || v >= 100 || !OWQ_EraOk(q))
++			{
++				continue;
++			}
++			const owq_goal_t* g = OWQ_Goal(q, v);
++			if (!g)
++			{
++				continue;
++			}
++			if (g->type == OWQ_KAMPF && OW_FixGroupLeft(g->fig) == 0 && OW_FixGroupDa(g->fig))
++			{
++				OWQ_Advance(q);
++			}
++			else if (g->type == OWQ_KARTE && !Q_stricmp(g->map, level.mapname) && level.time - owo_ankunft > 2500)
++			{
++				OWQ_Advance(q);
++			}
++			else if (g->type == OWQ_KARTE && Q_stricmp(g->map, level.mapname) && !Q_stricmp(g->fig, "reise") &&
++				owo_gesetzt_q == i && owo_gesetzt_zeit >= owo_ankunft && !owo_reise[0])
++			{
++				owo_gesetzt_q = -1; // once: the scene takes you there
++				OWO_Reise(g->map, 4000);
++			}
++			else if (g->type == OWQ_SCHLUSS)
++			{
++				OWQ_Finish(q, !Q_stricmp(g->fig, "hell") ? 0 : !Q_stricmp(g->fig, "dunkel") ? 1 : 2);
++			}
++		}
++	}
++}
++
++bool OWQ_HatKampf(const int quest)
++{
++	if (quest < 0 || quest >= owq_num)
++	{
++		return false;
++	}
++	for (int i = 0; i < owq[quest].num_goals; i++)
++	{
++		if (owq[quest].goals[i].type == OWQ_KAMPF)
++		{
++			return true;
++		}
++	}
++	return false;
++}
++
++// a story duel of a quest ended: 1 = the enemy broke off (or fell), 2 = you are down
++static void OWO_DuellEnde(const int r)
++{
++	owq_quest_t* q = owo_duell_q[0] ? OWQ_Find(owo_duell_q) : nullptr;
++	owo_duell_q[0] = 0;
++	if (!q)
++	{
++		return;
++	}
++	const int ziel = r == 2 ? owo_duell_nieder : owo_duell_sieg;
++	if (ziel >= 100)
++	{
++		OWQ_Finish(*q, ziel - 100);
++	}
++	else if (ziel > 0)
++	{
++		OWQ_Set(*q, ziel);
++	}
++	else
++	{
++		OWQ_Advance(*q);
++	}
++}
++
++// ow_o66 SICHT (star map page "Order 66", and the end of the Clone Wars chapters): start a view from its beginning
++void OWO_Start(const char* sicht)
++{
++	const owo_sicht_t* s = OWO_Sicht(sicht);
++	if (!s)
++	{
++		gi.Printf("[OpenWorld] ow_o66 jedi|klon|anakin|cis|sith|fives|saeuberung|belagerung|transport\n");
++		return;
++	}
++	owq_quest_t* q = OWQ_Find(s->quest);
++	if (!q)
++	{
++		OW_Holonetz("ORDER 66: Die Szenen fehlen (openworld/quests_o66.txt). Ist zzz_OpenWorld.pk3 von v2.37 installiert?");
++		return;
++	}
++	gi.cvar_set("ow_aera", va("%d", s->aera));
++	if (s->fraktion >= 0)
++	{
++		gi.cvar_set("ow_fraktion", va("%d", s->fraktion));
++	}
++	if (s->rolle[0] && !(Q_stricmp(s->rolle, "klon") == 0 && OW_KlasseKlon()))
++	{
++		OWO_Rolle(s->rolle);
++	}
++	else if (!Q_stricmp(s->wort, "klon"))
++	{
++		gi.cvar_set("ow_rolle", ""); // a clone hero plays himself
++	}
++	OWO_Ungone(*q);
++	if (ows_q_t* st = OWS_Q(q->name, true))
++	{
++		st->val = 0;
++	}
++	OWQ_Set(*q, 1);
++	OWQ_SetTracked(q->name);
++	OW_Holonetz(va("^3%s^7", s->text));
++	OWO_Titel(va("^3%s", q->title));
++	if (Q_stricmp(level.mapname, s->karte))
++	{
++		OWO_Reise(s->karte, 2500);
++	}
++}
++
++// the Clone Wars stories lead into the night: Jedi Order after chapter 4, Sith (Dooku) after chapter 3
++static void OWO_KapitelHaken(const int k, const int kap_fertig)
++{
++	if (gi.cvar("ow_aera", "1", CVAR_ARCHIVE)->integer != 1)
++	{
++		return;
++	}
++	if (k == 4 && kap_fertig >= 4 && OWQ_Val("o66_jedi") == 0 && OWQ_Find("o66_jedi"))
++	{
++		OW_Holonetz("^3MEISTER YODA:^7 \"Eine grosse Stoerung in der Macht ich spuere. Nach Mygeeto du gehen musst, zu Meister "
++			"Ki-Adi-Mundi. Wachsam sein, du musst.\" (Die Klonkriege gehen zu Ende: Order 66 steht bevor.)");
++		OWQ_Command("o66_jedi", "1", "");
++	}
++	else if (k == 5 && kap_fertig >= 3 && OWQ_Val("o66_sith") == 0 && OWQ_Find("o66_sith"))
++	{
++		OW_Holonetz("^3EIN HOLOGRAMM, VERHUELLT:^7 \"Die Zeit ist gekommen. Komm in mein Buero auf Coruscant. Allein.\" "
++			"(Die Klonkriege gehen zu Ende: Order 66 steht bevor.)");
++		OWQ_Command("o66_sith", "1", "");
++	}
++}
++
++// dialogue commands of the scenes. Returns false if the command is not one of these.
++bool OWO_Befehl(const char* cmd, const int npc)
++{
++	char w[8][64] = { { 0 } };
++	const int nw = sscanf(cmd, "%63s %63s %63s %63s %63s %63s %63s %63s", w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
++	if (nw <= 0)
++	{
++		return false;
++	}
++	const char* rest = cmd;
++	while (*rest == ' ' || *rest == '\t')
++	{
++		rest++;
++	}
++	rest += strlen(w[0]);
++	while (*rest == ' ' || *rest == '\t')
++	{
++		rest++;
++	}
++	const char* me = npc >= 0 ? OW_FixName(npc) : "";
++	if (!Q_stricmp(w[0], "o66"))
++	{
++		if (!Q_stricmp(w[1], "nacht"))
++		{
++			OWO_Nacht();
++		}
++		else if (!Q_stricmp(w[1], "bericht"))
++		{
++			OWO_Bericht();
++		}
++		else if (!Q_stricmp(w[1], "start"))
++		{
++			OWO_Start(w[2]);
++		}
++		return true;
++	}
++	if (!Q_stricmp(w[0], "aera") && w[1][0])
++	{
++		gi.cvar_set("ow_aera", w[1]);
++		return true;
++	}
++	if (!Q_stricmp(w[0], "fraktion") && w[1][0])
++	{
++		gi.cvar_set("ow_fraktion", w[1]);
++		return true;
++	}
++	if (!Q_stricmp(w[0], "seite") && w[1][0])
++	{
++		gi.cvar_set("ow_seite", w[1]);
++		return true;
++	}
++	if (!Q_stricmp(w[0], "reise") && w[1][0])
++	{
++		OWO_Reise(w[1], 1500);
++		return true;
++	}
++	if (!Q_stricmp(w[0], "titel"))
++	{
++		OWO_Titel(rest);
++		return true;
++	}
++	if (!Q_stricmp(w[0], "holo"))
++	{
++		OW_Holonetz(rest);
++		return true;
++	}
++	if (!Q_stricmp(w[0], "rolle") && w[1][0])
++	{
++		OWO_Rolle(w[1]);
++		return true;
++	}
++	if (!Q_stricmp(w[0], "stirbt") && w[1][0])
++	{
++		OW_FixStirbt(w[1]);
++		return true;
++	}
++	if (!Q_stricmp(w[0], "feind"))
++	{
++		// feind [KURZ] [ohne]: the group turns on you. "ohne" = all but the one you talk to (the clone who refused)
++		const char* lead = w[1][0] && Q_stricmp(w[1], "ohne") ? w[1] : me;
++		OW_FixGroupHostile(lead);
++		if (!Q_stricmp(w[1], "ohne") || !Q_stricmp(w[2], "ohne"))
++		{
++			OW_FixFriedlich(me);
++		}
++		return true;
++	}
++	if (!Q_stricmp(w[0], "friedlich"))
++	{
++		OW_FixFriedlich(w[1][0] ? w[1] : me);
++		return true;
++	}
++	if (!Q_stricmp(w[0], "trupp") && w[1][0])
++	{
++		// trupp TYPEN N [SEITE]: soldiers follow you on this map
++		OW_TruppRuf(w[1], atoi(w[2]), w[3][0] ? w[3] : "republik");
++		return true;
++	}
++	if (!Q_stricmp(w[0], "begleittrupp") && w[3][0])
++	{
++		// begleittrupp TYPEN N KARTE [SEITE]: they wait for you on that map
++		gi.cvar("ow_o66_trupp", "", CVAR_ARCHIVE);
++		gi.cvar_set("ow_o66_trupp", va("%s %s %d %s", w[3], w[1], atoi(w[2]), w[4][0] ? w[4] : "republik"));
++		if (!Q_stricmp(w[3], level.mapname))
++		{
++			owo_trupp_done = false;
++		}
++		return true;
++	}
++	if (!Q_stricmp(w[0], "duell") || !Q_stricmp(w[0], "duellmit"))
++	{
++		// duell HP BRUCH SIEG NIEDERLAGE [flieht]            the one you talk to fights you
++		// duellmit KURZ|TYPEN HP BRUCH SIEG NIEDERLAGE [flieht]   a named figure, or one who arrives now
++		// SIEG/NIEDERLAGE: goal of the quest, 0 = next goal, 100/101/102 = quest ends hell/dunkel/neutral
++		const bool mit = !Q_stricmp(w[0], "duellmit");
++		const int o = mit ? 1 : 0;
++		const char* wer = mit ? w[1] : me;
++		const int hp = atoi(w[1 + o]);
++		const int bruch = atoi(w[2 + o]);
++		const bool flieht = !Q_stricmp(w[5 + o], "flieht");
++		const int fe = wer[0] ? OW_FixEntPub(wer) : -1;
++		const owq_quest_t* q = nullptr;
++		for (int i = 0; i < owq_num && !q; i++)
++		{
++			for (int f = 0; f < owq[i].num_figs; f++)
++			{
++				if (!Q_stricmp(owq[i].figs[f].name, wer) || (me[0] && !Q_stricmp(owq[i].figs[f].name, me)))
++				{
++					q = &owq[i];
++				}
++			}
++		}
++		if (!q)
++		{
++			for (int i = 0; i < owq_num && !q; i++)
++			{
++				const int v = OWQ_Val(owq[i].name);
++				if (v > 0 && v < 100 && !Q_stricmpn(owq[i].name, "o66_", 4))
++				{
++					q = &owq[i];
++				}
++			}
++		}
++		if (OW_DuellStart(fe >= 0 ? wer : nullptr, fe >= 0 ? nullptr : wer, hp > 0 ? hp : 1000, bruch, flieht) >= 0 && q)
++		{
++			owe_duell_art = 10;
++			Q_strncpyz(owo_duell_q, q->name, sizeof owo_duell_q);
++			owo_duell_sieg = atoi(w[3 + o]);
++			owo_duell_nieder = atoi(w[4 + o]);
++		}
++		return true;
++	}
++	return false;
 +}
 diff --git a/code/game/g_svcmds.cpp b/code/game/g_svcmds.cpp
 index 44cfb60..65c68bd 100644
