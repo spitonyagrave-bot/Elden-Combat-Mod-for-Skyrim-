@@ -8085,10 +8085,10 @@ index 0000000..8f8e19d
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..b7a1496
+index 0000000..a798a1c
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,2630 @@
+@@ -0,0 +1,2850 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -8272,6 +8272,15 @@ index 0000000..b7a1496
 +	int owd_first = 0; // v2.30: first answer on screen (more than 8 answers scroll)
 +	char owd_said[700]; // what the NPC says on this screen (random part already picked)
 +	char owd_feedback[160]; // "+50 Credits" etc., shown under the text
++	// v2.30c (Joel 9.12.: Jedi-Rat, "das Bild wechselt bei jeder Zeile, die nicht von dieser Person ist"):
++	// a text with several speakers ("Windu: ... Yoda: ...") is shown line by line. Each line gets its speaker's
++	// name in the header, the view turns to that speaker, he looks at you and gestures. Answers come after the last line.
++	constexpr int OWD_MAX_SEG = 8;
++	char owd_seg_text[OWD_MAX_SEG][400];
++	int owd_seg_ent[OWD_MAX_SEG];
++	int owd_nseg = 0;
++	int owd_seg = 0;
++	bool owd_cine = false; // this conversation has more than one speaker: the view follows who speaks
 +	int owd_prev_buttons = 0;
 +	int owd_prev_fwd = 0;
 +	int owd_prev_up = 0;
@@ -9129,6 +9138,159 @@ index 0000000..b7a1496
 +		}
 +	}
 +
++	// "Windu" is a whole word of "Meister Windu" (also "Mundi" in "Meister Ki-Adi-Mundi")
++	bool OWD_NameHasWord(const char* name, const char* word)
++	{
++		if (!name || !name[0] || !word || !word[0])
++		{
++			return false;
++		}
++		const int len = static_cast<int>(strlen(word));
++		for (const char* p = name; *p; p++)
++		{
++			if ((p == name || p[-1] == ' ' || p[-1] == '-') && !Q_stricmpn(p, word, len) &&
++				(p[len] == 0 || p[len] == ' ' || p[len] == '-'))
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
++	// the living NPC near the player whose shown name contains this word (the one you talk to first)
++	int OWD_FindSpeaker(const char* word)
++	{
++		if (owd_npc >= 0 && OWD_NameHasWord(g_entities[owd_npc].fullName, word))
++		{
++			return owd_npc;
++		}
++		const gentity_t* pl = &g_entities[0];
++		int best = -1;
++		float best_d = 1500.0f;
++		for (int i = 1; i < globals.num_entities; i++)
++		{
++			const gentity_t* e = &g_entities[i];
++			if (!e->inuse || !e->client || !e->NPC || e->health <= 0 || !OWD_NameHasWord(e->fullName, word))
++			{
++				continue;
++			}
++			const float d = Distance(e->currentOrigin, pl->currentOrigin);
++			if (d < best_d)
++			{
++				best_d = d;
++				best = i;
++			}
++		}
++		return best;
++	}
++
++	void OWD_AddSeg(const char* from, const char* to, const int who)
++	{
++		while (from < to && *from == ' ')
++		{
++			from++;
++		}
++		while (to > from && to[-1] == ' ')
++		{
++			to--;
++		}
++		if (to <= from)
++		{
++			return;
++		}
++		char part[400];
++		const int n = static_cast<int>(to - from) < static_cast<int>(sizeof part) - 1 ? static_cast<int>(to - from)
++			: static_cast<int>(sizeof part) - 1;
++		memcpy(part, from, n);
++		part[n] = 0;
++		// the same speaker again (or no room left): one line
++		if (owd_nseg > 0 && (owd_seg_ent[owd_nseg - 1] == who || owd_nseg >= OWD_MAX_SEG))
++		{
++			Q_strcat(owd_seg_text[owd_nseg - 1], sizeof owd_seg_text[0], " ");
++			Q_strcat(owd_seg_text[owd_nseg - 1], sizeof owd_seg_text[0], part);
++			return;
++		}
++		Q_strncpyz(owd_seg_text[owd_nseg], part, sizeof owd_seg_text[0]);
++		owd_seg_ent[owd_nseg] = who;
++		owd_nseg++;
++	}
++
++	// a figure starts to speak: it looks at the player and makes a small gesture
++	void OWD_SegStart()
++	{
++		if (owd_seg < 0 || owd_seg >= owd_nseg)
++		{
++			return;
++		}
++		gentity_t* sp = &g_entities[owd_seg_ent[owd_seg]];
++		if (!sp->inuse || !sp->client || sp->health <= 0 || sp->enemy)
++		{
++			return;
++		}
++		NPC_SetLookTarget(sp, 0, level.time + 4000);
++		if (sp->client->ps.torsoAnimTimer <= 0)
++		{
++			static const int gestures[] = { BOTH_TALKGESTURE1, BOTH_TALKGESTURE2, BOTH_TALKGESTURE3 };
++			NPC_SetAnim(sp, SETANIM_TORSO, gestures[Q_irand(0, 2)], SETANIM_FLAG_NORMAL, 200);
++		}
++	}
++
++	// split what is said at "Name: " where Name is a figure standing here ("(Yoda nickt.)" stays narration)
++	void OWD_SplitSpeakers()
++	{
++		owd_nseg = 0;
++		owd_seg = 0;
++		const char* s = owd_said;
++		const char* seg_start = s;
++		int seg_ent = owd_npc;
++		for (const char* p = s; *p; p++)
++		{
++			const bool boundary = p == s || (p - s >= 2 && p[-1] == ' ' && strchr(".!?)", p[-2]));
++			if (!boundary || *p < 'A' || *p > 'Z')
++			{
++				continue;
++			}
++			char w[24];
++			int n = 0;
++			while (n < 23 && ((p[n] >= 'A' && p[n] <= 'Z') || (p[n] >= 'a' && p[n] <= 'z') || p[n] == '-'))
++			{
++				w[n] = p[n];
++				n++;
++			}
++			w[n] = 0;
++			if (n < 2 || p[n] != ':' || p[n + 1] != ' ')
++			{
++				continue;
++			}
++			const int who = OWD_FindSpeaker(w);
++			if (who < 0)
++			{
++				continue;
++			}
++			OWD_AddSeg(seg_start, p, seg_ent);
++			seg_ent = who;
++			seg_start = p + n + 2;
++			p = seg_start - 1;
++		}
++		OWD_AddSeg(seg_start, s + strlen(s), seg_ent);
++		if (owd_nseg == 0)
++		{
++			owd_seg_text[0][0] = 0;
++			owd_seg_ent[0] = owd_npc;
++			owd_nseg = 1;
++		}
++		if (owd_nseg > 1 || owd_seg_ent[0] != owd_npc)
++		{
++			owd_cine = true;
++		}
++		OWD_SegStart();
++	}
++
++	bool OWD_SegWaiting()
++	{
++		return owd_nseg > 1 && owd_seg < owd_nseg - 1;
++	}
++
 +	void OWD_EnterNode(const int node)
 +	{
 +		owd_node = node;
@@ -9175,6 +9337,7 @@ index 0000000..b7a1496
 +			OWB_Expand(owd_said, tmp, sizeof tmp, owd_npc);
 +			Q_strncpyz(owd_said, tmp, sizeof owd_said);
 +		}
++		OWD_SplitSpeakers();
 +		OWD_BuildVisible();
 +		// first selectable answer
 +		for (int i = 0; i < owd_nvis; i++)
@@ -9250,6 +9413,7 @@ index 0000000..b7a1496
 +		owd_active = true;
 +		owd_cursor_fresh = true;
 +		owd_npc = tr.entityNum;
++		owd_cine = false;
 +		owd_dialog = dialog;
 +		owd_feedback[0] = 0;
 +		owd_eff_num = 0;
@@ -10277,7 +10441,7 @@ index 0000000..b7a1496
 +		}
 +		else
 +		{
-+			if (fwd != owd_prev_fwd && fwd != 0)
++			if (fwd != owd_prev_fwd && fwd != 0 && !OWD_SegWaiting())
 +			{
 +				OWD_MoveSel(fwd > 0 ? -1 : 1); // forward = up the list
 +			}
@@ -10311,6 +10475,32 @@ index 0000000..b7a1496
 +					}
 +				}
 +			}
++			// v2.30c: several speakers: the view turns smoothly to whoever speaks now (back to your partner after)
++			if (owd_cine && owd_seg >= 0 && owd_seg < owd_nseg)
++			{
++				const gentity_t* sp = &g_entities[owd_seg_ent[owd_seg]];
++				if (sp->inuse && sp->client)
++				{
++					vec3_t eye, head, dir, want;
++					VectorCopy(ent->client->ps.origin, eye);
++					eye[2] += ent->client->ps.viewheight;
++					VectorCopy(sp->currentOrigin, head);
++					head[2] += sp->maxs[2] > 8.0f ? sp->maxs[2] - 8.0f : 32.0f;
++					if (sp->client->renderInfo.eyePoint[2] > sp->currentOrigin[2] &&
++						Distance(sp->client->renderInfo.eyePoint, sp->currentOrigin) < 120.0f)
++					{
++						VectorCopy(sp->client->renderInfo.eyePoint, head);
++					}
++					VectorSubtract(head, eye, dir);
++					vectoangles(dir, want);
++					want[PITCH] = AngleNormalize180(want[PITCH]);
++					want[PITCH] = want[PITCH] > 35.0f ? 35.0f : want[PITCH] < -35.0f ? -35.0f : want[PITCH];
++					owd_view[PITCH] = AngleNormalize180(owd_view[PITCH]);
++					owd_view[PITCH] += (want[PITCH] - owd_view[PITCH]) * 0.18f;
++					owd_view[YAW] += AngleNormalize180(want[YAW] - owd_view[YAW]) * 0.18f;
++					owd_view[ROLL] = 0;
++				}
++			}
 +			for (int i = 0; i < 3; i++)
 +			{
 +				ent->client->ps.delta_angles[i] = ANGLE2SHORT(owd_view[i]) - ucmd->angles[i] & 0xffff;
@@ -10321,7 +10511,15 @@ index 0000000..b7a1496
 +			}
 +			else if (pressed & (BUTTON_USE | BUTTON_ATTACK))
 +			{
-+				OWD_Pick();
++				if (OWD_SegWaiting())
++				{
++					owd_seg++; // the next speaker
++					OWD_SegStart();
++				}
++				else
++				{
++					OWD_Pick();
++				}
 +			}
 +
 +			if (owd_active)
@@ -10333,6 +10531,20 @@ index 0000000..b7a1496
 +				VectorSubtract(ent->currentOrigin, npc->currentOrigin, dir);
 +				npc->NPC->desiredYaw = vectoyaw(dir);
 +				NPC_SetLookTarget(npc, 0, level.time + 1000);
++				// v2.30c: the other speakers of this conversation stay and look at you as well
++				for (int k = 0; k < owd_nseg && owd_cine; k++)
++				{
++					gentity_t* sp = &g_entities[owd_seg_ent[k]];
++					if (owd_seg_ent[k] != owd_npc && sp->inuse && sp->client && sp->NPC && sp->health > 0 && !sp->enemy)
++					{
++						OW_HoldNpc(owd_seg_ent[k]);
++						sp->NPC->goalEntity = nullptr;
++						vec3_t d2;
++						VectorSubtract(ent->currentOrigin, sp->currentOrigin, d2);
++						sp->NPC->desiredYaw = vectoyaw(d2);
++						NPC_SetLookTarget(sp, 0, level.time + 1000);
++					}
++				}
 +			}
 +			// the player stands still while talking (looking around is fine)
 +			ucmd->forwardmove = 0;
@@ -10588,6 +10800,13 @@ index 0000000..b7a1496
 +		return;
 +	}
 +	const gentity_t* npc = &g_entities[owd_npc];
++	// v2.30c: the line of whoever speaks now (header shows his name)
++	const bool seg_wait = OWD_SegWaiting();
++	if (owd_seg >= 0 && owd_seg < owd_nseg && g_entities[owd_seg_ent[owd_seg]].inuse)
++	{
++		npc = &g_entities[owd_seg_ent[owd_seg]];
++	}
++	const char* said = owd_nseg > 0 && owd_seg < owd_nseg ? owd_seg_text[owd_seg] : owd_said;
 +
 +	const float x = 110.0f, w = 420.0f;
 +	const float scale = 0.58f;
@@ -10598,7 +10817,7 @@ index 0000000..b7a1496
 +	char lines[12][160];
 +	int num_lines = 0;
 +	{
-+		const char* s = owd_said;
++		const char* s = said;
 +		while (*s && num_lines < 12)
 +		{
 +			char line[160] = { 0 };
@@ -10632,7 +10851,7 @@ index 0000000..b7a1496
 +		}
 +	}
 +
-+	const int shown = owd_nvis < OWD_SHOW ? owd_nvis : OWD_SHOW;
++	const int shown = seg_wait ? 0 : owd_nvis < OWD_SHOW ? owd_nvis : OWD_SHOW;
 +	const float h = 26.0f + num_lines * line_h + (owd_feedback[0] ? line_h + 4 : 0) + 8.0f + shown * line_h + 18.0f;
 +	const float y = 472.0f - h;
 +
@@ -10701,7 +10920,8 @@ index 0000000..b7a1496
 +	owd_row_h = static_cast<float>(line_h);
 +	owd_rows = shown;
 +
-+	const char* help = "Klick / W S + Benutzen: antworten    Springen: gehen";
++	const char* help = seg_wait ? va("Klick / Benutzen: weiter (%d/%d)    Springen: gehen", owd_seg + 1, owd_nseg)
++		: "Klick / W S + Benutzen: antworten    Springen: gehen";
 +	const int hw = cgi_R_Font_StrLenPixels(help, font, scale * 0.7f);
 +	cgi_R_Font_DrawString(static_cast<int>(x + w - 10 - hw), static_cast<int>(y + h - 13), help, grey, font, -1,
 +		scale * 0.7f);
