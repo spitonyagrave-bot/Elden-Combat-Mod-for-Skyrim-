@@ -180,7 +180,7 @@ index 97f7dfc..6ed9c1b 100644
  	int anim_start = cur_anim.firstFrame;
  	int anim_end = cur_anim.firstFrame + animations[anim].numFrames;
 diff --git a/code/game/bg_pmove.cpp b/code/game/bg_pmove.cpp
-index ef68241..e635f57 100644
+index ef68241..0182f60 100644
 --- a/code/game/bg_pmove.cpp
 +++ b/code/game/bg_pmove.cpp
 @@ -108,6 +108,9 @@ extern saberMoveName_t PM_SaberBackflipAttackMove();
@@ -362,15 +362,18 @@ index ef68241..e635f57 100644
  int PM_ReturnforQuad(const int quad)
  {
  	switch (quad)
-@@ -29129,6 +29149,7 @@ static void PM_KataAnimationStyle(void)
+@@ -29127,8 +29147,10 @@ static void PM_KataAnimationStyle(void)
+ 	}
+ }
  
++extern qboolean MB2_KickCancel(const playerState_t* ps);
  static void PM_WeaponLightsaber(void)
  {
 +	MB2_BodyLockTick(pm->ps->clientNum, pm->ps); // MB2: body hit -> swing rebounds into the next one
  	// ----------------------------------------------------------------------
  	// Local state and precomputed flags
  	// ----------------------------------------------------------------------
-@@ -29175,6 +29196,20 @@ static void PM_WeaponLightsaber(void)
+@@ -29175,6 +29197,20 @@ static void PM_WeaponLightsaber(void)
  		return;
  	}
  
@@ -391,7 +394,7 @@ index ef68241..e635f57 100644
  	// ----------------------------------------------------------------------
  	// Camera / preblock interruption logic
  	// ----------------------------------------------------------------------
-@@ -29266,6 +29301,10 @@ static void PM_WeaponLightsaber(void)
+@@ -29266,6 +29302,10 @@ static void PM_WeaponLightsaber(void)
  	// ----------------------------------------------------------------------
  	// Saber style overrides based on weapons and saber configuration.
  	// ----------------------------------------------------------------------
@@ -402,7 +405,7 @@ index ef68241..e635f57 100644
  	if ((pm->ps->weapon == WP_SCEPTER) &&
  		!pm->ps->dualSabers &&
  		pm->gent &&
-@@ -29281,8 +29320,24 @@ static void PM_WeaponLightsaber(void)
+@@ -29281,8 +29321,24 @@ static void PM_WeaponLightsaber(void)
  		!pm->ps->saber[0].blade[1].active)
  	{
  		// Single-blade staff: force specified single-blade style.
@@ -429,7 +432,25 @@ index ef68241..e635f57 100644
  	}
  	else if (pm->gent
  		&& (pm->ps->clientNum < MAX_CLIENTS || PM_ControlledByPlayer()) // bug fix 2026-11-10: cg.saberAnimLevelPending is the player's style; for NPCs it skipped the checks below, so a dual / staff NPC kept a single-saber style (e.g. fast) whenever the player used dual or staff
-@@ -30026,7 +30081,7 @@ static void PM_WeaponLightsaber(void)
+@@ -29570,6 +29626,17 @@ static void PM_WeaponLightsaber(void)
+ 	// ----------------------------------------------------------------------
+ 	if (pm->ps->weaponTime > 0)
+ 	{
++		if ((pm->ps->clientNum < MAX_CLIENTS || PM_ControlledByPlayer()) &&
++			pm->cmd.buttons & BUTTON_KICK &&
++			(pm->ps->communicatingflags & (1 << CF_KICKING)) &&
++			MB2_KickCancel(pm->ps) &&
++			PM_CheckKickAttack())
++		{
++			// MB2 v41: soft-feint any swing into a kick, also while moving
++			pm->ps->weaponTime = 0;
++			PM_CheckKick();
++			return;
++		}
+ 		if ((pm->ps->clientNum < MAX_CLIENTS || PM_ControlledByPlayer()) &&
+ 			PM_SaberInReturn(pm->ps->saberMove) &&
+ 			pm->ps->saberBlocked == BLOCKED_NONE &&
+@@ -30026,7 +30093,7 @@ static void PM_WeaponLightsaber(void)
  			if (curmove >= LS_S_TL2BR && curmove <= LS_S_T2B)
  			{
  				// NPCs never do attack fakes, they always follow through.
@@ -438,7 +459,7 @@ index ef68241..e635f57 100644
  				{
  					// NPC: convert start-swing to actual attack swing.
  					newmove = LS_A_TL2BR + (curmove - LS_S_TL2BR);
-@@ -30047,7 +30102,7 @@ static void PM_WeaponLightsaber(void)
+@@ -30047,7 +30114,7 @@ static void PM_WeaponLightsaber(void)
  			else if (PM_SaberInTransition(curmove))
  			{
  				// In a transition, must play sequential attack or exit.
@@ -447,7 +468,7 @@ index ef68241..e635f57 100644
  				{
  					// NPCs never stop attacking mid-attack, just follow through.
  					newmove = saberMoveData[curmove].chain_attack;
-@@ -30385,7 +30440,13 @@ static void PM_WeaponLightsaber(void)
+@@ -30385,7 +30452,13 @@ static void PM_WeaponLightsaber(void)
  						// ------------------------------------------------------------------
  						// Prevent repeating blocked attacks when fatigue is low.
  						// ------------------------------------------------------------------
@@ -462,7 +483,7 @@ index ef68241..e635f57 100644
  						{
  							if ((PM_SaberInBounce(curmove) || PM_SaberInBrokenParry(curmove)) &&
  								saberMoveData[newmove].startQuad == saberMoveData[curmove].endQuad)
-@@ -30431,9 +30492,12 @@ static void PM_WeaponLightsaber(void)
+@@ -30431,9 +30504,12 @@ static void PM_WeaponLightsaber(void)
  				// ----------------------------------------------------------------------
  				if (newmove != LS_NONE)
  				{
@@ -820,10 +841,10 @@ index 9d13a6b..755ecbb 100644
  		if (ent->client->ps.saber[0].Active()
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
 new file mode 100644
-index 0000000..173f40e
+index 0000000..bb3d9ab
 --- /dev/null
 +++ b/code/game/wp_saber_mb2.cpp
-@@ -0,0 +1,2581 @@
+@@ -0,0 +1,2612 @@
 +/*
 +===========================================================================
 +MB2-style saber blocking layer for Movie Duels (SP).
@@ -3404,4 +3425,35 @@ index 0000000..173f40e
 +		ps->saber[0].name ? ps->saber[0].name : "?");
 +	gi.FS_Write(line, strlen(line), mb2_swing_file);
 +	mb2_swing_lines++;
++}
++
++// ---------------------------------------------------------------------------
++// v41 (Joel 9.12.: "in MB2 kann man bei jedem Schlag in jedem Zeitfenster einen Kick raushauen; bei Movie Duels
++// geht das nur, wenn man ruhig steht. Jeden Schlag soft in einen Kick feinten, ohne stehenzubleiben").
++// Verified in bg_pmove (PM_WeaponLightsaber, weaponTime > 0): Movie Duels allowed a kick during a swing only in
++// its return phase, only with a move key held and without the attack button. Now the kick key cancels a normal
++// swing in every phase (start, swing, transition, return), standing or moving. Not from a bounce, parry,
++// knockaway, broken parry or special move. g_MB2KickCancel 0 = old behaviour.
++// ---------------------------------------------------------------------------
++extern qboolean PM_SaberInAttack(int move);
++extern qboolean PM_SaberInTransition(int move);
++extern qboolean PM_SaberInStart(int move);
++extern qboolean PM_SaberInReturn(int move);
++qboolean MB2_KickCancel(const playerState_t* ps)
++{
++	static cvar_t* c = nullptr;
++	if (!c)
++	{
++		c = gi.cvar("g_MB2KickCancel", "1", CVAR_ARCHIVE);
++	}
++	if (!c->integer || !MB2_Active() || !ps || ps->weapon != WP_SABER || ps->saberInFlight)
++	{
++		return qfalse;
++	}
++	if (ps->saberBlocked != BLOCKED_NONE || PM_SaberInSpecialAttack(ps->torsoAnim))
++	{
++		return qfalse;
++	}
++	const int m = ps->saberMove;
++	return PM_SaberInAttack(m) || PM_SaberInTransition(m) || PM_SaberInStart(m) || PM_SaberInReturn(m) ? qtrue : qfalse;
 +}

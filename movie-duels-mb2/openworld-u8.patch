@@ -150,10 +150,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..47ce0ae
+index 0000000..cff807b
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,8684 @@
+@@ -0,0 +1,8996 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -295,6 +295,7 @@ index 0000000..47ce0ae
 +	bool OW_LegendUsed(const char* type);
 +	void OW_LegendMark(const char* type);
 +	void OW_KopfgeldPlus(int k, int n);
++	void OW_KopfgeldKill(int k, int n);
 +
 +	// fixed NPCs: "platz" lines of the map list and the figures of quests.txt on this map
 +	constexpr int OW_MAX_FIX = 64;
@@ -314,6 +315,7 @@ index 0000000..47ce0ae
 +		int next_try;
 +		bool broken;     // none of the types exists
 +		int near;        // stands next to this figure (index into ow_fix, -1 = no): guards of a bounty target
++		bool rat;        // v2.32 "held ... bei KURZ": stands beside KURZ in a half circle (Jedi Council), not as a guard
 +		bool placed;     // autopos: place already picked
 +	};
 +	ow_fix_t ow_fix[OW_MAX_FIX];
@@ -790,14 +792,24 @@ index 0000000..47ce0ae
 +				if (!Q_stricmp(word, "held") && nt >= 4)
 +				{
 +					const char* kurz = "";
++					const char* bei = nullptr;
 +					for (int i = 4; i < nt; i++)
 +					{
 +						if (!Q_stricmp(tok[i], "name") && i + 1 < nt)
 +						{
 +							kurz = tok[++i];
 +						}
++						else if (!Q_stricmp(tok[i], "bei") && i + 1 < nt)
++						{
++							bei = tok[++i]; // v2.32: stands together with this figure (council, court)
++						}
 +					}
-+					OW_AddFixedImpl(tok[1], kurz, show[0] ? show : nullptr, zero, 0, true, tok[2], tok[3], false, -1, -1, -1);
++					OW_AddFixedImpl(tok[1], kurz, show[0] ? show : nullptr, zero, 0, true, tok[2], tok[3], false, -1, -1, -1,
++						bei);
++					if (bei && ow_num_fix > 0 && ow_fix[ow_num_fix - 1].near >= 0)
++					{
++						ow_fix[ow_num_fix - 1].rat = true;
++					}
 +				}
 +				else if (!Q_stricmp(word, "wachtrupp") && nt >= 3)
 +				{
@@ -1624,7 +1636,7 @@ index 0000000..47ce0ae
 +	int OW_Fraktion()
 +	{
 +		const int k = gi.cvar("ow_fraktion", "0", CVAR_ARCHIVE)->integer;
-+		return k >= 1 && k <= 6 ? k : 0;
++		return k >= 1 && k <= 7 ? k : 0; // 7 = Separatisten (v2.32)
 +	}
 +
 +	// ---- class "Klon" (star map: ow_klasse 1, ow_legion 1..6) ----
@@ -1686,7 +1698,7 @@ index 0000000..47ce0ae
 +		// a faction decides the side: Imperium, Sith, Inquisitors dark; Rebels and Jedi light
 +		if (const int k = OW_Fraktion())
 +		{
-+			return k == 1 || k == 5 || k == 6 ? 2 : 1;
++			return k == 1 || k == 5 || k == 6 || k == 7 ? 2 : 1;
 +		}
 +		if (ow_seite && ow_seite->integer >= 1 && ow_seite->integer <= 3)
 +		{
@@ -3731,6 +3743,33 @@ index 0000000..47ce0ae
 +			{
 +				k += ow_fix[j].near == f.near ? 1 : 0;
 +			}
++			if (f.rat)
++			{
++				// v2.32 (Joel 9.12.: "der Rat sitzt komisch", Ki-Adi-Mundi not to be seen while he spoke). Verified
++				// cause: every "held" got its own spot from a hash of its name, so Yoda, Windu and Mundi stood far
++				// apart. Now they stand beside the first one in a half circle, all facing the same way.
++				const int side = k % 2 ? -1 : 1;
++				const int row = k / 2;
++				for (int tries = 0; tries < 4; tries++)
++				{
++					const float a = (boss.yaw + side * (70.0f + row * 35.0f + tries * 15.0f)) * static_cast<float>(M_PI) / 180.0f;
++					const float r = 95.0f + row * 45.0f;
++					vec3_t c, fl;
++					VectorCopy(boss.pos, c);
++					c[0] += r * cos(a);
++					c[1] += r * sin(a);
++					c[2] += 24;
++					if (OW_SpotFits(c) && OW_DropToFloor(c, fl) && fabs(fl[2] - boss.pos[2]) < 64.0f)
++					{
++						VectorCopy(fl, f.pos);
++						break;
++					}
++					VectorCopy(boss.pos, f.pos);
++				}
++				f.yaw = boss.yaw;
++				f.broken = false;
++				return;
++			}
 +			const float ang = (30.0f + k * 120.0f) * static_cast<float>(M_PI) / 180.0f;
 +			vec3_t c, fl;
 +			VectorCopy(boss.pos, f.pos);
@@ -5125,6 +5164,26 @@ index 0000000..47ce0ae
 +		}
 +	}
 +
++	// kills on one map visit add at most 600 Cr to the bounty on the player (v2.32)
++	void OW_KopfgeldKill(const int k, const int n)
++	{
++		static char map[64] = "";
++		static int gain = 0;
++		static int t0 = 0;
++		if (Q_stricmp(map, level.mapname) || level.time < t0)
++		{
++			Q_strncpyz(map, level.mapname, sizeof map);
++			gain = 0;
++		}
++		t0 = level.time;
++		const int add = gain + n > 600 ? 600 - gain : n;
++		if (add > 0)
++		{
++			gain += add;
++			OW_KopfgeldPlus(k, add);
++		}
++	}
++
 +	int ow_jaeger_zeit = 0;  // when hunters try to come on this map (0 = done)
 +	bool ow_jaeger_warn = false;
 +
@@ -5787,7 +5846,7 @@ index 0000000..47ce0ae
 +		for (int k = ow_num_begl - 1; k >= 0; k--)
 +		{
 +			const char* art = ow_begl[k].art;
-+			if (art[0] == 'j' && (moral < -30 || fk == 5 || fk == 6))
++			if (art[0] == 'j' && (moral < -30 || fk == 5 || fk == 6 || fk == 7))
 +			{
 +				OW_BeglLeave(k, "verlaesst dich: \"Ich spuere die Dunkelheit in dir. Hier trennen sich unsere Wege.\"");
 +			}
@@ -6013,8 +6072,8 @@ index 0000000..47ce0ae
 +			}
 +			else
 +			{
-+				OW_Holonetz("CORUSCANT: Die Maske zerbricht nicht, aber die Ruestung gibt nach. Vader faellt. Der Imperator wird einen neuen "
-+					"finden... doch heute hat ein Jedi gesiegt. (+25 Ruf bei den Jedi, Fahndung steigt)");
++				OW_Holonetz("CORUSCANT: Vader sinkt auf ein Knie. Dann erhebt er sich wieder und zieht sich zurueck. Doch heute hat ein Jedi "
++					"standgehalten. (+25 Ruf bei den Jedi, Fahndung steigt)");
 +			}
 +		}
 +	}
@@ -6042,6 +6101,7 @@ index 0000000..47ce0ae
 +			{
 +				e->health = e->max_health = 2000;
 +				e->client->ps.stats[STAT_HEALTH] = e->client->ps.stats[STAT_MAX_HEALTH] = 2000;
++				e->flags |= FL_UNDYING; // lore: Vader does not die here. At 35 % he breaks the duel off.
 +				return i;
 +			}
 +		}
@@ -7088,21 +7148,48 @@ index 0000000..47ce0ae
 +		{
 +			static int last_fraktion = -1;
 +			const int k = OW_Fraktion();
++			if (last_fraktion < 0 && !OWS_GetWert("moral_v232"))
++			{
++				// first start with v2.32: until now there was one moral for all factions. A light faction (Rebellen,
++				// Jedi) starting dark got that darkness from another faction: it goes to the Inquisitorius / Sith.
++				OWS_PutWert("moral_v232", 1);
++				const int m = gi.cvar("ow_moral", "0", CVAR_ARCHIVE)->integer;
++				if ((k == 2 || k == 3 || k == 4) && m < 0)
++				{
++					OWS_PutWert("moral_f6", m);
++					OWS_PutWert("moral_f6_da", 1);
++					gi.cvar_set("ow_moral", "0");
++				}
++				OWS_PutWert(va("moral_f%d_da", k), 1);
++			}
++			if (k != last_fraktion && last_fraktion >= 0)
++			{
++				// v2.32 (Joel 9.12.: as Jedi im Exil a Jedi refused to join "too much darkness in you" because of
++				// the hours played as inquisitor). Moral (light/dark) is kept per faction now, like the orders:
++				// leaving a faction stores its moral, joining one brings back what you had there (new: 0).
++				OWS_PutWert(va("moral_f%d", last_fraktion), gi.cvar("ow_moral", "0", CVAR_ARCHIVE)->integer);
++				const int had = OWS_GetWert(va("moral_f%d_da", k));
++				gi.cvar_set("ow_moral", va("%d", had ? OWS_GetWert(va("moral_f%d", k)) : 0));
++				OWS_PutWert(va("moral_f%d_da", last_fraktion), 1);
++				OWS_PutWert(va("moral_f%d_da", k), 1);
++				gi.Printf("[OpenWorld] Moral dieser Fraktion: %d\n", gi.cvar("ow_moral", "0", CVAR_ARCHIVE)->integer);
++			}
 +			if (k != last_fraktion && last_fraktion >= 0 && k > 0)
 +			{
 +				// joining: your own faction trusts you
-+				static const int fs[7] = { 0, OW_SEITE_IMPERIUM, OW_SEITE_REBELLEN, OW_SEITE_JEDI, OW_SEITE_JEDI, OW_SEITE_SITH,
-+					OW_SEITE_IMPERIUM };
++				static const int fs[8] = { 0, OW_SEITE_IMPERIUM, OW_SEITE_REBELLEN, OW_SEITE_JEDI, OW_SEITE_JEDI, OW_SEITE_SITH,
++					OW_SEITE_IMPERIUM, OW_SEITE_SEPARATISTEN };
 +				if (OW_Ruf(fs[k]) < 50)
 +				{
 +					OWS_PutWert(va("ruf_%s", OW_SeiteWort(fs[k])), 50);
 +				}
 +				gi.Printf("[OpenWorld] Neue Fraktion: %d\n", k);
 +			}
-+			if (k > 0 && OW_Ruf(k == 2 ? OW_SEITE_REBELLEN : k == 3 || k == 4 ? OW_SEITE_JEDI : k == 5 ? OW_SEITE_SITH : OW_SEITE_IMPERIUM) < 50 && last_fraktion < 0)
++			const int fsk = k == 2 ? OW_SEITE_REBELLEN : k == 3 || k == 4 ? OW_SEITE_JEDI : k == 5 ? OW_SEITE_SITH :
++				k == 7 ? OW_SEITE_SEPARATISTEN : OW_SEITE_IMPERIUM;
++			if (k > 0 && OW_Ruf(fsk) < 50 && last_fraktion < 0)
 +			{
 +				// first check after loading: same rule
-+				const int fsk = k == 2 ? OW_SEITE_REBELLEN : k == 3 || k == 4 ? OW_SEITE_JEDI : k == 5 ? OW_SEITE_SITH : OW_SEITE_IMPERIUM;
 +				OWS_PutWert(va("ruf_%s", OW_SeiteWort(fsk)), 50);
 +			}
 +			last_fraktion = k;
@@ -7199,17 +7286,19 @@ index 0000000..47ce0ae
 +					OW_RufAddSeite(ks, -5);
 +					OW_RufAddSeite(OW_Gegenseite(ks), 2);
 +					// organisations put a price on your head (not the law: that is the wanted level)
++					// v2.32 (Joel 9.12.: "das Kopfgeld fuellt sich zu schnell", 3950 Cr from droids): far less per
++					// kill, and at most 600 Cr per map visit from kills (OW_KopfgeldKill)
 +					if (ks == OW_SEITE_HUTTEN)
 +					{
-+						OW_KopfgeldPlus(0, 250);
++						OW_KopfgeldKill(0, 120);
 +					}
 +					else if (ks == OW_SEITE_BANDE)
 +					{
-+						OW_KopfgeldPlus(1, 100);
++						OW_KopfgeldKill(1, 30);
 +					}
-+					else if (ks == OW_SEITE_SEPARATISTEN && ow_aera && ow_aera->integer == 1)
++					else if (ks == OW_SEITE_SEPARATISTEN && ow_aera && ow_aera->integer == 1 && OW_Fraktion() != 7)
 +					{
-+						OW_KopfgeldPlus(2, 150);
++						OW_KopfgeldKill(2, 25);
 +					}
 +					if (ks == OW_LawSeite())
 +					{
@@ -7730,6 +7819,10 @@ index 0000000..47ce0ae
 +		add("inquisitor");
 +		add("sith");
 +	}
++	else if (fk == 7)
++	{
++		add("separatist"); // v2.32: Konfoederation unabhaengiger Systeme
++	}
 +	else
 +	{
 +		const gentity_t* pl = &g_entities[0];
@@ -7755,7 +7848,11 @@ index 0000000..47ce0ae
 +// "braucht fraktion NAME": jaeger imperium rebellen exil orden sith inquisitor (also "jedi" = exil or orden)
 +bool OW_FraktionIs(const char* w)
 +{
-+	static const char* names[7] = { "jaeger", "imperium", "rebellen", "exil", "orden", "sith", "inquisitor" };
++	static const char* names[8] = { "jaeger", "imperium", "rebellen", "exil", "orden", "sith", "inquisitor", "separatisten" };
++	if (!Q_stricmp(w, "kus") || !Q_stricmp(w, "separatist"))
++	{
++		return OW_Fraktion() == 7;
++	}
 +	const int fk = OW_Fraktion();
 +	if (!Q_stricmp(w, "jedi"))
 +	{
@@ -7821,6 +7918,7 @@ index 0000000..47ce0ae
 +	case 4: return s == OW_SEITE_JEDI || s == OW_SEITE_REPUBLIK;
 +	case 5: return s == OW_SEITE_SITH || (a == 1 ? s == OW_SEITE_SEPARATISTEN : s == OW_SEITE_IMPERIUM);
 +	case 6: return s == OW_SEITE_IMPERIUM || s == OW_SEITE_SITH;
++	case 7: return s == OW_SEITE_SEPARATISTEN && a == 1;
 +	default: return false;
 +	}
 +}
@@ -8773,8 +8871,10 @@ index 0000000..47ce0ae
 +	else if (!Q_stricmp(what, "inquisitor"))
 +	{
 +		gi.cvar_set("ow_fraktion", "6");
-+		int m = gi.cvar("ow_moral", "0", CVAR_ARCHIVE)->integer - 40;
-+		gi.cvar_set("ow_moral", va("%d", m < -100 ? -100 : m));
++		// moral per faction (v2.32): the fall counts for the Inquisitorius you join now
++		const int m = (OWS_GetWert("moral_f6_da") ? OWS_GetWert("moral_f6") : 0) - 40;
++		OWS_PutWert("moral_f6", m < -100 ? -100 : m);
++		OWS_PutWert("moral_f6_da", 1);
 +		OWS_PutWert("kaiser_szene", 2);
 +		OW_Holonetz("CORUSCANT: Du kniest. Etwas in dir wird still und kalt. Du bist jetzt Inquisitor. Der Grossinquisitor erwartet dich in Vaders Festung.");
 +	}
@@ -8838,12 +8938,224 @@ index 0000000..47ce0ae
 +		OW_Holonetz("CORUSCANT: Die Rotgardisten heben ihre Lanzen. Die Audienz ist vorbei.");
 +	}
 +}
++
++// v2.32 (Joel 9.12.: "wenn NPCs in Panik geraten, kann man nicht mehr mit ihnen interagieren"):
++// a citizen who flees from a fight nearby (not from an attack by the player) calms down when the player
++// talks to him. The flee logic had made the player his "enemy", which closed every dialogue.
++bool OW_PanikBeruhigen(const int entnum, const bool calm)
++{
++	if (entnum < MAX_CLIENTS || entnum >= MAX_GENTITIES)
++	{
++		return false;
++	}
++	gentity_t* e = &g_entities[entnum];
++	if (!OW_IsOurs(e) || e->health <= 0 || !e->NPC || e->client->playerTeam == TEAM_ENEMY)
++	{
++		return false;
++	}
++	const int r = ow_role_of[entnum];
++	if (r != OW_BUERGER && r != OW_GRUPPE)
++	{
++		return false; // soldiers and guards keep their own rules
++	}
++	if (ow_player_hurt[entnum] && level.time - ow_player_hurt[entnum] < 60000)
++	{
++		return false; // the player hurt him: he is really afraid of the player
++	}
++	if (calm)
++	{
++		if (e->enemy)
++		{
++			G_ClearEnemy(e);
++		}
++		e->NPC->tempBehavior = BS_DEFAULT;
++		TIMER_Set(e, "flee", 0);
++		VectorClear(e->client->ps.velocity);
++		e->client->ps.legsAnimTimer = e->client->ps.torsoAnimTimer = 0;
++	}
++	return true;
++}
++
++void OW_FeedPush(const char* text); // g_openworld_dialog.cpp
++// ------------------------------------------------------------------
++// v2.32 Funkruf (Joel 9.12.: "ich will beides": companions stay, and a radio call for reinforcements with its own
++// key). Key: +button17 (Sternkarte -> "Taste fuer Funkruf", or "bind TASTE +button17" in the console).
++// Two soldiers of your faction arrive (out of sight, close by), follow you and fight for 60 seconds, then they
++// leave. Again after 5 minutes. Bounty hunters (no faction) hire two mercenaries for 200 Credits.
++// ------------------------------------------------------------------
++namespace
++{
++	int ow_funk_until[MAX_GENTITIES];
++	int ow_funk_next = 0;
++	bool ow_funk_prev = false;
++
++	const char* OW_FunkTypen(int& seite)
++	{
++		const int a = ow_aera ? ow_aera->integer : 1; // 1 Klonkriege, 2 Imperium, 3 nach Order 66
++		if (OW_Klasse())
++		{
++			seite = a == 1 ? OW_SEITE_REPUBLIK : OW_SEITE_IMPERIUM;
++			const int l = OW_Legion();
++			return l > 0 && ow_legionen[l].types[0] ? ow_legionen[l].types : "md_clo_ep2|md_clo1_jt";
++		}
++		switch (OW_Fraktion())
++		{
++		case 1: seite = OW_SEITE_IMPERIUM; return a == 3 ? "md_clo1_jt|md_clo_ep2" : "stormtrooper|stormtrooper";
++		case 2: seite = OW_SEITE_REBELLEN; return "rebel2|rebel";
++		case 3: seite = OW_SEITE_REBELLEN; return "rebel2|human_merc"; // the Hidden Path: helpers, no army
++		case 4: seite = OW_SEITE_REPUBLIK; return "md_clo_ep2|md_clo1_jt";
++		case 5: seite = a == 1 ? OW_SEITE_SEPARATISTEN : OW_SEITE_IMPERIUM;
++			return a == 1 ? "battledroid|md_sbd_am" : "stormtrooper|stormtrooper";
++		case 6: seite = OW_SEITE_IMPERIUM; return "purge_trooper|purge_trooper";
++		case 7: seite = OW_SEITE_SEPARATISTEN; return "battledroid|md_sbd_am";
++		default: seite = OW_SEITE_BANDE; return "human_merc|Weequay";
++		}
++	}
++
++	void OW_FunkrufStart(gentity_t* player)
++	{
++		if (level.time < ow_funk_next)
++		{
++			OW_FeedPush(va("FUNK: Noch keine Verstaerkung frei (%d s).", (ow_funk_next - level.time + 999) / 1000));
++			return;
++		}
++		if (!Q_stricmp(level.mapname, "duel_jabba"))
++		{
++			OW_FeedPush("FUNK: Hier drin kommt kein Signal durch.");
++			return;
++		}
++		int seite = OW_SEITE_KEINE;
++		const char* types = OW_FunkTypen(seite);
++		const bool soeldner = seite == OW_SEITE_BANDE;
++		if (soeldner && gi.cvar("ow_credits", "0", CVAR_ARCHIVE)->integer < 200)
++		{
++			OW_FeedPush("FUNK: Soeldner kosten 200 Credits. Du hast nicht genug.");
++			return;
++		}
++		char list[4][48];
++		int nt = 0;
++		char buf[192];
++		Q_strncpyz(buf, types, sizeof buf);
++		for (char* t = strtok(buf, "|"); t && nt < 4; t = strtok(nullptr, "|"))
++		{
++			if (OW_NpcExists(t))
++			{
++				Q_strncpyz(list[nt++], t, sizeof list[0]);
++			}
++		}
++		vec3_t at;
++		if (!nt || !OW_EventSpot(player, at))
++		{
++			OW_FeedPush("FUNK: Keine Antwort. Versuch es an einem anderen Ort.");
++			return;
++		}
++		vec3_t dir;
++		VectorSubtract(player->currentOrigin, at, dir);
++		dir[2] = 0;
++		VectorNormalize(dir);
++		const float yaw = vectoyaw(dir);
++		const vec3_t right = { dir[1], -dir[0], 0 };
++		int got = 0;
++		for (int m = 0; m < 2; m++)
++		{
++			vec3_t c, fl;
++			VectorMA(at, m ? 60.0f : 0.0f, right, c);
++			c[2] += 24;
++			if (m && !(OW_SpotFits(c) && OW_DropToFloor(c, fl) && fabs(fl[2] - at[2]) < 64.0f))
++			{
++				VectorCopy(at, fl);
++				fl[0] -= 50.0f * dir[0];
++				fl[1] -= 50.0f * dir[1];
++			}
++			else if (!m)
++			{
++				VectorCopy(at, fl);
++			}
++			const int ti = OW_EventType(list[m % nt], false, seite);
++			if (ti < 0)
++			{
++				continue;
++			}
++			gentity_t* e = OW_SpawnAt(&ow_types[ti], fl, yaw);
++			if (!e)
++			{
++				continue;
++			}
++			const int n = e->s.number;
++			ow_kadett[n] = true; // the spawner leaves them alone
++			ow_role_of[n] = OW_TRUPP;
++			ow_next_roam[n] = 0x7fffffff;
++			ow_leader_of[n] = 0;
++			ow_event_npc[n] = 0;
++			ow_fix_of[n] = -1;
++			e->client->leader = player;
++			OW_SetTeam(e, TEAM_PLAYER, true);
++			e->NPC->scriptFlags &= ~SCF_WALKING;
++			e->NPC->followDist = m ? 170.0f : 120.0f;
++			e->NPC->behaviorState = e->NPC->defaultBehavior = BS_FOLLOW_LEADER;
++			e->NPC->goalEntity = nullptr;
++			ow_funk_until[n] = level.time + 60000;
++			got++;
++		}
++		if (!got)
++		{
++			OW_FeedPush("FUNK: Keine Antwort. Versuch es an einem anderen Ort.");
++			return;
++		}
++		if (soeldner)
++		{
++			gi.cvar_set("ow_credits", va("%d", gi.cvar("ow_credits", "0", CVAR_ARCHIVE)->integer - 200));
++		}
++		ow_funk_next = level.time + 300000;
++		OW_FeedPush(soeldner ? "FUNK: Zwei Soeldner sind unterwegs (60 s, 200 Credits)."
++			: "FUNK: Verstaerkung ist unterwegs. Sie bleibt 60 Sekunden.");
++	}
++}
++
++// called every player frame from OW_DialogInput (g_openworld_dialog.cpp)
++void OW_FunkrufFrame(gentity_t* player, const int buttons, const bool blocked)
++{
++	static int last_time = 0;
++	if (level.time < last_time)
++	{
++		// new map: forget the reinforcements of the last one
++		memset(ow_funk_until, 0, sizeof ow_funk_until);
++		ow_funk_next = 0;
++	}
++	last_time = level.time;
++	const bool down = (buttons & BUTTON_17) != 0;
++	if (down && !ow_funk_prev && !blocked && player->health > 0 && ow_aktiv && ow_aktiv->integer)
++	{
++		OW_FunkrufStart(player);
++	}
++	ow_funk_prev = down;
++	for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++	{
++		if (!ow_funk_until[i])
++		{
++			continue;
++		}
++		gentity_t* e = &g_entities[i];
++		if (!e->inuse || !e->client || e->health <= 0)
++		{
++			ow_funk_until[i] = 0;
++			continue;
++		}
++		if (level.time >= ow_funk_until[i] && !e->enemy)
++		{
++			ow_funk_until[i] = 0;
++			e->client->leader = nullptr;
++			OW_SendAway(i);
++			OW_FeedPush(va("FUNK: %s zieht sich zurueck.", e->fullName && e->fullName[0] ? e->fullName : "Die Verstaerkung"));
++		}
++	}
++}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..4a713ca
+index 0000000..48586a1
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,3089 @@
+@@ -0,0 +1,3135 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -8934,6 +9246,7 @@ index 0000000..4a713ca
 +extern const char* OW_NpcSeiteName(int entnum);
 +extern int OW_StilListe(char out[][16], int max);
 +extern bool OW_FraktionIs(const char* w);
++extern bool OW_PanikBeruhigen(int entnum, bool calm);
 +extern bool OW_SeiteIs(const char* w);
 +extern bool OW_AeraIs(const char* w);
 +extern bool OW_NpcTrickImmun(int entnum);
@@ -10134,7 +10447,7 @@ index 0000000..4a713ca
 +		VectorCopy(player->currentOrigin, eye);
 +		eye[2] += player->client->ps.viewheight;
 +		AngleVectors(player->client->ps.viewangles, fwd, nullptr, nullptr);
-+		VectorMA(eye, 140.0f, fwd, end);
++		VectorMA(eye, 170.0f, fwd, end); // v2.32: a bit further, so a running (panicking) citizen can be reached
 +		trace_t tr;
 +		gi.trace(&tr, eye, nullptr, nullptr, end, player->s.number, MASK_SHOT, static_cast<EG2_Collision>(0), 0);
 +		if (tr.entityNum <= 0 || tr.entityNum >= ENTITYNUM_WORLD)
@@ -10143,6 +10456,10 @@ index 0000000..4a713ca
 +		}
 +		const gentity_t* npc = &g_entities[tr.entityNum];
 +		const char* role = OW_NpcRoleName(tr.entityNum);
++		if (role && npc->enemy == player && OW_PanikBeruhigen(tr.entityNum, false))
++		{
++			OW_PanikBeruhigen(tr.entityNum, true); // v2.32: a panicking citizen stops and listens
++		}
 +		if (!role || npc->enemy == player || npc->client->playerTeam == TEAM_ENEMY)
 +		{
 +			return false;
@@ -10631,8 +10948,28 @@ index 0000000..4a713ca
 +		OWJ_A_LUP,
 +		OWJ_A_LDOWN,
 +		OWJ_A_DUP,
-+		OWJ_A_DDOWN
++		OWJ_A_DDOWN,
++		OWJ_A_FILTER // v2.32 Meldungen: show one kind only
 +	};
++	int owm_filter = 0; // 0 alle, 1 Haupt, 2 Jagd, 3 Ruf, 4 Beute, 5 Sonstiges
++
++	// v2.32 (Gemini report F, approved by Joel): what kind of message is it
++	int OWM_Kat(const char* tag, const char* text)
++	{
++		char all[440];
++		Q_strncpyz(all, va("%s %s", tag, text), sizeof all);
++		Q_strlwr(all);
++		static const char* jagd[] = { "kopfgeld", "nemesis", "fahndung", "jaeger", "gilde", "revier", "rivale", "kopf " };
++		static const char* haupt[] = { "quest", "auftrag", "befehl", "einsatz", "ziel", "bericht", "naechstes", "befoerderung",
++			"kadett", "coruscant", "kamino", "spur", "verhoer" };
++		static const char* ruf[] = { "ruf ", "ruf:", "moral", "fraktion", "syndikat", "ansehen", "hell", "dunkel" };
++		static const char* beute[] = { "credits", "nimmst", "beute", "gegenstand", "belohnung", "lohn", "+1 ", "+2 " };
++		for (const char* w : jagd) if (strstr(all, w)) return 2;
++		for (const char* w : haupt) if (strstr(all, w)) return 1;
++		for (const char* w : ruf) if (strstr(all, w)) return 3;
++		for (const char* w : beute) if (strstr(all, w)) return 4;
++		return 5;
++	}
 +	struct owj_hit_t
 +	{
 +		float x, y, w, h;
@@ -10745,6 +11082,10 @@ index 0000000..4a713ca
 +			break;
 +		case OWJ_A_DDOWN:
 +			owj_dscroll[owj_tab] = owj_dscroll[owj_tab] + 3 < owj_dmax_first ? owj_dscroll[owj_tab] + 3 : owj_dmax_first;
++			break;
++		case OWJ_A_FILTER:
++			owm_filter = arg;
++			owj_dscroll[owj_tab] = 0;
 +			break;
 +		default:
 +			break;
@@ -11245,11 +11586,24 @@ index 0000000..4a713ca
 +		else if (owj_tab == 4)
 +		{
 +			// v2.31: every message that popped up at the left, newest first, a heading per map
++			// v2.32: filter buttons by kind (Gemini F: Hauptpfad / Jagd / Ruf / Beute / System)
++			{
++				static const char* fn[6] = { "Alle", "Haupt", "Jagd", "Ruf", "Beute", "Sonstiges" };
++				for (int k = 0; k < 6; k++)
++				{
++					OWJ_Button(x0 + 16 + k * 92, top, 86, 18, fn[k], OWJ_A_FILTER, k, owm_filter == k, font, 0.40f);
++				}
++			}
++			const float top_m = top + 24;
 +			static owj_row_t rows[OWM_MAX * 2 + 2];
 +			int nr = 0;
 +			const char* last_map = nullptr;
 +			for (int i = owm_num - 1; i >= 0; i--)
 +			{
++				if (owm_filter && OWM_Kat(owm[i].tag, owm[i].text) != owm_filter)
++				{
++					continue;
++				}
 +				if (!last_map || Q_stricmp(last_map, owm[i].map))
 +				{
 +					if (last_map)
@@ -11277,15 +11631,15 @@ index 0000000..4a713ca
 +				rows[0].kind = OWJ_NOTE;
 +				rows[0].bar = OWJ_NOBAR;
 +				rows[0].label[0] = 0;
-+				Q_strncpyz(rows[0].text, "Noch keine Meldungen. Alles, was links am Bildschirm auftaucht, steht danach hier.", sizeof rows[0].text);
++				Q_strncpyz(rows[0].text, owm_filter ? "Keine Meldungen dieser Art." : "Noch keine Meldungen. Alles, was links am Bildschirm auftaucht, steht danach hier.", sizeof rows[0].text);
 +				nr = 1;
 +			}
 +			const float dx = x0 + 16, dw = w0 - 32 - 20;
-+			const int total = OWJ_DrawRows(rows, nr, dx, dw, top + 4, bottom, 104.0f, owj_dscroll[4]);
++			const int total = OWJ_DrawRows(rows, nr, dx, dw, top_m + 4, bottom, 104.0f, owj_dscroll[4]);
 +			const int lhd = static_cast<int>(cgi_R_Font_HeightPixels(font, 0.44f)) + 3;
-+			const int fit = static_cast<int>((bottom - top - 4) / lhd);
++			const int fit = static_cast<int>((bottom - top_m - 4) / lhd);
 +			owj_dmax_first = total > 3 ? total - 3 : 0;
-+			OWJ_ScrollArrows(dx + dw + 4, top + 2, bottom, owj_dscroll[4] > 0, total - owj_dscroll[4] > fit, OWJ_A_DUP, OWJ_A_DDOWN);
++			OWJ_ScrollArrows(dx + dw + 4, top_m + 2, bottom, owj_dscroll[4] > 0, total - owj_dscroll[4] > fit, OWJ_A_DUP, OWJ_A_DDOWN);
 +		}
 +		else
 +		{
@@ -11345,6 +11699,10 @@ index 0000000..4a713ca
 +	}
 +	const int buttons = ucmd->buttons;
 +	const int pressed = buttons & ~owd_prev_buttons;
++	{
++		extern void OW_FunkrufFrame(gentity_t * player, int buttons, bool blocked);
++		OW_FunkrufFrame(ent, buttons, owd_active); // v2.32 radio call (+button17)
++	}
 +	const int fwd = ucmd->forwardmove > 64 ? 1 : ucmd->forwardmove < -64 ? -1 : 0;
 +	const int up = ucmd->upmove > 64 ? 1 : 0;
 +
@@ -11979,10 +12337,10 @@ index 0000000..e8899ea
 +bool OWQ_JIsTracked(const char* name);
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..f18e888
+index 0000000..2221889
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,3477 @@
+@@ -0,0 +1,3575 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -12327,9 +12685,34 @@ index 0000000..f18e888
 +	int owq_num = 0;
 +	int owq_next_frame = 0;
 +
++	// v2.32 (Joel 9.12., bug: as inquisitor the board said "finish the running order first", but that was an old
++	// Jedi order): orders of a faction (owb kind 1..9) belong to that faction. They stay saved forever, but they
++	// rest while the player belongs to another faction: no targets, no marker, no block for new orders.
++	int OWF_KindOf(const char* name)
++	{
++		for (int i = 0; i < owb_num; i++)
++		{
++			if (!Q_stricmp(owb[i].name, name))
++			{
++				return owb[i].kind;
++			}
++		}
++		return 0;
++	}
++
++	bool OWQ_Ruht(const char* name)
++	{
++		const int k = OWF_KindOf(name);
++		return k > 0 && k < 10 && k != gi.cvar("ow_fraktion", "0", CVAR_ARCHIVE)->integer;
++	}
++
 +	bool OWQ_EraOk(const owq_quest_t& q)
 +	{
 +		const cvar_t* a = gi.cvar("ow_aera", "1", CVAR_ARCHIVE);
++		if (OWQ_Ruht(q.name))
++		{
++			return false;
++		}
 +		if (q.klon && !OW_KlasseKlon())
 +		{
 +			return false; // clone quests only for clones (Joel 2026-12-08)
@@ -12987,8 +13370,9 @@ index 0000000..f18e888
 +
 +	// ---------------- orders of the player's faction (star map: ow_fraktion) ----------------
 +	// 1 Imperium, 2 Rebellen, 3 Jedi im Exil, 4 Jedi-Orden, 5 Sith, 6 Inquisitoren
-+	const char* owf_name[7] = { "Kopfgeldjaeger", "Imperium", "Rebellen", "Jedi im Exil", "Jedi-Orden", "Sith", "Inquisitorius" };
-+	const char* owf_ruf[7] = { "hutten", "imperium", "rebellen", "jedi", "jedi", "sith", "imperium" };
++	const char* owf_name[8] = { "Kopfgeldjaeger", "Imperium", "Rebellen", "Jedi im Exil", "Jedi-Orden", "Sith", "Inquisitorius",
++		"Separatisten" };
++	const char* owf_ruf[8] = { "hutten", "imperium", "rebellen", "jedi", "jedi", "sith", "imperium", "separatisten" };
 +	// eras: 1 = Klonkriege, 2 = nach Order 66, 4 = Imperium
 +	const char* owf_namen[] = { "Kael Venn", "Tarsa Vell", "Doran Kest", "Mira Talon", "Joss Arden", "Ilen Draak", "Rhen Sallo",
 +		"Vesh Taran", "Corin Dax", "Lyra Senn" };
@@ -13090,6 +13474,14 @@ index 0000000..f18e888
 +		{ 6, 6, OWE_LEBEND, "Der Sympathisant", "Jemand versteckt Jedi. Bring ihn lebend in die Festung. Er wird uns alles erzaehlen.", "Jedi-Sympathisant", "human_merc_key|human_merc|Rodian", "keine", "human_merc", "bande", 1, K_STADT, nullptr },
 +		{ 6, 6, OWE_BERGEN, "Das Holocron", "Ein Jedi-Holocron ist auf dem Schwarzmarkt aufgetaucht. Es gehoert dem Imperator.", "Hehler", OWE_HEHLER, "bande", "human_merc", "bande", 2, K_STADT, "Holocron" },
 +		{ 6, 6, OWE_FALLE, "Ein Angebot", "Ein Informant bietet an, uns ein Jedi-Versteck zu verraten. Triff ihn.", "Informant", OWE_HEHLER, "bande", "human_merc|rebel2", "bande", 3, K_STADT, nullptr },
++		// v2.32 Separatisten (Konfoederation unabhaengiger Systeme, nur Klonkriege). Auftraggeber: General Grievous,
++		// jeder dritte Bericht geht an Graf Dooku (Joel 9.12.: "FRAKTION CIS IST IMMER NOCH NICHT IM SPIEL")
++		{ 7, 1, OWE_AUS, "Der Jedi-General", "Ein Jedi-General fuehrt seine Klone gegen unsere Fabriken. Toete ihn und bring mir sein Lichtschwert. *hust*", "Jedi-General", OWE_JEDI, "jedi", "md_clo_ep2", "republik", 3, K_STADT | K_KK, nullptr },
++		{ 7, 1, OWE_BERGEN, "Die Kommando-Codes", "Ein Kurier der Republik traegt die Codes der Klon-Kommandokette. Hol mir die Datenkarte.", "Kurier der Republik", "md_clo_red_player", "republik", "md_clo_ep2", "republik", 2, K_STADT | K_KK, "Datenkarte" },
++		{ 7, 1, OWE_LEBEND, "Der wankende Senator", "Ein Senator der Konfoederation will zur Republik ueberlaufen. Der Graf will ihn lebend. Bring ihn zurueck.", "Abtruenniger Senator", "human_merc_key|Merchant", "keine", "md_clo_red_player", "republik", 2, K_STADT, nullptr },
++		{ 7, 1, OWE_FALLE, "Die Plaene von Kamino", "Ein Waffenschieber bietet Plaene der Klonfabrik auf Kamino an. Triff ihn. Graf Dooku traut ihm nicht.", "Waffenschieber", OWE_HEHLER, "bande", "human_merc", "bande", 3, K_STADT | K_WILD, nullptr },
++		{ 7, 1, OWE_AUS, "Der Klon-Kommandant", "Ein Klon-Kommandant jagt unsere Droidenkommandos. Beende seine Jagd.", "Klon-Kommandant", "md_clo_ep2", "republik", "md_clo_ep2", "republik", 3, K_STADT | K_KK, nullptr },
++		{ 7, 1, OWE_AUS, "Der Blockadebrecher", "Ein Schmuggler fliegt Nachschub fuer die Republik durch unsere Blockade. Er fliegt nie wieder.", "Blockadebrecher", OWE_HEHLER, "bande", "human_merc", "bande", 2, K_STADT | K_WILD, nullptr },
 +	};
 +	// who gives the orders (stands on his map, "held" line in the map list) and how he reacts to the report
 +	struct owe_geber_t
@@ -13126,7 +13518,10 @@ index 0000000..f18e888
 +		{ 3, 2, "rpg_rift", "geber_cere", "Cere Junda",
 +			"Gut gemacht. Der Pfad ist ein Stueck sicherer.", "Das haette anders laufen muessen. Ich weiss, wie schnell man faellt.",
 +			"Du hast Mitgefuehl gezeigt. Genau das unterscheidet uns von ihnen.", false },
-+		{ 3, 4, "rpg_rift", "geber_pfad", "Kontakt des Verborgenen Pfads",
++		{ 7, 1, "duel_tradefed", "grievous", "General Grievous",
++			"Ausgezeichnet. *hust* Die Jedi werden lernen, mich zu fuerchten.", "Inkompetent! Ich sollte dich in Stuecke schneiden lassen. *hust*",
++			"Gnade? Das ist Jedi-Schwaeche! Beim naechsten Mal bringst du mir Leichen.", true },
++		{ 3, 4, "the_academy_v3", "geber_pfad", "Kontakt des Verborgenen Pfads", // v2.32: Yavin 4 (Joel)
 +			"Gute Arbeit. Wieder ein paar Leben gerettet.", "Das war knapp. Zu knapp.",
 +			"Mitgefuehl. Das ist es, wofuer wir kaempfen.", false },
 +	};
@@ -13188,6 +13583,17 @@ index 0000000..f18e888
 +	const owe_geber_t* OWE_Geber(const int fraktion, const int rang)
 +	{
 +		const int era = OWF_EraBit();
++		if (fraktion == 7 && rang % 3 == 2)
++		{
++			// v2.32: every third order of the Separatists: the report goes to Count Dooku, head of the Confederacy
++			for (const auto& g : owe_geber)
++			{
++				if (!Q_stricmp(g.name, "geber_dooku"))
++				{
++					return &g;
++				}
++			}
++		}
 +		if (fraktion == 6 && era == 2 && rang % 3 == 2)
 +		{
 +			// every third order of the Inquisitorius: the report goes to Lord Vader himself (plan round 5)
@@ -13535,9 +13941,10 @@ index 0000000..f18e888
 +		for (int i = 0; i < owb_num; i++)
 +		{
 +			const int v = OWQ_Val(owb[i].name);
-+			if (v >= 0 && v < 100 && owb[i].kind > 0 && owb[i].kind < 10)
++			if (v >= 0 && v < 100 && owb[i].kind > 0 && owb[i].kind < 10 &&
++				owb[i].kind == gi.cvar("ow_fraktion", "0", CVAR_ARCHIVE)->integer)
 +			{
-+				return i;
++				return i; // v2.32: only an order of the CURRENT faction blocks a new one
 +			}
 +		}
 +		return -1;
@@ -13883,7 +14290,7 @@ index 0000000..f18e888
 +			continue;
 +		}
 +		owq_quest_t* q = OWQ_Find(owb[i].name);
-+		if (!q || OWQ_Val(q->name) != 9)
++		if (!q || OWQ_Val(q->name) != 9 || OWQ_Ruht(q->name))
 +		{
 +			continue;
 +		}
@@ -13900,7 +14307,7 @@ index 0000000..f18e888
 +static owq_quest_t* OWF_Neu(const int flags, const bool quiet)
 +{
 +	const int k = gi.cvar("ow_fraktion", "0", CVAR_ARCHIVE)->integer;
-+	if (k <= 0 || k > 6)
++	if (k <= 0 || k > 7)
 +	{
 +		if (!quiet)
 +		{
@@ -14702,7 +15109,7 @@ index 0000000..f18e888
 +static bool owq_mk_here = false;
 +static bool owq_mk_kopf = false; // target is a bounty (contract): the tracker beeps
 +static vec3_t owq_mk_pos;
-+static char owq_mk_text[96];
++static char owq_mk_text[192];
 +
 +static const char* OWQ_Tracked();
 +
@@ -14710,7 +15117,7 @@ index 0000000..f18e888
 +{
 +	owq_mk_on = false;
 +	float best = 1e9f;
-+	char other[96] = "";
++	char other[192] = ""; // v2.32: 96 was too short ("Com_sprintf: Output length 96 too short" on Joel's screen)
 +	const char* tracked = OWQ_Tracked();
 +	if (tracked[0])
 +	{
@@ -14983,7 +15390,7 @@ index 0000000..f18e888
 +		}
 +		add(nr ? line : "^3RUF:^7 noch bei niemandem bekannt");
 +		const int fk = gi.cvar("ow_fraktion", "0", CVAR_ARCHIVE)->integer;
-+		if (fk > 0 && fk <= 6)
++		if (fk > 0 && fk <= 7)
 +		{
 +			add(va("^3FRAKTION:^7 %s (%d Befehle ausgefuehrt)", owf_name[fk], OWS_Wert(va("frang_%d", fk))));
 +		}
@@ -15190,7 +15597,7 @@ index 0000000..f18e888
 +	OWJ_Add(OWJ_TEXT, "Gildenrang", r < 4 ? va("%s. %d Auftraege erledigt, naechster Rang ab %d.", owb_rang_name[r], g, owb_rang_ab[r + 1])
 +		: va("%s. %d Auftraege erledigt.", owb_rang_name[r], g));
 +	const int fk = gi.cvar("ow_fraktion", "0", CVAR_ARCHIVE)->integer;
-+	if (fk > 0 && fk <= 6)
++	if (fk > 0 && fk <= 7)
 +	{
 +		const int befehle = OWS_Wert(va("frang_%d", fk));
 +		if (fk == 5)
@@ -15235,7 +15642,50 @@ index 0000000..f18e888
 +		: "keines. Hutten, Syndikate und Separatisten setzen eins aus, wenn du ihre Leute toetest.");
 +	const char* nem = OW_NemesisText();
 +	OWJ_Add(OWJ_TEXT, "Nemesis", nem[0] ? va("^1%s", nem)
-+		: "noch keiner. Ab 2000 Credits Kopfgeld auf dich kommt ein bekannter Jaeger, und er vergisst dich nicht.");
++		: "noch keiner. Ab 2000 Credits Kopfgeld auf dich kommt ein Jaeger, der dich nicht mehr vergisst.");
++	{
++		// v2.32 Nemesis-Chronik: the last 6 meetings, newest first (openworld/nemesis.txt)
++		fileHandle_t f = 0;
++		const int len = gi.FS_FOpenFile("openworld/nemesis.txt", &f, FS_READ);
++		if (f && len > 0)
++		{
++			static char buf[16384];
++			const int n = len < static_cast<int>(sizeof buf) - 1 ? len : static_cast<int>(sizeof buf) - 1;
++			if (len > n)
++			{
++				gi.FS_Read(buf, len - n, f); // skip the oldest part (no seek in this file API)
++			}
++			gi.FS_Read(buf, n, f);
++			buf[n] = 0;
++			const char* lines[6];
++			int nl = 0;
++			for (char* e = buf + n; e > buf && nl < 6;)
++			{
++				while (e > buf && (e[-1] == '\n' || e[-1] == '\r'))
++				{
++					*--e = 0;
++				}
++				char* b = e;
++				while (b > buf && b[-1] != '\n')
++				{
++					b--;
++				}
++				if (b < e)
++				{
++					lines[nl++] = b;
++				}
++				e = b;
++			}
++			for (int i = 0; i < nl; i++)
++			{
++				OWJ_Add(OWJ_TEXT, i ? "" : "Chronik", lines[i]);
++			}
++		}
++		if (f)
++		{
++			gi.FS_FCloseFile(f);
++		}
++	}
 +	OWJ_Add(OWJ_GAP, "", "");
 +	OWJ_Add(OWJ_HEAD, "", "RUF");
 +	static const char* fr[] = { "republik", "separatisten", "imperium", "rebellen", "jedi", "sith", "hutten" };
@@ -15277,6 +15727,12 @@ index 0000000..f18e888
 +		o.contract = q.contract ? 1 : 0;
 +		o.tracked = !done && tracked[0] && !Q_stricmp(q.name, tracked) ? 1 : 0;
 +		o.result = !is_done ? 0 : v < 0 ? 103 : v;
++		if (!done && OWQ_Ruht(q.name))
++		{
++			// v2.32: an order of another faction rests (saved, comes back when the player rejoins that faction)
++			Q_strncpyz(o.title, va("[ruht] %s", q.title), sizeof o.title);
++			o.tracked = 0;
++		}
 +	}
 +	return n;
 +}
