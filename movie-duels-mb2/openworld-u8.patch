@@ -150,10 +150,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..9c6dd00
+index 0000000..27a78d8
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,9088 @@
+@@ -0,0 +1,9300 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -510,6 +510,7 @@ index 0000000..9c6dd00
 +	// loot: 1 = already searched. A bounty target's corpse holds his head (proof for the reward)
 +	// reputation and wanted level
 +	int ow_player_hurt[MAX_GENTITIES]; // level.time when the player last hurt this NPC
++	bool ow_tod_spieler = true; // v2.35: the figure that just died was last hurt by the player
 +	int ow_fahndung = 0;               // wanted points, 100 = one star, max 500
 +	int ow_fahndung_sterne = 0;        // stars last shown
 +	int ow_law_seen = 0;               // last time law troops were after the player
@@ -7446,6 +7447,8 @@ index 0000000..9c6dd00
 +					}
 +					if (f.name[0])
 +					{
++						// v2.35: did the player land the last blows? (rival inquisitor race)
++						ow_tod_spieler = ow_player_hurt[i] && level.time - ow_player_hurt[i] < 10000;
 +						OWQ_FigureDied(f.name, f.einzig);
 +					}
 +					f.ent = -1;
@@ -9241,6 +9244,215 @@ index 0000000..9c6dd00
 +int OW_FixEntPub(const char* name)
 +{
 +	return OW_FixEnt(name);
++}
++
++// ---------------------------------------------------------------------------------------------
++// v2.35 story duels (Separatist chapters 5-8): Grievous' test, Ventress, Vader on Mustafar.
++// Nobody dies here: at "bruch" % of his health the enemy breaks off. The player is kept alive against NPC hits
++// (FL_UNDYING, only while the duel runs) and the duel ends when he is down to his last breath.
++// ---------------------------------------------------------------------------------------------
++static int ow_duell_ent = -1;
++static int ow_duell_bruch = 35;
++static bool ow_duell_flieht = false;
++
++bool OW_TodDurchSpieler()
++{
++	return ow_tod_spieler;
++}
++
++static void OW_DuellSchutz(const bool an)
++{
++	gentity_t* pl = &g_entities[0];
++	if (!pl->inuse || !pl->client)
++	{
++		return;
++	}
++	if (an)
++	{
++		pl->flags |= FL_UNDYING;
++		OWS_PutWert("duell_schutz", 1);
++	}
++	else if (OWS_GetWert("duell_schutz"))
++	{
++		pl->flags &= ~FL_UNDYING;
++		OWS_PutWert("duell_schutz", 0);
++	}
++}
++
++// map start: a duel never survives a map change (a save in the middle keeps no protection)
++void OW_DuellReset()
++{
++	ow_duell_ent = -1;
++	OW_DuellSchutz(false);
++}
++
++static void OW_DuellFeind(const int n)
++{
++	gentity_t* e = &g_entities[n];
++	OW_MakeHostile(n);
++	e->client->playerTeam = TEAM_ENEMY;
++	e->client->enemyTeam = TEAM_PLAYER;
++	e->NPC->scriptFlags |= SCF_LOOK_FOR_ENEMIES;
++	e->NPC->scriptFlags &= ~SCF_WALKING;
++	G_SetEnemy(e, &g_entities[0]);
++}
++
++// fix: a named figure standing here (Grievous, Ventress). typ: else spawn this type close by (Vader).
++int OW_DuellStart(const char* fix, const char* typ, const int hp, const int bruch, const bool flieht)
++{
++	const gentity_t* player = &g_entities[0];
++	int n = fix && fix[0] ? OW_FixEnt(fix) : -1;
++	if (n < 0 && typ && typ[0])
++	{
++		char buf[128];
++		Q_strncpyz(buf, typ, sizeof buf);
++		const char* use = nullptr;
++		for (char* t = strtok(buf, "|"); t && !use; t = strtok(nullptr, "|"))
++		{
++			if (OW_NpcExists(t))
++			{
++				use = t;
++			}
++		}
++		if (use)
++		{
++			static bool vorher[MAX_GENTITIES];
++			for (int i = 0; i < globals.num_entities; i++)
++			{
++				vorher[i] = g_entities[i].inuse;
++			}
++			ow_event_near = true;
++			const int got = OW_EventAttack(player, use, 1, false, 4);
++			ow_event_near = false;
++			for (int i = MAX_CLIENTS; got > 0 && i < globals.num_entities && n < 0; i++)
++			{
++				const gentity_t* e = &g_entities[i];
++				if (e->inuse && !vorher[i] && e->client && e->NPC)
++				{
++					n = i;
++				}
++			}
++		}
++	}
++	if (n < 0)
++	{
++		return -1;
++	}
++	gentity_t* e = &g_entities[n];
++	if (!e->inuse || !e->client || !e->NPC || e->health <= 0)
++	{
++		return -1;
++	}
++	e->health = e->max_health = hp;
++	e->client->ps.stats[STAT_HEALTH] = e->client->ps.stats[STAT_MAX_HEALTH] = hp;
++	OW_DuellFeind(n);
++	ow_duell_ent = n;
++	ow_duell_bruch = bruch;
++	ow_duell_flieht = flieht;
++	OW_DuellSchutz(true);
++	return n;
++}
++
++// every frame: 0 = no duel or still running, 1 = the enemy broke off (or died), 2 = the player is down
++int OW_DuellFrame()
++{
++	if (ow_duell_ent < 0)
++	{
++		return 0;
++	}
++	gentity_t* e = &g_entities[ow_duell_ent];
++	const gentity_t* pl = &g_entities[0];
++	int r = 0;
++	if (!e->inuse || !e->client || e->health <= e->max_health * ow_duell_bruch / 100)
++	{
++		r = 1;
++	}
++	else if (pl->client && pl->health <= 5)
++	{
++		r = 2;
++	}
++	if (!r)
++	{
++		if (!e->enemy && pl->health > 0)
++		{
++			G_SetEnemy(e, const_cast<gentity_t*>(pl)); // he does not give up the duel
++		}
++		return 0;
++	}
++	const int n = ow_duell_ent;
++	ow_duell_ent = -1;
++	if (e->inuse && e->client && e->health > 0)
++	{
++		ow_hostile_until[n] = 0;
++		ow_player_hurt[n] = 0;
++		ow_event_npc[n] = 0;
++		OW_SetTeam(e, TEAM_NEUTRAL, false);
++		G_ClearEnemy(e);
++		if (ow_duell_flieht)
++		{
++			if (ow_fix_of[n] >= 0)
++			{
++				ow_fix_fluechtig[ow_fix_of[n]] = true; // gone from this map only
++			}
++			OW_SendAway(n);
++		}
++	}
++	// the enemies of the player around him stop too (Magnaguards, droids)
++	for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++	{
++		gentity_t* o = &g_entities[i];
++		if (o->inuse && o->client && o->enemy == pl && OW_IsOurs(o) && ow_hostile_until[i] == 0x7fffffff)
++		{
++			ow_hostile_until[i] = 0;
++			ow_player_hurt[i] = 0;
++			OW_SetTeam(o, TEAM_NEUTRAL, false);
++			G_ClearEnemy(o);
++		}
++	}
++	OW_DuellSchutz(false);
++	if (r == 2)
++	{
++		gentity_t* p = &g_entities[0];
++		p->health = p->client->ps.stats[STAT_HEALTH] = 25;
++	}
++	return r;
++}
++
++// v2.35 Jedi hunt: a named figure flees from this map only (he comes back on another map of the planet)
++void OW_FixFlieht(const char* name)
++{
++	const int n = OW_FixEnt(name);
++	if (n < 0)
++	{
++		return;
++	}
++	if (ow_fix_of[n] >= 0)
++	{
++		ow_fix_fluechtig[ow_fix_of[n]] = true;
++	}
++	ow_hostile_until[n] = 0;
++	ow_player_hurt[n] = 0;
++	OW_SetTeam(&g_entities[n], TEAM_NEUTRAL, false);
++	G_ClearEnemy(&g_entities[n]);
++	OW_SendAway(n);
++}
++
++// v2.35: a rival goes for the target (the rival inquisitor hunts the same Jedi)
++void OW_FixJagt(const char* jaeger, const char* ziel)
++{
++	const int a = OW_FixEnt(jaeger);
++	const int b = OW_FixEnt(ziel);
++	if (a < 0 || b < 0 || g_entities[b].health <= 0)
++	{
++		return;
++	}
++	gentity_t* e = &g_entities[a];
++	if (e->enemy != &g_entities[b] && e->NPC)
++	{
++		e->NPC->scriptFlags |= SCF_LOOK_FOR_ENEMIES;
++		e->NPC->scriptFlags &= ~SCF_WALKING;
++		G_SetEnemy(e, &g_entities[b]);
++	}
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
@@ -12466,10 +12678,10 @@ index 0000000..e8899ea
 +bool OWQ_JIsTracked(const char* name);
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..343232b
+index 0000000..8ceecb0
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,4568 @@
+@@ -0,0 +1,4986 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -12524,6 +12736,14 @@ index 0000000..343232b
 +void OW_FeedPush(const char* text); // g_openworld_dialog.cpp (v2.28 message list)
 +void OWQ_SpurAdd(const char* map, int n); // v2.34
 +extern int OW_FixEntPub(const char* name);
++// v2.35 (g_openworld.cpp): story duels, fleeing Jedi, rival inquisitor
++int OW_DuellStart(const char* fix, const char* typ, int hp, int bruch, bool flieht);
++int OW_DuellFrame();
++void OW_DuellReset();
++bool OW_TodDurchSpieler();
++void OW_FixFlieht(const char* name);
++void OW_FixJagt(const char* jaeger, const char* ziel);
++void OW_FahndungDialog(int n);
 +
 +namespace
 +{
@@ -12930,6 +13150,9 @@ index 0000000..343232b
 +			{ "duel_jedhacity", "Jedha (Movie Duels) [Sternkarte 3: Unterwelt]" },
 +			{ "duel_theed", "Naboo: Theed [Sternkarte 5: Klonkriege]" },
 +			{ "duel_onderon_palace", "Onderon: Palast von Iziz [Sternkarte 5: Klonkriege]" },
++			{ "duel_mustafar", "Mustafar: Separatisten-Bunker [Sternkarte 5: Klonkriege]" }, // v2.35
++			{ "duel_utapau", "Utapau: Pau City [Sternkarte 5: Klonkriege]" },
++			{ "duel_utapau_lp", "Utapau: Landeplattform [Sternkarte 5: Klonkriege]" },
 +			{ "duel_mandalore", "Mandalore: Sundari [Sternkarte 5: Klonkriege]" },
 +			{ "mos_eisley_trap_v1", "Tatooine: Mos Eisley [Sternkarte 2: Tatooine]" },
 +			{ "SJC_JKG_PREVIEW", "Tatooine: Mos Kreetle [Sternkarte 2: Tatooine]" },
@@ -13524,7 +13747,8 @@ index 0000000..343232b
 +	// the order. He reacts to how it went, pays and names the next step.
 +	enum { OWE_AUS = 0, OWE_LEBEND, OWE_BERGEN, OWE_FALLE };
 +	enum { OWE_F_LUEGE = 1, OWE_F_TIPP = 2, OWE_F_TOT = 4, OWE_F_SPURTOT = 8, OWE_F_GNADE = 16, OWE_F_LAUFEN = 32,
-+		OWE_F_HAFT = 64, OWE_F_FINALE = 128, OWE_F_JAGD = 8192 }; // bits 8..12, 16..26: chapter (OWE_FMake)
++		OWE_F_HAFT = 64, OWE_F_FINALE = 128, OWE_F_JAGD = 8192,
++		OWE_F_RIVALE = 16384, OWE_F_FLUCHT = 32768 }; // v2.35: rival was faster / the Jedi fled once // bits 8..12, 16..26: chapter (OWE_FMake)
 +	// v2.33 (Joel 9.12.: "zu viel Kartenwechsel, Faden A->B->C"): an order stays on ONE planet. Planet + 1 in bits 8..12,
 +	// chapter in bits 16..23, number in the chapter (1..5) in bits 24..26. Old orders have none of these bits.
 +	constexpr int OWE_KAP_LEN = 5; // Joel 9.12.: 5 orders per chapter
@@ -13642,6 +13866,7 @@ index 0000000..343232b
 +		int wachen;
 +		int pools;           // where he hides
 +		const char* ding;    // recover: what to take from him
++		int spezial;         // v2.35 story finale: 1 Grievous' test, 2 Ventress, 3 Die Schattenhand (Mustafar)
 +	};
 +	// fraktion: 1 Imperium, 2 Rebellen, 3 Jedi im Exil, 4 Jedi-Orden, 5 Sith, 6 Inquisitorius
 +	const owe_tpl_t owe_tpl[] = {
@@ -13719,6 +13944,113 @@ index 0000000..343232b
 +			"Wir greifen Tipoca City an, die Klonfabrik der Republik. Ich binde ihre Flotte. Du gehst hinein und toetest den "
 +			"Kommandanten der Verteidigung. Ohne ihn faellt die Stadt. *hust*",
 +			"Kommandant der Verteidigung", "md_clo_ep2", "republik", "md_clo_ep2", "republik", 4, K_KK, nullptr } },
++		// v2.35: Separatisten Kapitel 5-8 (Runde 6). Lore: TCW Staffel 3 (Ventress), Staffel 5 (Onderon), Episode III (Mustafar)
++		{ 7, 5, "duel_tradefed", { 7, 1, OWE_AUS, "Grievous' Pruefung",
++			"Graf Dooku haelt viel von dir. Ich nicht. *hust* Komm auf mein Flaggschiff und zeig mir, was du kannst. Ich werde "
++			"dich nicht toeten. Vermutlich.",
++			"General Grievous", "md_grievous|grievous", "separatisten", "", "keine", 0, K_KK, nullptr, 1 } },
++		{ 7, 6, "duel_onderon_palace", { 7, 1, OWE_AUS, "Der Marionetten-Koenig",
++			"Koenig Rash regiert Onderon fuer uns. Rebellen aus den Bergen greifen Iziz an, und Jedi haben sie ausgebildet. "
++			"Toete ihren Anfuehrer, bevor die Stadt kippt. *hust*",
++			"Rebellen-Anfuehrer von Onderon", "human_merc_key|human_merc", "rebellen", "human_merc", "rebellen", 4, K_KK | K_STADT,
++			nullptr } },
++		{ 7, 7, "mp/sith_vessel_mp", { 7, 1, OWE_AUS, "Verrat ist der Weg",
++			"Befehl von Graf Dooku: Sein Meister verlangt, dass Asajj Ventress stirbt. Sie ist zu stark geworden. Sie wartet an "
++			"Bord von Dookus Schiff auf neue Befehle. Toete sie. Zoegere nicht.",
++			"Asajj Ventress", "md_ventress", "separatisten", "", "keine", 0, K_KK, nullptr, 2 } },
++		{ 7, 8, "duel_mustafar", { 7, 1, OWE_AUS, "Die Schattenhand",
++			"Die Klonkriege sind vorbei. Graf Dooku ist tot, General Grievous auch. Lord Sidious hat den Separatistenrat nach "
++			"Mustafar befohlen, dort sei er sicher. Begleite Vizekoenig Gunray. Sidious' neuer Schueler soll den Rat dort abholen.",
++			"Vizekoenig Nute Gunray", "md_gunray", "separatisten", "battledroid|md_sbd_am", "separatisten", 2, K_KK, nullptr, 3 } },
++		// v2.35: geschriebene Kapitel-Finales der anderen Fraktionen (Szenarien aus Runde 5)
++		// Jedi-Orden (Klonkriege), Bericht beim Rat
++		{ 4, 1, "ffa_ns_hideout", { 4, 1, OWE_LEBEND, "Der verschwundene Padawan",
++			"Ein Padawan wurde entfuehrt und an Sklavenhaendler auf Nar Shaddaa verkauft. Finde ihn und bring ihn zurueck.",
++			"Entfuehrter Padawan", "md_jed2|md_jed4|md_jed8", "keine", "human_merc|Weequay|Trandoshan", "bande", 4, K_STADT, nullptr } },
++		{ 4, 2, "duel_mandalore", { 4, 1, OWE_LEBEND, "Diplomatie auf Mandalore",
++			"Herzogin Satine bittet um Hilfe. Ein Attentaeter der Death Watch will sie toeten. Der Rat will ihn lebend, um seine "
++			"Hintermaenner zu kennen.",
++			"Death-Watch-Attentaeter", "md_mando_dw", "bande", "md_mando_dw", "bande", 2, K_STADT, nullptr } },
++		{ 4, 3, "duel_geonosis_hangar", { 4, 1, OWE_AUS, "Die Rueckkehr nach Geonosis",
++			"Die Separatisten haben die Droidenfabrik auf Geonosis wieder hochgefahren. Nimm Klone mit und schalte den "
++			"Fabrik-Kommandanten aus.",
++			"Fabrik-Kommandant", "battledroid_comm|battledroid", "separatisten", "battledroid|md_sbd_am", "separatisten", 4, K_KK,
++			nullptr } },
++		{ 4, 4, "duel_kamino", { 4, 1, OWE_AUS, "Kamino-Alarm",
++			"Die Separatisten greifen Tipoca City an. Verteidige die Klonfabrik und vernichte den Anfuehrer des Ueberfalls.",
++			"Kommandodroide", "bxdroid|battledroid_comm", "separatisten", "battledroid|md_sbd_am", "separatisten", 5, K_KK, nullptr } },
++		// Sith (Klonkriege unter Dooku, danach unter Vader)
++		{ 5, 1, "mp/sith_vessel_mp", { 5, 1, OWE_AUS, "Akolythen-Pruefung",
++			"Ein zweiter Akolyth will mein Schueler werden. Es gibt nur einen. Er erwartet dich an Bord meines Schiffes.",
++			"Rivalisierender Akolyth", "md_darkjedi|md_darkjedi2|reborn", "sith", "", "keine", 0, K_SITH, nullptr } },
++		{ 5, 2, "duel_korriban_sith_academy", { 5, 1, OWE_BERGEN, "Die Holocron-Jagd",
++			"Grabraeuber haben in der Akademie von Korriban ein Sith-Holocron gefunden. Nimm es ihnen ab.",
++			"Grabraeuber", "human_merc|Weequay|Trandoshan", "bande", "human_merc", "bande", 3, K_SITH, "Sith-Holocron" } },
++		{ 5, 3, "corheights2", { 5, 1, OWE_AUS, "Der Jedi-Beschuetzer",
++			"Ein Jedi-Ritter bewacht einen Senator, der zu viel ueber meine Plaene weiss. Der Jedi muss fallen.",
++			"Jedi-Ritter", OWE_JEDI, "jedi", "md_clo_red_player", "republik", 2, K_STADT, nullptr } },
++		{ 5, 1, "jedhacity", { 5, 6, OWE_AUS, "Der Ueberlebende von Jedha",
++			"Auf Jedha versteckt sich ein Jedi unter den Pilgern. Finde ihn. Toete ihn.",
++			"Jedi-Ueberlebender", OWE_JEDI, "jedi", "human_merc", "bande", 2, K_STADT, nullptr } },
++		{ 5, 2, "mp/ffa_ilum", { 5, 6, OWE_BERGEN, "Kyber bluten lassen",
++			"Auf Ilum hortet ein Jedi-Ueberlebender Kyberkristalle. Nimm dir einen und lass ihn bluten.",
++			"Jedi-Ueberlebender", OWE_JEDI, "jedi", "", "keine", 0, K_WILD, "Kyberkristall" } },
++		// Inquisitorius (nach Order 66 / Imperium)
++		{ 6, 1, "duel_tatooine_outpost", { 6, 6, OWE_AUS, "Die Machtsignatur",
++			"Ein Spaeher hat in der Wueste von Tatooine eine Machtsignatur gespuert. Finde den Jedi und vernichte ihn.",
++			"Jedi-Ueberlebender", OWE_JEDI, "jedi", "human_merc", "bande", 2, K_WILD, nullptr } },
++		{ 6, 2, "duel_vad_castle", { 6, 6, OWE_LEBEND, "Der Verraeter im Inquisitorius",
++			"Ein Bruder des Inquisitorius plant, Lord Vader zu stuerzen. Er ist in der Festung. Bring ihn lebend, Lord Vader will "
++			"ihn selbst richten.",
++			"Abtruenniger Inquisitor", "md_darkjedi|md_darkjedi2|reborn", "keine", "", "keine", 0, K_IMP, nullptr } },
++		{ 6, 3, "jedhacity", { 6, 6, OWE_AUS, "Meister im Versteck",
++			"Ein Jedi-Meister versteckt sich mit Beschuetzern in der heiligen Stadt. Kein Jedi entkommt dem Inquisitorius.",
++			"Jedi-Meister im Versteck", "md_jedimaster3_jt|md_jedimaster5_jt|md_jed4|md_jed15|md_jediveteran3_jt", "jedi",
++			"human_merc", "bande", 3, K_STADT, nullptr } },
++		{ 6, 4, "mp/ffa_ilum", { 6, 6, OWE_BERGEN, "Kyber fuer den Inquisitor",
++			"Ein Jedi ist nach Ilum geflohen, um einen neuen Kristall zu holen. Nimm ihm den Kristall ab. Lord Vader wird pruefen, "
++			"ob du ihn bluten lassen kannst.",
++			"Jedi-Fluechtling", OWE_JEDI, "jedi", "", "keine", 0, K_WILD, "Kyberkristall" } },
++		// Imperium
++		{ 1, 1, "mp_ImpClass1_SD", { 1, 6, OWE_LEBEND, "Der ISB-Maulwurf",
++			"Ein Offizier auf diesem Sternzerstoerer verkauft Flottenplaene. Das ISB will ihn lebend.",
++			"Verraeterischer Offizier", "ImpOfficer|ST_Officer|Imperial", "keine", "", "keine", 0, K_IMP, nullptr } },
++		{ 1, 2, "tatooine_nights_v2", { 1, 2, OWE_AUS, "Jagd mit den Purge Troopern",
++			"Ein Jedi hat Order 66 ueberlebt und versteckt sich auf Tatooine. Die Purge Trooper warten auf Ihre Befehle.",
++			"Jedi-Fluechtling", OWE_JEDI, "jedi", "", "keine", 0, K_VERSTECK, nullptr } },
++		{ 1, 2, "jedhacity", { 1, 4, OWE_FALLE, "Die Rebellenzelle",
++			"Eine Rebellenzelle auf Jedha will uns einen Verraeter verkaufen. Treffen Sie ihn. Das ISB vermutet eine Falle.",
++			"Rebellen-Kontakt", "rebel2|rebel", "rebellen", "rebel2|rebel", "rebellen", 3, K_STADT, nullptr } },
++		{ 1, 3, "duel_scarif", { 1, 4, OWE_AUS, "Fracht fuer den Todesstern",
++			"Rebellen-Saboteure sind auf Scarif gelandet. Die Zitadelle darf nicht fallen. Schalten Sie ihren Anfuehrer aus.",
++			"Rebellen-Saboteur", "rebel2|rebel", "rebellen", "rebel2|rebel", "rebellen", 4, K_IMP, nullptr } },
++		// Rebellen (Imperium), Bericht bei Mon Mothma
++		{ 2, 1, "mos_eisley_trap_v1", { 2, 4, OWE_LEBEND, "Der Ueberlaeufer",
++			"Ein Sturmtruppler in Mos Eisley will desertieren. Er kennt die Patrouillenplaene. Hol ihn lebend raus.",
++			"Ueberlaeufer", "stormtrooper", "keine", "stormtrooper", "imperium", 3, K_STADT, nullptr } },
++		{ 2, 2, "ISF", { 2, 4, OWE_AUS, "Gefangene befreien",
++			"In diesem Lager halten sie unsere Leute fest. Schalte den Kommandanten des Zellenblocks aus, dann oeffnen wir die Zellen.",
++			"Kommandant des Zellenblocks", "ImpOfficer|ImpCommander", "imperium", "stormtrooper", "imperium", 4, K_IMP, nullptr } },
++		{ 2, 3, "hoth_assault", { 2, 4, OWE_AUS, "Echo-Basis halten",
++			"Imperiale Truppen landen auf Hoth. Halte sie auf und schalte ihren Kommandanten aus, bis die Transporter weg sind.",
++			"Snowtrooper-Kommandant", "snowtrooper|stormtrooper", "imperium", "snowtrooper|stormtrooper", "imperium", 5, K_REB,
++			nullptr } },
++		// Jedi im Exil (nach Order 66), Bericht beim Verborgenen Pfad
++		{ 3, 1, "2010_16", { 3, 6, OWE_LEBEND, "Der verborgene Pfad",
++			"In der Unterwelt von Coruscant versteckt sich ein Ueberlebender. Purge Trooper durchkaemmen schon die Gassen. Bring "
++			"ihn in Sicherheit.",
++			"Jedi-Ueberlebender", OWE_JEDI, "keine", "purge_trooper|stormtrooper", "imperium", 3, K_VERSTECK, nullptr } },
++		{ 3, 2, "ffa_ns_streets", { 3, 6, OWE_FALLE, "Falsche Papiere",
++			"Ein Faelscher auf Nar Shaddaa soll uns neue Identitaeten liefern. Triff ihn. Ich traue niemandem mehr.",
++			"Faelscher", OWE_HEHLER, "bande", "human_merc", "bande", 3, K_STADT, nullptr } },
++		{ 3, 3, "duel_vad_castle", { 3, 6, OWE_LEBEND, "Der gefallene Freund",
++			"Ein Jedi, mit dem du im Tempel aufgewachsen bist, dient jetzt dem Inquisitorius. Er ist in Vaders Festung. "
++			"Vielleicht ist er noch zu retten.",
++			"Gefallener Jedi", "md_darkjedi|md_darkjedi2", "keine", "purge_trooper", "imperium", 2, K_IMP, nullptr } },
++		{ 3, 4, "jedhacity", { 3, 6, OWE_BERGEN, "Das Holocron der Juenglinge",
++			"Ein Hehler auf Jedha bietet ein Jedi-Holocron an. Darin stehen die Namen machtsensitiver Kinder. Hol es, bevor das "
++			"Inquisitorius es tut.",
++			"Hehler", OWE_HEHLER, "bande", "human_merc", "bande", 2, K_STADT, "Holocron" } },
 +	};
 +
 +	const owe_finale_t* OWE_Finale(const int fraktion, const int kapitel)
@@ -14054,10 +14386,13 @@ index 0000000..343232b
 +		const char* falsch = OWE_Karte(a.seed, 4, K_STADT | K_WILD, ziel, spur, planet);
 +		const char* nm = owf_namen[(h >> 16) % (sizeof owf_namen / sizeof owf_namen[0])];
 +		const char* inm = owf_namen[(h >> 20) % (sizeof owf_namen / sizeof owf_namen[0])];
-+		const int wendung = static_cast<int>((h >> 4) % 4); // 0 none, 1 rival, 2 betrayal, 3 mercy
++		const int sp = z->spezial;
++		// 0 none, 1 rival, 2 betrayal, 3 mercy (v2.35: written story finales have no random twist)
++		const int wendung = sp ? 0 : static_cast<int>((h >> 4) % 4);
 +		const owe_geber_t* gb = OWE_GeberA(a);
-+		// v2.33: in a chapter only the finale is reported in person, the others by holo right away
-+		const bool persoenlich = kap <= 0 || fl & OWE_F_FINALE;
++		// v2.33: in a chapter only the finale is reported in person, the others by holo right away.
++		// v2.35: Die Schattenhand (Mustafar) has no report: Dooku is dead, the choice ends the story.
++		const bool persoenlich = (kap <= 0 || fl & OWE_F_FINALE) && sp != 3;
 +		owq_quest_t* q = &owq[owq_num++];
 +		memset(q, 0, sizeof * q);
 +		Q_strncpyz(q->name, a.name, sizeof q->name);
@@ -14077,8 +14412,9 @@ index 0000000..343232b
 +		const int last_main = z->typ == OWE_FALLE ? 4 : 3;
 +
 +		owq_fig_t& f = q->figs[q->num_figs++];
-+		Q_strncpyz(f.name, a.name, sizeof f.name);
-+		Q_strncpyz(f.show, va("%s %s", z->art, nm), sizeof f.show);
++		Q_strncpyz(f.name, sp == 1 ? "grievous" : a.name, sizeof f.name);
++		// v2.35: known figures of a story finale keep their own name (no "Asajj Ventress Kael Venn")
++		Q_strncpyz(f.show, sp ? z->art : va("%s %s", z->art, nm), sizeof f.show);
 +		Q_strncpyz(f.map, ziel, sizeof f.map);
 +		owq_fig_t& fi = q->figs[q->num_figs++];
 +		Q_strncpyz(fi.name, va("i%s", a.name), sizeof fi.name);
@@ -14116,8 +14452,20 @@ index 0000000..343232b
 +		g = &q->goals[q->num_goals++];
 +		g->n = 3;
 +		Q_strncpyz(g->fig, a.name, sizeof g->fig);
-+		switch (z->typ)
++		switch (sp ? -1 : z->typ)
 +		{
++		case -1:
++			// v2.35 story finales: you talk first, then it is your choice (the trail is skipped, see OWF_Neu)
++			g->type = OWQ_REDE;
++			if (sp == 1)
++			{
++				Q_strncpyz(g->fig, "grievous", sizeof g->fig);
++			}
++			Q_strncpyz(g->text, va("%s %s", z->auftrag,
++				sp == 1 ? va("Sprich General Grievous auf %s an, wenn du bereit bist.", wo)
++				: sp == 2 ? va("Ventress ist auf %s. Sprich mit ihr. Dann entscheide: gehorchen oder sie warnen.", wo)
++				: va("Der Separatistenrat wartet auf %s. Sprich mit Vizekoenig Gunray.", wo)), sizeof g->text);
++			break;
 +		case OWE_LEBEND:
 +			g->type = OWQ_REDE;
 +			Q_strncpyz(g->text, va("%s%s ist auf %s. Er muss LEBEND zurueck: Sprich ihn an, wenn seine Leute erledigt sind.",
@@ -14180,10 +14528,10 @@ index 0000000..343232b
 +					fh.name);
 +			}
 +		}
-+		if (!Q_stricmp(ziel, here))
++		if (!Q_stricmp(ziel, here) && sp != 1) // v2.35: Grievous is there already (giver on his flagship)
 +		{
 +			const bool gnade = z->typ == OWE_AUS && wendung == 3; // twist: he begs for mercy (talks first)
-+			const bool reden = z->typ == OWE_LEBEND || z->typ == OWE_FALLE || gnade;
++			const bool reden = z->typ == OWE_LEBEND || z->typ == OWE_FALLE || gnade || sp;
 +			OW_AddFixedNear(z->types, a.name, f.show, reden ? "wache" : "gegner", gnade ? "keine" : z->seite, qi, 3,
 +				last_main, nullptr);
 +			for (int w = 0; w < z->wachen; w++)
@@ -14206,6 +14554,25 @@ index 0000000..343232b
 +				// twist: the informant sold you out and waits with the target
 +				OW_AddFixedNear(OWE_InformantTypes(), va("w%s_7", a.name), fi.show, "gegner", "bande", qi, 3, last_main,
 +					a.name);
++			}
++			if (fl & OWE_F_FLUCHT)
++			{
++				// v2.35 Jedi hunt: the Jedi fled here and called for help (Rebels in the Empire era, else people who hide him)
++				const bool reb = OWF_EraBit() == 4;
++				for (int w = 0; w < 3; w++)
++				{
++					OW_AddFixedNear(reb ? "rebel2|rebel" : "human_merc|human_merc_key", va("w%s_%d", a.name, w + 10),
++						w ? nullptr : "Helfer des Jedi", "gegner", reb ? "rebellen" : "bande", qi, 3, last_main, a.name);
++				}
++			}
++			if (fl & OWE_F_JAGD && a.kind == 6 && OWF_EraBit() == 2 && !(fl & OWE_F_RIVALE))
++			{
++				// v2.35 rival inquisitor (round 6): another Inquisitor hunts the same Jedi. Whoever gets him first.
++				static const char* rt[] = { "md_2ndsister", "md_5thbrother", "md_7thsister", "md_8thbrother", "md_9thsister" };
++				static const char* rn[] = { "Zweite Schwester", "Fuenfter Bruder", "Siebte Schwester", "Achter Bruder",
++					"Neunte Schwester" };
++				const int r = static_cast<int>(OWE_Hash(a.seed, 11) % 5);
++				OW_AddFixedNear(rt[r], va("r%s", a.name), va("Rivale: %s", rn[r]), "wache", "sith", qi, 3, last_main, nullptr);
 +			}
 +		}
 +		return q;
@@ -14548,9 +14915,13 @@ index 0000000..343232b
 +// ----------------------------------------------------------------------
 +void OWP_Reise();
 +void OWP_Frame();
++static int owe_duell_art = 0; // v2.35: 1 Grievous' test, 2 Ventress, 3 Vader on Mustafar
++
 +void OWQ_Init()
 +{
 +	OWS_Load();
++	OW_DuellReset(); // v2.35: a story duel never survives a map change
++	owe_duell_art = 0;
 +	OWQ_Load(); // also hands the quest figures of this map to the spawner
 +	owq_next_frame = 0;
 +	// every map load is a journey (the bounty board changes, deadlines run out)
@@ -14660,6 +15031,14 @@ index 0000000..343232b
 +	*falsch = OWE_Karte(a.seed, 4, K_STADT | K_WILD, *ziel, spur, planet);
 +}
 +
++static void OWE_SchattenEnde(owq_quest_t& q, const char* wahl, bool verloren);
++// v2.35: is this named figure alive on this map?
++static bool OWQ_FindFixLebt(const char* name)
++{
++	const int n = OW_FixEntPub(name);
++	return n >= 0 && g_entities[n].health > 0;
++}
++
 +// a figure of an order died: true = handled here
 +bool OWE_FigureDied(owq_quest_t& q, const int v, const char* fig)
 +{
@@ -14687,8 +15066,25 @@ index 0000000..343232b
 +		OWQ_Set(q, 3);
 +		return true;
 +	}
++	if (v == 3 && z->spezial == 3 && !Q_stricmp(fig, q.name))
++	{
++		OWE_SchattenEnde(q, "flucht", false); // v2.35: Gunray died before you chose: the Council is broken, you flee
++		return true;
++	}
++	if (v == 3 && z->spezial == 1 && !Q_stricmp(fig, "grievous"))
++	{
++		OWE_ToBericht(q); // v2.35: should not happen (he breaks off at 35 %), but the chapter must go on
++		return true;
++	}
 +	if ((v == 3 || v == 4) && !Q_stricmp(fig, q.name))
 +	{
++		if (a->flags & OWE_F_JAGD && !OW_TodDurchSpieler() && OWQ_FindFixLebt(va("r%s", q.name)))
++		{
++			// v2.35: the rival inquisitor got the Jedi first
++			a->flags |= OWE_F_RIVALE;
++			OWS_Save();
++			OWQ_Notify("Der Rivale war schneller. Der Jedi ist tot, aber nicht durch deine Hand.");
++		}
 +		if (z->typ == OWE_LEBEND)
 +		{
 +			a->flags |= OWE_F_TOT;
@@ -14840,7 +15236,13 @@ index 0000000..343232b
 +		OWS_Save();
 +		return nullptr;
 +	}
-+	OWQ_Set(*q, flags & OWE_F_TIPP ? (flags & OWE_F_LUEGE ? 2 : 3) : 1);
++	const owe_tpl_t* zt = OWF_PickA(a);
++	OWQ_Set(*q, zt && zt->spezial ? 3 : flags & OWE_F_TIPP ? (flags & OWE_F_LUEGE ? 2 : 3) : 1);
++	if (a.flags & OWE_F_JAGD && k == 6 && OWF_EraBit() == 2)
++	{
++		OW_Holonetz("^3INQUISITORIUS:^7 Du bist nicht der Einzige auf dieser Spur. Ein anderer Inquisitor jagt denselben Jedi. "
++			"Wer zuerst kommt, bekommt den Ruhm.");
++	}
 +	return q;
 +}
 +
@@ -14948,6 +15350,22 @@ index 0000000..343232b
 +			Q_strcat(extra, sizeof extra, " Der Gefangene hat geschwiegen. Bis zum Ende.");
 +		}
 +	}
++	// v2.35 story finales and the Jedi hunt
++	if (z->spezial == 1)
++	{
++		Q_strcat(extra, sizeof extra, fl & OWE_F_TOT ? " Grievous hat mir berichtet. Du hast ihm nicht standgehalten."
++			: " Grievous hat mir berichtet. Du hast ihm standgehalten. Das gelingt nicht vielen.");
++	}
++	else if (z->spezial == 2)
++	{
++		Q_strcat(extra, sizeof extra, fl & OWE_F_GNADE ? " Ventress lebt. Das wird sie dir nie vergessen. Ich auch nicht."
++			: " Ventress ist entkommen, aber fuer die Konfoederation ist sie tot. Mein Meister ist zufrieden.");
++	}
++	if (fl & OWE_F_RIVALE)
++	{
++		Q_strcat(extra, sizeof extra, " Ein anderer Inquisitor war schneller. Der Ruhm gehoert ihm.");
++		lohn /= 2;
++	}
 +	if ((a->kind == 1 || a->kind == 5 || a->kind == 6) && OWF_EraBit() != 1 && OWE_FPlanet(fl) >= 0 && !(fl & OWE_F_JAGD))
 +	{
 +		OWQ_SpurSet(OWE_FPlanet(fl), OWQ_SpurWert(OWE_FPlanet(fl)) + 10); // every order on the planet: more traces
@@ -15051,6 +15469,173 @@ index 0000000..343232b
 +	}
 +}
 +
++// ---------------- v2.35: Separatist story finales (chapters 5, 7, 8) and the Jedi hunt ----------------
++
++// the running order of the player's faction that is a story finale of this kind and waits at its main part
++static owq_quest_t* OWE_StoryAktiv(const int sp, owb_auftrag_t** aa = nullptr)
++{
++	const int act = OWF_Active();
++	if (act < 0 || OWQ_Val(owb[act].name) != 3)
++	{
++		return nullptr;
++	}
++	const owe_tpl_t* z = OWF_PickA(owb[act]);
++	if (!z || z->spezial != sp)
++	{
++		return nullptr;
++	}
++	if (aa)
++	{
++		*aa = &owb[act];
++	}
++	return OWQ_Find(owb[act].name);
++}
++
++// chapter 8 "Die Schattenhand": Order 66 is done, Sidious has the Separatist Council killed on Mustafar (Episode III).
++// Your choice ends the Separatist story: flee (bounty hunter), join the Empire, or revenge (Vader).
++static void OWE_SchattenEnde(owq_quest_t& q, const char* wahl, const bool verloren)
++{
++	int lohn = 600;
++	const char* text;
++	const char* cmds;
++	if (!Q_stricmp(wahl, "imperium"))
++	{
++		gi.cvar_set("ow_fraktion", "1");
++		text = "MUSTAFAR: Du oeffnest die Tore des Kontrollraums. Ein Mann in schwarzer Ruestung tritt ein. Hinter dir verstummen "
++			"die Schreie des Separatistenrats. Spaeter sagt eine kalte Stimme im Holo: \"Das Imperium belohnt Loyalitaet.\" "
++			"Du dienst jetzt dem Imperium.";
++		cmds = "moral -10; ruf imperium +15";
++		lohn = 1000;
++	}
++	else if (!Q_stricmp(wahl, "rache"))
++	{
++		gi.cvar_set("ow_fraktion", "0");
++		text = verloren
++			? "MUSTAFAR: Vader laesst dich in der Asche liegen. Er haelt dich fuer tot. Du kriechst zu einem Shuttle und entkommst. "
++			"Die Konfoederation gibt es nicht mehr. Du bist allein, ein Kopfgeldjaeger ohne Herren, und das Imperium sucht dich."
++			: "MUSTAFAR: Vader taumelt zurueck. \"Interessant.\" Er laesst dich ziehen, aber er wird dich nie vergessen. Die "
++			"Konfoederation gibt es nicht mehr. Du bist ein Kopfgeldjaeger ohne Herren, und das Imperium sucht dich.";
++		cmds = "moral +0";
++		OW_FahndungDialog(150);
++		lohn = 300;
++	}
++	else
++	{
++		gi.cvar_set("ow_fraktion", "0");
++		text = "MUSTAFAR: Du traust dem neuen Schueler nicht und stiehlst ein Shuttle, bevor er landet. Hinter dir brennt der "
++			"Kontrollraum. Spaeter hoerst du: Der Separatistenrat ist tot. Du lebst. Ab jetzt arbeitest du fuer dich: "
++			"Kopfgeldjaeger.";
++		cmds = "moral +0";
++	}
++	gi.cvar_set("ow_aera", "3"); // the Clone Wars are over (Klonkriege nach Order 66)
++	OWS_SetWert("cis_ende", !Q_stricmp(wahl, "imperium") ? 2 : !Q_stricmp(wahl, "rache") ? 3 : 1);
++	OWS_SetWert("kap_7", 9);
++	OW_Holonetz(va("^3KAPITEL 8 ABGESCHLOSSEN: Die Schattenhand.^7 %s", text));
++	OW_Holonetz("^3ENDE DER SEPARATISTEN-GESCHICHTE.^7 Neue Aera: Klonkriege nach Order 66 (gilt ab der naechsten Reise). "
++		"Aera und Fraktion kannst du in der Sternkarte jederzeit zurueckstellen.");
++	Q_strncpyz(q.end_text[1], va("Die Schattenhand. %d Credits.", lohn), sizeof q.end_text[1]);
++	Q_strncpyz(q.end_cmds[1], va("credits +%d; %s", lohn, cmds), sizeof q.end_cmds[1]);
++	OWQ_Finish(q, 1);
++}
++
++static void OWE_Schattenhand(owq_quest_t& q, owb_auftrag_t& a, const char* wahl, const int npc)
++{
++	if (!Q_stricmp(wahl, "rache"))
++	{
++		if (OW_DuellStart(nullptr, "md_vader_ep3|md_vader", 2000, 50, true) >= 0)
++		{
++			owe_duell_art = 3;
++			OW_Holonetz("^3MUSTAFAR:^7 Schwere Schritte. Ein Atemzug, den bald die ganze Galaxis kennt. Darth Vader zuendet sein "
++				"Lichtschwert. Gunray kreischt und versteckt sich.");
++			OW_SendAway(npc);
++			return;
++		}
++		wahl = "flucht"; // no Vader model installed
++	}
++	OW_SendAway(npc);
++	OWE_SchattenEnde(q, wahl, false);
++}
++
++// every half second: story duels end, the hunted Jedi flees, the rival inquisitor goes for him
++static void OWE_StoryFrame()
++{
++	const int r = OW_DuellFrame();
++	if (r && owe_duell_art)
++	{
++		const int art = owe_duell_art;
++		owe_duell_art = 0;
++		owb_auftrag_t* a = nullptr;
++		owq_quest_t* q = OWE_StoryAktiv(art, &a);
++		if (q && a && art == 1)
++		{
++			if (r == 2)
++			{
++				a->flags |= OWE_F_TOT; // you lost the test: Dooku is not impressed
++				OWS_Save();
++			}
++			OW_Holonetz(r == 2 ? "^3FLAGGSCHIFF:^7 Grievous stellt den Fuss auf deine Brust. \"Schwach! *hust* Aber du lebst. Geh zu "
++				"Dooku und erklaer ihm, warum er dich nicht ersetzen sollte.\""
++				: "^3FLAGGSCHIFF:^7 Grievous springt zurueck und schaltet seine Klingen ab. \"Genug! *hust* Du bist... brauchbar. "
++				"Melde dich bei Graf Dooku.\"");
++			OWE_ToBericht(*q);
++		}
++		else if (q && a && art == 2)
++		{
++			OW_Holonetz(r == 2 ? "^3DOOKUS SCHIFF:^7 Ventress tritt dir das Schwert aus der Hand und rennt zu einer Rettungskapsel. "
++				"\"Sag deinem Meister, das hier ist noch nicht vorbei.\""
++				: "^3DOOKUS SCHIFF:^7 Ventress taumelt zurueck, schwer verletzt, und springt in eine Rettungskapsel. Fuer die "
++				"Konfoederation ist sie tot.");
++			OWE_ToBericht(*q);
++		}
++		else if (q && art == 3)
++		{
++			OWE_SchattenEnde(*q, "rache", r == 2);
++		}
++	}
++	// Jedi hunt (round 6): the rival goes for the Jedi; at half health the Jedi flees to another map of the planet
++	const int act = OWF_Active();
++	if (act < 0)
++	{
++		return;
++	}
++	owb_auftrag_t& a = owb[act];
++	if (!(a.flags & OWE_F_JAGD) || OWQ_Val(a.name) != 3)
++	{
++		return;
++	}
++	OW_FixJagt(va("r%s", a.name), a.name);
++	if (a.flags & OWE_F_FLUCHT)
++	{
++		return;
++	}
++	const int n = OW_FixEntPub(a.name);
++	if (n < 0 || g_entities[n].health <= 0 || g_entities[n].health > g_entities[n].max_health / 2)
++	{
++		return;
++	}
++	const int planet = OWE_FPlanet(a.flags);
++	const char* neu = planet >= 0 ? OWE_Karte(a.seed, 7, K_VERSTECK | K_STADT, level.mapname, nullptr, planet) : nullptr;
++	if (!neu || !Q_stricmp(neu, level.mapname))
++	{
++		return; // a planet with one map: nowhere to run
++	}
++	a.flags |= OWE_F_FLUCHT;
++	Q_strncpyz(a.map, neu, sizeof a.map);
++	OWS_Save();
++	OW_FixFlieht(a.name);
++	if (owq_quest_t* q = OWQ_Find(a.name))
++	{
++		Q_strncpyz(q->figs[0].map, neu, sizeof q->figs[0].map);
++		if (owq_goal_t* g = const_cast<owq_goal_t*>(OWQ_Goal(*q, 3)))
++		{
++			Q_strncpyz(g->text, va("Der Jedi ist verwundet nach %s geflohen. Dort warten Helfer auf ihn. Setz ihm nach.",
++				OWQ_MapName(neu)), sizeof g->text);
++		}
++	}
++	OW_Holonetz(va("^3MACHTSPUR:^7 Der Jedi wirft eine Rauchgranate und flieht. Die Spur fuehrt nach ^3%s^7. Er wird nicht "
++		"allein sein.", OWQ_MapName(neu)));
++}
++
 +// "einsatz neu|bericht|gefangen|gnade|falle"
 +void OWE_Command(const char* what, const int npc)
 +{
@@ -15062,6 +15647,17 @@ index 0000000..343232b
 +	if (!Q_stricmp(what, "bericht"))
 +	{
 +		OWE_Bericht(npc);
++		return;
++	}
++	if (!Q_stricmp(what, "pruefung"))
++	{
++		// v2.35 chapter 5: Grievous' test. He fights, but at 35 % he breaks off. You do not die either.
++		if (OWE_StoryAktiv(1) && OW_DuellStart("grievous", nullptr, 1000, 35, false) >= 0)
++		{
++			owe_duell_art = 1;
++			OW_Holonetz("^3FLAGGSCHIFF:^7 Grievous wirft seinen Umhang ab. Vier Arme, vier Lichtschwerter. \"Zeig mir, was Dooku in dir "
++				"sieht! *hust*\"");
++		}
 +		return;
 +	}
 +	const char* me = npc >= 0 ? OW_FixName(npc) : "";
@@ -15090,6 +15686,27 @@ index 0000000..343232b
 +		OWQ_Set(*q, 4);
 +		OW_FixGroupHostile(q->name);
 +	}
++	else if (!Q_stricmp(what, "verrat"))
++	{
++		// v2.35 chapter 7: you obey Dooku. Ventress fights; at 35 % she escapes (Lore: she survived Dooku's betrayal)
++		if (OW_DuellStart(q->name, nullptr, 800, 35, true) >= 0)
++		{
++			owe_duell_art = 2;
++		}
++	}
++	else if (!Q_stricmp(what, "warnen"))
++	{
++		a->flags |= OWE_F_GNADE;
++		OWS_Save();
++		OW_Holonetz("^3DOOKUS SCHIFF:^7 Ventress sieht dich lange an. \"Dooku... Ich haette es wissen muessen.\" Sie ist fort, "
++			"bevor die MagnaGuards kommen.");
++		OW_SendAway(npc);
++		OWE_ToBericht(*q);
++	}
++	else if (!Q_stricmp(what, "flucht") || !Q_stricmp(what, "imperium") || !Q_stricmp(what, "rache"))
++	{
++		OWE_Schattenhand(*q, *a, what, npc);
++	}
 +}
 +
 +// "braucht einsatz frei|bericht|lebend|gnade|falle"
@@ -15098,6 +15715,10 @@ index 0000000..343232b
 +	if (!Q_stricmp(what, "frei"))
 +	{
 +		return OWF_Active() < 0;
++	}
++	if (!Q_stricmp(what, "pruefung"))
++	{
++		return OWE_StoryAktiv(1) != nullptr && !owe_duell_art;
 +	}
 +	const char* me = npc >= 0 ? OW_FixName(npc) : "";
 +	if (!Q_stricmp(what, "bericht"))
@@ -15121,7 +15742,15 @@ index 0000000..343232b
 +	}
 +	if (!Q_stricmp(what, "gnade"))
 +	{
-+		return z->typ == OWE_AUS && (OWE_Hash(a->seed, 1) >> 4) % 4 == 3;
++		return z->typ == OWE_AUS && !z->spezial && (OWE_Hash(a->seed, 1) >> 4) % 4 == 3;
++	}
++	if (!Q_stricmp(what, "ventress"))
++	{
++		return z->spezial == 2;
++	}
++	if (!Q_stricmp(what, "schattenhand"))
++	{
++		return z->spezial == 3;
 +	}
 +	return false;
 +}
@@ -15829,6 +16458,7 @@ index 0000000..343232b
 +		return;
 +	}
 +	OWE_HoloFrame();
++	OWE_StoryFrame(); // v2.35
 +	OWP_Frame();
 +	OWQ_UpdateMarker(pl);
 +	for (int i = 0; i < owq_num; i++)
