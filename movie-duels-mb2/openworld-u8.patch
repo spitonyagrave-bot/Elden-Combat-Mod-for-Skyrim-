@@ -150,10 +150,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..ca624e4
+index 0000000..9161c08
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,9648 @@
+@@ -0,0 +1,9812 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -340,6 +340,7 @@ index 0000000..ca624e4
 +	constexpr int OW_MAX_ENTFERNE = 16;
 +	char ow_entferne[OW_MAX_ENTFERNE][48];
 +	int ow_num_entferne = 0;
++	int ow_fz_haufen = 0; // v2.37b list word "fahrzeughaufen N": parked vehicles with N or more others close by go
 +	int ow_next_entferne = 0;
 +
 +	// alarm: the player attacked someone of this faction, the faction fights him for a while
@@ -924,6 +925,11 @@ index 0000000..ca624e4
 +			else if (!Q_stricmp(word, "planet"))
 +			{
 +				// planet KEY: for the star map (who controls the planet), read by OW_SynSternkarte
++			}
++			else if (!Q_stricmp(word, "fahrzeughaufen") && got >= 2)
++			{
++				// v2.37b (Joel 9.12.: Coruscant Streets hat Dutzende Speeder in einer Garage, Ruckler)
++				ow_fz_haufen = atoi(name) < 2 ? 2 : atoi(name);
 +			}
 +			else if (!Q_stricmp(word, "nurwachen"))
 +			{
@@ -4035,11 +4041,57 @@ index 0000000..ca624e4
 +	// the map's own NPCs that don't fit (entferne lines), also vehicles that are rented later
 +	void OW_EntferneThink()
 +	{
-+		if (ow_num_entferne <= 0 || level.time < ow_next_entferne)
++		if ((ow_num_entferne <= 0 && ow_fz_haufen <= 0) || level.time < ow_next_entferne)
 +		{
 +			return;
 +		}
 +		ow_next_entferne = level.time + 1000;
++		if (ow_fz_haufen > 0 && level.time - ow_level_start < 30000)
++		{
++			// a heap of parked vehicles (garage): every unridden vehicle with ow_fz_haufen or more others
++			// within 600 units goes. Single speeders and small parking places stay.
++			static bool weg[MAX_GENTITIES];
++			int n_weg = 0;
++			for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++			{
++				weg[i] = false;
++				const gentity_t* e = &g_entities[i];
++				if (!e->inuse || !e->client || e->client->NPC_class != CLASS_VEHICLE || OW_IsOurs(e) ||
++					(e->m_pVehicle && e->m_pVehicle->m_pPilot))
++				{
++					continue;
++				}
++				int nah = 0;
++				for (int j = MAX_CLIENTS; j < globals.num_entities; j++)
++				{
++					const gentity_t* o = &g_entities[j];
++					if (j != i && o->inuse && o->client && o->client->NPC_class == CLASS_VEHICLE &&
++						DistanceSquared(o->currentOrigin, e->currentOrigin) < 600.0f * 600.0f)
++					{
++						nah++;
++					}
++				}
++				weg[i] = nah >= ow_fz_haufen;
++			}
++			for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++			{
++				if (weg[i] && g_entities[i].inuse)
++				{
++					gentity_t* e = &g_entities[i];
++					if (e->NPC && e->NPC->tempGoal)
++					{
++						G_FreeEntity(e->NPC->tempGoal);
++						e->NPC->tempGoal = nullptr;
++					}
++					G_FreeEntity(e);
++					n_weg++;
++				}
++			}
++			if (n_weg)
++			{
++				gi.Printf("[OpenWorld] %d geparkte Fahrzeuge aus einem Haufen entfernt\n", n_weg);
++			}
++		}
 +		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
 +		{
 +			gentity_t* e = &g_entities[i];
@@ -5883,14 +5935,50 @@ index 0000000..ca624e4
 +	// map start: the companions arrive with the player
 +	void OW_BeglThink(gentity_t* player)
 +	{
-+		if (!ow_begl_zeit && level.time - ow_level_start > 3000)
++		// v2.37b (Joel 9.12.: Magnaguards fehlten nach dem Kartenwechsel): bisher gab es nur EINEN Versuch 3 s nach
++		// der Ankunft. Klappte der Platz oder das Erscheinen nicht, blieb der Begleiter auf dieser Karte weg (er ist
++		// aber nicht tot und bleibt gespeichert). Jetzt: alle 2 s neuer Versuch fuer jeden fehlenden, bis 40 s.
++		static int begl_retry = 0;
++		static bool begl_meldung = false;
++		static char begl_hier[OW_BEGL_MAX][48];
++		static int begl_n = 0;
++		if (!ow_begl_zeit)
 +		{
-+			ow_begl_zeit = level.time;
++			begl_retry = 0;
++			begl_meldung = false;
++			begl_n = 0;
++		}
++		const bool erster = !ow_begl_zeit && level.time - ow_level_start > 3000;
++		const bool nochmal = ow_begl_zeit && level.time >= begl_retry && level.time - ow_begl_zeit < 40000;
++		if (erster || nochmal)
++		{
++			if (erster)
++			{
++				ow_begl_zeit = level.time;
++			}
++			begl_retry = level.time + 2000;
 +			OW_BeglLoad();
 +			int got = 0;
++			int fehlt = 0;
 +			for (int k = 0; k < ow_num_begl; k++)
 +			{
 +				const ow_begl_t& b = ow_begl[k];
++				bool da = false; // already came to this map (alive, fallen or wounded: then not again here)
++				for (int j = 0; j < begl_n && !da; j++)
++				{
++					da = !Q_stricmp(begl_hier[j], b.name);
++				}
++				for (int n = 1; n < MAX_GENTITIES && !da; n++)
++				{
++					// recruited right here (or waiting here): already with you
++					const gentity_t* x = &g_entities[n];
++					da = ow_begl_slot[n] && x->inuse && x->fullName && !Q_stricmp(x->fullName, b.name);
++				}
++				if (da)
++				{
++					continue;
++				}
++				fehlt++;
 +				if (!OW_NpcExists(b.type))
 +				{
 +					continue;
@@ -5912,11 +6000,30 @@ index 0000000..ca624e4
 +				}
 +				e->fullName = G_NewString(b.name);
 +				OW_BeglFollow(e, k + 1);
++				if (begl_n < OW_BEGL_MAX)
++				{
++					Q_strncpyz(begl_hier[begl_n++], b.name, sizeof begl_hier[0]);
++				}
 +				got++;
++				fehlt--;
 +			}
-+			if (got)
++			if (got && erster)
 +			{
 +				OW_Holonetz(got == 1 ? va("BEGLEITER: %s ist bei dir.", ow_begl[0].name) : "BEGLEITER: Deine Gefaehrten sind bei dir.");
++			}
++			else if (got)
++			{
++				OW_Holonetz("BEGLEITER: Deine Gefaehrten haben dich eingeholt.");
++			}
++			if (fehlt > 0 && !begl_meldung && level.time - ow_begl_zeit > 30000)
++			{
++				begl_meldung = true; // a test hint: which one could not appear here, and why
++				for (int k = 0; k < ow_num_begl; k++)
++				{
++					gi.Printf(S_COLOR_YELLOW "[OpenWorld] Begleiter %s (%s): %s\n", ow_begl[k].name, ow_begl[k].type,
++						OW_NpcExists(ow_begl[k].type) ? "kein Platz frei oder Erscheinen blockiert" : "Figur nicht installiert");
++				}
++				OW_Holonetz("BEGLEITER: Nicht alle konnten hier zu dir finden. Auf der naechsten Karte versuchen sie es wieder.");
 +			}
 +		}
 +		if (level.time < ow_begl_check || !ow_num_begl)
@@ -6404,6 +6511,7 @@ index 0000000..ca624e4
 +	ow_fix_placed = false;
 +	ow_num_sperren = 0;
 +	ow_num_entferne = 0;
++	ow_fz_haufen = 0;
 +	ow_next_entferne = 0;
 +	memset(ow_alarm, 0, sizeof ow_alarm);
 +	memset(ow_hostile_until, 0, sizeof ow_hostile_until);
@@ -7772,6 +7880,62 @@ index 0000000..ca624e4
 +			fx.next_try = level.time + 1500;
 +			gi.Printf("Geh ein paar Schritte weg, dann steht %s hier.\n", fx.name);
 +		}
++		return true;
++	}
++	if (!Q_stricmp(cmd, "ow_hierher"))
++	{
++		// v2.37b (Joel 9.12.: Palpatine steht am Empfang statt im Buero). Sternkarte-Knopf:
++		// ow_hierher NAME1 [NAME2 ...]: the first figure stands where you stand, the others beside and behind you.
++		// Saved for this map (also for figures that are not here right now). Unknown names do nothing.
++		const gentity_t* player = &g_entities[0];
++		if (!player->client || gi.argc() < 2)
++		{
++			return true;
++		}
++		const float yaw = player->client->ps.viewangles[YAW];
++		vec3_t fwd, right;
++		const vec3_t ang = { 0, yaw, 0 };
++		AngleVectors(ang, fwd, right, nullptr);
++		static const float off[6][2] = { { 0, 0 }, { -40, -90 }, { -40, 90 }, { -120, -60 }, { -120, 60 }, { -160, 0 } };
++		fileHandle_t f = 0;
++		gi.FS_FOpenFile(OW_PlaetzeFile(), &f, FS_APPEND);
++		int moved = 0;
++		for (int a = 1; a < gi.argc() && a <= 6; a++)
++		{
++			const char* nm = gi.argv(a);
++			vec3_t o;
++			VectorCopy(player->currentOrigin, o);
++			VectorMA(o, off[a - 1][0], fwd, o);
++			VectorMA(o, off[a - 1][1], right, o);
++			if (f)
++			{
++				const char* line = va("figurplatz %s %.0f %.0f %.0f %.0f\r\n", nm, o[0], o[1], o[2], yaw);
++				gi.FS_Write(line, strlen(line), f);
++			}
++			for (int i = 0; i < ow_num_fix; i++)
++			{
++				if (!ow_fix[i].name[0] || Q_stricmp(ow_fix[i].name, nm))
++				{
++					continue;
++				}
++				ow_fix_t& fx = ow_fix[i];
++				VectorCopy(o, fx.pos);
++				fx.yaw = yaw;
++				fx.autopos = false;
++				if (fx.ent >= 0 && OW_IsOurs(&g_entities[fx.ent]) && g_entities[fx.ent].health > 0)
++				{
++					G_FreeEntity(&g_entities[fx.ent]); // comes back at the new place
++					fx.ent = -1;
++				}
++				fx.next_try = level.time + 1500;
++				moved++;
++			}
++		}
++		if (f)
++		{
++			gi.FS_FCloseFile(f);
++		}
++		OW_Holonetz(moved ? "Gespeichert. Geh ein paar Schritte weg, dann stehen sie hier." : "Gespeichert fuer diese Karte. Sie stehen ab jetzt hier, wenn sie erscheinen.");
 +		return true;
 +	}
 +	if (!Q_stricmp(cmd, "ow_befehl"))
@@ -13080,10 +13244,10 @@ index 0000000..e8899ea
 +bool OWQ_JIsTracked(const char* name);
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..023c9ee
+index 0000000..18fafb8
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,5903 @@
+@@ -0,0 +1,5997 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -14305,7 +14469,69 @@ index 0000000..023c9ee
 +	}
 +
 +#define OWE_JEDI "md_jed1|md_jed2|md_jed3|md_jed4|md_jed5|md_jed6|md_jed8|md_jed9|md_jed10|md_jed11|md_jed13|md_jed15|md_jed16|md_jed_nikto|md_jed_nikto_robed|md_jedi_warrior|md_jediknight2_jt|md_jediveteran2_jt|md_jediveteran3_jt|md_jedibrute_jt|md_jed6_jt|md_jed7_jt|md_jed11_jt|md_jed12_jt|md_jed13_jt|md_jed14_jt"
-+#define OWE_HEHLER "human_merc_key|Rodian|Weequay|Gran|Trandoshan"
++#define OWE_HEHLER "Rodian|Weequay|Gran|Trandoshan|human_merc_key"
++// v2.37b (Joel 9.12.: human_merc zu oft): Schlaeger gemischt, jede Wache beginnt mit einem anderen Typ (OWQ_Rot)
++#define OWE_SCHLAEGER "Weequay|Trandoshan|GranShooter|Rodian|human_merc"
++	// v2.37b: "a|b|c" starting at entry k (the rest stay as fallback), so a group is not all the same type
++	const char* OWQ_Rot(const char* types, const int k)
++	{
++		static char out[4][128];
++		static int slot = 0;
++		char* o = out[slot = (slot + 1) & 3];
++		const char* parts[12];
++		int lens[12];
++		int n = 0;
++		for (const char* p = types; p && *p && n < 12;)
++		{
++			const char* bar = strchr(p, '|');
++			parts[n] = p;
++			lens[n++] = bar ? static_cast<int>(bar - p) : static_cast<int>(strlen(p));
++			p = bar ? bar + 1 : nullptr;
++		}
++		if (n < 2)
++		{
++			Q_strncpyz(o, types, 128);
++			return o;
++		}
++		o[0] = 0;
++		int len = 0;
++		for (int i = 0; i < n; i++)
++		{
++			const int j = ((k < 0 ? -k : k) + i) % n;
++			if (len + lens[j] + 2 >= 128)
++			{
++				break;
++			}
++			if (len)
++			{
++				o[len++] = '|';
++			}
++			memcpy(o + len, parts[j], lens[j]);
++			len += lens[j];
++			o[len] = 0;
++		}
++		return o;
++	}
++	// v2.37b (Joel 9.12.: als Sith auf Naboo kaempfen Coruscant-Garden): die Coruscant-Garde nur auf Coruscant,
++	// sonst die 212. (Phase 2). Der Name des Kartenfelds kommt aus level.mapname.
++	const char* OWQ_Garde(const char* types)
++	{
++		if (!types || !Q_stristr(types, "md_clo_red_player"))
++		{
++			return types;
++		}
++		static const char* const cor[] = { "CoruscantStreets", "dex_club", "corheights2", "2010_16", "2010_16a",
++			"EpIIIPalpatineRooftopFinalMap2", "md_ch_palp", "duel_office", "duel_senate", "duel_coruscantcity",
++			"duel_coruscantlp", "duel_jeditemple", "duel_jt_garden", "duel_jt_outside", "duel_jt_training", "duel_jt_tfu" };
++		for (const char* m : cor)
++		{
++			if (!Q_stricmp(level.mapname, m))
++			{
++				return types;
++			}
++		}
++		return "md_clo_212th";
++	}
 +	struct owe_tpl_t
 +	{
 +		int fraktion, eras, typ;
@@ -14325,52 +14551,52 @@ index 0000000..023c9ee
 +	const owe_tpl_t owe_tpl[] = {
 +		// Imperium
 +		{ 1, 4, OWE_AUS, "Rebellenzelle", "Eine Rebellenzelle plant einen Anschlag auf unsere Garnison. Schalte ihren Anfuehrer aus.", "Rebellen-Anfuehrer", "rebel2|rebel", "rebellen", "rebel2|rebel", "rebellen", 3, K_STADT | K_REB, nullptr },
-+		{ 1, 4, OWE_LEBEND, "Der ISB-Maulwurf", "Ein Offizier verkauft Flottenplaene an die Rebellen. Das ISB will ihn lebend.", "Verraeterischer Offizier", "ImpOfficer|ST_Officer|Imperial", "keine", "human_merc", "bande", 2, K_STADT | K_IMP, nullptr },
-+		{ 1, 6, OWE_BERGEN, "Gestohlene Plaene", "Ein Schmuggler hat Konstruktionsplaene aus einer Werft gestohlen. Hol die Datenkarte zurueck.", "Schmuggler", OWE_HEHLER, "bande", "human_merc", "bande", 2, K_STADT | K_WILD, "Datenkarte" },
++		{ 1, 4, OWE_LEBEND, "Der ISB-Maulwurf", "Ein Offizier verkauft Flottenplaene an die Rebellen. Das ISB will ihn lebend.", "Verraeterischer Offizier", "ImpOfficer|ST_Officer|Imperial", "keine", OWE_SCHLAEGER, "bande", 2, K_STADT | K_IMP, nullptr },
++		{ 1, 6, OWE_BERGEN, "Gestohlene Plaene", "Ein Schmuggler hat Konstruktionsplaene aus einer Werft gestohlen. Hol die Datenkarte zurueck.", "Schmuggler", OWE_HEHLER, "bande", OWE_SCHLAEGER, "bande", 2, K_STADT | K_WILD, "Datenkarte" },
 +		{ 1, 2, OWE_AUS, "Jedi-Fluechtling", "Ein Jedi hat Order 66 ueberlebt. Finde ihn. Das Imperium vergisst nicht.", "Jedi-Fluechtling", OWE_JEDI, "jedi", "", "keine", 0, K_VERSTECK, nullptr },
-+		{ 1, 6, OWE_LEBEND, "Ein Jedi fuer das Inquisitorius", "Das Inquisitorius verlangt einen lebenden Jedi. Finden Sie ihn und uebergeben Sie ihn.", "Jedi-Fluechtling", OWE_JEDI, "keine", "human_merc|rebel2", "bande", 2, K_VERSTECK, nullptr },
-+		{ 1, 6, OWE_FALLE, "Der Waffenhaendler", "Ein Waffenhaendler will uns die Lage von Rebellenlagern verkaufen. Triff ihn und hol die Daten ab.", "Waffenhaendler", OWE_HEHLER, "bande", "human_merc", "bande", 3, K_STADT | K_WILD, nullptr },
++		{ 1, 6, OWE_LEBEND, "Ein Jedi fuer das Inquisitorius", "Das Inquisitorius verlangt einen lebenden Jedi. Finden Sie ihn und uebergeben Sie ihn.", "Jedi-Fluechtling", OWE_JEDI, "keine", "rebel2|Weequay|human_merc", "bande", 2, K_VERSTECK, nullptr },
++		{ 1, 6, OWE_FALLE, "Der Waffenhaendler", "Ein Waffenhaendler will uns die Lage von Rebellenlagern verkaufen. Triff ihn und hol die Daten ab.", "Waffenhaendler", OWE_HEHLER, "bande", OWE_SCHLAEGER, "bande", 3, K_STADT | K_WILD, nullptr },
 +		// Rebellen
 +		{ 2, 4, OWE_AUS, "Der Verhoeroffizier", "Ein imperialer Offizier jagt unsere Zellen und foltert Gefangene. Beende das.", "Imperialer Verhoeroffizier", "ImpOfficer|ST_Officer|Imperial", "imperium", "stormtrooper", "imperium", 3, K_STADT | K_IMP, nullptr },
 +		{ 2, 4, OWE_LEBEND, "Der Ueberlaeufer", "Ein Sturmtruppler will desertieren. Er kennt die Patrouillenplaene. Hol ihn lebend raus.", "Ueberlaeufer", "stormtrooper", "keine", "stormtrooper", "imperium", 2, K_STADT | K_IMP, nullptr },
 +		{ 2, 4, OWE_BERGEN, "Die Plaene", "Ein imperialer Kurier traegt eine Datenkarte mit Garnisonsplaenen. Wir brauchen sie.", "Imperialer Kurier", "ImpOfficer|Imperial", "imperium", "stormtrooper", "imperium", 2, K_IMP | K_STADT, "Datenkarte" },
-+		{ 2, 4, OWE_FALLE, "Der Informant", "Ein Informant will uns Namen von ISB-Agenten verkaufen. Triff ihn. Vorsicht, das Imperium hat ueberall Augen.", "Informant", OWE_HEHLER, "bande", "human_merc", "bande", 3, K_STADT, nullptr },
++		{ 2, 4, OWE_FALLE, "Der Informant", "Ein Informant will uns Namen von ISB-Agenten verkaufen. Triff ihn. Vorsicht, das Imperium hat ueberall Augen.", "Informant", OWE_HEHLER, "bande", OWE_SCHLAEGER, "bande", 3, K_STADT, nullptr },
 +		// Jedi im Exil
-+		{ 3, 6, OWE_AUS, "Der Jedi-Jaeger", "Ein Kopfgeldjaeger verkauft Jedi an das Imperium. Beende seine Jagd.", "Jedi-Jaeger", "human_merc|Weequay|Trandoshan", "bande", "human_merc", "bande", 2, K_STADT | K_WILD, nullptr },
++		{ 3, 6, OWE_AUS, "Der Jedi-Jaeger", "Ein Kopfgeldjaeger verkauft Jedi an das Imperium. Beende seine Jagd.", "Jedi-Jaeger", "Weequay|Trandoshan|human_merc", "bande", OWE_SCHLAEGER, "bande", 2, K_STADT | K_WILD, nullptr },
 +		{ 3, 6, OWE_LEBEND, "Der verborgene Pfad", "Ein Ueberlebender versteckt sich, die Purge Trooper sind schon in der Naehe. Finde ihn und bring ihn in Sicherheit.", "Jedi-Ueberlebender", OWE_JEDI, "keine", "purge_trooper|stormtrooper", "imperium", 3, K_VERSTECK, nullptr },
-+		{ 3, 6, OWE_BERGEN, "Das Holocron der Juenglinge", "Ein Hehler bietet ein Jedi-Holocron an. Darin stehen Namen machtsensitiver Kinder. Hol es, bevor das Inquisitorius es tut.", "Hehler", OWE_HEHLER, "bande", "human_merc", "bande", 2, K_STADT, "Holocron" },
-+		{ 3, 6, OWE_FALLE, "Falsche Papiere", "Ein Faelscher soll uns neue Identitaeten liefern. Triff ihn. Ich traue niemandem mehr.", "Faelscher", OWE_HEHLER, "bande", "human_merc", "bande", 3, K_STADT, nullptr },
++		{ 3, 6, OWE_BERGEN, "Das Holocron der Juenglinge", "Ein Hehler bietet ein Jedi-Holocron an. Darin stehen Namen machtsensitiver Kinder. Hol es, bevor das Inquisitorius es tut.", "Hehler", OWE_HEHLER, "bande", OWE_SCHLAEGER, "bande", 2, K_STADT, "Holocron" },
++		{ 3, 6, OWE_FALLE, "Falsche Papiere", "Ein Faelscher soll uns neue Identitaeten liefern. Triff ihn. Ich traue niemandem mehr.", "Faelscher", OWE_HEHLER, "bande", OWE_SCHLAEGER, "bande", 3, K_STADT, nullptr },
 +		{ 3, 6, OWE_AUS, "Der Spaeher", "Ein Spaeher der Inquisitoren sucht nach Ueberlebenden. Halte ihn auf.", "Spaeher der Inquisitoren", "purge_trooper|stormtrooper", "imperium", "purge_trooper|stormtrooper", "imperium", 2, K_STADT | K_VERSTECK, nullptr },
 +		// Jedi-Orden (Klonkriege)
 +		{ 4, 1, OWE_LEBEND, "Der verschwundene Padawan", "Ein Padawan wurde entfuehrt und an Sklavenhaendler verkauft. Finde ihn und bring ihn zurueck.", "Entfuehrter Padawan", "md_jed2|md_jed4|md_jed8", "keine", "human_merc|Weequay", "bande", 3, K_STADT, nullptr },
-+		{ 4, 1, OWE_BERGEN, "Kyber in falschen Haenden", "Ein Kyberkristall aus Ilum wurde gestohlen. Der Hehler darf ihn nicht an die Separatisten verkaufen.", "Kristall-Hehler", OWE_HEHLER, "bande", "human_merc", "bande", 2, K_STADT | K_WILD, "Kyberkristall" },
++		{ 4, 1, OWE_BERGEN, "Kyber in falschen Haenden", "Ein Kyberkristall aus Ilum wurde gestohlen. Der Hehler darf ihn nicht an die Separatisten verkaufen.", "Kristall-Hehler", OWE_HEHLER, "bande", OWE_SCHLAEGER, "bande", 2, K_STADT | K_WILD, "Kyberkristall" },
 +		{ 4, 1, OWE_AUS, "Kommandotrupp", "Ein Kommandotrupp der Separatisten bedroht die Menschen hier. Halte ihn auf.", "Kommandodroide", "bxdroid|battledroid", "separatisten", "battledroid", "separatisten", 3, K_STADT | K_KK, nullptr },
 +		{ 4, 1, OWE_LEBEND, "Der Saboteur", "Ein Saboteur der Separatisten soll ein Kraftwerk sprengen. Der Rat will ihn lebend, um seine Hintermaenner zu kennen.", "Saboteur", "human_merc_key|Rodian", "keine", "battledroid", "separatisten", 2, K_STADT | K_KK, nullptr },
-+		{ 4, 1, OWE_FALLE, "Der Vermittler", "Ein Vermittler bietet Informationen ueber Dookus Agenten an. Triff ihn, aber sei wachsam.", "Vermittler", OWE_HEHLER, "bande", "human_merc", "bande", 3, K_STADT, nullptr },
++		{ 4, 1, OWE_FALLE, "Der Vermittler", "Ein Vermittler bietet Informationen ueber Dookus Agenten an. Triff ihn, aber sei wachsam.", "Vermittler", OWE_HEHLER, "bande", OWE_SCHLAEGER, "bande", 3, K_STADT, nullptr },
 +		// Sith (Klonkriege: Dooku; danach: Vader)
 +		{ 5, 1, OWE_AUS, "Der Jedi-Spaeher", "Ein Jedi spioniert fuer den Rat. Ich will ihn tot sehen.", "Jedi-Spaeher", OWE_JEDI, "jedi", "md_clo_red_player", "republik", 2, K_STADT | K_KK, nullptr },
-+		{ 5, 1, OWE_BERGEN, "Die Holocron-Jagd", "Grabraeuber haben auf Korriban ein Sith-Holocron gefunden. Nimm es ihnen ab.", "Grabraeuber", "human_merc|Weequay|Trandoshan", "bande", "human_merc", "bande", 3, K_SITH, "Sith-Holocron" },
++		{ 5, 1, OWE_BERGEN, "Die Holocron-Jagd", "Grabraeuber haben auf Korriban ein Sith-Holocron gefunden. Nimm es ihnen ab.", "Grabraeuber", "Weequay|Trandoshan|human_merc", "bande", OWE_SCHLAEGER, "bande", 3, K_SITH, "Sith-Holocron" },
 +		{ 5, 1, OWE_LEBEND, "Der zoegernde Senator", "Ein Senator hat unser Geld genommen und zoegert nun. Bring ihn zu mir. Lebend.", "Senator", "human_merc_key|Merchant", "keine", "md_clo_red_player", "republik", 2, K_STADT, nullptr },
 +		{ 5, 1, OWE_FALLE, "Verrat ist der Weg", "Ein anderer Akolyth will dich treffen. Er sagt, er wolle verhandeln. Ich sage: Nur einer von euch kehrt zurueck.", "Rivalisierender Akolyth", "md_darkjedi|md_darkjedi2|reborn", "sith", "md_darkjedi|reborn", "sith", 2, K_SITH | K_STADT, nullptr },
 +		{ 5, 4, OWE_AUS, "Der Rebellenfuehrer", "Ein Rebellenfuehrer verhoehnt das Imperium. Bring mir sein Ende.", "Rebellen-Anfuehrer", "rebel2|rebel", "rebellen", "rebel2|rebel", "rebellen", 2, K_STADT | K_REB, nullptr },
 +		{ 5, 6, OWE_AUS, "Der Ueberlebende", "Ein Jedi lebt noch. Toete ihn und beweise deine Staerke.", "Jedi-Ueberlebender", OWE_JEDI, "jedi", "", "keine", 0, K_VERSTECK, nullptr },
-+		{ 5, 6, OWE_BERGEN, "Kyber bluten lassen", "Ein Hehler verkauft Kyberkristalle an Jedi-Fluechtlinge. Nimm ihm einen ab. Ein Sith laesst seinen Kristall selbst bluten.", "Kristall-Hehler", OWE_HEHLER, "bande", "human_merc", "bande", 2, K_STADT | K_WILD, "Kyberkristall" },
++		{ 5, 6, OWE_BERGEN, "Kyber bluten lassen", "Ein Hehler verkauft Kyberkristalle an Jedi-Fluechtlinge. Nimm ihm einen ab. Ein Sith laesst seinen Kristall selbst bluten.", "Kristall-Hehler", OWE_HEHLER, "bande", OWE_SCHLAEGER, "bande", 2, K_STADT | K_WILD, "Kyberkristall" },
 +		// Inquisitorius
 +		{ 6, 6, OWE_AUS, "Die Machtsignatur", "Eine Machtsignatur wurde gespuert. Finde den Jedi und vernichte ihn.", "Jedi-Ueberlebender", OWE_JEDI, "jedi", "", "keine", 0, K_VERSTECK, nullptr },
-+		{ 6, 6, OWE_AUS, "Meister im Versteck", "Ein Jedi-Meister versteckt sich mit Beschuetzern. Kein Jedi entkommt dem Inquisitorius.", "Jedi-Meister im Versteck", "md_jedimaster3_jt|md_jedimaster5_jt|md_jed4|md_jed15|md_jed1|md_jed_nikto_robed|md_jediveteran3_jt", "jedi", "human_merc|rebel2", "bande", 2, K_VERSTECK, nullptr },
-+		{ 6, 6, OWE_LEBEND, "Der Sympathisant", "Jemand versteckt Jedi. Bring ihn lebend in die Festung. Er wird uns alles erzaehlen.", "Jedi-Sympathisant", "human_merc_key|human_merc|Rodian", "keine", "human_merc", "bande", 1, K_STADT, nullptr },
-+		{ 6, 6, OWE_BERGEN, "Das Holocron", "Ein Jedi-Holocron ist auf dem Schwarzmarkt aufgetaucht. Es gehoert dem Imperator.", "Hehler", OWE_HEHLER, "bande", "human_merc", "bande", 2, K_STADT, "Holocron" },
++		{ 6, 6, OWE_AUS, "Meister im Versteck", "Ein Jedi-Meister versteckt sich mit Beschuetzern. Kein Jedi entkommt dem Inquisitorius.", "Jedi-Meister im Versteck", "md_jedimaster3_jt|md_jedimaster5_jt|md_jed4|md_jed15|md_jed1|md_jed_nikto_robed|md_jediveteran3_jt", "jedi", "rebel2|Weequay|human_merc", "bande", 2, K_VERSTECK, nullptr },
++		{ 6, 6, OWE_LEBEND, "Der Sympathisant", "Jemand versteckt Jedi. Bring ihn lebend in die Festung. Er wird uns alles erzaehlen.", "Jedi-Sympathisant", "human_merc_key|human_merc|Rodian", "keine", OWE_SCHLAEGER, "bande", 1, K_STADT, nullptr },
++		{ 6, 6, OWE_BERGEN, "Das Holocron", "Ein Jedi-Holocron ist auf dem Schwarzmarkt aufgetaucht. Es gehoert dem Imperator.", "Hehler", OWE_HEHLER, "bande", OWE_SCHLAEGER, "bande", 2, K_STADT, "Holocron" },
 +		// v2.34 Jedi-Jagd: lebend fangen (Lord Vader will ihn brechen; Lore: so entstand das Inquisitorius)
-+		{ 6, 6, OWE_LEBEND, "Lebend fuer Lord Vader", "Lord Vader will diesen Jedi lebend. Gebrochen verraet er uns die anderen.", "Jedi-Fluechtling", OWE_JEDI, "keine", "human_merc|rebel2", "bande", 2, K_VERSTECK, nullptr },
-+		{ 6, 6, OWE_FALLE, "Ein Angebot", "Ein Informant bietet an, uns ein Jedi-Versteck zu verraten. Triff ihn.", "Informant", OWE_HEHLER, "bande", "human_merc|rebel2", "bande", 3, K_STADT, nullptr },
++		{ 6, 6, OWE_LEBEND, "Lebend fuer Lord Vader", "Lord Vader will diesen Jedi lebend. Gebrochen verraet er uns die anderen.", "Jedi-Fluechtling", OWE_JEDI, "keine", "rebel2|Weequay|human_merc", "bande", 2, K_VERSTECK, nullptr },
++		{ 6, 6, OWE_FALLE, "Ein Angebot", "Ein Informant bietet an, uns ein Jedi-Versteck zu verraten. Triff ihn.", "Informant", OWE_HEHLER, "bande", "rebel2|Weequay|human_merc", "bande", 3, K_STADT, nullptr },
 +		// v2.32 Separatisten (Konfoederation unabhaengiger Systeme, nur Klonkriege). Auftraggeber: General Grievous,
 +		// jeder dritte Bericht geht an Graf Dooku (Joel 9.12.: "FRAKTION CIS IST IMMER NOCH NICHT IM SPIEL")
 +		{ 7, 1, OWE_AUS, "Der Jedi-General", "Ein Jedi-General fuehrt seine Klone gegen unsere Fabriken. Toete ihn und bring mir sein Lichtschwert. *hust*", "Jedi-General", OWE_JEDI, "jedi", "md_clo_212th", "republik", 3, K_STADT | K_KK, nullptr },
 +		{ 7, 1, OWE_BERGEN, "Die Kommando-Codes", "Ein Kurier der Republik traegt die Codes der Klon-Kommandokette. Hol mir die Datenkarte.", "Kurier der Republik", "md_clo_red_player", "republik", "md_clo_212th", "republik", 2, K_STADT | K_KK, "Datenkarte" },
 +		{ 7, 1, OWE_LEBEND, "Der wankende Senator", "Ein Senator der Konfoederation will zur Republik ueberlaufen. Der Graf will ihn lebend. Bring ihn zurueck.", "Abtruenniger Senator", "human_merc_key|Merchant", "keine", "md_clo_red_player", "republik", 2, K_STADT, nullptr },
-+		{ 7, 1, OWE_FALLE, "Die Plaene von Kamino", "Ein Waffenschieber bietet Plaene der Klonfabrik auf Kamino an. Triff ihn. Graf Dooku traut ihm nicht.", "Waffenschieber", OWE_HEHLER, "bande", "human_merc", "bande", 3, K_STADT | K_WILD, nullptr },
++		{ 7, 1, OWE_FALLE, "Die Plaene von Kamino", "Ein Waffenschieber bietet Plaene der Klonfabrik auf Kamino an. Triff ihn. Graf Dooku traut ihm nicht.", "Waffenschieber", OWE_HEHLER, "bande", OWE_SCHLAEGER, "bande", 3, K_STADT | K_WILD, nullptr },
 +		{ 7, 1, OWE_AUS, "Der Klon-Kommandant", "Ein Klon-Kommandant jagt unsere Droidenkommandos. Beende seine Jagd.", "Klon-Kommandant", "md_clo_212th", "republik", "md_clo_212th", "republik", 3, K_STADT | K_KK, nullptr },
-+		{ 7, 1, OWE_AUS, "Der Blockadebrecher", "Ein Schmuggler fliegt Nachschub fuer die Republik durch unsere Blockade. Er fliegt nie wieder.", "Blockadebrecher", OWE_HEHLER, "bande", "human_merc", "bande", 2, K_STADT | K_WILD, nullptr },
++		{ 7, 1, OWE_AUS, "Der Blockadebrecher", "Ein Schmuggler fliegt Nachschub fuer die Republik durch unsere Blockade. Er fliegt nie wieder.", "Blockadebrecher", OWE_HEHLER, "bande", OWE_SCHLAEGER, "bande", 2, K_STADT | K_WILD, nullptr },
 +	};
 +	// v2.33: written chapter finales (the 5th order of a chapter). Separatist story "Die Schattenhand", chapters 1-4
 +	// (plan/experten-runde-6-story-jedijagd.md). The finale map is fixed; the trail starts on the chapter's planet.
@@ -14419,7 +14645,7 @@ index 0000000..023c9ee
 +		// Jedi-Orden (Klonkriege), Bericht beim Rat
 +		{ 4, 1, "ffa_ns_hideout", { 4, 1, OWE_LEBEND, "Der verschwundene Padawan",
 +			"Ein Padawan wurde entfuehrt und an Sklavenhaendler auf Nar Shaddaa verkauft. Finde ihn und bring ihn zurueck.",
-+			"Entfuehrter Padawan", "md_jed2|md_jed4|md_jed8", "keine", "human_merc|Weequay|Trandoshan", "bande", 4, K_STADT, nullptr } },
++			"Entfuehrter Padawan", "md_jed2|md_jed4|md_jed8", "keine", "Weequay|Trandoshan|human_merc", "bande", 4, K_STADT, nullptr } },
 +		{ 4, 2, "duel_mandalore", { 4, 1, OWE_LEBEND, "Diplomatie auf Mandalore",
 +			"Herzogin Satine bittet um Hilfe. Ein Attentaeter der Death Watch will sie toeten. Der Rat will ihn lebend, um seine "
 +			"Hintermaenner zu kennen.",
@@ -14438,20 +14664,20 @@ index 0000000..023c9ee
 +			"Rivalisierender Akolyth", "md_darkjedi|md_darkjedi2|reborn", "sith", "", "keine", 0, K_SITH, nullptr } },
 +		{ 5, 2, "duel_korriban_sith_academy", { 5, 1, OWE_BERGEN, "Die Holocron-Jagd",
 +			"Grabraeuber haben in der Akademie von Korriban ein Sith-Holocron gefunden. Nimm es ihnen ab.",
-+			"Grabraeuber", "human_merc|Weequay|Trandoshan", "bande", "human_merc", "bande", 3, K_SITH, "Sith-Holocron" } },
++			"Grabraeuber", "Weequay|Trandoshan|human_merc", "bande", OWE_SCHLAEGER, "bande", 3, K_SITH, "Sith-Holocron" } },
 +		{ 5, 3, "corheights2", { 5, 1, OWE_AUS, "Der Jedi-Beschuetzer",
 +			"Ein Jedi-Ritter bewacht einen Senator, der zu viel ueber meine Plaene weiss. Der Jedi muss fallen.",
 +			"Jedi-Ritter", OWE_JEDI, "jedi", "md_clo_red_player", "republik", 2, K_STADT, nullptr } },
 +		{ 5, 1, "jedhacity", { 5, 6, OWE_AUS, "Der Ueberlebende von Jedha",
 +			"Auf Jedha versteckt sich ein Jedi unter den Pilgern. Finde ihn. Toete ihn.",
-+			"Jedi-Ueberlebender", OWE_JEDI, "jedi", "human_merc", "bande", 2, K_STADT, nullptr } },
++			"Jedi-Ueberlebender", OWE_JEDI, "jedi", OWE_SCHLAEGER, "bande", 2, K_STADT, nullptr } },
 +		{ 5, 2, "mp/ffa_ilum", { 5, 6, OWE_BERGEN, "Kyber bluten lassen",
 +			"Auf Ilum hortet ein Jedi-Ueberlebender Kyberkristalle. Nimm dir einen und lass ihn bluten.",
 +			"Jedi-Ueberlebender", OWE_JEDI, "jedi", "", "keine", 0, K_WILD, "Kyberkristall" } },
 +		// Inquisitorius (nach Order 66 / Imperium)
 +		{ 6, 1, "duel_tatooine_outpost", { 6, 6, OWE_AUS, "Die Machtsignatur",
 +			"Ein Spaeher hat in der Wueste von Tatooine eine Machtsignatur gespuert. Finde den Jedi und vernichte ihn.",
-+			"Jedi-Ueberlebender", OWE_JEDI, "jedi", "human_merc", "bande", 2, K_WILD, nullptr } },
++			"Jedi-Ueberlebender", OWE_JEDI, "jedi", OWE_SCHLAEGER, "bande", 2, K_WILD, nullptr } },
 +		{ 6, 2, "duel_vad_castle", { 6, 6, OWE_LEBEND, "Der Verraeter im Inquisitorius",
 +			"Ein Bruder des Inquisitorius plant, Lord Vader zu stuerzen. Er ist in der Festung. Bring ihn lebend, Lord Vader will "
 +			"ihn selbst richten.",
@@ -14459,7 +14685,7 @@ index 0000000..023c9ee
 +		{ 6, 3, "jedhacity", { 6, 6, OWE_AUS, "Meister im Versteck",
 +			"Ein Jedi-Meister versteckt sich mit Beschuetzern in der heiligen Stadt. Kein Jedi entkommt dem Inquisitorius.",
 +			"Jedi-Meister im Versteck", "md_jedimaster3_jt|md_jedimaster5_jt|md_jed4|md_jed15|md_jediveteran3_jt", "jedi",
-+			"human_merc", "bande", 3, K_STADT, nullptr } },
++			OWE_SCHLAEGER, "bande", 3, K_STADT, nullptr } },
 +		{ 6, 4, "mp/ffa_ilum", { 6, 6, OWE_BERGEN, "Kyber fuer den Inquisitor",
 +			"Ein Jedi ist nach Ilum geflohen, um einen neuen Kristall zu holen. Nimm ihm den Kristall ab. Lord Vader wird pruefen, "
 +			"ob du ihn bluten lassen kannst.",
@@ -14495,7 +14721,7 @@ index 0000000..023c9ee
 +			"Jedi-Ueberlebender", OWE_JEDI, "keine", "purge_trooper|stormtrooper", "imperium", 3, K_VERSTECK, nullptr } },
 +		{ 3, 2, "ffa_ns_streets", { 3, 6, OWE_FALLE, "Falsche Papiere",
 +			"Ein Faelscher auf Nar Shaddaa soll uns neue Identitaeten liefern. Triff ihn. Ich traue niemandem mehr.",
-+			"Faelscher", OWE_HEHLER, "bande", "human_merc", "bande", 3, K_STADT, nullptr } },
++			"Faelscher", OWE_HEHLER, "bande", OWE_SCHLAEGER, "bande", 3, K_STADT, nullptr } },
 +		{ 3, 3, "duel_vad_castle", { 3, 6, OWE_LEBEND, "Der gefallene Freund",
 +			"Ein Jedi, mit dem du im Tempel aufgewachsen bist, dient jetzt dem Inquisitorius. Er ist in Vaders Festung. "
 +			"Vielleicht ist er noch zu retten.",
@@ -14503,7 +14729,7 @@ index 0000000..023c9ee
 +		{ 3, 4, "jedhacity", { 3, 6, OWE_BERGEN, "Das Holocron der Juenglinge",
 +			"Ein Hehler auf Jedha bietet ein Jedi-Holocron an. Darin stehen die Namen machtsensitiver Kinder. Hol es, bevor das "
 +			"Inquisitorius es tut.",
-+			"Hehler", OWE_HEHLER, "bande", "human_merc", "bande", 2, K_STADT, "Holocron" } },
++			"Hehler", OWE_HEHLER, "bande", OWE_SCHLAEGER, "bande", 2, K_STADT, "Holocron" } },
 +	};
 +
 +	const owe_finale_t* OWE_Finale(const int fraktion, const int kapitel)
@@ -14816,9 +15042,41 @@ index 0000000..023c9ee
 +		return nullptr;
 +	}
 +
++	// v2.37b (Joel 9.12.: auf Korriban verhoert man normale Buerger): auf Korriban sind es Okkultisten und Machtsuchende
++	bool OWE_AufKorriban()
++	{
++		for (int p = 0; p < OWE_NPLANET; p++)
++		{
++			if (!Q_stricmp(owe_planeten[p].name, "Korriban"))
++			{
++				return OWE_MapIn(level.mapname, owe_planeten[p].maps);
++			}
++		}
++		return false;
++	}
++
 +	const char* OWE_InformantTypes()
 +	{
-+		return "human_merc_key|Rodian|Gran|ithorian|Weequay|Prisoner|Merchant";
++		if (OWE_AufKorriban())
++		{
++			return "cultist|cultist_grip|cultist_drain|Reborn";
++		}
++		return "Rodian|Gran|ithorian|Weequay|Prisoner|Merchant|human_merc_key";
++	}
++
++	// v2.37b: no townsfolk in Korriban's tombs and academies: civilian mission figures become Sith seekers
++	const char* OWE_KorribanTypes(const char* types)
++	{
++		if (!types || !OWE_AufKorriban())
++		{
++			return types;
++		}
++		if (Q_stristr(types, "Merchant") || Q_stristr(types, "Prisoner") || Q_stristr(types, "human_merc_key") ||
++			Q_stristr(types, "ithorian") || !Q_stricmpn(types, "Rodian", 6) || !Q_stricmpn(types, "Gran", 4))
++		{
++			return "cultist_saber|RebornForceUser|cultist|Reborn";
++		}
++		return types; // grave robbers (Weequay, Trandoshan), Jedi, droids and soldiers stay
 +	}
 +
 +	owq_quest_t* OWS_SynBuild(const owb_auftrag_t& a);
@@ -14974,11 +15232,11 @@ index 0000000..023c9ee
 +		// the figures of this map
 +		if (!Q_stricmp(spur, here) && !(fl & OWE_F_TIPP))
 +		{
-+			OW_AddFixedNear(OWE_InformantTypes(), fi.name, fi.show, "buerger", "keine", qi, 1, 1, nullptr);
++			OW_AddFixedNear(OWQ_Rot(OWE_InformantTypes(), qi), fi.name, fi.show, "buerger", "keine", qi, 1, 1, nullptr);
 +		}
 +		if (!Q_stricmp(falsch, here) && fl & OWE_F_LUEGE)
 +		{
-+			OW_AddFixedNear("human_merc|Weequay|Trandoshan", fh.name, fh.show, "gegner", "bande", qi, 2, 2, nullptr);
++			OW_AddFixedNear("Weequay|Trandoshan|human_merc", fh.name, fh.show, "gegner", "bande", qi, 2, 2, nullptr);
 +			for (int w = 0; w < 3; w++)
 +			{
 +				OW_AddFixedNear("human_merc|Trandoshan", va("w%s_%d", fh.name, w + 1), nullptr, "gegner", "bande", qi, 2, 2,
@@ -14989,11 +15247,11 @@ index 0000000..023c9ee
 +		{
 +			const bool gnade = z->typ == OWE_AUS && wendung == 3; // twist: he begs for mercy (talks first)
 +			const bool reden = z->typ == OWE_LEBEND || z->typ == OWE_FALLE || gnade || sp;
-+			OW_AddFixedNear(z->types, a.name, f.show, reden ? "wache" : "gegner", gnade ? "keine" : z->seite, qi, 3,
++			OW_AddFixedNear(OWQ_Rot(OWE_KorribanTypes(OWQ_Garde(z->types)), qi), a.name, f.show, reden ? "wache" : "gegner", gnade ? "keine" : z->seite, qi, 3,
 +				last_main, nullptr);
 +			for (int w = 0; w < z->wachen; w++)
 +			{
-+				OW_AddFixedNear(z->wtypes, va("w%s_%d", a.name, w + 1), nullptr,
++				OW_AddFixedNear(OWQ_Rot(OWE_KorribanTypes(OWQ_Garde(z->wtypes)), qi + w), va("w%s_%d", a.name, w + 1), nullptr,
 +					z->typ == OWE_FALLE || gnade ? "wache" : "gegner", gnade ? "keine" : z->wseite, qi, 3,
 +					last_main, a.name);
 +			}

@@ -37,3 +37,9 @@ Lieferung: OpenWorld-v2.37.zip + Sternkarte-v22.zip, UNGETESTET.
   ERST Texte ausschreiben und Joel zeigen, dann bauen. Plan: plan/experten-runde-7c-regel-der-zwei-und-order66.md.
 - v2.39 Inquisition-Laufbahn (Jagdbrett, imperiale Jedi-Kopfgelder fuer Inquisitor/Imperium/Jaeger, Grossinquisitor faellt in der
   Exil-Kampagne) + Kopfgeldjaeger-Kapitel "Der grosse Fang". Plan: plan/experten-runde-7b-order66-loadouts-wirtschaft.md.
+
+## Joel-Test 9.12. 22:13 (fuer v2.38 / naechste Version)
+- Palpatine soll in den Klonkriegen als Sith in ROTER Robe erscheinen (jetzt EP3-Outfit ohne Kapuze).
+  Figuren a_sidious, s_sidious in quests_o66.txt. Kandidat md_sidious_ep3_red (Vermutung, Modell nicht angesehen; auch md_sidious_tcw existiert).
+- Palpatine + Garden stehen auf duel_office unten am Empfang statt im Buero. Vermutung: Auto-Platz nahe Ankunft.
+  Loesung: fester Platz im Buero (messen) oder Sternkarte-Knopf "Figuren hierher" (ow_platz) fuer Joel ohne Konsole.
