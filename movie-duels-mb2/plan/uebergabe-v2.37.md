@@ -53,3 +53,24 @@ Lieferung: OpenWorld-v2.37.zip + Sternkarte-v22.zip, UNGETESTET.
 - Korriban: OWE_InformantTypes/OWE_KorribanTypes -> cultist/Reborn; Listen Graeber/Akademien mit Machtsuchenden.
 - Palpatine md_sidious_ep3_red zuerst (Vermutung rote Robe); Konsole/Sternkarte ow_hierher NAME... (garde1/garde2 in duel_office).
 - Expertenrunde 8 Verhoer (A 3 Runden, B Beschatten, C Gefallen, D Umhoeren): plan/experten-runde-8-verhoer-wege.md, wartet auf Joels OK.
+
+## v2.37c (9.12. ~23:30, DLL commit fdfd35d, OpenWorld-v2.37c.zip, Sternkarte v23 bleibt, ungetestet)
+- Listenwort "hartmax N" (OW_SpawnAt verweigert Menge/Begegnung/Ereignis ab N lebenden OW-NPCs; Questfiguren und Begleiter
+  per ow_spawn_vorrang immer). Korriban Graeber/Akademien (ffa_korac, TEMPLE_v4, duel_korriban_sith_academy): max 2, hartmax 4,
+  nur 1 Machtsuchender + 1 Grabraeuber, keine begegnung-Zeilen. Joel (stark): "viel zu viele Cultisten", Graeber max 4 NPCs.
+- Begleiter: hoechstens 6 Neuversuche (alle 3 s) pro Karte, dann Schluss (Joel: nichts darf sich ansammeln).
+
+## STAND FUER DEN NEUEN THREAD (Joel 9.12. 23:14)
+- Repo spitonyagrave-bot/elden-combat-mod-for-skyrim-, Branch claude/project-thread-yvplp7, letzter Commit fdfd35d (DLL v2.37c).
+  Code: movie-duels-mb2/openworld-u8.patch (Basis MD 2ee6492 + mb2-u8.patch). Bauen: workflow md-mb2.yml workflow_dispatch auf dem Branch.
+- Daten: /mnt/project-files/movie-duels-openworld/wip-v2.37/ (pk3/openworld Listen + quests_o66.txt, dialoge.txt, sternkarte-gen.py = v23).
+- Lieferungen: OpenWorld-v2.37c.zip (neueste), Sternkarte-v23.zip.
+- NAECHSTE AUFGABE (Joel OK): Verhoer A (3 Runden mit Wendung) und C (Gefallen gegen Information) einbauen, beides im Dialogfenster.
+  B (Beschatten) und D (Umhoeren) NICHT bauen. Plan: plan/experten-runde-8-verhoer-wege.md.
+  Code-Einstieg: g_openworld_quest.cpp OWV_* (Verhoer: 5 Charaktere owv_hal_name, Druckbalken OWV_Bar, Befehl "verhoer ..."),
+  dialoge.txt Knoten verhoer / v_spur / v_schweigt / v_tot (zweimal: Zeile ~209 und ~1775).
+- Danach: v2.38 Regel der Zwei (Texte erst ausschreiben und Joel zeigen), v2.39 Inquisition + Kopfgeldjaeger-Kapitel.
+- Offen von Joel: Palpatine rote Robe (md_sidious_ep3_red = Vermutung), Speeder-Haufen (Test), Begleiter-Fehlen (Ursache unbewiesen).
+  Offene Fragen: Klasse = Klon? mb2_schlaglog.txt. Soll Klon/Separatist auch automatisch in die Order-66-Nacht? (unbeantwortet)
+- Joel-Regeln: Deutsch, kurz, kein Code; Vermutungen kennzeichnen; nie in seine Spielordner installieren; Lore-genau;
+  Performance zuerst (nichts darf sich ansammeln, wenige NPCs wo es passt).
