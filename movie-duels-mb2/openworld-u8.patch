@@ -8085,10 +8085,10 @@ index 0000000..8f8e19d
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..a798a1c
+index 0000000..07cceeb
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,2850 @@
+@@ -0,0 +1,3073 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -9542,6 +9542,11 @@ index 0000000..a798a1c
 +	}
 +}
 +
++namespace
++{
++	void OWM_Add(const char* tag, const char* text); // v2.31 history, below
++}
++
 +void OW_FeedPush(const char* text)
 +{
 +	if (!text || !text[0])
@@ -9592,6 +9597,168 @@ index 0000000..a798a1c
 +		}
 +	}
 +	f.time = level.time;
++	OWM_Add(f.tag, f.text); // v2.31: also into the history of the Holo-Questlog
++}
++
++
++// ----------------------------------------------------------------------
++// v2.31 message history (Joel 9.12.: the messages that pop up at the left must also stay
++// readable in the Holo-Questlog, scrollable, as clear as possible). Newest first, grouped by map.
++// The game code is reloaded on every map change, so the history lives in openworld/meldungen.txt
++// (one line per message: map TAB tag TAB text). It keeps the last OWM_MAX messages.
++// ----------------------------------------------------------------------
++namespace
++{
++	constexpr int OWM_MAX = 150;
++	constexpr const char* OWM_FILE = "openworld/meldungen.txt";
++	struct owm_t
++	{
++		char map[48];
++		char tag[24];
++		char text[360];
++	};
++	owm_t owm[OWM_MAX];
++	int owm_num = 0;
++	bool owm_loaded = false;
++	char owm_title[48];
++
++	// readable name of the current map: "(...)" in the first line of its open world list, else the file name
++	const char* OWM_Here()
++	{
++		if (!owm_title[0])
++		{
++			const char* m = level.mapname;
++			if (!Q_stricmpn(m, "mp/", 3))
++			{
++				m += 3;
++			}
++			Q_strncpyz(owm_title, m, sizeof owm_title);
++			char* buf = nullptr;
++			const long len = gi.FS_ReadFile(va("openworld/%s.txt", level.mapname), reinterpret_cast<void**>(&buf));
++			if (len > 0 && buf)
++			{
++				char first[200];
++				int i = 0;
++				for (; i < len && i < 199 && buf[i] != '\n' && buf[i] != '\r'; i++)
++				{
++					first[i] = buf[i];
++				}
++				first[i] = 0;
++				const char* a = strchr(first, '(');
++				const char* b = a ? strchr(a, ')') : nullptr;
++				if (first[0] == '#' && a && b && b - a > 1 && b - a < 47)
++				{
++					Q_strncpyz(owm_title, a + 1, static_cast<int>(b - a));
++				}
++			}
++			if (buf)
++			{
++				gi.FS_FreeFile(buf);
++			}
++		}
++		return owm_title;
++	}
++
++	void OWM_Keep(const char* map, const char* tag, const char* text)
++	{
++		if (owm_num == OWM_MAX)
++		{
++			memmove(&owm[0], &owm[1], sizeof owm[0] * (OWM_MAX - 1));
++			owm_num--;
++		}
++		owm_t& m = owm[owm_num++];
++		Q_strncpyz(m.map, map, sizeof m.map);
++		Q_strncpyz(m.tag, tag, sizeof m.tag);
++		Q_strncpyz(m.text, text, sizeof m.text);
++	}
++
++	void OWM_Load()
++	{
++		if (owm_loaded)
++		{
++			return;
++		}
++		owm_loaded = true;
++		owm_num = 0;
++		char* buf = nullptr;
++		const long len = gi.FS_ReadFile(OWM_FILE, reinterpret_cast<void**>(&buf));
++		int lines = 0;
++		if (len > 0 && buf)
++		{
++			const char* p = buf;
++			const char* end = buf + len;
++			while (p < end)
++			{
++				const char* nl = p;
++				while (nl < end && *nl != '\n')
++				{
++					nl++;
++				}
++				char line[460];
++				int n = static_cast<int>(nl - p);
++				n = n > 459 ? 459 : n;
++				memcpy(line, p, n);
++				line[n] = 0;
++				if (n && line[n - 1] == '\r')
++				{
++					line[n - 1] = 0;
++				}
++				char* t1 = strchr(line, '\t');
++				char* t2 = t1 ? strchr(t1 + 1, '\t') : nullptr;
++				if (t1 && t2 && t2[1])
++				{
++					*t1 = 0;
++					*t2 = 0;
++					OWM_Keep(line, t1 + 1, t2 + 1);
++					lines++;
++				}
++				p = nl + 1;
++			}
++		}
++		if (buf)
++		{
++			gi.FS_FreeFile(buf);
++		}
++		// the file only grows by appending: shorten it now and then to the messages we keep
++		if (lines > OWM_MAX * 3)
++		{
++			fileHandle_t f = 0;
++			gi.FS_FOpenFile(OWM_FILE, &f, FS_WRITE);
++			if (f)
++			{
++				for (int i = 0; i < owm_num; i++)
++				{
++					const char* l = va("%s\t%s\t%s\n", owm[i].map, owm[i].tag, owm[i].text);
++					gi.FS_Write(l, strlen(l), f);
++				}
++				gi.FS_FCloseFile(f);
++			}
++		}
++	}
++
++	void OWM_Add(const char* tag, const char* text)
++	{
++		OWM_Load();
++		char clean[360];
++		Q_strncpyz(clean, text, sizeof clean);
++		for (char* c = clean; *c; c++)
++		{
++			if (*c == '\t' || *c == '\n' || *c == '\r')
++			{
++				*c = ' ';
++			}
++		}
++		const char* map = OWM_Here();
++		OWM_Keep(map, tag, clean);
++		fileHandle_t f = 0;
++		gi.FS_FOpenFile(OWM_FILE, &f, FS_APPEND);
++		if (f)
++		{
++			const char* l = va("%s\t%s\t%s\n", map, tag, clean);
++			gi.FS_Write(l, strlen(l), f);
++			gi.FS_FCloseFile(f);
++		}
++	}
 +}
 +
 +static void OW_FeedDraw()
@@ -9681,10 +9848,11 @@ index 0000000..a798a1c
 +namespace
 +{
 +	bool owj_open = false; // the journal box shows the Holo-Questlog (not the loot list)
-+	int owj_tab = 0;       // 0 Quests, 1 Status, 2 Erledigt, 3 Dinge
-+	int owj_sel[4] = { 0, 0, 0, 0 };
-+	int owj_lscroll[4] = { 0, 0, 0, 0 }; // first entry shown in the list
-+	int owj_dscroll[4] = { 0, 0, 0, 0 }; // first line shown in the detail / page
++	int owj_tab = 0;       // 0 Quests, 1 Status, 2 Erledigt, 3 Dinge, 4 Meldungen (v2.31)
++	constexpr int OWJ_TABS = 5;
++	int owj_sel[OWJ_TABS] = {};
++	int owj_lscroll[OWJ_TABS] = {}; // first entry shown in the list
++	int owj_dscroll[OWJ_TABS] = {}; // first line shown in the detail / page
 +	bool owj_cursor_fresh = true;
 +	char owj_flash[80];   // short message in the window ("Wird jetzt verfolgt")
 +	int owj_flash_until = 0;
@@ -9776,7 +9944,7 @@ index 0000000..a798a1c
 +
 +	void OWJ_SetTab(const int t)
 +	{
-+		owj_tab = (t + 4) % 4;
++		owj_tab = (t + OWJ_TABS) % OWJ_TABS;
 +	}
 +
 +	void OWJ_Do(const int act, const int arg)
@@ -10090,7 +10258,16 @@ index 0000000..a798a1c
 +				}
 +				if (i == 0)
 +				{
-+					cgi_R_Font_DrawString(static_cast<int>(x), static_cast<int>(cy), row.label, owj_gold, font, -1, sc);
++					if (row.kind == OWJ_MSG)
++					{
++						vec4_t c;
++						OW_FeedColor(row.label, c);
++						cgi_R_Font_DrawString(static_cast<int>(x), static_cast<int>(cy), row.label, c, font, -1, 0.40f);
++					}
++					else
++					{
++						cgi_R_Font_DrawString(static_cast<int>(x), static_cast<int>(cy), row.label, owj_gold, font, -1, sc);
++					}
 +					if (row.bar != OWJ_NOBAR)
 +					{
 +						const float bx = x + label_w, bw = 100.0f, by = cy + lh * 0.25f, bh = lh * 0.45f;
@@ -10159,15 +10336,16 @@ index 0000000..a798a1c
 +		}
 +		char dinge[48][48];
 +		const int nd = OWQ_JDinge(dinge, 48);
-+		const char* tabs[4] = { va("Quests (%d)", nact), "Status", va("Erledigt (%d)", ndone), va("Dinge (%d)", nd) };
-+		char tabtext[4][32];
-+		for (int t = 0; t < 4; t++)
++		OWM_Load();
++		char tabtext[OWJ_TABS][32];
++		Q_strncpyz(tabtext[0], va("Quests (%d)", nact), sizeof tabtext[0]);
++		Q_strncpyz(tabtext[1], "Status", sizeof tabtext[1]);
++		Q_strncpyz(tabtext[2], va("Erledigt (%d)", ndone), sizeof tabtext[2]);
++		Q_strncpyz(tabtext[3], va("Dinge (%d)", nd), sizeof tabtext[3]);
++		Q_strncpyz(tabtext[4], "Meldungen", sizeof tabtext[4]);
++		for (int t = 0; t < OWJ_TABS; t++)
 +		{
-+			Q_strncpyz(tabtext[t], tabs[t], sizeof tabtext[t]);
-+		}
-+		for (int t = 0; t < 4; t++)
-+		{
-+			OWJ_Button(x0 + 12 + t * 118, y0 + 32, 112, 20, tabtext[t], OWJ_A_TAB, t, owj_tab == t, font, 0.44f);
++			OWJ_Button(x0 + 12 + t * 115, y0 + 32, 110, 20, tabtext[t], OWJ_A_TAB, t, owj_tab == t, font, 0.44f);
 +		}
 +		const float top = y0 + 60, bottom = y0 + h0 - 24;
 +		CG_FillRect(x0 + 8, top - 4, w0 - 16, 1, owj_border);
@@ -10298,6 +10476,51 @@ index 0000000..a798a1c
 +			const int fit = static_cast<int>((bottom - top - 4) / lhd);
 +			owj_dmax_first = total > 3 ? total - 3 : 0;
 +			OWJ_ScrollArrows(dx + dw + 4, top + 2, bottom, owj_dscroll[1] > 0, total - owj_dscroll[1] > fit, OWJ_A_DUP, OWJ_A_DDOWN);
++		}
++		else if (owj_tab == 4)
++		{
++			// v2.31: every message that popped up at the left, newest first, a heading per map
++			static owj_row_t rows[OWM_MAX * 2 + 2];
++			int nr = 0;
++			const char* last_map = nullptr;
++			for (int i = owm_num - 1; i >= 0; i--)
++			{
++				if (!last_map || Q_stricmp(last_map, owm[i].map))
++				{
++					if (last_map)
++					{
++						rows[nr].kind = OWJ_GAP;
++						rows[nr].bar = OWJ_NOBAR;
++						rows[nr].label[0] = rows[nr].text[0] = 0;
++						nr++;
++					}
++					rows[nr].kind = OWJ_HEAD;
++					rows[nr].bar = OWJ_NOBAR;
++					rows[nr].label[0] = 0;
++					Q_strncpyz(rows[nr].text, last_map ? owm[i].map : va("%s (zuletzt)", owm[i].map), sizeof rows[nr].text);
++					nr++;
++					last_map = owm[i].map;
++				}
++				rows[nr].kind = OWJ_MSG;
++				rows[nr].bar = OWJ_NOBAR;
++				Q_strncpyz(rows[nr].label, owm[i].tag[0] ? owm[i].tag : "INFO", sizeof rows[nr].label);
++				Q_strncpyz(rows[nr].text, owm[i].text, sizeof rows[nr].text);
++				nr++;
++			}
++			if (!nr)
++			{
++				rows[0].kind = OWJ_NOTE;
++				rows[0].bar = OWJ_NOBAR;
++				rows[0].label[0] = 0;
++				Q_strncpyz(rows[0].text, "Noch keine Meldungen. Alles, was links am Bildschirm auftaucht, steht danach hier.", sizeof rows[0].text);
++				nr = 1;
++			}
++			const float dx = x0 + 16, dw = w0 - 32 - 20;
++			const int total = OWJ_DrawRows(rows, nr, dx, dw, top + 4, bottom, 104.0f, owj_dscroll[4]);
++			const int lhd = static_cast<int>(cgi_R_Font_HeightPixels(font, 0.44f)) + 3;
++			const int fit = static_cast<int>((bottom - top - 4) / lhd);
++			owj_dmax_first = total > 3 ? total - 3 : 0;
++			OWJ_ScrollArrows(dx + dw + 4, top + 2, bottom, owj_dscroll[4] > 0, total - owj_dscroll[4] > fit, OWJ_A_DUP, OWJ_A_DDOWN);
 +		}
 +		else
 +		{
@@ -10941,10 +11164,10 @@ index 0000000..a798a1c
 +}
 diff --git a/code/game/g_openworld_journal.h b/code/game/g_openworld_journal.h
 new file mode 100644
-index 0000000..4b70812
+index 0000000..e8899ea
 --- /dev/null
 +++ b/code/game/g_openworld_journal.h
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,38 @@
 +#pragma once
 +// Holo-Questlog window: rows filled by g_openworld_quest.cpp, drawn and clicked in g_openworld_dialog.cpp
 +
@@ -10964,7 +11187,8 @@ index 0000000..4b70812
 +	OWJ_HEAD,    // big heading over the whole width
 +	OWJ_GAP,     // empty half line
 +	OWJ_DONE,    // finished goal (grey, with a check mark)
-+	OWJ_NOTE     // grey small text over the whole width
++	OWJ_NOTE,    // grey small text over the whole width
++	OWJ_MSG      // v2.31 message history: label = coloured tag like the message list at the left
 +};
 +
 +// a quest in the list on the left
