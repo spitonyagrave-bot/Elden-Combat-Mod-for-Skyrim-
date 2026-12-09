@@ -150,10 +150,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..30640cc
+index 0000000..41b219e
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,9846 @@
+@@ -0,0 +1,9871 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -197,6 +197,8 @@ index 0000000..30640cc
 +extern void OWH_InfoAlle();
 +extern bool OWQ_HatKampf(int quest);      // v2.37 (g_openworld_quest.cpp)
 +extern void OWO_Start(const char* sicht); // v2.37 Order 66 views
++extern void OWV_Tot(int ent); // v2.38 (g_openworld_quest.cpp)
++extern void OWV_Reset();
 +static void OW_KyberBeute();
 +extern void OW_OpenJournal();
 +extern int OWB_GildenRang();
@@ -6560,6 +6562,7 @@ index 0000000..30640cc
 +	ow_next_spawn = level.time + 3000;
 +	memset(ow_dead_seen, 0, sizeof ow_dead_seen);
 +	ow_num_deaths = 0;
++	OWV_Reset(); // v2.38 interrogation state belongs to this map
 +	memset(ow_next_roam, 0, sizeof ow_next_roam);
 +	memset(ow_kampf_side, 0, sizeof ow_kampf_side);
 +	memset(ow_kampf_id, 0, sizeof ow_kampf_id);
@@ -7569,6 +7572,7 @@ index 0000000..30640cc
 +			{
 +				ow_dead_seen[i] = 1;
 +				OW_BeglDied(i);
++				OWV_Tot(i); // v2.38 interrogation: friend / favour target down?
 +				ow_kadett[i] = false;
 +				if (ow_type_of[i] >= 0 && ow_type_of[i] < ow_num_types && ow_types[ow_type_of[i]].unique)
 +				{
@@ -8708,6 +8712,27 @@ index 0000000..30640cc
 +		return "";
 +	}
 +	return ow_fix[ow_fix_of[entnum]].name;
++}
++
++// v2.38 interrogation: the friend who shows up, or the rival / thief / patrol of a favour. At most 2, they come
++// like pursuers (from out of sight, hunting the player), always allowed (like quest figures), never more than once
++// per answer. Returns how many came; out gets their entity numbers.
++int OW_VerhoerSpawn(const char* types, const int n, const char* seite, int out[2])
++{
++	const gentity_t* player = &g_entities[0];
++	if (!player->inuse || !player->client || n <= 0)
++	{
++		return 0;
++	}
++	ow_spawn_vorrang = true;
++	ow_last_trupp_n = 0;
++	const int k = OW_SpawnTrupp(player, types, n > 2 ? 2 : n, OW_SeiteFromWord(seite));
++	ow_spawn_vorrang = false;
++	for (int i = 0; i < k && i < 2; i++)
++	{
++		out[i] = ow_last_trupp[i]->s.number;
++	}
++	return k < 2 ? k : 2;
 +}
 +
 +// "abgang": the NPC walks away and disappears. A named or known figure does not come back.
@@ -10002,10 +10027,10 @@ index 0000000..30640cc
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..d198442
+index 0000000..8d547e6
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,3226 @@
+@@ -0,0 +1,3231 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -10106,6 +10131,7 @@ index 0000000..d198442
 +extern const char* OW_BeglCmd(const char* w2, int npc);
 +extern void OWV_Command(const char* how, int npc);
 +extern const char* OWV_TakeGoto();
++extern bool OWV_Check(const char* what, int npc); // v2.38
 +extern void OWE_Command(const char* what, int npc);
 +extern bool OWE_Check(const char* what, int npc);
 +extern int OWP_Liste(char text[][160], char cmds[][64], int max); // v2.34 informants
@@ -10638,6 +10664,10 @@ index 0000000..d198442
 +					else if (!Q_stricmp(what, "spitzel"))
 +					{
 +						r = OWP_Check(arg, neg ? w[4] : w[3]); // v2.34: frei, kat N, geld
++					}
++					else if (!Q_stricmp(what, "verhoer"))
++					{
++						r = OWV_Check(arg, owd_npc) ? 1 : 0; // v2.38: twist / favour states
 +					}
 +					if (r >= 0 && (neg ? r == 1 : r == 0))
 +					{
@@ -13278,10 +13308,10 @@ index 0000000..e8899ea
 +bool OWQ_JIsTracked(const char* name);
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..18fafb8
+index 0000000..bb46d66
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,5997 @@
+@@ -0,0 +1,6611 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -16541,11 +16571,17 @@ index 0000000..18fafb8
 +}
 +
 +// ----------------------------------------------------------------------
-+// Interrogation (Joel 9.12.: press the NPC; he tells the truth, lies, or stays silent; a chance decides)
-+// Every NPC gets an attitude the first time: brave, scared, greedy, fanatic, sly. Each way of pressing
-+// works differently on him. The pressure bar shows how close he is to talking. Too much hard pressure and he
-+// breaks (or dies when choked). Reading his mind shows whether he will lie.
++// Interrogation v2.38 (Joel 9.12.: "fuehlt sich jedes Mal gleich an", interrogation must not be the only way)
++// A: three rounds. Round 1 you size him up (attitude + what kind of person he is here), every choice moves the
++//    pressure bar, the right approach for his attitude cracks him, the wrong one makes him clam up. When he breaks,
++//    a twist (1 of 6): he lies (you see a tell), he names a price, he asks for protection, a friend shows up (fight),
++//    he fears a rival, or he tells you more than you asked.
++// C: "[Was willst du dafuer?]" He wants a favour: pay a debt, drive off a rival, get something back, protect him
++//    (or, for the law side, strike his name from the wanted list). Done = he talks, no moral cost.
++// No timers, no polling: everything happens when the player picks an answer, plus one check when an NPC dies.
++// At most 2 extra NPCs (friend / rival / patrol), only one favour on the map at a time, all reset on a new map.
 +// ----------------------------------------------------------------------
++extern int OW_VerhoerSpawn(const char* types, int n, const char* seite, int out[2]); // g_openworld.cpp
 +namespace
 +{
 +	int owv_druck[MAX_GENTITIES];
@@ -16554,9 +16590,54 @@ index 0000000..18fafb8
 +	signed char owv_runde[MAX_GENTITIES];
 +	signed char owv_luegt[MAX_GENTITIES];
 +	signed char owv_gelesen[MAX_GENTITIES];
-+	const char* owv_hal_text[5] = { "Er haelt deinem Blick stand.", "Er zittert und weicht deinem Blick aus.",
-+		"Seine Augen wandern zu deinem Geldbeutel.", "In seinem Blick brennt Hass.", "Er laechelt eine Spur zu freundlich." };
++	signed char owv_lesv[MAX_GENTITIES];   // already tried to read him (once per interrogation)
++	signed char owv_wende[MAX_GENTITIES];  // twist 1..6 while the twist screen is open
++	signed char owv_phase[MAX_GENTITIES];  // OWV_P_*
++	signed char owv_gef[MAX_GENTITIES];    // favour OWV_G_* (0 = none asked yet)
++	signed char owv_gefragt[MAX_GENTITIES]; // "what do you want for it" asked once
++	signed char owv_rname[MAX_GENTITIES];  // name of the rival he fears (owf_namen)
++	short owv_preis[MAX_GENTITIES];
++	// the one favour / friend fight on this map
++	int owv_auf_npc = -1;                  // whose favour (or friend) it is
++	int owv_auf_ent[2] = { -1, -1 };
++	char owv_auf_typ[2][48];
++	int owv_auf_n = 0;
++
++	enum { OWV_P_NEU = 0, OWV_P_WENDE, OWV_P_FREUND, OWV_P_FREUNDTOT, OWV_P_GEFALLEN, OWV_P_ERLEDIGT };
++	enum { OWV_W_LUEGE = 1, OWV_W_PREIS, OWV_W_SCHUTZ, OWV_W_FREUND, OWV_W_RIVALE, OWV_W_MEHR };
++	enum { OWV_G_SCHULDEN = 1, OWV_G_RIVALE, OWV_G_DING, OWV_G_SCHUTZ, OWV_G_LOESCHEN };
++
++	const char* owv_hal_text[5][2] = {
++		{ "Er haelt deinem Blick stand.", "Er verschraenkt die Arme und wartet." },
++		{ "Er zittert und weicht deinem Blick aus.", "Sein Blick springt zwischen dir und dem Ausgang hin und her." },
++		{ "Seine Augen wandern zu deinem Geldbeutel.", "Er reibt Daumen und Finger aneinander, ganz nebenbei." },
++		{ "In seinem Blick brennt Hass.", "Er murmelt etwas, das wie ein Gebet klingt." },
++		{ "Er laechelt eine Spur zu freundlich.", "Er antwortet, bevor du ueberhaupt fragst. Zu glatt." } };
 +	const char* owv_hal_name[5] = { "mutig", "aengstlich", "gierig", "fanatisch", "verschlagen" };
++
++	// what kind of person he is on this planet (round 1 reads differently on Korriban than on Nar Shaddaa)
++	const char* OWV_RolleText()
++	{
++		switch (OWE_PlanetVon(level.mapname))
++		{
++		case 0: return "Ein Hehler aus den Gassen. Er rechnet schon, was ihn dieses Gespraech kostet.";
++		case 1: return "Ein Bewohner der unteren Ebenen. Er schielt nach Sicherheitsdroiden.";
++		case 2: return "Ein Werftarbeiter mit Oel an den Haenden. Corellianer reden nicht gern mit Fremden.";
++		case 3: return "Ein Schmuggler mit sonnenverbranntem Gesicht. Auf Tatooine bezahlt man fuer Fragen.";
++		case 4: return "Ein Tibanna-Arbeiter der Wolkenstadt. Er fuerchtet um seine Stelle.";
++		case 5: return "Ein Pilger aus der Heiligen Stadt. Er greift nach einem kleinen Kyber-Anhaenger.";
++		case 6: return "Ein Mandalorianer ohne Ruestung. Ehre bedeutet ihm etwas.";
++		case 7: return "Ein Arbeiter der Droidenschmiede. Er weiss, was Verraeter hier erwartet.";
++		case 8: return "Ein Techniker der Festung. Ein falsches Wort, und er landet in der Zelle.";
++		case 9: return "Ein Machtsuchender. Er fluestert die Namen toter Sith-Lords.";
++		case 10: return "Ein Haendler, der hier im Eis festsitzt. Er friert und will weg.";
++		default: return "Ein Einheimischer. Er mustert dich misstrauisch.";
++		}
++	}
++
++	// right / wrong approach for each attitude (0 hart, 1 sanft, 2 trick, 3 geld; -1 none)
++	const int owv_richtig[5] = { 1, 0, 3, -1, 2 };
++	const int owv_falsch[5] = { 0, 3, 0, 3, 1 };
 +
 +	void OWV_Bar(char* out, const int size, const int druck)
 +	{
@@ -16605,9 +16686,35 @@ index 0000000..18fafb8
 +		gi.cvar_set("ow_moral", va("%d", m));
 +	}
 +
-+	// he talks: truth or lie. Informant of an order: the order goes on. Anyone else: a new trail (or credits).
-+	void OWV_Spricht(const int npc)
++	int OWV_Credits()
 +	{
++		return gi.cvar("ow_credits", "0", CVAR_ARCHIVE)->integer;
++	}
++
++	void OWV_CreditsAdd(const int n)
++	{
++		gi.cvar_set("ow_credits", va("%d", OWV_Credits() + n));
++	}
++
++	const char* OWV_Rivale(const int npc)
++	{
++		const int n = sizeof owf_namen / sizeof owf_namen[0];
++		return owf_namen[(owv_rname[npc] % n + n) % n];
++	}
++
++	// the law side after the Clone Wars (Imperium, Sith, Inquisitorius) can strike a name from the wanted list
++	bool OWV_Gesetz()
++	{
++		const int fk = gi.cvar("ow_fraktion", "0", CVAR_ARCHIVE)->integer;
++		return OWF_EraBit() != 1 && (fk == 1 || fk == 5 || fk == 6);
++	}
++
++	// he talks: truth or lie. Informant of an order: the order goes on. Anyone else: a new trail (or credits).
++	// pre: text that comes before his words (the twist)
++	void OWV_Spricht(const int npc, const char* pre_in = "")
++	{
++		char pre[400];
++		Q_strncpyz(pre, pre_in, sizeof pre); // pre may come from va(), which nested calls overwrite
 +		const bool luegt = owv_luegt[npc] && owv_gelesen[npc] == 0;
 +		{
 +			const int fk = gi.cvar("ow_fraktion", "0", CVAR_ARCHIVE)->integer;
@@ -16616,7 +16723,10 @@ index 0000000..18fafb8
 +				OWQ_SpurAdd(level.mapname, 15); // v2.34: what he says is a piece of the Force trail
 +			}
 +		}
++		owv_phase[npc] = OWV_P_NEU;
++		owv_wende[npc] = 0;
 +		const char* sicher = owv_gelesen[npc] ? " (Du durchschaust ihn: Das ist die Wahrheit.)" : "";
++		char say[400];
 +		owq_quest_t* q = nullptr;
 +		owb_auftrag_t* a = nullptr;
 +		if (OWV_Informant(npc, &q, &a))
@@ -16631,12 +16741,11 @@ index 0000000..18fafb8
 +				a->flags |= OWE_F_LUEGE;
 +				OWS_Save();
 +			}
-+			Com_sprintf(owv_text, sizeof owv_text, "'Schon gut! %s... auf %s. Mehr weiss ich nicht, ich schwoer's!'%s",
++			Com_sprintf(say, sizeof say, "'Schon gut! %s... auf %s. Mehr weiss ich nicht, ich schwoer's!'%s",
 +				f ? f->show : "Dein Ziel", OWQ_MapName(luegt ? falsch : ziel), sicher);
 +			OWQ_Set(*q, luegt ? 2 : 3);
-+			return;
 +		}
-+		if (owq_quest_t* nq = OWF_Neu(OWE_F_TIPP | (luegt ? OWE_F_LUEGE : 0), true))
++		else if (owq_quest_t* nq = OWF_Neu(OWE_F_TIPP | (luegt ? OWE_F_LUEGE : 0), true))
 +		{
 +			owb_auftrag_t* na = OWE_Auftrag(nq->name);
 +			const owe_tpl_t* z = na ? OWF_PickA(*na) : nullptr;
@@ -16647,23 +16756,351 @@ index 0000000..18fafb8
 +				OWE_Orte(*na, z, &ziel, &falsch);
 +			}
 +			const owq_fig_t* f = OWQ_Fig(nq->name);
-+			Com_sprintf(owv_text, sizeof owv_text, "'Ich hab was gehoert... %s versteckt sich auf %s. Das ist alles!'%s "
++			Com_sprintf(say, sizeof say, "'Ich hab was gehoert... %s versteckt sich auf %s. Das ist alles!'%s "
 +				"(Neue Spur im Questlog.)", f ? f->show : "Jemand", OWQ_MapName(luegt ? falsch : ziel), sicher);
-+			return;
 +		}
-+		if (luegt)
++		else if (luegt)
 +		{
-+			Com_sprintf(owv_text, sizeof owv_text, "'Ein Versteck mit Credits, hinter der Cantina! Ehrlich!' (Da ist nichts. "
-+				"Er hat gelogen.)");
++			Q_strncpyz(say, "'Ein Versteck mit Credits, hinter der Cantina! Ehrlich!' (Da ist nichts. Er hat gelogen.)",
++				sizeof say);
++		}
++		else
++		{
++			const int cr = Q_irand(5, 15) * 10;
++			OWV_CreditsAdd(cr);
++			Com_sprintf(say, sizeof say, "'Ich hab ein Versteck. Nimm es, nimm alles!' (+%d Credits)%s", cr, sicher);
++		}
++		Com_sprintf(owv_text, sizeof owv_text, "%s%s%s", pre, pre[0] ? " " : "", say);
++		Q_strncpyz(owv_goto, "v_spur", sizeof owv_goto);
++	}
++
++	// is the favour target (or the friend) still around and alive?
++	int OWV_AufLebt()
++	{
++		int n = 0;
++		for (int k = 0; k < owv_auf_n; k++)
++		{
++			const int e = owv_auf_ent[k];
++			if (e < MAX_CLIENTS || e >= MAX_GENTITIES)
++			{
++				continue;
++			}
++			const gentity_t* g = &g_entities[e];
++			if (g->inuse && g->client && g->health > 0 && g->NPC_type && !Q_stricmp(g->NPC_type, owv_auf_typ[k]))
++			{
++				n++;
++			}
++		}
++		return n;
++	}
++
++	// the targets are gone (dead, or fled out of sight): the favour or the friend fight is over
++	void OWV_AufFertig()
++	{
++		if (owv_auf_npc < MAX_CLIENTS || owv_auf_npc >= MAX_GENTITIES)
++		{
++			owv_auf_npc = -1;
++			owv_auf_n = 0;
 +			return;
 +		}
-+		const int cr = Q_irand(5, 15) * 10;
-+		gi.cvar_set("ow_credits", va("%d", gi.cvar("ow_credits", "0", CVAR_ARCHIVE)->integer + cr));
-+		Com_sprintf(owv_text, sizeof owv_text, "'Ich hab ein Versteck. Nimm es, nimm alles!' (+%d Credits)%s", cr, sicher);
++		const int npc = owv_auf_npc;
++		if (owv_phase[npc] == OWV_P_FREUND)
++		{
++			owv_phase[npc] = OWV_P_FREUNDTOT;
++			OW_Holonetz("VERHOER: Sein Freund liegt am Boden. Jetzt hat er niemanden mehr. Sprich ihn noch einmal an.");
++		}
++		else if (owv_phase[npc] == OWV_P_GEFALLEN)
++		{
++			owv_phase[npc] = OWV_P_ERLEDIGT;
++			OW_Holonetz(owv_gef[npc] == OWV_G_DING ? "GEFALLEN: Du hast es zurueckgeholt. Bring es ihm, dann redet er."
++				: "GEFALLEN: Erledigt. Geh zurueck zu ihm, dann redet er.");
++		}
++		owv_auf_npc = -1;
++		owv_auf_n = 0;
++	}
++
++	// spawns the friend / rival / thief / patrol (at most 2). false = nobody could come
++	bool OWV_AufSpawn(const int npc, const char* types, const int n, const char* seite)
++	{
++		int out[2] = { -1, -1 };
++		const int k = OW_VerhoerSpawn(types, n > 2 ? 2 : n, seite, out);
++		if (k <= 0)
++		{
++			return false;
++		}
++		owv_auf_npc = npc;
++		owv_auf_n = 0;
++		for (int i = 0; i < k && i < 2; i++)
++		{
++			if (out[i] >= MAX_CLIENTS && out[i] < MAX_GENTITIES && g_entities[out[i]].NPC_type)
++			{
++				owv_auf_ent[owv_auf_n] = out[i];
++				Q_strncpyz(owv_auf_typ[owv_auf_n], g_entities[out[i]].NPC_type, sizeof owv_auf_typ[0]);
++				owv_auf_n++;
++			}
++		}
++		return owv_auf_n > 0;
++	}
++
++	const char* OWV_Schlaeger()
++	{
++		return OWE_AufKorriban() ? "cultist|Reborn" : OWE_SCHLAEGER;
++	}
++
++	// C: he names his price
++	void OWV_Gefallen(const int npc, const char* pre_in)
++	{
++		char pre[300];
++		Q_strncpyz(pre, pre_in, sizeof pre);
++		owv_gefragt[npc] = 1;
++		if (owv_auf_npc >= 0 && owv_auf_npc != npc && OWV_AufLebt() > 0)
++		{
++			Com_sprintf(owv_text, sizeof owv_text, "%s%s'Du hast doch schon jemandem etwas versprochen. Erledig das erst.' "
++				"(Nur ein Gefallen zur Zeit.)", pre, pre[0] ? " " : "");
++			Q_strncpyz(owv_goto, "v_schweigt", sizeof owv_goto);
++			return;
++		}
++		const bool korriban = OWE_AufKorriban();
++		const int planet = OWE_PlanetVon(level.mapname);
++		int g;
++		if (owv_gef[npc])
++		{
++			g = owv_gef[npc];
++		}
++		else
++		{
++			// fanatics never sell out for credits; the law side gets the wanted list instead of protection
++			int pool[4];
++			int np = 0;
++			if (!korriban && owv_hal[npc] != 3)
++			{
++				pool[np++] = OWV_G_SCHULDEN;
++			}
++			pool[np++] = OWV_G_RIVALE;
++			pool[np++] = OWV_G_DING;
++			pool[np++] = OWV_Gesetz() ? OWV_G_LOESCHEN : OWV_G_SCHUTZ;
++			g = pool[Q_irand(0, np - 1)];
++			owv_gef[npc] = static_cast<signed char>(g);
++			owv_preis[npc] = static_cast<short>(Q_irand(2, 5) * 50);
++		}
++		const char* p = pre[0] ? " " : "";
++		switch (g)
++		{
++		case OWV_G_SCHULDEN:
++		{
++			const char* wem = planet == 1 || planet == 2 ? "der Schwarzen Sonne" : planet == 4 ? "der Bergbaugilde"
++				: planet == 6 ? "einem Clan" : "den Hutten";
++			Com_sprintf(owv_text, sizeof owv_text, "%s%s'Ich schulde %s %d Credits. Bezahl meine Schulden, und ich sag dir "
++				"alles.' (Du hast %d Credits.)", pre, p, wem, owv_preis[npc], OWV_Credits());
++			break;
++		}
++		case OWV_G_RIVALE:
++			Com_sprintf(owv_text, sizeof owv_text, korriban ?
++				"%s%s'Ein anderer Sucher, %s, will das Grab vor mir oeffnen. Halt ihn auf, und ich rede.'" :
++				"%s%s'%s will mein Revier. Sorg dafuer, dass er verschwindet. Dann reden wir.'", pre, p, OWV_Rivale(npc));
++			break;
++		case OWV_G_DING:
++		{
++			const char* ding = planet == 5 ? "meinen Kyberkristall" : korriban ? "eine Steintafel aus dem Grab"
++				: planet == 7 ? "meinen Passierschein" : "meine Datenkarte";
++			Com_sprintf(owv_text, sizeof owv_text, "%s%s'Ein Dieb hat mir %s abgenommen. Er ist noch hier in der Gegend. "
++				"Hol es zurueck.'", pre, p, ding);
++			break;
++		}
++		case OWV_G_SCHUTZ:
++			Com_sprintf(owv_text, sizeof owv_text, OWF_EraBit() == 1 ?
++				"%s%s'Die Hutten haben zwei Schlaeger auf mich angesetzt. Wenn du die loswirst, rede ich.'" :
++				"%s%s'Eine imperiale Patrouille sucht mich. Halt sie mir vom Leib, dann rede ich.'", pre, p);
++			break;
++		default:
++			Com_sprintf(owv_text, sizeof owv_text, "%s%s'Mein Name steht auf der imperialen Fahndungsliste. Streich ihn, "
++				"und ich sage dir, was ich weiss.'", pre, p);
++			break;
++		}
++		owv_phase[npc] = OWV_P_NEU;
++		Q_strncpyz(owv_goto, "v_gefallen", sizeof owv_goto);
++	}
++
++	// A: he breaks. One of six twists.
++	void OWV_Wende(const int npc, const char* reakt)
++	{
++		static const int w[5][6] = {
++			{ 10, 15, 10, 25, 15, 25 },  // mutig
++			{ 5, 10, 35, 10, 30, 10 },   // aengstlich
++			{ 15, 45, 5, 10, 10, 15 },   // gierig
++			{ 30, 10, 5, 30, 15, 10 },   // fanatisch
++			{ 40, 25, 5, 10, 10, 10 } }; // verschlagen
++		const int h = owv_hal[npc];
++		const bool frei = owv_auf_npc < 0 || owv_auf_npc == npc || OWV_AufLebt() == 0;
++		int sum = 0;
++		int ok[6];
++		for (int i = 0; i < 6; i++)
++		{
++			ok[i] = w[h][i];
++			if ((i == OWV_W_LUEGE - 1 && owv_gelesen[npc]) || (!frei && (i == OWV_W_PREIS - 1 || i == OWV_W_FREUND - 1)))
++			{
++				ok[i] = 0;
++			}
++			sum += ok[i];
++		}
++		int pick = OWV_W_MEHR;
++		int r = Q_irand(1, sum > 0 ? sum : 1);
++		for (int i = 0; i < 6; i++)
++		{
++			if (r <= ok[i])
++			{
++				pick = i + 1;
++				break;
++			}
++			r -= ok[i];
++		}
++		char pre[220];
++		Com_sprintf(pre, sizeof pre, "%s", reakt);
++		owv_wende[npc] = static_cast<signed char>(pick);
++		owv_phase[npc] = OWV_P_WENDE;
++		switch (pick)
++		{
++		case OWV_W_LUEGE:
++			Com_sprintf(owv_text, sizeof owv_text, "%s 'Gut, gut! Ich sag's dir...' Er antwortet zu schnell. Seine Augen "
++				"huschen zur Seite, seine Hand zuckt. (WENDUNG: Etwas stimmt nicht.)", pre);
++			Q_strncpyz(owv_goto, "v_wende", sizeof owv_goto);
++			return;
++		case OWV_W_PREIS:
++			OWV_Gefallen(npc, va("%s 'Ich rede. Aber nicht umsonst.' (WENDUNG: Er will etwas dafuer.)", pre));
++			return;
++		case OWV_W_SCHUTZ:
++			Com_sprintf(owv_text, sizeof owv_text, "%s 'Wenn ich rede, bin ich tot. Die finden mich. Du musst mich "
++				"beschuetzen!' (WENDUNG: Er hat Angst um sein Leben.)", pre);
++			Q_strncpyz(owv_goto, "v_wende", sizeof owv_goto);
++			return;
++		case OWV_W_FREUND:
++			if (OWV_AufSpawn(npc, OWV_Schlaeger(), 1, "bande"))
++			{
++				owv_phase[npc] = OWV_P_FREUND;
++				Com_sprintf(owv_text, sizeof owv_text, "%s Er will gerade reden, da ruft jemand hinter dir: 'Lass ihn in "
++					"Ruhe!' (WENDUNG: Sein Freund greift an. Danach sprich ihn noch einmal an.)", pre);
++				Q_strncpyz(owv_goto, "v_tot", sizeof owv_goto);
++				return;
++			}
++			// nobody could come: he fears a rival instead
++			[[fallthrough]];
++		case OWV_W_RIVALE:
++			owv_wende[npc] = OWV_W_RIVALE;
++			if (!owv_rname[npc])
++			{
++				owv_rname[npc] = static_cast<signed char>(Q_irand(1, 9));
++			}
++			Com_sprintf(owv_text, sizeof owv_text, "%s 'Wenn %s erfaehrt, dass ich geredet habe... Du kennst %s nicht!' "
++				"(WENDUNG: Er fuerchtet jemand anderen mehr als dich.)", pre, OWV_Rivale(npc), OWV_Rivale(npc));
++			Q_strncpyz(owv_goto, "v_wende", sizeof owv_goto);
++			return;
++		default:
++		{
++			// he tells you more than you asked: something extra
++			const int planet = OWE_PlanetVon(level.mapname);
++			const char* extra;
++			if (planet == 5 || planet == 9)
++			{
++				OWS_AddDing(planet == 5 ? "Kyber_blau" : "Kyber_rot", 1);
++				extra = planet == 5 ? "'Und nimm das. Ein Kyberkristall aus dem alten Tempel. Ich will ihn nicht mehr.' "
++					"(+1 Kyber blau)" : "'Und das hier... ein Kristall aus einem Grab. Er fluestert. Nimm ihn weg von mir.' "
++					"(+1 Kyber rot)";
++			}
++			else
++			{
++				const int cr = Q_irand(4, 10) * 10;
++				OWV_CreditsAdd(cr);
++				extra = va("'Und noch was: Der Code fuer ein Schliessfach am Raumhafen.' (+%d Credits)", cr);
++			}
++			char pre2[400];
++			Com_sprintf(pre2, sizeof pre2, "%s (WENDUNG: Er redet wie ein Wasserfall.) %s", pre, extra);
++			owv_luegt[npc] = 0;
++			OWV_Spricht(npc, pre2);
++			return;
++		}
++		}
 +	}
 +}
 +
-+// "verhoer start|hart|wuergen|sanft|trick|geld|lesen|toeten|laufen|haft|los"
++// v2.38: answers that only show in some states: "braucht verhoer luege|schutz|rivale|frage|schulden|loeschen|
++// auftrag|offen|erledigt|freund"
++bool OWV_Check(const char* what, const int npc)
++{
++	if (npc < MAX_CLIENTS || npc >= MAX_GENTITIES)
++	{
++		return false;
++	}
++	if (!Q_stricmp(what, "luege") || !Q_stricmp(what, "schutz") || !Q_stricmp(what, "rivale"))
++	{
++		const int want = !Q_stricmp(what, "luege") ? OWV_W_LUEGE : !Q_stricmp(what, "schutz") ? OWV_W_SCHUTZ : OWV_W_RIVALE;
++		return owv_phase[npc] == OWV_P_WENDE && owv_wende[npc] == want;
++	}
++	if (!Q_stricmp(what, "frage"))
++	{
++		return !owv_gefragt[npc];
++	}
++	if (!Q_stricmp(what, "schulden") || !Q_stricmp(what, "loeschen"))
++	{
++		return owv_phase[npc] == OWV_P_NEU && owv_gef[npc] == (!Q_stricmp(what, "schulden") ? OWV_G_SCHULDEN : OWV_G_LOESCHEN);
++	}
++	if (!Q_stricmp(what, "auftrag"))
++	{
++		return owv_phase[npc] == OWV_P_NEU && (owv_gef[npc] == OWV_G_RIVALE || owv_gef[npc] == OWV_G_DING ||
++			owv_gef[npc] == OWV_G_SCHUTZ);
++	}
++	if (!Q_stricmp(what, "offen") || !Q_stricmp(what, "erledigt") || !Q_stricmp(what, "freund"))
++	{
++		if ((owv_phase[npc] == OWV_P_GEFALLEN || owv_phase[npc] == OWV_P_FREUND) && owv_auf_npc == npc && !OWV_AufLebt())
++		{
++			OWV_AufFertig(); // they fled out of sight and were removed: counts as done
++		}
++		if (!Q_stricmp(what, "offen"))
++		{
++			return owv_phase[npc] == OWV_P_GEFALLEN || owv_phase[npc] == OWV_P_FREUND;
++		}
++		return owv_phase[npc] == (!Q_stricmp(what, "erledigt") ? OWV_P_ERLEDIGT : OWV_P_FREUNDTOT);
++	}
++	return false;
++}
++
++// v2.38: an NPC died (g_openworld.cpp, once per death). Cheap: only compares with the 2 numbers of the favour.
++void OWV_Tot(const int ent)
++{
++	if (owv_auf_npc < 0)
++	{
++		return;
++	}
++	if (ent == owv_auf_npc)
++	{
++		owv_auf_npc = -1; // the one who wanted the favour is dead: nothing more to get
++		owv_auf_n = 0;
++		return;
++	}
++	for (int k = 0; k < owv_auf_n; k++)
++	{
++		if (owv_auf_ent[k] == ent && !OWV_AufLebt())
++		{
++			OWV_AufFertig();
++			return;
++		}
++	}
++}
++
++// v2.38: a new map. Entity numbers mean nothing any more.
++void OWV_Reset()
++{
++	memset(owv_zeit, 0, sizeof owv_zeit);
++	memset(owv_phase, 0, sizeof owv_phase);
++	memset(owv_gef, 0, sizeof owv_gef);
++	memset(owv_gefragt, 0, sizeof owv_gefragt);
++	memset(owv_wende, 0, sizeof owv_wende);
++	owv_auf_npc = -1;
++	owv_auf_n = 0;
++}
++
++// "verhoer start|hart|wuergen|sanft|trick|geld|lesen|toeten|laufen|haft|los" (A)
++// v2.38: "verhoer glauben|aufdecken|schuetzen|abweisen|drohen|kuemmern" (twist)
++//        "verhoer gefallen|annehmen|zahlen|loeschen|ablehnen|erledigt|weiter" (C)
 +void OWV_Command(const char* how, const int npc)
 +{
 +	if (npc < MAX_CLIENTS || npc >= MAX_GENTITIES || !g_entities[npc].inuse)
@@ -16672,28 +17109,39 @@ index 0000000..18fafb8
 +	}
 +	gentity_t* player = &g_entities[0];
 +	char bar[48];
-+	if (!Q_stricmp(how, "start") || owv_zeit[npc] == 0 || level.time - owv_zeit[npc] > 600000 ||
-+		level.time < owv_zeit[npc])
++	const bool neu = owv_zeit[npc] == 0 || level.time - owv_zeit[npc] > 600000 || level.time < owv_zeit[npc];
++	if (neu && owv_phase[npc] != OWV_P_GEFALLEN && owv_phase[npc] != OWV_P_ERLEDIGT && owv_phase[npc] != OWV_P_FREUND &&
++		owv_phase[npc] != OWV_P_FREUNDTOT)
 +	{
-+		if (owv_zeit[npc] == 0 || level.time - owv_zeit[npc] > 600000 || level.time < owv_zeit[npc])
-+		{
-+			owv_zeit[npc] = level.time ? level.time : 1;
-+			owv_hal[npc] = static_cast<signed char>(Q_irand(0, 4));
-+			static const int lie[5] = { 20, 5, 15, 50, 60 };
-+			owv_luegt[npc] = Q_irand(1, 100) <= lie[owv_hal[npc]] ? 1 : 0;
-+			owv_druck[npc] = 0;
-+			owv_runde[npc] = 0;
-+			owv_gelesen[npc] = 0;
-+		}
-+		OWV_Bar(bar, sizeof bar, owv_druck[npc]);
-+		Com_sprintf(owv_text, sizeof owv_text, "%s 'Was willst du von mir?'  %s", owv_hal_text[owv_hal[npc]], bar);
-+		Q_strncpyz(owv_goto, "verhoer", sizeof owv_goto);
-+		if (!Q_stricmp(how, "start"))
-+		{
-+			return;
-+		}
++		owv_zeit[npc] = level.time ? level.time : 1;
++		owv_hal[npc] = static_cast<signed char>(Q_irand(0, 4));
++		owv_luegt[npc] = 0; // v2.38: he only lies in the twist, and you can see it coming
++		owv_druck[npc] = 0;
++		owv_runde[npc] = 0;
++		owv_gelesen[npc] = 0;
++		owv_lesv[npc] = 0;
++		owv_wende[npc] = 0;
++		owv_phase[npc] = OWV_P_NEU;
++		owv_gef[npc] = 0;
++		owv_gefragt[npc] = 0;
++		owv_rname[npc] = 0;
 +	}
 +	const int h = owv_hal[npc];
++	if (!Q_stricmp(how, "start"))
++	{
++		if (owv_phase[npc] == OWV_P_WENDE)
++		{
++			owv_phase[npc] = OWV_P_NEU; // left in the middle of the twist: he pulls himself together a bit
++			owv_wende[npc] = 0;
++			owv_druck[npc] = 80;
++		}
++		OWV_Bar(bar, sizeof bar, owv_druck[npc]);
++		Com_sprintf(owv_text, sizeof owv_text, "%s %s 'Was willst du von mir?'%s  %s  Runde %d von 3",
++			OWV_RolleText(), owv_hal_text[h][Q_irand(0, 1)], h == 3 ? " (Mit Druck kommst du bei so einem kaum weiter.)" : "",
++			bar, owv_runde[npc] + 1);
++		Q_strncpyz(owv_goto, "verhoer", sizeof owv_goto);
++		return;
++	}
 +	if (!Q_stricmp(how, "los"))
 +	{
 +		OW_SendAway(npc);
@@ -16730,31 +17178,192 @@ index 0000000..18fafb8
 +		Q_strncpyz(owv_goto, "v_tot", sizeof owv_goto);
 +		return;
 +	}
-+	char reakt[200] = { 0 };
-+	int gain = 0;
-+	bool hart = false;
-+	if (!Q_stricmp(how, "lesen"))
++
++	// ---------------- twist answers ----------------
++	if (!Q_stricmp(how, "glauben"))
 +	{
-+		// force users read his mind (costs force), the others watch him closely (not always)
++		owv_luegt[npc] = 1;
++		OWV_Spricht(npc);
++		return;
++	}
++	if (!Q_stricmp(how, "aufdecken"))
++	{
 +		const bool macht = player->client && player->client->ps.forcePowersKnown != 0;
-+		if (macht && player->client->ps.forcePower >= 25)
++		if (Q_irand(1, 100) <= (macht ? 80 : 65))
 +		{
-+			player->client->ps.forcePower -= 25;
-+			owv_gelesen[npc] = 1;
-+		}
-+		else if (!macht && Q_irand(1, 100) <= 60)
-+		{
-+			owv_gelesen[npc] = 1;
-+		}
-+		if (owv_gelesen[npc])
-+		{
-+			Q_strncpyz(reakt, owv_luegt[npc] ? "Du spuerst die Luege, die er schon vorbereitet. Jetzt kann er dich nicht mehr "
-+				"taeuschen." : "Er weiss wirklich etwas. Angst ja, aber keine Luege.", sizeof reakt);
++			owv_luegt[npc] = 0;
++			OWV_Spricht(npc, "Er schluckt. 'Schon gut... schon gut. Die Wahrheit.'");
 +		}
 +		else
 +		{
-+			Q_strncpyz(reakt, macht ? "Dir fehlt die Kraft (Macht zu schwach)." : "Du kannst ihn nicht durchschauen.",
++			owv_phase[npc] = OWV_P_NEU;
++			owv_wende[npc] = 0;
++			Q_strncpyz(owv_text, "'Du nennst mich einen Luegner?' Er macht endgueltig dicht. 'Von mir hoerst du nichts "
++				"mehr.'", sizeof owv_text);
++			Q_strncpyz(owv_goto, "v_schweigt", sizeof owv_goto);
++		}
++		return;
++	}
++	if (!Q_stricmp(how, "schuetzen"))
++	{
++		OWV_Moral(2);
++		owv_luegt[npc] = 0;
++		OWV_Spricht(npc, "Er atmet auf. 'Ich verlasse mich auf dich.'");
++		return;
++	}
++	if (!Q_stricmp(how, "abweisen"))
++	{
++		OWV_Moral(-1);
++		owv_luegt[npc] = 1; // left alone with his fear, he tells you whatever gets you away from him
++		OWV_Spricht(npc, "Er sieht dich lange an. Dann redet er, leise und hastig.");
++		return;
++	}
++	if (!Q_stricmp(how, "drohen"))
++	{
++		// "I am worse than him": works on the scared and the greedy, the others call the bluff
++		if (h == 1 || h == 2 || Q_irand(1, 100) <= 50)
++		{
++			OWV_Moral(-1);
++			owv_luegt[npc] = 0;
++			OWV_Spricht(npc, va("Er wird blass. 'Schon gut! %s ist nichts gegen dich.'", OWV_Rivale(npc)));
++		}
++		else
++		{
++			owv_phase[npc] = OWV_P_NEU;
++			owv_wende[npc] = 0;
++			Q_strncpyz(owv_text, va("Er lacht kurz und bitter. 'Du gehst wieder. %s bleibt.' Er schweigt.", OWV_Rivale(npc)),
++				sizeof owv_text);
++			Q_strncpyz(owv_goto, "v_schweigt", sizeof owv_goto);
++		}
++		return;
++	}
++	if (!Q_stricmp(how, "kuemmern"))
++	{
++		owv_gef[npc] = OWV_G_RIVALE; // C with the rival he named
++		OWV_Gefallen(npc, "Er sieht dich unglaeubig an.");
++		return;
++	}
++
++	// ---------------- C: favour ----------------
++	if (!Q_stricmp(how, "gefallen"))
++	{
++		OWV_Gefallen(npc, "");
++		return;
++	}
++	if (!Q_stricmp(how, "zahlen"))
++	{
++		if (OWV_Credits() < owv_preis[npc])
++		{
++			Com_sprintf(owv_text, sizeof owv_text, "'%d Credits. Nicht weniger.' (Du hast nur %d Credits.)", owv_preis[npc],
++				OWV_Credits());
++			Q_strncpyz(owv_goto, "v_gefallen", sizeof owv_goto);
++			return;
++		}
++		OWV_CreditsAdd(-owv_preis[npc]);
++		owv_luegt[npc] = 0;
++		OWV_Spricht(npc, va("(-%d Credits) Er zaehlt nach und nickt.", owv_preis[npc]));
++		return;
++	}
++	if (!Q_stricmp(how, "loeschen"))
++	{
++		OWV_Moral(-3); // abusing the office
++		owv_luegt[npc] = 0;
++		OWV_Spricht(npc, "Ein Eintrag weniger im imperialen Register. Er verbeugt sich tief.");
++		return;
++	}
++	if (!Q_stricmp(how, "annehmen"))
++	{
++		bool ok;
++		const char* msg;
++		if (owv_gef[npc] == OWV_G_SCHUTZ)
++		{
++			ok = OWF_EraBit() == 1 ? OWV_AufSpawn(npc, OWE_SCHLAEGER, 2, "bande") :
++				OWV_AufSpawn(npc, "stormtrooper", 2, "imperium");
++			msg = "Gleich sind sie da. Bleib in seiner Naehe.";
++		}
++		else
++		{
++			ok = OWV_AufSpawn(npc, OWV_Schlaeger(), 1, "bande");
++			msg = owv_gef[npc] == OWV_G_DING ? "Der Dieb hat dich bemerkt und kommt auf dich zu." :
++				va("%s hat Wind davon bekommen und sucht dich schon.", OWV_Rivale(npc));
++		}
++		if (!ok)
++		{
++			// nobody could come (no room on the map): he settles for credits instead
++			owv_gef[npc] = OWV_G_SCHULDEN;
++			Com_sprintf(owv_text, sizeof owv_text, "'Ach, vergiss es, der ist laengst weg. Gib mir %d Credits, dann sind "
++				"wir quitt.' (Du hast %d Credits.)", owv_preis[npc], OWV_Credits());
++			Q_strncpyz(owv_goto, "v_gefallen", sizeof owv_goto);
++			return;
++		}
++		owv_phase[npc] = OWV_P_GEFALLEN;
++		Com_sprintf(owv_text, sizeof owv_text, "'Abgemacht.' (GEFALLEN: %s Danach sprich ihn wieder an. Gilt nur auf dieser "
++			"Karte.)", msg);
++		Q_strncpyz(owv_goto, "v_tot", sizeof owv_goto);
++		return;
++	}
++	if (!Q_stricmp(how, "ablehnen"))
++	{
++		Q_strncpyz(owv_text, "Er zuckt mit den Schultern. 'Dann eben nicht.'", sizeof owv_text);
++		Q_strncpyz(owv_goto, "v_schweigt", sizeof owv_goto);
++		return;
++	}
++	if (!Q_stricmp(how, "erledigt") || !Q_stricmp(how, "weiter"))
++	{
++		const bool weiter = !Q_stricmp(how, "weiter");
++		if (owv_phase[npc] != (weiter ? OWV_P_FREUNDTOT : OWV_P_ERLEDIGT))
++		{
++			return;
++		}
++		if (!weiter)
++		{
++			OWV_Moral(1);
++		}
++		owv_luegt[npc] = 0;
++		OWV_Spricht(npc, weiter ? "Er starrt auf seinen Freund. 'Ich... ich sag dir alles.'" :
++			"'Du haeltst Wort. Ich auch.'");
++		return;
++	}
++
++	// ---------------- A: the three rounds ----------------
++	if (owv_phase[npc] != OWV_P_NEU)
++	{
++		return;
++	}
++	char reakt[220] = { 0 };
++	if (!Q_stricmp(how, "lesen"))
++	{
++		// force users read his mind (costs force), the others watch him closely (not always). Once.
++		const bool macht = player->client && player->client->ps.forcePowersKnown != 0;
++		if (owv_lesv[npc])
++		{
++			Q_strncpyz(reakt, owv_gelesen[npc] ? "Du hast ihn schon durchschaut." : "Ein zweites Mal verraet er sich nicht.",
 +				sizeof reakt);
++		}
++		else
++		{
++			owv_lesv[npc] = 1;
++			if (macht && player->client->ps.forcePower >= 25)
++			{
++				player->client->ps.forcePower -= 25;
++				owv_gelesen[npc] = 1;
++			}
++			else if (!macht && Q_irand(1, 100) <= 60)
++			{
++				owv_gelesen[npc] = 1;
++			}
++			static const char* tipp[5] = { "Er respektiert Ehrlichkeit, nicht Drohungen.",
++				"Ein bisschen Druck, und er bricht.", "Er denkt nur an Credits.",
++				"Druck macht ihn nur haerter. Er will etwas anderes.", "Er wartet nur auf deine Freundlichkeit, um sie auszunutzen." };
++			if (owv_gelesen[npc])
++			{
++				Com_sprintf(reakt, sizeof reakt, "Du durchschaust ihn. %s Luegen kann er dich jetzt nicht mehr.", tipp[h]);
++			}
++			else
++			{
++				Q_strncpyz(reakt, macht ? "Dir fehlt die Kraft (Macht zu schwach)." : "Du kannst ihn nicht durchschauen.",
++					sizeof reakt);
++			}
 +		}
 +	}
 +	else
@@ -16763,32 +17372,67 @@ index 0000000..18fafb8
 +		static const int t_sanft[5] = { 40, 30, 20, 10, 30 };
 +		static const int t_trick[5] = { 50, 70, 60, 20, 60 };
 +		static const int t_geld[5] = { 20, 30, 100, 0, 40 };
-+		if (!Q_stricmp(how, "hart") || !Q_stricmp(how, "wuergen"))
++		const bool wuergen = !Q_stricmp(how, "wuergen");
++		int art;
++		int gain;
++		bool hart = false;
++		if (!Q_stricmp(how, "hart") || wuergen)
 +		{
 +			hart = true;
-+			gain = t_hart[h] + (!Q_stricmp(how, "wuergen") ? 10 : 0);
++			art = 0;
++			gain = t_hart[h] + (wuergen ? 10 : 0);
++			if (wuergen)
++			{
++				OWV_Moral(-2); // v2.38 lore: the choke costs you on the way to the dark side
++			}
 +		}
 +		else if (!Q_stricmp(how, "trick"))
 +		{
++			art = 2;
 +			gain = OW_NpcTrickImmun(npc) ? 0 : t_trick[h];
 +			if (!gain)
 +			{
 +				Q_strncpyz(reakt, "Der Machttrick prallt an ihm ab.", sizeof reakt);
 +			}
++			else if (h == 0 || h == 3)
++			{
++				gain = 0; // lore: the trick only works on the weak-minded
++				Q_strncpyz(reakt, "Sein Wille ist zu stark. Der Trick gleitet an ihm ab.", sizeof reakt);
++			}
 +		}
 +		else if (!Q_stricmp(how, "geld"))
 +		{
++			art = 3;
 +			gain = t_geld[h];
 +		}
 +		else
 +		{
++			art = 1;
 +			gain = t_sanft[h];
 +		}
 +		if (gain)
 +		{
 +			gain += Q_irand(-8, 8);
 +		}
-+		owv_druck[npc] += gain < 0 ? 0 : gain;
++		if (!reakt[0] && art == owv_richtig[h])
++		{
++			gain += 20;
++			static const char* gut[5] = { "Er nickt langsam. Du hast seinen Respekt.", "", "Seine Augen leuchten auf.", "",
++				"Er merkt, dass du sein Spiel durchschaut hast. Er wird unsicher." };
++			Q_strncpyz(reakt, gut[h][0] ? gut[h] : "Das wirkt.", sizeof reakt);
++		}
++		else if (!reakt[0] && art == owv_falsch[h])
++		{
++			static const char* dicht[5] = { "'Drohungen? Bei mir nicht.' Er macht dicht.",
++				"'Geld? Wenn die sehen, dass ich Geld nehme, bin ich tot!' Er macht dicht.",
++				"'So nicht, Freundchen.' Er macht dicht. Er wollte verhandeln, nicht bluten.",
++				"'Du willst meinen Glauben kaufen?' Er spuckt aus. Er macht dicht.",
++				"Er laechelt. Deine Freundlichkeit ist fuer ihn nur ein Spiel. Er macht dicht." };
++			Q_strncpyz(reakt, dicht[h], sizeof reakt);
++			gain = -15;
++		}
++		owv_druck[npc] += gain;
++		owv_druck[npc] = owv_druck[npc] < 0 ? 0 : owv_druck[npc];
 +		owv_runde[npc]++;
 +		if (!reakt[0])
 +		{
@@ -16798,12 +17442,12 @@ index 0000000..18fafb8
 +		// hard pressure past the limit: he breaks (dies when choked)
 +		if (hart && owv_druck[npc] > 100)
 +		{
-+			const int risk = (owv_druck[npc] - 100) * 2 + (h == 3 ? 25 : 0) + (!Q_stricmp(how, "wuergen") ? 15 : 0);
++			const int risk = (owv_druck[npc] - 100) * 2 + (h == 3 ? 25 : 0) + (wuergen ? 15 : 0);
 +			if (Q_irand(1, 100) <= risk)
 +			{
 +				owq_quest_t* q = nullptr;
 +				owb_auftrag_t* a = nullptr;
-+				if (!Q_stricmp(how, "wuergen"))
++				if (wuergen)
 +				{
 +					OWV_Moral(-5);
 +					OWV_Kill(npc);
@@ -16827,19 +17471,19 @@ index 0000000..18fafb8
 +		}
 +		if (owv_druck[npc] >= 100)
 +		{
-+			OWV_Spricht(npc);
-+			Q_strncpyz(owv_goto, "v_spur", sizeof owv_goto);
++			OWV_Wende(npc, reakt);
 +			return;
 +		}
-+		if (owv_runde[npc] >= 4)
++		if (owv_runde[npc] >= 3)
 +		{
-+			Q_strncpyz(owv_text, va("%s 'Ich sage nichts. Mach mit mir, was du willst.'", reakt), sizeof owv_text);
++			Q_strncpyz(owv_text, va("%s 'Ich sage nichts. Mach mit mir, was du willst.'%s", reakt,
++				owv_gefragt[npc] ? "" : " (Vielleicht will er etwas dafuer?)"), sizeof owv_text);
 +			Q_strncpyz(owv_goto, "v_schweigt", sizeof owv_goto);
 +			return;
 +		}
 +	}
 +	OWV_Bar(bar, sizeof bar, owv_druck[npc]);
-+	Com_sprintf(owv_text, sizeof owv_text, "%s (%s)  %s  Runde %d von 4", reakt, owv_hal_name[h], bar, owv_runde[npc] + 1);
++	Com_sprintf(owv_text, sizeof owv_text, "%s (%s)  %s  Runde %d von 3", reakt, owv_hal_name[h], bar, owv_runde[npc] + 1);
 +	Q_strncpyz(owv_goto, "verhoer", sizeof owv_goto);
 +}
 +
