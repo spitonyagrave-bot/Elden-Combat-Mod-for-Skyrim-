@@ -150,10 +150,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..29b6b9c
+index 0000000..a647174
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,9340 @@
+@@ -0,0 +1,9431 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -191,6 +191,11 @@ index 0000000..29b6b9c
 +extern void OWQ_FigureDied(const char* fig, bool einzig);
 +extern void OWQ_SpurAdd(const char* map, int n); // v2.34 Machtspur (g_openworld_quest.cpp)
 +extern void OWQ_Reset();
++extern void OWH_Speichern(int n);
++extern void OWH_Laden(int n);
++extern void OWH_Neu();
++extern void OWH_InfoAlle();
++static void OW_KyberBeute();
 +extern void OW_OpenJournal();
 +extern int OWB_GildenRang();
 +extern const char* OWB_Spontan();
@@ -5165,8 +5170,20 @@ index 0000000..29b6b9c
 +	const char* ow_kg_wer[4] = { "kg_hutten", "kg_syndikate", "kg_separatisten", "kg_staat" };
 +	const char* ow_kg_name[4] = { "Hutten", "Syndikate", "Separatisten", "Regierung" };
 +
++	// v2.36 (Joel 9.12.): Inquisitorius (6) and Empire (1) are never hunted for a bounty.
++	// Values stay saved: switch to another faction and the old bounty is back.
++	bool OW_KopfgeldFrei()
++	{
++		const int f = OW_Fraktion();
++		return f == 1 || f == 6;
++	}
++
 +	int OW_KopfgeldSumme()
 +	{
++		if (OW_KopfgeldFrei())
++		{
++			return 0;
++		}
 +		int n = 0;
 +		for (const char* w : ow_kg_wer)
 +		{
@@ -5195,6 +5212,10 @@ index 0000000..29b6b9c
 +
 +	void OW_KopfgeldPlus(const int k, const int n)
 +	{
++		if (OW_KopfgeldFrei())
++		{
++			return;
++		}
 +		const int vorher = OW_KopfgeldSumme();
 +		OWS_PutWert(ow_kg_wer[k], OWS_GetWert(ow_kg_wer[k]) + n);
 +		const int jetzt = OW_KopfgeldSumme();
@@ -6471,6 +6492,7 @@ index 0000000..29b6b9c
 +	// only maps with their own list get life (duel maps stay as they are)
 +	ow_num_orte = 0;
 +	ow_total_weight = 0;
++	OWH_InfoAlle(); // v2.36 star map hero places
 +	OWQ_Init(); // saved progress + quests.txt; the quest figures of this map become fixed NPCs
 +	for (int& st : ow_syn_start_early)
 +	{
@@ -7406,6 +7428,7 @@ index 0000000..29b6b9c
 +					OW_RufAddSeite(ks, -5);
 +					OW_RufAddSeite(OW_Gegenseite(ks), 2);
 +					OW_AngstTod(i);
++					OW_KyberBeute(); // v2.36
 +					// organisations put a price on your head (not the law: that is the wanted level)
 +					// v2.32 (Joel 9.12.: "das Kopfgeld fuellt sich zu schnell", 3950 Cr from droids): far less per
 +					// kill, and at most 600 Cr per map visit from kills (OW_KopfgeldKill)
@@ -7838,6 +7861,22 @@ index 0000000..29b6b9c
 +	if (!Q_stricmp(cmd, "ow_tagebuch"))
 +	{
 +		OW_OpenJournal();
++		return true;
++	}
++	// v2.36 hero loadouts (star map page "Helden")
++	if (!Q_stricmp(cmd, "ow_held_speichern"))
++	{
++		OWH_Speichern(gi.argc() > 1 ? atoi(gi.argv(1)) : 0);
++		return true;
++	}
++	if (!Q_stricmp(cmd, "ow_held_laden"))
++	{
++		OWH_Laden(gi.argc() > 1 ? atoi(gi.argv(1)) : 0);
++		return true;
++	}
++	if (!Q_stricmp(cmd, "ow_held_neu"))
++	{
++		OWH_Neu();
 +		return true;
 +	}
 +	if (!Q_stricmp(cmd, "ow_neustart"))
@@ -9295,6 +9334,58 @@ index 0000000..29b6b9c
 +static int ow_duell_bruch = 35;
 +static bool ow_duell_flieht = false;
 +
++
++// ---------------------------------------------------------------------------------------------
++// v2.36 kyber crystals (Joel 9.12.): bought in shops or found in the Ilum mine, set in with the dialog command
++// "kyber FARBE". Uses Movie Duels' own "saberColor" command, which also sets g_saber_color / g_saber2_color,
++// so the colour stays like a colour picked in the Movie Duels menu.
++// ---------------------------------------------------------------------------------------------
++static const char* ow_kyber_farben[][2] = { { "blau", "blue" }, { "gruen", "green" }, { "gelb", "yellow" },
++	{ "lila", "purple" }, { "orange", "orange" }, { "rot", "red" }, { "weiss", "white" }, { "schwarz", "black" },
++	{ "instabil", "unstable_red" } };
++
++const char* OW_KyberEng(const char* farbe)
++{
++	for (const auto& k : ow_kyber_farben)
++	{
++		if (!Q_stricmp(farbe, k[0]) || !Q_stricmp(farbe, k[1]))
++		{
++			return k[1];
++		}
++	}
++	return nullptr;
++}
++
++bool OW_KyberEinsetzen(const char* farbe)
++{
++	const char* c = OW_KyberEng(farbe);
++	const gentity_t* pl = &g_entities[0];
++	if (!c || !pl->inuse || !pl->client)
++	{
++		return false;
++	}
++	gi.SendConsoleCommand(va("saberColor 1 %s %s %s %s\n", c, c, c, c));
++	if (pl->client->ps.dualSabers)
++	{
++		gi.SendConsoleCommand(va("saberColor 2 %s %s %s %s\n", c, c, c, c));
++	}
++	return true;
++}
++
++// the Ilum mine: every enemy the player kills there carries a crystal with a 20 % chance (natural colours only,
++// lore: red crystals are bled, not found)
++static void OW_KyberBeute()
++{
++	if (!Q_stristr(level.mapname, "ffa_ilum") || Q_irand(1, 100) > 20)
++	{
++		return;
++	}
++	static const char* natur[] = { "blau", "gruen", "gelb", "lila", "orange" };
++	const char* f = natur[Q_irand(0, 4)];
++	OWS_AddDing(va("Kyber_%s", f), 1);
++	OW_Holonetz(va("BEUTE: Ein Kyber-Kristall (%s)! Einsetzen an der Werkbank im Versteck oder beim Haendler.", f));
++}
++
 +bool OW_TodDurchSpieler()
 +{
 +	return ow_tod_spieler;
@@ -9496,10 +9587,10 @@ index 0000000..29b6b9c
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..5514297
+index 0000000..2b19bff
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,3172 @@
+@@ -0,0 +1,3178 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -9551,6 +9642,7 @@ index 0000000..5514297
 +extern void OW_HoldNpc(int entnum);
 +extern const char* OW_FixName(int entnum);
 +extern bool OW_SynCheck(const char* what, const char* arg);
++extern bool OW_KyberEinsetzen(const char* farbe);
 +extern bool OW_SynIsCheck(const char* what);
 +extern const char* OW_SynCommand(const char* w2, const char* w3, int npc);
 +extern void OW_SynEinflussCmd(const char* name, const char* n, const char* wo);
@@ -10396,6 +10488,11 @@ index 0000000..5514297
 +			else if (!Q_stricmp(w1, "brett"))
 +			{
 +				OWB_Command(w2, w3);
++			}
++			else if (!Q_stricmp(w1, "kyber"))
++			{
++				// v2.36: "kyber blau" sets the crystal into the saber(s)
++				OWD_Feedback(OW_KyberEinsetzen(w2) ? va("Kyber-Kristall eingesetzt: %s", w2) : "Das geht hier nicht");
 +			}
 +			else if (!Q_stricmp(w1, "ruf"))
 +			{
@@ -12718,10 +12815,10 @@ index 0000000..e8899ea
 +bool OWQ_JIsTracked(const char* name);
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..eb0d038
+index 0000000..d7af298
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,5019 @@
+@@ -0,0 +1,5260 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -12747,6 +12844,7 @@ index 0000000..eb0d038
 +
 +#include "g_local.h"
 +#include "g_openworld_journal.h"
++#include <string>
 +
 +extern void OW_AddFixed(const char* types, const char* name, const char* show, const vec3_t pos, float yaw, bool autopos,
 +	const char* role, const char* seite, bool einzig, int quest, int ab, int bis);
@@ -17739,6 +17837,246 @@ index 0000000..eb0d038
 +			: stufe == 1 ? va("Stufe 1 von 3: auf %s.", OWP_Ort(map))
 +			: stufe == 2 ? va("Stufe 2 von 3: oft hier: %s.", OWQ_MapName(map))
 +			: va("Stufe 3 von 3: JETZT hier: %s (noch %d Reisen).", OWQ_MapName(map), OWP_Wert(s, "bis") - reisen + 1)));
++	}
++}
++
++// ======================================================================
++// v2.36 (Joel 9.12.): hero loadouts. Star map page "Helden": 8 places.
++// A hero = the Movie Duels character (ow_spieler), both sabers and colours, faction, side, era, class, legion,
++// credits, morality, companions, tracked target, the whole progress (spielstand.txt) and his nemesis chronicle.
++// Shared by all heroes: the bounty licence (Joel 2026-12-08: once taken, forever) and the message history.
++// Files: openworld/helden/heldN.txt (+ heldN_nemesis.txt). Before every load and every fresh start the current hero
++// is saved as openworld/helden/letzter.txt, so nothing is ever lost by a wrong click.
++// ======================================================================
++namespace
++{
++	const char* owh_cvars[] = { "ow_spieler", "ow_fraktion", "ow_seite", "ow_aera", "ow_klasse", "ow_legion", "ow_credits",
++		"ow_moral", "ow_begleiter", "ow_verfolgt", "g_saber", "g_saber2", "g_saber_color", "g_saber2_color" };
++	const char* owh_aera_name(const int a)
++	{
++		return a == 1 ? "Klonkriege" : a == 3 ? "nach Order 66" : a == 2 ? "Imperium" : "?";
++	}
++
++	const char* OWH_File(const int n, const bool nemesis)
++	{
++		if (n <= 0)
++		{
++			return nemesis ? "openworld/helden/letzter_nemesis.txt" : "openworld/helden/letzter.txt";
++		}
++		return va(nemesis ? "openworld/helden/held%d_nemesis.txt" : "openworld/helden/held%d.txt", n);
++	}
++
++	void OWH_WriteRaw(const char* name, const char* data, const int len)
++	{
++		fileHandle_t f = 0;
++		gi.FS_FOpenFile(name, &f, FS_WRITE);
++		if (!f)
++		{
++			gi.Printf(S_COLOR_RED "[OpenWorld] Konnte %s nicht schreiben\n", name);
++			return;
++		}
++		if (len > 0)
++		{
++			gi.FS_Write(data, len, f);
++		}
++		gi.FS_FCloseFile(f);
++	}
++
++	// copy a file (missing source = empty target)
++	void OWH_Copy(const char* from, const char* to)
++	{
++		char* buf = nullptr;
++		const long len = gi.FS_ReadFile(from, reinterpret_cast<void**>(&buf));
++		OWH_WriteRaw(to, len > 0 && buf ? buf : "", len > 0 && buf ? static_cast<int>(len) : 0);
++		if (buf)
++		{
++			gi.FS_FreeFile(buf);
++		}
++	}
++
++	// slot n (0 = backup "letzter"): header with cvars, then the progress file
++	bool OWH_Write(const int n)
++	{
++		OWS_Save();
++		std::string out = "# Open World Held (v2.36). Nicht von Hand aendern.\r\n";
++		out += va("karte %s\r\n", level.mapname);
++		for (const char* c : owh_cvars)
++		{
++			char v[MAX_CVAR_VALUE_STRING] = { 0 };
++			gi.Cvar_VariableStringBuffer(c, v, sizeof v);
++			out += va("cvar %s %s\r\n", c, v);
++		}
++		out += "spielstand\r\n";
++		char* buf = nullptr;
++		const long len = gi.FS_ReadFile(OWS_FILE, reinterpret_cast<void**>(&buf));
++		if (len > 0 && buf)
++		{
++			out.append(buf, static_cast<size_t>(len));
++		}
++		if (buf)
++		{
++			gi.FS_FreeFile(buf);
++		}
++		OWH_WriteRaw(OWH_File(n, false), out.c_str(), static_cast<int>(out.size()));
++		OWH_Copy("openworld/nemesis.txt", OWH_File(n, true));
++		return true;
++	}
++
++	// what the star map shows next to the slot
++	void OWH_Info(const int n)
++	{
++		const int k = gi.cvar("ow_fraktion", "0", CVAR_ARCHIVE)->integer;
++		char sp[MAX_CVAR_VALUE_STRING] = { 0 };
++		gi.Cvar_VariableStringBuffer("ow_spieler", sp, sizeof sp);
++		gi.cvar_set(va("ow_held%d_info", n), va("%s | %s | %s", sp[0] ? sp : "?", owf_name[k >= 0 && k < 8 ? k : 0],
++			owh_aera_name(gi.cvar("ow_aera", "1", CVAR_ARCHIVE)->integer)));
++	}
++
++	// licence: the better of the two states wins (it never gets lost by switching heroes)
++	struct owh_lizenz_t
++	{
++		int ding;
++		int quest;
++	};
++	owh_lizenz_t OWH_LizenzNow()
++	{
++		const ows_q_t* q = OWS_Q("lizenz", false);
++		return { OWS_Ding("lizenz"), q ? q->val : 0 };
++	}
++	void OWH_LizenzKeep(const owh_lizenz_t& l)
++	{
++		if (l.ding > OWS_Ding("lizenz"))
++		{
++			OWS_AddDing("lizenz", l.ding - OWS_Ding("lizenz"));
++		}
++		ows_q_t* q = OWS_Q("lizenz", l.quest != 0);
++		if (q && l.quest != 0 && (l.quest >= 100 || (q->val < 100 && l.quest > q->val)))
++		{
++			q->val = l.quest;
++		}
++		OWS_Save();
++	}
++}
++
++void OWH_Speichern(const int n)
++{
++	if (n < 1 || n > 8)
++	{
++		return;
++	}
++	char name[MAX_CVAR_VALUE_STRING] = { 0 };
++	gi.Cvar_VariableStringBuffer(va("ow_held%d", n), name, sizeof name);
++	if (!name[0])
++	{
++		gi.Cvar_VariableStringBuffer("ow_spieler", name, sizeof name);
++		gi.cvar_set(va("ow_held%d", n), name[0] ? name : va("Held %d", n));
++	}
++	OWH_Write(n);
++	OWH_Info(n);
++	OW_Holonetz(va("HELD GESPEICHERT: Platz %d (%s).", n, name[0] ? name : va("Held %d", n)));
++}
++
++void OWH_Laden(const int n)
++{
++	if (n < 0 || n > 8)
++	{
++		return;
++	}
++	char* buf = nullptr;
++	const long len = gi.FS_ReadFile(OWH_File(n, false), reinterpret_cast<void**>(&buf));
++	if (len <= 0 || !buf)
++	{
++		OW_Holonetz(n ? va("HELDEN: Platz %d ist leer. Erst mit \"Speichern\" einen Helden ablegen.", n)
++			: "HELDEN: Es gibt noch keinen letzten Stand.");
++		return;
++	}
++	std::string text(buf, static_cast<size_t>(len));
++	gi.FS_FreeFile(buf);
++	const owh_lizenz_t liz = OWH_LizenzNow();
++	if (n > 0)
++	{
++		OWH_Write(0); // the hero you leave, as a backup
++	}
++	std::string stand, karte;
++	size_t p = 0;
++	bool in_stand = false;
++	while (p < text.size())
++	{
++		size_t e = text.find('\n', p);
++		if (e == std::string::npos)
++		{
++			e = text.size();
++		}
++		std::string line = text.substr(p, e - p);
++		p = e + 1;
++		if (in_stand)
++		{
++			stand += line + "\n";
++			continue;
++		}
++		while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
++		{
++			line.pop_back();
++		}
++		if (line == "spielstand")
++		{
++			in_stand = true;
++		}
++		else if (!line.compare(0, 6, "karte "))
++		{
++			karte = line.substr(6);
++		}
++		else if (!line.compare(0, 5, "cvar "))
++		{
++			const std::string rest = line.substr(5);
++			const size_t sp = rest.find(' ');
++			const std::string c = rest.substr(0, sp);
++			const std::string v = sp == std::string::npos ? "" : rest.substr(sp + 1);
++			for (const char* ok : owh_cvars)
++			{
++				if (!Q_stricmp(ok, c.c_str()))
++				{
++					gi.cvar_set(ok, v.c_str());
++				}
++			}
++		}
++	}
++	OWH_WriteRaw(OWS_FILE, stand.c_str(), static_cast<int>(stand.size()));
++	OWS_Load();
++	OWH_LizenzKeep(liz);
++	OWH_Copy(OWH_File(n, true), "openworld/nemesis.txt");
++	char name[MAX_CVAR_VALUE_STRING] = { 0 };
++	gi.Cvar_VariableStringBuffer(va("ow_held%d", n), name, sizeof name);
++	OW_Holonetz(n ? va("HELD GELADEN: %s. Reise zu seinem letzten Ort ...", name[0] ? name : va("Platz %d", n))
++		: "HELD: Letzter Stand wiederhergestellt. Reise ...");
++	// a fresh map load builds everything from the loaded hero (character, companions, quests)
++	gi.SendConsoleCommand(va("maptransition %s\n", karte.empty() ? level.mapname : karte.c_str()));
++}
++
++// a new hero from zero: progress empty, credits 0, morality 0, no companions; licence and messages stay
++void OWH_Neu()
++{
++	const owh_lizenz_t liz = OWH_LizenzNow();
++	OWH_Write(0);
++	ows_num_q = ows_num_ding = ows_num_tot = ows_num_wert = owb_num = 0;
++	OWS_Save();
++	OWH_LizenzKeep(liz);
++	OWH_WriteRaw("openworld/nemesis.txt", "", 0);
++	gi.cvar_set("ow_credits", "0");
++	gi.cvar_set("ow_moral", "0");
++	gi.cvar_set("ow_begleiter", "");
++	gi.cvar_set("ow_verfolgt", "");
++	OW_Holonetz("NEUER HELD: Alles auf Anfang (Lizenz bleibt). Dein alter Stand liegt unter \"Letzter Stand\".");
++	gi.SendConsoleCommand(va("maptransition %s\n", level.mapname));
++}
++
++// on every map load: refresh the star map lines of all filled places
++void OWH_InfoAlle()
++{
++	for (int n = 1; n <= 8; n++)
++	{
++		gi.cvar(va("ow_held%d", n), "", CVAR_ARCHIVE);
++		gi.cvar(va("ow_held%d_info", n), "leer", CVAR_ARCHIVE);
 +	}
 +}
 diff --git a/code/game/g_svcmds.cpp b/code/game/g_svcmds.cpp
