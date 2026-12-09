@@ -12337,10 +12337,10 @@ index 0000000..e8899ea
 +bool OWQ_JIsTracked(const char* name);
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..e092027
+index 0000000..f2d5a82
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,3580 @@
+@@ -0,0 +1,4010 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -12829,6 +12829,9 @@ index 0000000..e092027
 +			{ "mp/siege_imperial_b4", "Belagerung: Festung [Sternkarte 6: Imperium]" },
 +			{ "mp/siege_imperial_facility", "Belagerung: Anlage [Sternkarte 6: Imperium]" },
 +			{ "ISF", "Imperiales Lager [Sternkarte 6: Imperium]" },
++			{ "duel_emperor", "Todesstern II: Thronsaal [Sternkarte 6: Imperium]" }, // v2.33
++			{ "ffa_deathstar", "Todesstern (Legends) [Sternkarte 6: Imperium]" },
++			{ "duel_deathstar_tfu", "Todesstern (TFU) [Sternkarte 6: Imperium]" },
 +			{ "impfact", "Forschungsanlage [Sternkarte 6: Imperium]" },
 +			{ "JKG_ImperialBase", "Imperiale Basis [Sternkarte 6: Imperium]" },
 +			{ "byss_outpost", "Byss Aussenposten [Sternkarte 6: Imperium]" },
@@ -13390,7 +13393,17 @@ index 0000000..e092027
 +	// the order. He reacts to how it went, pays and names the next step.
 +	enum { OWE_AUS = 0, OWE_LEBEND, OWE_BERGEN, OWE_FALLE };
 +	enum { OWE_F_LUEGE = 1, OWE_F_TIPP = 2, OWE_F_TOT = 4, OWE_F_SPURTOT = 8, OWE_F_GNADE = 16, OWE_F_LAUFEN = 32,
-+		OWE_F_HAFT = 64 };
++		OWE_F_HAFT = 64, OWE_F_FINALE = 128 };
++	// v2.33 (Joel 9.12.: "zu viel Kartenwechsel, Faden A->B->C"): an order stays on ONE planet. Planet + 1 in bits 8..12,
++	// chapter in bits 16..23, number in the chapter (1..5) in bits 24..26. Old orders have none of these bits.
++	constexpr int OWE_KAP_LEN = 5; // Joel 9.12.: 5 orders per chapter
++	inline int OWE_FPlanet(const int fl) { return ((fl >> 8) & 31) - 1; }
++	inline int OWE_FKap(const int fl) { return (fl >> 16) & 255; }
++	inline int OWE_FNr(const int fl) { return (fl >> 24) & 7; }
++	inline int OWE_FMake(const int planet, const int kap, const int nr)
++	{
++		return ((planet + 1) & 31) << 8 | (kap & 255) << 16 | (nr & 7) << 24;
++	}
 +	enum { K_STADT = 1, K_KK = 2, K_IMP = 4, K_REB = 8, K_VERSTECK = 16, K_SITH = 32, K_WILD = 64 };
 +	// every map of the star map that has an open world list: where targets may be (Joel: ALL maps get their thread)
 +	// eras: 1 Klonkriege, 2 nach Order 66, 4 Imperium
@@ -13420,6 +13433,69 @@ index 0000000..e092027
 +		{ "mp/ffa_korac", K_SITH, 7 }, { "(x-sith)TEMPLE_v4", K_SITH, 7 }, { "korriban_holdout", K_SITH, 7 },
 +		{ "duel_korriban_sith_academy", K_SITH, 7 }, { "duel_malachor_trayus_academy", K_SITH, 7 },
 +	};
++	// v2.33: planets with more than one map: a chapter plays on one of them (spur, trap and target on its maps)
++	struct owe_planet_t
++	{
++		const char* name;
++		const char* titel; // chapter subtitle
++		const char* maps;  // "|" separated
++	};
++	enum { P_NS = 0, P_COR, P_CRL, P_TAT, P_BES, P_JED, P_MAN, P_GEO, P_IMPF, P_KOR, P_HOTH };
++	const owe_planet_t owe_planeten[] = {
++		{ "Nar Shaddaa", "Der Schmugglermond", "ffa_ns_streets|ffa_ns_hideout" },
++		{ "Coruscant", "Die Stadt ohne Himmel", "CoruscantStreets|dex_club|corheights2|2010_16|2010_16a" },
++		{ "Corellia", "Werften und Gassen", "bridgestreet_tcl|cwtp|alzoc3" },
++		{ "Tatooine", "Sand und Schatten", "tatooine_rpg|duel_mos_espa|mos_eisley_trap_v1|SJC_JKG_PREVIEW|tatooine_nights_v2|"
++			"ff_tatooine_v1|duel_tatooine_outpost|JKG_Jawa_Fortress|duel_tusken|duel_lars_homestead_day|JKG_Mos_Eisley_Arena" },
++		{ "Bespin", "Ueber den Wolken", "ffa_bespin_city|FFA_New_bespin" },
++		{ "Jedha", "Die heilige Stadt", "jedhacity|duel_jedhacity" },
++		{ "Mandalore", "Unter Sundaris Kuppel", "duel_mandalore|duel_mandalore_night" },
++		{ "Geonosis", "Die Droidenschmiede", "duel_geonosis_battle|duel_geonosis_hangar" },
++		{ "Imperiale Festungen", "Hinter imperialen Mauern", "ISF|impfact|JKG_ImperialBase|mp/siege_imperial_facility|mp/siege_imperial_b4" },
++		{ "Korriban", "Tal der Dunklen Lords", "mp/ffa_korac|(x-sith)TEMPLE_v4|korriban_holdout|duel_korriban_sith_academy" },
++		{ "Hoth", "Eis und Echo", "hoth_assault|duel_hoth" },
++	};
++	constexpr int OWE_NPLANET = sizeof owe_planeten / sizeof owe_planeten[0];
++	// the story thread of every faction: the planets one after the other (planets of the wrong era are skipped)
++	const int owe_folge[8][8] = {
++		{ -1 },
++		{ P_CRL, P_IMPF, P_TAT, P_JED, P_BES, P_NS, P_COR, P_HOTH },      // Imperium
++		{ P_CRL, P_IMPF, P_TAT, P_BES, P_JED, P_HOTH, P_NS, -1 },        // Rebellen
++		{ P_COR, P_NS, P_TAT, P_JED, P_CRL, P_BES, -1 },                 // Jedi im Exil
++		{ P_COR, P_GEO, P_MAN, P_NS, P_TAT, P_CRL, -1 },                 // Jedi-Orden
++		{ P_COR, P_KOR, P_TAT, P_JED, P_NS, P_BES, P_MAN, -1 },          // Sith
++		{ P_COR, P_TAT, P_JED, P_BES, P_NS, P_CRL, -1 },                 // Inquisitorius
++		{ P_COR, P_GEO, P_MAN, P_NS, P_TAT, P_CRL, -1 },                 // Separatisten
++	};
++
++	bool OWE_MapIn(const char* map, const char* list)
++	{
++		const int len = static_cast<int>(strlen(map));
++		for (const char* p = list; p && *p;)
++		{
++			const char* e = strchr(p, '|');
++			const int n = e ? static_cast<int>(e - p) : static_cast<int>(strlen(p));
++			if (n == len && !Q_stricmpn(p, map, n))
++			{
++				return true;
++			}
++			p = e ? e + 1 : nullptr;
++		}
++		return false;
++	}
++
++	int OWE_PlanetVon(const char* map)
++	{
++		for (int p = 0; p < OWE_NPLANET; p++)
++		{
++			if (OWE_MapIn(map, owe_planeten[p].maps))
++			{
++				return p;
++			}
++		}
++		return -1;
++	}
++
 +#define OWE_JEDI "md_jed1|md_jed2|md_jed3|md_jed4|md_jed5|md_jed6|md_jed8|md_jed9|md_jed10|md_jed11|md_jed13|md_jed15|md_jed16|md_jed_nikto|md_jed_nikto_robed|md_jedi_warrior|md_jediknight2_jt|md_jediveteran2_jt|md_jediveteran3_jt|md_jedibrute_jt|md_jed6_jt|md_jed7_jt|md_jed11_jt|md_jed12_jt|md_jed13_jt|md_jed14_jt"
 +#define OWE_HEHLER "human_merc_key|Rodian|Weequay|Gran|Trandoshan"
 +	struct owe_tpl_t
@@ -13484,6 +13560,45 @@ index 0000000..e092027
 +		{ 7, 1, OWE_AUS, "Der Klon-Kommandant", "Ein Klon-Kommandant jagt unsere Droidenkommandos. Beende seine Jagd.", "Klon-Kommandant", "md_clo_ep2", "republik", "md_clo_ep2", "republik", 3, K_STADT | K_KK, nullptr },
 +		{ 7, 1, OWE_AUS, "Der Blockadebrecher", "Ein Schmuggler fliegt Nachschub fuer die Republik durch unsere Blockade. Er fliegt nie wieder.", "Blockadebrecher", OWE_HEHLER, "bande", "human_merc", "bande", 2, K_STADT | K_WILD, nullptr },
 +	};
++	// v2.33: written chapter finales (the 5th order of a chapter). Separatist story "Die Schattenhand", chapters 1-4
++	// (plan/experten-runde-6-story-jedijagd.md). The finale map is fixed; the trail starts on the chapter's planet.
++	struct owe_finale_t
++	{
++		int fraktion, kapitel;
++		const char* map;
++		owe_tpl_t tpl;
++	};
++	const owe_finale_t owe_finale[] = {
++		{ 7, 1, "corheights2", { 7, 1, OWE_FALLE, "Der Senator auf der Gehaltsliste",
++			"Vizekoenig Gunray laesst ausrichten: Ein Senator der Republik steht auf unserer Gehaltsliste. Bring ihm das Geld "
++			"persoenlich, in Coruscant Heights. Kein Klon darf dich sehen. *hust*",
++			"Bestechlicher Senator", "human_merc_key|Merchant", "keine", "md_clo_red_player", "republik", 3, K_STADT, nullptr } },
++		{ 7, 2, "duel_geonosis_hangar", { 7, 1, OWE_AUS, "Die Droidenschmiede",
++			"Ein Klon-Kommandotrupp hat sich in unsere Droidenfabrik auf Geonosis geschlichen. Die Fliessbaender stehen still. "
++			"Vernichte ihren Anfuehrer.",
++			"Kommando-Anfuehrer", "md_clo_rc|md_clo_rc2", "republik", "md_clo_rc|md_clo_rc2", "republik", 3, K_KK, nullptr } },
++		{ 7, 3, "duel_mandalore_night", { 7, 1, OWE_FALLE, "Das Buendnis",
++			"Graf Dooku will die Death Watch als Verbuendete gegen die Herzogin. Triff ihren Unterhaendler in Sundari, bei Nacht. "
++			"Ich traue diesen Mandalorianern nicht. *hust*",
++			"Death-Watch-Unterhaendler", "md_mando_dw", "bande", "md_mando_dw", "bande", 3, K_STADT, nullptr } },
++		{ 7, 4, "duel_kamino", { 7, 1, OWE_AUS, "Der Ueberfall auf Kamino",
++			"Wir greifen Tipoca City an, die Klonfabrik der Republik. Ich binde ihre Flotte. Du gehst hinein und toetest den "
++			"Kommandanten der Verteidigung. Ohne ihn faellt die Stadt. *hust*",
++			"Kommandant der Verteidigung", "md_clo_ep2", "republik", "md_clo_ep2", "republik", 4, K_KK, nullptr } },
++	};
++
++	const owe_finale_t* OWE_Finale(const int fraktion, const int kapitel)
++	{
++		for (const auto& f : owe_finale)
++		{
++			if (f.fraktion == fraktion && f.kapitel == kapitel && f.tpl.eras & OWF_EraBit())
++			{
++				return &f;
++			}
++		}
++		return nullptr;
++	}
++
 +	// who gives the orders (stands on his map, "held" line in the map list) and how he reacts to the report
 +	struct owe_geber_t
 +	{
@@ -13550,10 +13665,37 @@ index 0000000..e092027
 +		return n ? c[seed % n] : nullptr;
 +	}
 +
-+	const char* OWE_Karte(const unsigned seed, const unsigned salt, int pools, const char* not1, const char* not2)
++	const char* OWE_Karte(const unsigned seed, const unsigned salt, int pools, const char* not1, const char* not2,
++		const int planet = -1)
 +	{
 +		const char* c[64];
 +		int n = 0;
++		if (planet >= 0 && planet < OWE_NPLANET)
++		{
++			// v2.33: only maps of this planet. 1 fitting map, 2 any map, 3 any map, the same one is allowed too
++			for (int pass = 0; pass < 3 && !n; pass++)
++			{
++				for (const auto& k : owe_karten)
++				{
++					if (!OWE_MapIn(k.map, owe_planeten[planet].maps) || !(k.eras & OWF_EraBit()) || (pass == 0 && !(k.pools & pools)))
++					{
++						continue;
++					}
++					if (pass < 2 && ((not1 && !Q_stricmp(k.map, not1)) || (not2 && !Q_stricmp(k.map, not2))))
++					{
++						continue;
++					}
++					if (n < 64)
++					{
++						c[n++] = k.map;
++					}
++				}
++			}
++			if (n)
++			{
++				return c[OWE_Hash(seed, salt) % n];
++			}
++		}
 +		for (int pass = 0; pass < 2 && !n; pass++)
 +		{
 +			for (const auto& k : owe_karten)
@@ -13567,6 +13709,87 @@ index 0000000..e092027
 +			pools = K_STADT;
 +		}
 +		return n ? c[OWE_Hash(seed, salt) % n] : "ffa_ns_streets";
++	}
++
++	bool OWE_PlanetPasst(const int p)
++	{
++		if (p < 0 || p >= OWE_NPLANET)
++		{
++			return false;
++		}
++		for (const auto& k : owe_karten)
++		{
++			if (k.eras & OWF_EraBit() && OWE_MapIn(k.map, owe_planeten[p].maps))
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
++	bool OWE_PlanetHatPool(const int p, const int pools)
++	{
++		for (const auto& k : owe_karten)
++		{
++			if (k.eras & OWF_EraBit() && k.pools & pools && OWE_MapIn(k.map, owe_planeten[p].maps))
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
++	// the planet of a faction's chapter: the first chapter starts where you are (if it is on the thread),
++	// every next one on the next planet of the thread
++	int OWE_KapitelPlanet(const int k, const int vorher)
++	{
++		const int* f = owe_folge[k];
++		int n = 0;
++		while (n < 8 && f[n] >= 0)
++		{
++			n++;
++		}
++		if (!n)
++		{
++			return -1;
++		}
++		int start = 0;
++		if (vorher < 0)
++		{
++			const int hier = OWE_PlanetVon(level.mapname);
++			for (int i = 0; i < n; i++)
++			{
++				if (f[i] == hier && OWE_PlanetPasst(hier))
++				{
++					return hier;
++				}
++			}
++		}
++		else
++		{
++			for (int i = 0; i < n; i++)
++			{
++				if (f[i] == vorher)
++				{
++					start = i + 1;
++				}
++			}
++		}
++		for (int i = 0; i < n; i++)
++		{
++			const int p = f[(start + i) % n];
++			if (OWE_PlanetPasst(p) && (p != vorher || n == 1))
++			{
++				return p;
++			}
++		}
++		return OWE_PlanetPasst(vorher) ? vorher : -1;
++	}
++
++	const char* OWE_KapitelName(const int kap, const int p)
++	{
++		return p >= 0 && p < OWE_NPLANET ? va("Kapitel %d: %s - %s", kap, owe_planeten[p].name, owe_planeten[p].titel)
++			: va("Kapitel %d", kap);
 +	}
 +
 +	const owe_geber_t* OWE_GeberByName(const char* name)
@@ -13616,6 +13839,49 @@ index 0000000..e092027
 +		return nullptr;
 +	}
 +
++	// v2.33: the template of an order (written chapter finale or picked from the seed)
++	const owe_tpl_t* OWF_PickA(const owb_auftrag_t& a)
++	{
++		if (a.flags & OWE_F_FINALE)
++		{
++			if (const owe_finale_t* f = OWE_Finale(a.kind, OWE_FKap(a.flags)))
++			{
++				return &f->tpl;
++			}
++		}
++		return OWF_Pick(a.seed, a.kind);
++	}
++
++	// v2.33: chapter orders report by holo; the finale in person. Separatist finales go to Count Dooku,
++	// every second Inquisitorius finale to Lord Vader.
++	const owe_geber_t* OWE_GeberA(const owb_auftrag_t& a)
++	{
++		if (OWE_FKap(a.flags) <= 0)
++		{
++			return OWE_Geber(a.kind, a.rang);
++		}
++		const int era = OWF_EraBit();
++		if (a.flags & OWE_F_FINALE)
++		{
++			if (a.kind == 7)
++			{
++				return OWE_GeberByName("geber_dooku");
++			}
++			if (a.kind == 6 && era == 2 && OWE_FKap(a.flags) % 2 == 0)
++			{
++				return OWE_GeberByName("geber_vader");
++			}
++		}
++		for (const auto& g : owe_geber)
++		{
++			if (g.fraktion == a.kind && g.eras & era)
++			{
++				return &g;
++			}
++		}
++		return nullptr;
++	}
++
 +	owb_auftrag_t* OWE_Auftrag(const char* name)
 +	{
 +		for (int i = 0; i < owb_num; i++)
@@ -13640,24 +13906,36 @@ index 0000000..e092027
 +		{
 +			return OWS_SynBuild(a);
 +		}
-+		const owe_tpl_t* z = OWF_Pick(a.seed, a.kind);
++		const owe_tpl_t* z = OWF_PickA(a);
 +		if (!z || owq_num >= OWQ_MAX)
 +		{
 +			return nullptr;
 +		}
 +		const int fl = a.flags;
 +		const unsigned h = OWE_Hash(a.seed, 1);
-+		const char* ziel = a.map[0] ? a.map : OWE_Karte(a.seed, 2, z->pools, nullptr, nullptr);
-+		const char* spur = OWE_Karte(a.seed, 3, K_STADT, ziel, nullptr);
-+		const char* falsch = OWE_Karte(a.seed, 4, K_STADT | K_WILD, ziel, spur);
++		const int planet = OWE_FPlanet(fl);
++		const int kap = OWE_FKap(fl);
++		const char* ziel = a.map[0] ? a.map : OWE_Karte(a.seed, 2, z->pools, nullptr, nullptr, planet);
++		const char* spur = OWE_Karte(a.seed, 3, K_STADT, ziel, nullptr, planet);
++		const char* falsch = OWE_Karte(a.seed, 4, K_STADT | K_WILD, ziel, spur, planet);
 +		const char* nm = owf_namen[(h >> 16) % (sizeof owf_namen / sizeof owf_namen[0])];
 +		const char* inm = owf_namen[(h >> 20) % (sizeof owf_namen / sizeof owf_namen[0])];
 +		const int wendung = static_cast<int>((h >> 4) % 4); // 0 none, 1 rival, 2 betrayal, 3 mercy
-+		const owe_geber_t* gb = OWE_Geber(a.kind, a.rang);
++		const owe_geber_t* gb = OWE_GeberA(a);
++		// v2.33: in a chapter only the finale is reported in person, the others by holo right away
++		const bool persoenlich = kap <= 0 || fl & OWE_F_FINALE;
 +		owq_quest_t* q = &owq[owq_num++];
 +		memset(q, 0, sizeof * q);
 +		Q_strncpyz(q->name, a.name, sizeof q->name);
-+		Q_strncpyz(q->title, va("%s: %s", owf_name[a.kind], z->titel), sizeof q->title);
++		if (kap > 0)
++		{
++			Q_strncpyz(q->title, fl & OWE_F_FINALE ? va("Kapitel %d Finale: %s", kap, z->titel)
++				: va("Kapitel %d (%d/%d): %s", kap, OWE_FNr(fl), OWE_KAP_LEN, z->titel), sizeof q->title);
++		}
++		else
++		{
++			Q_strncpyz(q->title, va("%s: %s", owf_name[a.kind], z->titel), sizeof q->title);
++		}
 +		q->contract = true;
 +		q->start = a.start;
 +		const int qi = static_cast<int>(q - owq);
@@ -13684,6 +13962,10 @@ index 0000000..e092027
 +		Q_strncpyz(g->fig, fi.name, sizeof g->fig);
 +		Q_strncpyz(g->text, va("%s Spur: %s weiss, wo sich das Ziel versteckt. Er ist auf %s. Verhoer ihn.", z->auftrag,
 +			fi.show, OWQ_MapName(spur)), sizeof g->text);
++		if (kap > 0 && OWE_FNr(fl) == 1)
++		{
++			Q_strncpyz(g->text, va("%s beginnt. %s", OWE_KapitelName(kap, planet), g->text), sizeof g->text);
++		}
 +		// 2: the informant lied (a trap at the wrong place)
 +		g = &q->goals[q->num_goals++];
 +		g->n = 2;
@@ -13730,7 +14012,7 @@ index 0000000..e092027
 +			Q_strncpyz(g->text, va("Eine Falle! %s und seine Leute greifen an. Ueberlebe.", f.show), sizeof g->text);
 +		}
 +		// 9: the report
-+		if (gb)
++		if (gb && persoenlich)
 +		{
 +			g = &q->goals[q->num_goals++];
 +			g->n = 9;
@@ -14215,24 +14497,30 @@ index 0000000..e092027
 +	return owv_text;
 +}
 +
++static void OWE_HoloMerken(const owb_auftrag_t& a);
 +static void OWE_ToBericht(owq_quest_t& q)
 +{
 +	if (OWQ_Goal(q, 9))
 +	{
 +		OWQ_Set(q, 9);
++		return;
 +	}
-+	else
++	const owb_auftrag_t* a = OWE_Auftrag(q.name);
++	if (a && OWE_FKap(a->flags) > 0)
 +	{
-+		OWQ_Finish(q, 1);
++		OWE_HoloMerken(*a); // v2.33: chapter order, the holo report follows in a moment
++		return;
 +	}
++	OWQ_Finish(q, 1);
 +}
 +
 +// where the target really is / where the lie sends you (same rules as OWF_Build)
 +static void OWE_Orte(const owb_auftrag_t& a, const owe_tpl_t* z, const char** ziel, const char** falsch)
 +{
-+	*ziel = a.map[0] ? a.map : OWE_Karte(a.seed, 2, z->pools, nullptr, nullptr);
-+	const char* spur = OWE_Karte(a.seed, 3, K_STADT, *ziel, nullptr);
-+	*falsch = OWE_Karte(a.seed, 4, K_STADT | K_WILD, *ziel, spur);
++	const int planet = OWE_FPlanet(a.flags);
++	*ziel = a.map[0] ? a.map : OWE_Karte(a.seed, 2, z->pools, nullptr, nullptr, planet);
++	const char* spur = OWE_Karte(a.seed, 3, K_STADT, *ziel, nullptr, planet);
++	*falsch = OWE_Karte(a.seed, 4, K_STADT | K_WILD, *ziel, spur, planet);
 +}
 +
 +// a figure of an order died: true = handled here
@@ -14243,7 +14531,7 @@ index 0000000..e092027
 +	{
 +		return false;
 +	}
-+	const owe_tpl_t* z = OWF_Pick(a->seed, a->kind);
++	const owe_tpl_t* z = OWF_PickA(*a);
 +	if (!z)
 +	{
 +		return false;
@@ -14326,7 +14614,7 @@ index 0000000..e092027
 +		}
 +		return nullptr;
 +	}
-+	const unsigned seed = static_cast<unsigned>(Q_irand(1, 0x7fffffff));
++	unsigned seed = static_cast<unsigned>(Q_irand(1, 0x7fffffff));
 +	if (!OWF_Pick(seed, k))
 +	{
 +		if (!quiet)
@@ -14339,6 +14627,41 @@ index 0000000..e092027
 +	{
 +		return nullptr;
 +	}
++	// v2.33 (Joel 9.12.): the order belongs to the faction's chapter: 5 orders on one planet, the 5th is the finale
++	int kap = OWS_Wert(va("kap_%d", k));
++	int planet = OWS_Wert(va("kapp_%d", k)) - 1;
++	int nr = OWS_Wert(va("kapn_%d", k)) + 1;
++	if (kap <= 0 || !OWE_PlanetPasst(planet))
++	{
++		const bool erstes = kap <= 0;
++		planet = OWE_KapitelPlanet(k, erstes ? -1 : planet);
++		if (erstes)
++		{
++			kap = 1;
++			nr = 1;
++			OWS_SetWert(va("kapn_%d", k), 0);
++		}
++		OWS_SetWert(va("kap_%d", k), kap);
++		OWS_SetWert(va("kapp_%d", k), planet + 1);
++		if (planet >= 0 && erstes)
++		{
++			OW_Holonetz(va("^3%s^7", OWE_KapitelName(kap, planet)));
++		}
++	}
++	nr = nr < 1 ? 1 : nr > OWE_KAP_LEN ? OWE_KAP_LEN : nr;
++	if (planet >= 0)
++	{
++		// a target that fits the planet (a Rebel leader is not hiding in a Sith tomb)
++		for (int t = 0; t < 24; t++)
++		{
++			const owe_tpl_t* z = OWF_Pick(seed, k);
++			if (z && OWE_PlanetHatPool(planet, z->pools))
++			{
++				break;
++			}
++			seed = static_cast<unsigned>(Q_irand(1, 0x7fffffff));
++		}
++	}
 +	const int id = OWS_Wert("naechster") + 1;
 +	owb_auftrag_t& a = owb[owb_num++];
 +	memset(&a, 0, sizeof a);
@@ -14348,6 +14671,17 @@ index 0000000..e092027
 +	a.start = OWS_Wert("reisen");
 +	a.kind = k;
 +	a.flags = flags;
++	if (planet >= 0)
++	{
++		a.flags |= OWE_FMake(planet, kap, nr) | (nr == OWE_KAP_LEN ? OWE_F_FINALE : 0);
++		if (nr == OWE_KAP_LEN)
++		{
++			if (const owe_finale_t* fin = OWE_Finale(k, kap))
++			{
++				Q_strncpyz(a.map, fin->map, sizeof a.map);
++			}
++		}
++	}
 +	OWS_SetWert("naechster", id);
 +	owq_quest_t* q = OWB_Build(a);
 +	if (!q)
@@ -14365,26 +14699,39 @@ index 0000000..e092027
 +	return 250 + 50 * (a.rang > 10 ? 10 : a.rang);
 +}
 +
-+// "einsatz bericht": the giver hears how it went, pays, and names the next step
-+static void OWE_Bericht(const int npc)
++// v2.33: after a report: the chapter goes on (the finale opens the next chapter on the next planet)
++static void OWE_KapitelWeiter(const int k, const int fl, const char* gbshow)
 +{
-+	const char* me = OW_FixName(npc);
-+	owq_quest_t* q = OWE_Waiting(me);
-+	const owe_geber_t* gb = OWE_GeberByName(me);
-+	owb_auftrag_t* a = q ? OWE_Auftrag(q->name) : nullptr;
-+	const owe_tpl_t* z = a ? OWF_Pick(a->seed, a->kind) : nullptr;
-+	if (!q || !gb || !a || !z)
++	const int kap = OWE_FKap(fl);
++	if (kap <= 0 || k <= 0 || k > 7 || OWS_Wert(va("kap_%d", k)) != kap)
 +	{
-+		Q_strncpyz(owe_bericht_text, "Du hast nichts zu berichten.", sizeof owe_bericht_text);
 +		return;
 +	}
-+	if (z->ding && OWS_Ding(z->ding) <= 0)
++	if (fl & OWE_F_FINALE)
++	{
++		const int p = OWE_KapitelPlanet(k, OWE_FPlanet(fl));
++		OWS_SetWert(va("kap_%d", k), kap + 1);
++		OWS_SetWert(va("kapp_%d", k), p + 1);
++		OWS_SetWert(va("kapn_%d", k), 0);
++		OW_Holonetz(va("^3KAPITEL %d ABGESCHLOSSEN.^7 Weiter mit ^3%s^7. %s hat den ersten Befehl fuer dich.", kap,
++			OWE_KapitelName(kap + 1, p), gbshow));
++	}
++	else
++	{
++		OWS_SetWert(va("kapn_%d", k), OWE_FNr(fl));
++	}
++}
++
++// the giver hears how it went and pays. holo: by holo transmission (no item needed, Vader cannot reach you)
++static bool OWE_BerichtCore(owq_quest_t* q, owb_auftrag_t* a, const owe_tpl_t* z, const owe_geber_t* gb, const bool holo)
++{
++	if (!holo && z->ding && OWS_Ding(z->ding) <= 0)
 +	{
 +		Q_strncpyz(owe_bericht_text, va("Wo ist %s? Ohne %s gibt es keinen Bericht.", z->ding, z->ding),
 +			sizeof owe_bericht_text);
-+		return;
++		return false;
 +	}
-+	if (z->ding)
++	if (z->ding && OWS_Ding(z->ding) > 0)
 +	{
 +		OWS_AddDing(z->ding, -1);
 +	}
@@ -14431,7 +14778,7 @@ index 0000000..e092027
 +		Q_strcat(extra, sizeof extra, " Dass der Informant sterben musste, gefaellt mir nicht.");
 +		moral -= 2;
 +	}
-+	if (strafe && !Q_stricmp(gb->name, "geber_vader"))
++	if (strafe && !holo && !Q_stricmp(gb->name, "geber_vader"))
 +	{
 +		// plan round 5: Vader punishes failure (half your health)
 +		gentity_t* pl = &g_entities[0];
@@ -14449,11 +14796,85 @@ index 0000000..e092027
 +	Q_strncpyz(q->end_text[1], va("%s berichtet. %d Credits.", z->titel, lohn), sizeof q->end_text[1]);
 +	Q_strncpyz(q->end_cmds[1], va("credits +%d; ruf %s +%d%s", lohn, owf_ruf[a->kind], strafe ? 1 : 5,
 +		moral ? va("; moral %+d", moral) : ""), sizeof q->end_cmds[1]);
-+	const int kind = a->kind;
 +	OWQ_Finish(*q, 1);
++	return true;
++}
++
++// "einsatz bericht": the giver hears how it went, pays, and names the next step
++static void OWE_Bericht(const int npc)
++{
++	const char* me = OW_FixName(npc);
++	owq_quest_t* q = OWE_Waiting(me);
++	const owe_geber_t* gb = OWE_GeberByName(me);
++	owb_auftrag_t* a = q ? OWE_Auftrag(q->name) : nullptr;
++	const owe_tpl_t* z = a ? OWF_PickA(*a) : nullptr;
++	if (!q || !gb || !a || !z)
++	{
++		Q_strncpyz(owe_bericht_text, "Du hast nichts zu berichten.", sizeof owe_bericht_text);
++		return;
++	}
++	const int kind = a->kind;
++	const int fl = a->flags;
++	if (!OWE_BerichtCore(q, a, z, gb, false))
++	{
++		return;
++	}
++	const owe_geber_t* naechster = OWE_Geber(kind, OWS_Wert(va("frang_%d", kind)));
++	const char* wer = naechster ? naechster->show : gb->show;
++	if (OWE_FKap(fl) > 0 && fl & OWE_F_FINALE)
++	{
++		OWE_KapitelWeiter(kind, fl, wer);
++		return;
++	}
++	OWE_KapitelWeiter(kind, fl, wer);
 +	const int n = OWS_Wert(va("frang_%d", kind));
 +	OWQ_Notify(va("Naechstes: %s hat einen neuen Befehl fuer dich (sprich ihn an oder Sternkarte: Befehl holen). "
-+		"Erledigte Befehle: %d.", gb->show, n));
++		"Erledigte Befehle: %d.", wer, n));
++}
++
++// v2.33: the holo report of a chapter order (Joel 9.12.: "Holo-Bericht zwischendurch okay"). It comes a moment after the
++// main part (wert holo_wait = number of the order, so a save in between keeps it), pays, and the next order of the
++// chapter comes right away by holo: no trip back to the giver.
++static int owe_holo_zeit = 0;
++
++static void OWE_HoloMerken(const owb_auftrag_t& a)
++{
++	OWS_SetWert("holo_wait", atoi(a.name + 6));
++	owe_holo_zeit = level.time + 2500;
++}
++
++static void OWE_HoloFrame()
++{
++	const int id = OWS_Wert("holo_wait");
++	if (id <= 0 || level.time < owe_holo_zeit)
++	{
++		return;
++	}
++	OWS_SetWert("holo_wait", 0);
++	const char* name = va("befehl%d", id);
++	owq_quest_t* q = OWQ_Find(name);
++	owb_auftrag_t* a = q ? OWE_Auftrag(q->name) : nullptr;
++	const owe_tpl_t* z = a ? OWF_PickA(*a) : nullptr;
++	const owe_geber_t* gb = a ? OWE_GeberA(*a) : nullptr;
++	if (!q || !a || !z || !gb || OWQ_Val(q->name) >= 100)
++	{
++		return;
++	}
++	const int kind = a->kind;
++	const int fl = a->flags;
++	if (!OWE_BerichtCore(q, a, z, gb, true))
++	{
++		return;
++	}
++	OW_Holonetz(va("^5HOLO-BERICHT^7 an %s: \"%s\"", gb->show, owe_bericht_text));
++	OWE_KapitelWeiter(kind, fl, gb->show);
++	if (gi.cvar("ow_fraktion", "0", CVAR_ARCHIVE)->integer == kind)
++	{
++		if (owq_quest_t* nq = OWF_Neu(0, true))
++		{
++			OW_Holonetz(va("^5HOLO-FUNK^7 von %s: Neuer Befehl. ^3%s^7", gb->show, nq->title));
++		}
++	}
 +}
 +
 +// "einsatz neu|bericht|gefangen|gnade|falle"
@@ -14511,7 +14932,7 @@ index 0000000..e092027
 +	}
 +	owq_quest_t* q = me[0] ? OWQ_Find(me) : nullptr;
 +	owb_auftrag_t* a = q ? OWE_Auftrag(q->name) : nullptr;
-+	const owe_tpl_t* z = a ? OWF_Pick(a->seed, a->kind) : nullptr;
++	const owe_tpl_t* z = a ? OWF_PickA(*a) : nullptr;
 +	if (!z || OWQ_Val(q->name) != 3)
 +	{
 +		return false;
@@ -14605,7 +15026,7 @@ index 0000000..e092027
 +		owb_auftrag_t* a = nullptr;
 +		if (OWV_Informant(npc, &q, &a))
 +		{
-+			const owe_tpl_t* z = OWF_Pick(a->seed, a->kind);
++			const owe_tpl_t* z = OWF_PickA(*a);
 +			const char* ziel;
 +			const char* falsch;
 +			OWE_Orte(*a, z, &ziel, &falsch);
@@ -14623,7 +15044,7 @@ index 0000000..e092027
 +		if (owq_quest_t* nq = OWF_Neu(OWE_F_TIPP | (luegt ? OWE_F_LUEGE : 0), true))
 +		{
 +			owb_auftrag_t* na = OWE_Auftrag(nq->name);
-+			const owe_tpl_t* z = na ? OWF_Pick(na->seed, na->kind) : nullptr;
++			const owe_tpl_t* z = na ? OWF_PickA(*na) : nullptr;
 +			const char* ziel = "";
 +			const char* falsch = "";
 +			if (z)
@@ -15220,6 +15641,7 @@ index 0000000..e092027
 +	{
 +		return;
 +	}
++	OWE_HoloFrame();
 +	OWQ_UpdateMarker(pl);
 +	for (int i = 0; i < owq_num; i++)
 +	{
@@ -15617,6 +16039,14 @@ index 0000000..e092027
 +		else
 +		{
 +			OWJ_Add(OWJ_TEXT, "Fraktion", va("%s. %d Befehle ausgefuehrt.", owf_name[fk], befehle));
++		}
++		// v2.33: the chapter of this faction
++		const int kap = OWS_Wert(va("kap_%d", fk));
++		if (kap > 0)
++		{
++			const int n = OWS_Wert(va("kapn_%d", fk));
++			OWJ_Add(OWJ_TEXT, "Kapitel", va("^3%s^7. %d von %d Befehlen erledigt, der %d. ist das Finale (Bericht persoenlich).",
++				OWE_KapitelName(kap, OWS_Wert(va("kapp_%d", fk)) - 1), n, OWE_KAP_LEN, OWE_KAP_LEN));
 +		}
 +	}
 +	if (OW_KlasseKlon())
