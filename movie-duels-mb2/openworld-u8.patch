@@ -13392,10 +13392,10 @@ index 0000000..5b35d3d
 +void OWL_Plan(const owl_req_t& r);
 diff --git a/code/game/g_openworld_level.inc b/code/game/g_openworld_level.inc
 new file mode 100644
-index 0000000..62ce82e
+index 0000000..134ae1f
 --- /dev/null
 +++ b/code/game/g_openworld_level.inc
-@@ -0,0 +1,1478 @@
+@@ -0,0 +1,1505 @@
 +// ======================================================================
 +// v2.39 (Joel 10.12.2026, Expertenrunde 9): missions as Raven levels. Included at the end of g_openworld.cpp
 +// (same unit: uses the walk net, the spawner and the arrays of the open world directly).
@@ -13445,11 +13445,18 @@ index 0000000..62ce82e
 +		bool schleich_alle; // every patrol passed unseen
 +		int patrouillen, erledigt, uebersprungen;
 +		bool final15;
++		bool benutzt; // candidate: was the level already on this map visit
++		int kand;     // which candidate it came from
 +	};
 +	owl_plan_t owl;
 +	constexpr int OWL_KAND = 4;
 +	owl_plan_t owl_kand[OWL_KAND]; // orders whose target is on this map; the first one that is due becomes the level
 +	int owl_nkand = 0;
++	int owl_sel_next = 0;
++	void OWL_SelectReset()
++	{
++		owl_sel_next = 0;
++	}
 +	short owl_adist[OW_MAX_SPOTS];
 +	short owl_par[OW_MAX_SPOTS];
 +	bool owl_use = false;
@@ -13498,7 +13505,7 @@ index 0000000..62ce82e
 +		memset(&t, 0, sizeof t);
 +		Q_strncpyz(t.name, name, sizeof t.name);
 +		t.weight = 1;
-+		t.role = role;
++		t.role = static_cast<ow_role_t>(role);
 +		t.era = OW_ERA_ALLE;
 +		t.group = 1;
 +		t.seite = seite;
@@ -13566,7 +13573,7 @@ index 0000000..62ce82e
 +		}
 +		vec3_t pos;
 +		OWL_Place(at, k, pos);
-+		ow_spawn_vorrang = vorrang;
++		ow_spawn_vorrang = vorrang && ow_hartmax <= 0; // Korriban tombs (hartmax 4): the hard limit stays hard
 +		gentity_t* e = OW_SpawnAt(&ow_types[ti], pos, yaw);
 +		ow_spawn_vorrang = false;
 +		if (!e)
@@ -13641,7 +13648,7 @@ index 0000000..62ce82e
 +		{
 +			return 0;
 +		}
-+		ow_spawn_vorrang = level.time - s.t0 > 20000; // the map is full for long: let them come anyway (they count)
++		ow_spawn_vorrang = level.time - s.t0 > 20000 && ow_hartmax <= 0; // full for long: they come anyway (they count)
 +		ow_last_trupp_n = 0;
 +		const int k = OW_SpawnTrupp(player, owl.feind, n, OW_SeiteFromWord(owl.fseite));
 +		ow_spawn_vorrang = false;
@@ -14001,12 +14008,17 @@ index 0000000..62ce82e
 +	void OWL_Start(owl_st_t& s, const int k, gentity_t* player)
 +	{
 +		const int nah = OWL_Near(s, player);
-+		if (!s.warte)
++		if (!s.warte && nah <= 16)
 +		{
-+			s.warte = level.time;
++			s.warte = level.time; // the player is close: from now on the station waits for room
 +		}
 +		const int room = OWL_MAXLEBEND - OWL_LevelAlive();
-+		const bool lange = level.time - s.warte > 20000;
++		const bool lange = s.warte && level.time - s.warte > 20000;
++		if (lange && ow_hartmax > 0 && level.time - s.warte > 30000 && s.block != OWL_VERBUENDET)
++		{
++			OWL_Fertig(s, k, true); // a map with a hard limit stays full: this station is left out, never piles up
++			return;
++		}
 +		const char* fs = owl.fseite;
 +		switch (s.block)
 +		{
@@ -14516,6 +14528,7 @@ index 0000000..62ce82e
 +	memset(owl_mine, 0, sizeof owl_mine);
 +	owl.quest = -1;
 +	owl_nkand = 0;
++	OWL_SelectReset();
 +}
 +
 +namespace
@@ -14523,18 +14536,27 @@ index 0000000..62ce82e
 +	// the first order on this map whose target part is due becomes the level (one at a time)
 +	void OWL_Select(gentity_t* player)
 +	{
-+		if (owl.req || !owl_nkand || ow_num_spots <= 0)
++		int& next = owl_sel_next;
++		if (owl.req || !owl_nkand || ow_num_spots <= 0 || level.time < next)
 +		{
 +			return;
 +		}
++		next = level.time + 1000; // one check per second
 +		for (int k = 0; k < owl_nkand; k++)
 +		{
-+			if (!OWQ_FigureWanted(owl_kand[k].quest, owl_kand[k].ab, owl_kand[k].bis))
++			if (owl_kand[k].benutzt || !OWQ_FigureWanted(owl_kand[k].quest, owl_kand[k].ab, owl_kand[k].bis))
 +			{
 +				continue;
 +			}
++			// the stations of a level before (same map, next goal) are normal people again
++			for (int i = 0; i < MAX_GENTITIES; i++)
++			{
++				owl_mine[i] = owl_mine[i] && OW_IsOurs(&g_entities[i]) && ow_event_npc[i] == 3; // only hunters stay (they give up alone)
++			}
++			owl_kand[k].benutzt = true;
 +			owl = owl_kand[k];
 +			owl.req = true;
++			owl.kand = k;
 +			OWL_Build(player);
 +			if (owl.failed)
 +			{
@@ -14544,7 +14566,7 @@ index 0000000..62ce82e
 +			for (int i = 0; i < ow_num_fix; i++)
 +			{
 +				ow_fix_t& f = ow_fix[i];
-+				if (f.quest == owl.quest && f.ab >= owl.ab && f.autopos && f.ent < 0)
++				if (f.quest == owl.quest && f.ab >= owl.ab && f.ab <= owl.bis && f.autopos && f.ent < 0)
 +				{
 +					f.placed = false;
 +				}
@@ -14569,7 +14591,7 @@ index 0000000..62ce82e
 +	}
 +	for (int k = 0; k < owl_nkand; k++)
 +	{
-+		if (!Q_stricmp(owl_kand[k].qname, r.qname))
++		if (!Q_stricmp(owl_kand[k].qname, r.qname) && owl_kand[k].ab == r.ab)
 +		{
 +			return;
 +		}
@@ -14624,7 +14646,7 @@ index 0000000..62ce82e
 +// the place of a quest figure of the level: the target and its people at the far end (false = not ours)
 +bool OWL_FinalPos(const int quest, const int ab, vec3_t pos, float& yaw, const char* name)
 +{
-+	if (!owl.req || quest != owl.quest || ab < owl.ab)
++	if (!owl.req || quest != owl.quest || ab < owl.ab || ab > owl.bis)
 +	{
 +		return false;
 +	}
@@ -14652,7 +14674,7 @@ index 0000000..62ce82e
 +// the target and its people only come when the last station is done
 +bool OWL_FixAllowed(const int quest, const int ab)
 +{
-+	if (!owl.req || !owl.built || owl.failed || quest != owl.quest || ab < owl.ab)
++	if (!owl.req || !owl.built || owl.failed || quest != owl.quest || ab < owl.ab || ab > owl.bis || owl.ende)
 +	{
 +		return true;
 +	}
@@ -14677,8 +14699,13 @@ index 0000000..62ce82e
 +		OWL_Select(player);
 +		return;
 +	}
-+	if (owl.ende)
++	if (owl.ende || owl.failed)
 +	{
++		// the next goal on this map may be a level too (Order 66: three quarters of one sector)
++		if (level.time >= owl.next_check + 4000)
++		{
++			owl.req = false;
++		}
 +		return;
 +	}
 +	if (owl.failed || level.time < owl.next_check)
@@ -14876,10 +14903,10 @@ index 0000000..62ce82e
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..325c96b
+index 0000000..90f44dc
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,6935 @@
+@@ -0,0 +1,7040 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -15602,6 +15629,74 @@ index 0000000..325c96b
 +		return true;
 +	}
 +
++	// v2.39 quests.txt / quests_o66.txt: "einsatz N FIGUR TYPEN SEITE [FREUNDE FSEITE]" + "station N WORT | Text"
++	// make goal N a level (the figure stands at the far end, the stations on the way)
++	struct owq_lvl_t
++	{
++		int quest, ziel, num;
++		char fig[32], feind[160], seite[16], freund[160], fseite[16];
++		owl_def_t st[6];
++		char text[6][256];
++	};
++	owq_lvl_t owq_lvl[16];
++	int owq_num_lvl = 0;
++
++	int OWQ_BlockWort(const char* w)
++	{
++		static const char* namen[] = { "", "kampf", "patrouille", "alarm", "hinterhalt", "kontrolle", "zeuge", "terminal",
++			"spur", "verbuendet", "halten", "sabotage", "eskorte", "kurier", "ziel", "finale", "gefangener" };
++		for (int i = 1; i < static_cast<int>(sizeof namen / sizeof namen[0]); i++)
++		{
++			if (!Q_stricmp(w, namen[i]))
++			{
++				return i;
++			}
++		}
++		return 0;
++	}
++
++	void OWQ_LevelAnmelden()
++	{
++		for (int k = 0; k < owq_num_lvl; k++)
++		{
++			owq_lvl_t& l = owq_lvl[k];
++			if (l.quest < 0 || l.quest >= owq_num || !l.num)
++			{
++				continue;
++			}
++			owq_quest_t& q = owq[l.quest];
++			for (int f = 0; f < q.num_figs; f++)
++			{
++				if (Q_stricmp(q.figs[f].name, l.fig) || Q_stricmp(q.figs[f].map, level.mapname))
++				{
++					continue;
++				}
++				for (int i = 0; i < l.num; i++)
++				{
++					l.st[i].text = l.text[i];
++				}
++				owl_req_t r;
++				memset(&r, 0, sizeof r);
++				r.quest = l.quest;
++				r.qname = q.name;
++				r.target = l.fig;
++				r.ab = l.ziel;
++				r.bis = l.ziel;
++				r.titel = q.title;
++				r.ziel_show = q.figs[f].show[0] ? q.figs[f].show : "das Ziel";
++				r.feind = l.feind;
++				r.feind_seite = l.seite;
++				r.freund = l.freund;
++				r.freund_seite = l.fseite[0] ? l.fseite : "keine";
++				r.zeuge = "Prisoner|human_merc_key|Rodian|Merchant|ithorian";
++				r.st = l.st;
++				r.num = l.num;
++				OWL_Plan(r);
++				break;
++			}
++		}
++	}
++
 +	void OWQ_LoadFile(const char* path)
 +	{
 +		char* buf = nullptr;
@@ -15666,6 +15761,41 @@ index 0000000..325c96b
 +			else if (!Q_stricmp(word, "titel"))
 +			{
 +				Q_strncpyz(q->title, rest, sizeof q->title);
++			}
++			else if (!Q_stricmp(word, "einsatz") && owq_num_lvl < 16)
++			{
++				owq_lvl_t& l = owq_lvl[owq_num_lvl];
++				memset(&l, 0, sizeof l);
++				l.quest = static_cast<int>(q - owq);
++				if (sscanf(rest, "%d %31s %159s %15s %159s %15s", &l.ziel, l.fig, l.feind, l.seite, l.freund, l.fseite) >= 4)
++				{
++					owq_num_lvl++;
++				}
++			}
++			else if (!Q_stricmp(word, "station"))
++			{
++				int zn = 0;
++				char bw[32] = { 0 };
++				if (sscanf(rest, "%d %31s", &zn, bw) == 2)
++				{
++					for (int k = owq_num_lvl - 1; k >= 0; k--)
++					{
++						owq_lvl_t& l = owq_lvl[k];
++						if (l.quest != static_cast<int>(q - owq) || l.ziel != zn)
++						{
++							continue;
++						}
++						const int b = OWQ_BlockWort(bw);
++						if (b && l.num < 6)
++						{
++							const char* bar = strchr(rest, '|');
++							l.st[l.num].block = b;
++							Q_strncpyz(l.text[l.num], bar ? bar + 1 + (bar[1] == ' ' ? 1 : 0) : "", sizeof l.text[0]);
++							l.num++;
++						}
++						break;
++					}
++				}
 +			}
 +			else if (!Q_stricmp(word, "aera"))
 +			{
@@ -15861,8 +15991,10 @@ index 0000000..325c96b
 +	void OWQ_Load()
 +	{
 +		owq_num = 0;
++		owq_num_lvl = 0;
 +		OWQ_LoadFile("openworld/quests.txt");
 +		OWQ_LoadFile("openworld/quests_o66.txt"); // v2.37 Order 66 (in the pk3)
++		OWQ_LevelAnmelden(); // v2.39
 +		gi.Printf("[OpenWorld] Quests: %d geladen\n", owq_num);
 +	}
 +
