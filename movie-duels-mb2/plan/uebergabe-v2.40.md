@@ -49,3 +49,10 @@ alle 2 s gemerkt wenn geaendert (nicht bei ow_rolle, nicht bei Stormtrooper-Ersa
 OW_RestorePlayer -> playermodel + 500 ms spaeter OW_GearAnwenden (nur wenn "fuer" = ow_spieler).
 Heldendatei hat "gear"-Zeilen; OWH_Laden/OWH_Neu ohne maptransition -> OW_HeldWechsel (Begleiter weg, ow_begl_zeit 0, OWL_Reset, Figur neu).
 Rolle zurueck -> OW_GearNachModell.
+
+## v2.40f (10.12. ~08:10 Zurich, DLL b34d934, OpenWorld-v2.40f.zip, UNGETESTET)
+Joel: Kapitel 5 und 7 (Sith nach O66) immer "Kyber bluten lassen", gleiche Namen. VERIFIZIERT: Sith era 3 nur 2 Templates
+(Ueberlebender braucht K_VERSTECK -> fast immer Kyber); owf_namen nur 10. Gebaut: owe_tpl Feld "neu"; 7 neue Sith-Templates
+(+ Stationsrezepte); OWF_Neu waehlt Template direkt (alle passenden, letzte 2 pro Fraktion uebersprungen: OWS ftpl1_/ftpl2_<k>),
+Seed mit Bit 30 traegt Template-Index ((seed>>16)&0x3fff); alte Seeds waehlen wie frueher ohne neue Templates (laufende Befehle bleiben).
+Neue Seeds: owf_namen2 (40), Ziel != Informant. Achtung: Templates nie mitten einfuegen ohne Rueckwirkung auf neue Seeds zu bedenken.
