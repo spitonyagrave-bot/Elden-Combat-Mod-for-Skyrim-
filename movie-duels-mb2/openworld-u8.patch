@@ -150,10 +150,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..895a34b
+index 0000000..39a05ca
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,10460 @@
+@@ -0,0 +1,10470 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -7818,6 +7818,16 @@ index 0000000..895a34b
 +void OW_GearNachModell()
 +{
 +	OW_GearPlan(500);
++}
++
++// v2.40g: only the figure and its equipment change (hero slots 1-8). Nothing else of the world.
++void OW_FigurWechsel()
++{
++	ow_spieler_done = false;
++	ow_spieler_ersatz = false;
++	ow_gear_ersatz = false;
++	ow_spieler_zwingen = true;
++	ow_gear_bereit = false;
 +}
 +
 +// v2.40e (Joel 10.12.): switch hero ON THE SPOT. No travel, no reload: the old companions leave, the level
@@ -15768,10 +15778,10 @@ index 0000000..0924671
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..d016c6e
+index 0000000..0c67bd5
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,7364 @@
+@@ -0,0 +1,7387 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -22302,6 +22312,7 @@ index 0000000..d016c6e
 +void OW_GearSetzen(const char* text);
 +void OW_GearNachModell();
 +void OW_HeldWechsel();
++void OW_FigurWechsel();
 +
 +// ======================================================================
 +// v2.36 (Joel 9.12.): hero loadouts. Star map page "Helden": 8 places.
@@ -22462,10 +22473,11 @@ index 0000000..d016c6e
 +	std::string text(buf, static_cast<size_t>(len));
 +	gi.FS_FreeFile(buf);
 +	const owh_lizenz_t liz = OWH_LizenzNow();
-+	if (n > 0)
-+	{
-+		OWH_Write(0); // the hero you leave, as a backup
-+	}
++	// v2.40g (Joel 10.12., strong): loading a hero changes ONLY the character: figure, sabers, force powers, weapons
++	// and items. Never the quest progress, faction, era, credits, companions or nemesis. Slot 0 ("Letzter Stand")
++	// stays the full undo of "Neuer Held" (and of a v2.40e load), so it is no longer overwritten by a hero load.
++	const bool nur_figur = n > 0;
++	static const char* const figur_cvars[] = { "ow_spieler", "g_saber", "g_saber2", "g_saber_color", "g_saber2_color" };
 +	std::string stand, karte, gear;
 +	size_t p = 0;
 +	bool in_stand = false;
@@ -22505,6 +22517,17 @@ index 0000000..d016c6e
 +			const size_t sp = rest.find(' ');
 +			const std::string c = rest.substr(0, sp);
 +			const std::string v = sp == std::string::npos ? "" : rest.substr(sp + 1);
++			if (nur_figur)
++			{
++				for (const char* ok : figur_cvars)
++				{
++					if (!Q_stricmp(ok, c.c_str()))
++					{
++						gi.cvar_set(ok, v.c_str());
++					}
++				}
++				continue;
++			}
 +			for (const char* ok : owh_cvars)
 +			{
 +				if (!Q_stricmp(ok, c.c_str()))
@@ -22514,6 +22537,18 @@ index 0000000..d016c6e
 +			}
 +		}
 +	}
++	(void)karte;
++	if (nur_figur)
++	{
++		char name[MAX_CVAR_VALUE_STRING] = { 0 };
++		gi.Cvar_VariableStringBuffer(va("ow_held%d", n), name, sizeof name);
++		OW_Holonetz(va("HELD GELADEN: %s. Nur die Figur wechselt (Macht, Lichtschwert, Ausruestung). Dein Fortschritt bleibt.",
++			name[0] ? name : va("Platz %d", n)));
++		OW_GearSetzen(gear.c_str()); // old hero files without equipment: the character's own defaults
++		gi.cvar_set("ow_rolle", "");
++		OW_FigurWechsel();
++		return;
++	}
 +	OWH_WriteRaw(OWS_FILE, stand.c_str(), static_cast<int>(stand.size()));
 +	OWS_Load();
 +	OWH_LizenzKeep(liz);
@@ -22522,9 +22557,7 @@ index 0000000..d016c6e
 +	gi.Cvar_VariableStringBuffer(va("ow_held%d", n), name, sizeof name);
 +	OW_Holonetz(n ? va("HELD GELADEN: %s. Wechsel hier an Ort und Stelle.", name[0] ? name : va("Platz %d", n))
 +		: "HELD: Letzter Stand wiederhergestellt, hier an Ort und Stelle.");
-+	// v2.40e (Joel 10.12.): no more travel to the map of the save. The character changes right here: figure,
-+	// own equipment (force, sabers), companions and quests come from the loaded hero. A borrowed role ends.
-+	(void)karte;
++	// "Letzter Stand": the full undo, right here (v2.40e: no travel). A borrowed role ends.
 +	OW_GearSetzen(gear.c_str()); // old hero files without equipment: the character's own defaults
 +	gi.cvar_set("ow_rolle", "");
 +	OW_HeldWechsel();
