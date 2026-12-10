@@ -36,3 +36,16 @@ Lieferung: OpenWorld-v2.39.zip (DLL, pk3, dialoge.txt, LIESMICH). Sternkarte v23
 - Nicht gebaut aus Runde 9: Begleiter-Kommentare je Station, Verkleidung (Uniform), Gnade-Bonus ohne Tote,
   eigene Texte je Kapitel-Finale (nutzen Typ-Rueckfall), Stationen in quests.txt-Quests.
 - Danach laut Plan: Regel der Zwei (Texte erst Joel zeigen), Inquisition-Laufbahn, Kopfgeldjaeger-Kapitel.
+
+## STAND FUER DEN NEUEN THREAD (v2.40) (Joel 10.12. 02:40 Zuerich)
+- Joel: "weiter mit Build 2.40", neuer Thread. Verhoer A (3 Runden + Wendung) und C (Gefallen) aus v2.38 sind in v2.39 drin
+  (Spur-Verhoer bleibt die Reise VOR dem Level). Godmode = volle Kraft, ohne Zwischenfragen durchbauen.
+- Sturmtruppler in den Klonkriegen (Sith-Kampagne, Tatooine-Mission, schon vor v2.39): in Code und allen Tatooine-Listen
+  NICHT gefunden (alle Sturmtruppler-Zeilen nur "aera imperium"). Vermutung (Joel: "kann sehr gut sein"): die Karte stellt
+  sie selbst hin. Fix-Idee: in aera 1 (Klonkriege) alle karteneigenen NPCs der Typen stormtrooper/ST_*/sandtrooper/
+  snowtrooper/ImpOfficer/purge* automatisch entfernen (wie "entferne", aber global je Aera). Kartenname noch offen.
+- v2.40 Vorschlag: (1) Aera-Regel oben, (2) eigene Stationstexte fuer alle 33 Kapitel-Finale (jetzt Typ-Rueckfall),
+  (3) Sternkarten-Knopf "Station hier setzen" (je Karte gespeichert), (4) Begleiter kommentieren Stationen + Klon-Begleiter
+  winkt am Kontrollpunkt durch, (5) Verkleidung (Uniform aus Fund -> Bluff sicher), (6) Gnade-Bonus (Level ohne Tote),
+  (7) Joels Live-Feedback zu v2.39.
+- Code: Branch claude/project-thread-u9jp36, Commit edeffca (DLL a7b8ac9). Daten wip-v2.39/.
