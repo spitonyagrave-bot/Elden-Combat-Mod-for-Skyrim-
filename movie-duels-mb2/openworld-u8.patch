@@ -150,10 +150,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..41b219e
+index 0000000..f5f3a0f
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,9871 @@
+@@ -0,0 +1,9895 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -204,6 +204,13 @@ index 0000000..41b219e
 +extern int OWB_GildenRang();
 +extern const char* OWB_Spontan();
 +extern void OW_Holonetz(const char* text);
++// v2.39 mission levels (g_openworld_level.inc, included at the end of this file)
++bool OWL_FinalPos(int quest, int ab, vec3_t pos, float& yaw, const char* name);
++bool OWL_FixAllowed(int quest, int ab);
++bool OWL_Owns(int n);
++void OWL_Think(gentity_t* player);
++void OWL_Reset();
++const char* OWL_FigName(int n);
 +extern void OWS_AddDing(const char* name, int n);
 +extern int OWS_GetWert(const char* name);
 +extern void OWF_Befehl();
@@ -468,6 +475,7 @@ index 0000000..41b219e
 +	// arrival events
 +	int ow_event_time = 0;   // when the dice are rolled (0 = done)
 +	int ow_event_npc[MAX_GENTITIES]; // 1 = reward when killed near the player, 2 = rival bounty hunter
++	bool owl_mine[MAX_GENTITIES];    // v2.39: belongs to a station of the mission level (g_openworld_level.inc)
 +	int ow_event_pay = 0;
 +	int ow_event_reward = 0; // credits per kill
 +	int ow_last_pick_a = -1, ow_last_pick_b = -1;
@@ -2787,6 +2795,7 @@ index 0000000..41b219e
 +		ow_next_geste[npc->s.number] = level.time + Q_irand(3000, 10000);
 +		ow_kampf_id[npc->s.number] = 0;
 +		ow_event_npc[npc->s.number] = 0;
++		owl_mine[npc->s.number] = false;
 +		ow_looted[npc->s.number] = 0;
 +		ow_player_hurt[npc->s.number] = 0;
 +		ow_corpse_kopf[npc->s.number][0] = 0;
@@ -3852,6 +3861,13 @@ index 0000000..41b219e
 +			f.broken = boss.broken;
 +			return;
 +		}
++		// v2.39 (Joel 10.12.: "die Karte ist die Mission"): the target of a mission level stands at the far end of the
++		// way, behind all stations, not where the player arrives
++		if (f.quest >= 0 && OWL_FinalPos(f.quest, f.ab, f.pos, f.yaw, f.name))
++		{
++			OW_Debug("%s steht am Ende des Einsatz-Levels bei %.0f %.0f %.0f", f.name, f.pos[0], f.pos[1], f.pos[2]);
++			return;
++		}
 +		unsigned h = 5381;
 +		for (const char* c = f.name[0] ? f.name : f.alts; *c; c++)
 +		{
@@ -3942,7 +3958,7 @@ index 0000000..41b219e
 +			{
 +				f.ent = -1;
 +			}
-+			const bool wanted = OWQ_FigureWanted(f.quest, f.ab, f.bis) && !OW_FixGone(f);
++			const bool wanted = OWQ_FigureWanted(f.quest, f.ab, f.bis) && !OW_FixGone(f) && OWL_FixAllowed(f.quest, f.ab);
 +			if (f.ent >= 0)
 +			{
 +				gentity_t* e = &g_entities[f.ent];
@@ -6544,6 +6560,7 @@ index 0000000..41b219e
 +	ow_list_max = 12;
 +	ow_num_fix = 0;
 +	ow_fix_placed = false;
++	OWL_Reset(); // v2.39
 +	ow_num_sperren = 0;
 +	ow_num_entferne = 0;
 +	ow_fz_haufen = 0;
@@ -7118,7 +7135,7 @@ index 0000000..41b219e
 +		{
 +			gentity_t* e = &g_entities[i];
 +			if (!OW_IsOurs(e) || e->health <= 0 || e->enemy || ow_weg_of[i] >= 0 || ow_fix_of[i] >= 0 || ow_ort_of[i] >= 0 ||
-+				ow_leaving[i] || ow_kampf_side[i] || ow_event_npc[i] || ow_szene_until[i] > level.time ||
++				ow_leaving[i] || ow_kampf_side[i] || ow_event_npc[i] || ow_szene_until[i] > level.time || owl_mine[i] ||
 +				!(ow_role_of[i] == OW_BUERGER || (ow_role_of[i] == OW_TRUPP && ow_leader_of[i] < 0)))
 +			{
 +				continue;
@@ -7504,6 +7521,7 @@ index 0000000..41b219e
 +	OW_RestorePlayer(player);
 +	OW_WegAssign(player);
 +	OW_SzeneArrest(player);
++	OWL_Think(player); // v2.39 mission level: stations one after the other (builds the way before the figures are placed)
 +	OW_PlaceAutoFixes(player);
 +	OW_FixThink(player);
 +	OW_EntferneThink();
@@ -7725,7 +7743,7 @@ index 0000000..41b219e
 +		{
 +			OW_WegThink(e);
 +		}
-+		else if (ow_fix_of[i] < 0 && !ow_leaving[i] && ow_szene_until[i] < level.time &&
++		else if (ow_fix_of[i] < 0 && !ow_leaving[i] && ow_szene_until[i] < level.time && !owl_mine[i] &&
 +			(ow_role_of[i] == OW_BUERGER || (ow_role_of[i] == OW_TRUPP && ow_leader_of[i] < 0)))
 +		{
 +			OW_Roam(e);
@@ -7752,7 +7770,7 @@ index 0000000..41b219e
 +		{
 +			const gentity_t* e = &g_entities[i];
 +			if (!OW_IsOurs(e) || e->health <= 0 || ow_ort_of[i] >= 0 || ow_fix_of[i] >= 0 || ow_leaving[i] || e->enemy ||
-+				ow_kadett[i])
++				ow_kadett[i] || owl_mine[i])
 +			{
 +				continue;
 +			}
@@ -8703,6 +8721,10 @@ index 0000000..41b219e
 +// short name of a named figure ("" if none), for "dialog figur NAME"
 +const char* OW_FixName(const int entnum)
 +{
++	if (const char* l = OWL_FigName(entnum))
++	{
++		return l; // v2.39 a station figure of the mission level (lvl_posten, lvl_zeuge ...)
++	}
 +	if (entnum >= MAX_CLIENTS && entnum == ow_nem_kapitul)
 +	{
 +		return "nemesis"; // v2.32: the nemesis gave up, "dialog figur nemesis"
@@ -10025,12 +10047,14 @@ index 0000000..41b219e
 +	}
 +	return got;
 +}
++
++#include "g_openworld_level.inc"
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..8d547e6
+index 0000000..40910f1
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,3231 @@
+@@ -0,0 +1,3233 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -12673,6 +12697,8 @@ index 0000000..8d547e6
 +	{
 +		extern void OW_FunkrufFrame(gentity_t * player, int buttons, bool blocked);
 +		OW_FunkrufFrame(ent, buttons, owd_active); // v2.32 radio call (+button17)
++		extern void OWL_UseFrame(int buttons, bool blocked);
++		OWL_UseFrame(buttons, owd_active); // v2.39 terminals and charges of the mission level (hold Use)
 +	}
 +	const int fwd = ucmd->forwardmove > 64 ? 1 : ucmd->forwardmove < -64 ? -1 : 0;
 +	const int up = ucmd->upmove > 64 ? 1 : 0;
@@ -13306,12 +13332,1554 @@ index 0000000..e8899ea
 +int OWQ_JDetail(const char* name, owj_row_t* rows, int max);
 +int OWQ_JDinge(char out[][48], int max);
 +bool OWQ_JIsTracked(const char* name);
+diff --git a/code/game/g_openworld_level.h b/code/game/g_openworld_level.h
+new file mode 100644
+index 0000000..5b35d3d
+--- /dev/null
++++ b/code/game/g_openworld_level.h
+@@ -0,0 +1,52 @@
++#pragma once
++// v2.39 (Joel 10.12., Expertenrunde 9): a mission is a LEVEL. The map is the mission: stations on the walk net from
++// the arrival point to the target (25 / 50 / 75 % ... of the way), every station one building block, the next group
++// only comes when the previous one is done and the player comes close. The target stands at the far end.
++// Rules (Joel): one level at a time, at most 4 level enemies alive, one check per second, nothing piles up,
++// every wave comes once, everything is gone after a map change.
++
++enum
++{
++	OWL_KAMPF = 1,     // 2-4 hold a place
++	OWL_PATROUILLE,    // 2-3 walk a round: past them unseen = bonus, seen = alarm (2 more, once)
++	OWL_ALARM,         // (part of 2, 5 and 7)
++	OWL_HINTERHALT,    // they come from behind and in front when you step onto the place
++	OWL_KONTROLLE,     // a guard post that talks: bluff, bribe, mind trick, papers, or fight
++	OWL_ZEUGE,         // a witness: tells where the target is (one line of story)
++	OWL_TERMINAL,      // hold Use 3 s, guards come; gives story / a code
++	OWL_FUND,          // the world tells: a body with a datapad, a radio message, signs on the wall
++	OWL_VERBUENDET,    // 1-2 allies of your faction come with you
++	OWL_HALTEN,        // hold a place against 2 small waves (not more)
++	OWL_SABOTAGE,      // hold Use at 2 points, then out under fire
++	OWL_ESKORTE,       // somebody comes with you to the end
++	OWL_KURIER,        // a courier flees when you come close: stop him
++	OWL_ZIEL,          // (the target, always last, built by the quest)
++	OWL_FINALE,        // after the target: the giver's radio call and a last group on the way back
++	OWL_GEFANGENER     // a prisoner: free him (light) or leave him (he still tells)
++};
++
++struct owl_def_t
++{
++	int block;
++	const char* text; // what the world says here (Fund, Zeuge, Terminal, Kontrolle) or the radio line when it starts
++};
++
++struct owl_req_t
++{
++	int quest;                // index into owq
++	const char* qname;        // quest name (auftragN)
++	const char* target;       // name of the target figure
++	int ab, bis;              // quest goals while the target is wanted
++	const char* titel;
++	const char* ziel_show;    // shown name of the target
++	const char* feind;        // the target's people "a|b|c"
++	const char* feind_seite;
++	const char* freund;       // allies of the player's faction (block 9)
++	const char* freund_seite;
++	const char* zeuge;        // witness / prisoner / escort types
++	const char* abschluss;    // block 15: the giver's radio line after the target
++	const owl_def_t* st;
++	int num;
++};
++
++void OWL_Plan(const owl_req_t& r);
+diff --git a/code/game/g_openworld_level.inc b/code/game/g_openworld_level.inc
+new file mode 100644
+index 0000000..62ce82e
+--- /dev/null
++++ b/code/game/g_openworld_level.inc
+@@ -0,0 +1,1478 @@
++// ======================================================================
++// v2.39 (Joel 10.12.2026, Expertenrunde 9): missions as Raven levels. Included at the end of g_openworld.cpp
++// (same unit: uses the walk net, the spawner and the arrays of the open world directly).
++// ======================================================================
++#include "g_openworld_level.h"
++
++extern bool OWQ_FigureWanted(int quest, int ab, int bis);
++
++namespace
++{
++	constexpr int OWL_ST = 6;
++	constexpr int OWL_NPC = 6;
++	constexpr int OWL_MAXLEBEND = 4; // Joel: never more than 4 level enemies alive at once
++
++	struct owl_st_t
++	{
++		int block;
++		char text[256];
++		int spot, adist;
++		vec3_t pos, pos2;
++		float yaw;
++		int state; // 0 waiting, 1 running, 2 done
++		int ents[OWL_NPC];
++		int num;
++		int fig;   // the one who talks (posten, zeuge, gefangener, eskorte) or the courier, -1 = none
++		int t0, warte, sicht, use_s, sub, wave_at;
++		bool alarm, gesagt, durch, uebersprungen, ungesehen;
++	};
++
++	struct owl_plan_t
++	{
++		bool req, built, failed, final_on, ende;
++		int quest;
++		char qname[32], target[32];
++		int ab, bis;
++		char titel[80], ziel_show[48], feind[192], fseite[16], freund[160], frseite[16], zeuge[160], abschluss[256];
++		int ndef;
++		int defblock[OWL_ST];
++		char deftext[OWL_ST][256];
++		owl_st_t st[OWL_ST];
++		int num, cur;
++		vec3_t final_pos;
++		float final_yaw;
++		int final_adist;
++		int pause_until, next_check;
++		int helfer[2], eskorte;
++		bool schleich_alle; // every patrol passed unseen
++		int patrouillen, erledigt, uebersprungen;
++		bool final15;
++	};
++	owl_plan_t owl;
++	constexpr int OWL_KAND = 4;
++	owl_plan_t owl_kand[OWL_KAND]; // orders whose target is on this map; the first one that is due becomes the level
++	int owl_nkand = 0;
++	short owl_adist[OW_MAX_SPOTS];
++	short owl_par[OW_MAX_SPOTS];
++	bool owl_use = false;
++
++	const char* OWL_BlockName(const int b)
++	{
++		switch (b)
++		{
++		case OWL_KAMPF: return "Posten der Gegner";
++		case OWL_PATROUILLE: return "Patrouille (unbemerkt vorbei = Bonus)";
++		case OWL_HINTERHALT: return "Durchgang";
++		case OWL_KONTROLLE: return "Kontrollpunkt";
++		case OWL_ZEUGE: return "Zeuge";
++		case OWL_GEFANGENER: return "Gefangener";
++		case OWL_TERMINAL: return "Terminal (Benutzen halten)";
++		case OWL_FUND: return "Spur";
++		case OWL_VERBUENDET: return "Treffpunkt";
++		case OWL_HALTEN: return "Stellung halten";
++		case OWL_SABOTAGE: return "Sabotage (Benutzen halten)";
++		case OWL_ESKORTE: return "Schuetzling";
++		case OWL_KURIER: return "Kurier";
++		default: return "Weg";
++		}
++	}
++
++	// an NPC type with a role of our own (OW_EventType only knows enemies)
++	int OWL_Type(const char* name, const int role, const int seite)
++	{
++		if (role == OW_GEGNER)
++		{
++			return OW_EventType(name, false, seite);
++		}
++		for (int i = 0; i < ow_num_types; i++)
++		{
++			const ow_type_t& t = ow_types[i];
++			if (t.hidden && t.role == role && !t.unique && t.seite == seite && !Q_stricmp(t.name, name))
++			{
++				return t.weight > 0 ? i : -1;
++			}
++		}
++		if (ow_num_types >= OW_MAX_TYPES)
++		{
++			return -1;
++		}
++		ow_type_t& t = ow_types[ow_num_types];
++		memset(&t, 0, sizeof t);
++		Q_strncpyz(t.name, name, sizeof t.name);
++		t.weight = 1;
++		t.role = role;
++		t.era = OW_ERA_ALLE;
++		t.group = 1;
++		t.seite = seite;
++		t.hidden = true;
++		NPC_PrecacheByClassName(t.name);
++		return ow_num_types++;
++	}
++
++	// the k-th installed type of "a|b|c"
++	bool OWL_Pick(const char* types, const int k, char* out, const int size)
++	{
++		char list[8][48];
++		int n = 0;
++		char buf[256];
++		Q_strncpyz(buf, types ? types : "", sizeof buf);
++		for (char* t = strtok(buf, "|"); t && n < 8; t = strtok(nullptr, "|"))
++		{
++			if (OW_NpcExists(t))
++			{
++				Q_strncpyz(list[n++], t, sizeof list[0]);
++			}
++		}
++		if (!n)
++		{
++			return false;
++		}
++		Q_strncpyz(out, list[k % n], size);
++		return true;
++	}
++
++	// a free place on the floor around a station (k = 0: the station itself, then a ring)
++	void OWL_Place(const vec3_t base, const int k, vec3_t out)
++	{
++		VectorCopy(base, out);
++		for (int tries = 0; tries < 6; tries++)
++		{
++			const float r = k == 0 && tries == 0 ? 0.0f : 70.0f + 25.0f * tries;
++			const float a = (k * 72.0f + tries * 33.0f) * static_cast<float>(M_PI) / 180.0f;
++			vec3_t c, fl;
++			VectorCopy(base, c);
++			c[0] += r * cos(a);
++			c[1] += r * sin(a);
++			c[2] += 24;
++			if (OW_SpotFits(c) && OW_DropToFloor(c, fl) && fabs(fl[2] - base[2]) < 64.0f)
++			{
++				VectorCopy(fl, out);
++				return;
++			}
++		}
++	}
++
++	gentity_t* OWL_SpawnOne(const char* types, const int k, const int role, const char* seite, const vec3_t at,
++		const float yaw, const bool vorrang)
++	{
++		char nm[48];
++		if (!OWL_Pick(types, k, nm, sizeof nm))
++		{
++			return nullptr;
++		}
++		const int s = OW_SeiteFromWord(seite) > 0 ? OW_SeiteFromWord(seite) : OW_SEITE_KEINE;
++		const int ti = OWL_Type(nm, role, s);
++		if (ti < 0)
++		{
++			return nullptr;
++		}
++		vec3_t pos;
++		OWL_Place(at, k, pos);
++		ow_spawn_vorrang = vorrang;
++		gentity_t* e = OW_SpawnAt(&ow_types[ti], pos, yaw);
++		ow_spawn_vorrang = false;
++		if (!e)
++		{
++			return nullptr;
++		}
++		owl_mine[e->s.number] = true;
++		ow_next_roam[e->s.number] = 0x7fffffff; // they stay at their station
++		ow_event_npc[e->s.number] = 0;
++		e->NPC->desiredYaw = yaw;
++		return e;
++	}
++
++	bool OWL_Lebt(const int n)
++	{
++		if (n < MAX_CLIENTS || n >= MAX_GENTITIES)
++		{
++			return false;
++		}
++		const gentity_t* e = &g_entities[n];
++		return e->inuse && e->client && e->health > 0 && OW_IsOurs(e) && owl_mine[n];
++	}
++
++	int OWL_Alive(const owl_st_t& s)
++	{
++		int n = 0;
++		for (int i = 0; i < s.num; i++)
++		{
++			n += OWL_Lebt(s.ents[i]) ? 1 : 0;
++		}
++		return n;
++	}
++
++	int OWL_LevelAlive()
++	{
++		int n = 0;
++		for (int k = 0; k < owl.num; k++)
++		{
++			n += OWL_Alive(owl.st[k]);
++		}
++		return n;
++	}
++
++	void OWL_Add(owl_st_t& s, const gentity_t* e)
++	{
++		if (s.num >= OWL_NPC)
++		{
++			// full: forget the dead ones
++			int m = 0;
++			for (int i = 0; i < s.num; i++)
++			{
++				if (OWL_Lebt(s.ents[i]))
++				{
++					s.ents[m++] = s.ents[i];
++				}
++			}
++			s.num = m;
++		}
++		if (e && s.num < OWL_NPC)
++		{
++			owl_mine[e->s.number] = true;
++			s.ents[s.num++] = e->s.number;
++		}
++	}
++
++	// pursuers out of sight that hunt the player (alarm, ambush from behind, waves): at most what still fits
++	int OWL_Jaeger(owl_st_t& s, const gentity_t* player, int n)
++	{
++		const int room = OWL_MAXLEBEND - OWL_LevelAlive();
++		n = n > room ? room : n;
++		if (n <= 0)
++		{
++			return 0;
++		}
++		ow_spawn_vorrang = level.time - s.t0 > 20000; // the map is full for long: let them come anyway (they count)
++		ow_last_trupp_n = 0;
++		const int k = OW_SpawnTrupp(player, owl.feind, n, OW_SeiteFromWord(owl.fseite));
++		ow_spawn_vorrang = false;
++		for (int i = 0; i < k && i < 8; i++)
++		{
++			OWL_Add(s, ow_last_trupp[i]);
++		}
++		return k;
++	}
++
++	void OWL_Hostile(gentity_t* e, const gentity_t* player)
++	{
++		OW_MakeHostile(e->s.number);
++		OW_SetTeam(e, TEAM_ENEMY, true);
++		G_SetEnemy(e, const_cast<gentity_t*>(player));
++	}
++
++	void OWL_Follow(gentity_t* e, gentity_t* player, const int m)
++	{
++		const int n = e->s.number;
++		ow_kadett[n] = true;
++		ow_role_of[n] = OW_TRUPP;
++		ow_next_roam[n] = 0x7fffffff;
++		ow_leader_of[n] = 0;
++		ow_event_npc[n] = 0;
++		ow_fix_of[n] = -1;
++		e->client->leader = player;
++		OW_SetTeam(e, TEAM_PLAYER, true);
++		e->NPC->scriptFlags &= ~SCF_WALKING;
++		e->NPC->followDist = 110.0f + 45.0f * m;
++		e->NPC->behaviorState = e->NPC->defaultBehavior = BS_FOLLOW_LEADER;
++		e->NPC->goalEntity = nullptr;
++	}
++
++	// ---------------- the route ----------------
++	int OWL_Score(const int block, const int si)
++	{
++		if (si < 0 || !OW_SpotFits(ow_spots[si]))
++		{
++			return -1000;
++		}
++		const int o = ow_spot_open[si];
++		switch (block)
++		{
++		case OWL_KAMPF:
++		case OWL_HINTERHALT:
++		case OWL_HALTEN:
++		case OWL_KONTROLLE:
++		case OWL_VERBUENDET:
++			return o * 2; // a place to fight on
++		case OWL_PATROUILLE:
++			return 8 - abs(o - 5); // a street, not a plaza
++		case OWL_TERMINAL:
++		case OWL_SABOTAGE:
++		case OWL_FUND:
++		case OWL_ZEUGE:
++		case OWL_GEFANGENER:
++			return 8 - o; // a corner, a side room
++		default:
++			return o;
++		}
++	}
++
++	void OWL_Build(const gentity_t* player)
++	{
++		owl.built = true;
++		const int a = OW_NearestSpot(player->currentOrigin);
++		if (a < 0 || ow_num_spots <= 0)
++		{
++			owl.failed = true;
++			return;
++		}
++		static short queue[OW_MAX_SPOTS];
++		memset(owl_adist, 0xff, sizeof owl_adist);
++		memset(owl_par, 0xff, sizeof owl_par);
++		int head = 0, tail = 0, maxd = 0;
++		owl_adist[a] = 0;
++		queue[tail++] = static_cast<short>(a);
++		while (head < tail)
++		{
++			const int c = queue[head++];
++			for (int d = 0; d < 8; d++)
++			{
++				const int nb = ow_nb[c][d];
++				if (nb >= 0 && owl_adist[nb] < 0)
++				{
++					owl_adist[nb] = static_cast<short>(owl_adist[c] + 1);
++					owl_par[nb] = static_cast<short>(c);
++					maxd = owl_adist[nb] > maxd ? owl_adist[nb] : maxd;
++					queue[tail++] = static_cast<short>(nb);
++				}
++			}
++		}
++		// the target stands far away, but not beyond ~10000 units of walking (huge desert maps)
++		const int cap = maxd > 80 ? 80 : maxd;
++		if (cap < 8)
++		{
++			owl.failed = true; // a small duel map: the old way (target near the arrival)
++			OW_Debug("Einsatz-Level: Karte zu klein (%d Schritte), Ziel wie frueher", maxd);
++			return;
++		}
++		unsigned h = 5381;
++		for (const char* c = owl.qname; *c; c++)
++		{
++			h = h * 33 + static_cast<unsigned char>(*c);
++		}
++		int cand[256], nc = 0, ziel = -1;
++		for (int si = 0; si < ow_num_spots && nc < 256; si++)
++		{
++			if (owl_adist[si] >= cap * 3 / 4 && owl_adist[si] <= cap && ow_spot_open[si] >= 3 && OW_SpotFits(ow_spots[si]))
++			{
++				cand[nc++] = si;
++			}
++		}
++		if (nc)
++		{
++			ziel = cand[h % nc];
++		}
++		else
++		{
++			for (int si = 0; si < ow_num_spots; si++)
++			{
++				if (owl_adist[si] >= 0 && owl_adist[si] <= cap && (ziel < 0 || owl_adist[si] > owl_adist[ziel]))
++				{
++					ziel = si;
++				}
++			}
++		}
++		if (ziel < 0)
++		{
++			owl.failed = true;
++			return;
++		}
++		// the way back from the target to the arrival = the way the player has to go
++		int route[96], len = 0;
++		for (int c = ziel; c >= 0 && len < 96; c = owl_par[c])
++		{
++			route[len++] = c;
++		}
++		for (int i = 0; i < len / 2; i++)
++		{
++			const int t = route[i];
++			route[i] = route[len - 1 - i];
++			route[len - 1 - i] = t;
++		}
++		const int L = len - 1;
++		// short map: fewer stations (never crowded), one station every 8 steps at least
++		int idx[OWL_ST];
++		int n = 0;
++		int blocks[OWL_ST];
++		char texts[OWL_ST][256];
++		const int maxn = L / 8 < 1 ? 1 : L / 8;
++		int drop = owl.ndef - maxn;
++		for (int k = 0; k < owl.ndef; k++)
++		{
++			if (drop > 0 && (owl.defblock[k] == OWL_FUND || owl.defblock[k] == OWL_VERBUENDET))
++			{
++				drop--;
++				continue;
++			}
++			if (n < OWL_ST)
++			{
++				blocks[n] = owl.defblock[k];
++				Q_strncpyz(texts[n], owl.deftext[k], sizeof texts[0]);
++				n++;
++			}
++		}
++		while (n > maxn)
++		{
++			// drop the first ones: the last stations lead to the target
++			for (int k = 0; k + 1 < n; k++)
++			{
++				blocks[k] = blocks[k + 1];
++				Q_strncpyz(texts[k], texts[k + 1], sizeof texts[0]);
++			}
++			n--;
++		}
++		for (int k = 0; k < n; k++)
++		{
++			idx[k] = (k + 1) * L / (n + 1);
++		}
++		owl.num = n;
++		for (int k = 0; k < n; k++)
++		{
++			owl_st_t& s = owl.st[k];
++			memset(&s, 0, sizeof s);
++			s.block = blocks[k];
++			Q_strncpyz(s.text, texts[k], sizeof s.text);
++			s.fig = -1;
++			s.ungesehen = true;
++			int best = route[idx[k]], bs = -1000;
++			for (int r = idx[k] - 2; r <= idx[k] + 2; r++)
++			{
++				if (r < 1 || r >= L)
++				{
++					continue;
++				}
++				const int sc = OWL_Score(s.block, route[r]) + (r == idx[k] ? 1 : 0);
++				if (sc > bs)
++				{
++					bs = sc;
++					best = route[r];
++				}
++				for (int d = 0; d < 8; d++)
++				{
++					const int nb = ow_nb[route[r]][d];
++					const int sn = OWL_Score(s.block, nb);
++					if (nb >= 0 && sn > bs)
++					{
++						bs = sn;
++						best = nb;
++					}
++				}
++			}
++			s.spot = best;
++			s.adist = owl_adist[best] >= 0 ? owl_adist[best] : idx[k];
++			VectorCopy(ow_spots[best], s.pos);
++			const int p2 = idx[k] + 4 < L ? idx[k] + 4 : L - 1;
++			VectorCopy(ow_spots[route[p2 > 0 ? p2 : 0]], s.pos2);
++			vec3_t to;
++			VectorSubtract(ow_spots[route[idx[k] > 0 ? idx[k] - 1 : 0]], s.pos, to);
++			s.yaw = vectoyaw(to); // looks back towards the way the player comes
++			if (s.block == OWL_PATROUILLE)
++			{
++				owl.patrouillen++;
++			}
++		}
++		VectorCopy(ow_spots[ziel], owl.final_pos);
++		owl.final_adist = owl_adist[ziel];
++		{
++			vec3_t to;
++			VectorSubtract(ow_spots[route[L > 3 ? L - 3 : 0]], owl.final_pos, to);
++			owl.final_yaw = vectoyaw(to);
++		}
++		owl.cur = 0;
++		owl.schleich_alle = owl.patrouillen > 0;
++		owl.helfer[0] = owl.helfer[1] = owl.eskorte = -1;
++		gi.Printf("[OpenWorld] Einsatz-Level '%s': %d Abschnitte, Weg %d Schritte (%d Einheiten), Ziel bei %.0f %.0f %.0f\n",
++			owl.titel, n, L, L * 128, owl.final_pos[0], owl.final_pos[1], owl.final_pos[2]);
++	}
++
++	bool OWL_Laeuft()
++	{
++		return owl.req && owl.built && !owl.failed && OWQ_FigureWanted(owl.quest, owl.ab, owl.bis);
++	}
++
++	int OWL_PlayerAdist()
++	{
++		return ow_player_spot >= 0 ? owl_adist[ow_player_spot] : -1;
++	}
++
++	// how far (steps) the player is from a station: walking distance, or straight line if the walk net has no answer
++	int OWL_Near(const owl_st_t& s, const gentity_t* player)
++	{
++		const int fd = s.spot >= 0 ? ow_fdist[s.spot] : -1;
++		return fd >= 0 ? fd : static_cast<int>(Distance(player->currentOrigin, s.pos) / 128.0f);
++	}
++
++	// the player went on far beyond this station
++	bool OWL_Vorbei(const owl_st_t& s, const int mehr)
++	{
++		const int pa = OWL_PlayerAdist();
++		return pa >= 0 && pa > s.adist + mehr;
++	}
++
++	void OWL_Funk(const char* tag, const char* text)
++	{
++		if (text && text[0])
++		{
++			OW_Holonetz(va("^3%s:^7 %s", tag, text));
++		}
++	}
++
++	void OWL_Credits(const int n)
++	{
++		const cvar_t* c = gi.cvar("ow_credits", "0", CVAR_ARCHIVE);
++		gi.cvar_set("ow_credits", va("%d", c->integer + n));
++	}
++
++	// old station people who stand around (passed, calm, out of sight, far) make room for the next station
++	void OWL_Aufraeumen(const gentity_t* player)
++	{
++		for (int k = 0; k < owl.num; k++)
++		{
++			owl_st_t& s = owl.st[k];
++			if (s.state != 2)
++			{
++				continue;
++			}
++			for (int i = 0; i < s.num; i++)
++			{
++				const int n = s.ents[i];
++				if (!OWL_Lebt(n))
++				{
++					continue;
++				}
++				gentity_t* e = &g_entities[n];
++				if ((!e->enemy || e->enemy->health <= 0) && Distance(e->currentOrigin, player->currentOrigin) > 1400.0f &&
++					!OW_PlayerCanSee(player, e->currentOrigin))
++				{
++					if (e->NPC && e->NPC->tempGoal)
++					{
++						G_FreeEntity(e->NPC->tempGoal);
++						e->NPC->tempGoal = nullptr;
++					}
++					owl_mine[n] = false;
++					G_FreeEntity(e);
++				}
++			}
++		}
++	}
++
++	void OWL_Fertig(owl_st_t& s, const int k, const bool uebersprungen)
++	{
++		s.state = 2;
++		s.uebersprungen = uebersprungen;
++		owl.cur = k + 1;
++		const bool kampf = s.block == OWL_KAMPF || s.block == OWL_HINTERHALT || s.block == OWL_HALTEN ||
++			s.block == OWL_PATROUILLE;
++		owl.pause_until = level.time + (kampf ? 18000 : 8000); // a breath between the fights
++		if (uebersprungen)
++		{
++			owl.uebersprungen++;
++		}
++		else
++		{
++			owl.erledigt++;
++		}
++		if (owl.cur < owl.num)
++		{
++			OW_Holonetz(va("^3EINSATZ:^7 Abschnitt %d von %d geschafft. Weiter: %s.", k + 1, owl.num + 1,
++				OWL_BlockName(owl.st[owl.cur].block)));
++		}
++		else
++		{
++			OW_Holonetz(va("^3EINSATZ:^7 Abschnitt %d von %d geschafft. Das Ziel ist nicht mehr weit: %s.", k + 1, owl.num + 1,
++				owl.ziel_show));
++		}
++	}
++
++	bool OWL_Sichtbar(owl_st_t& s, const gentity_t* player, const int nah)
++	{
++		// a group never pops up in front of the player: wait while he looks at the place (at most 6 s when close)
++		if (!OW_PlayerCanSee(player, s.pos))
++		{
++			s.sicht = 0;
++			return false;
++		}
++		if (!s.sicht)
++		{
++			s.sicht = level.time;
++		}
++		return !(nah <= 5 && level.time - s.sicht > 6000);
++	}
++
++	// ---------------- one station ----------------
++	void OWL_Start(owl_st_t& s, const int k, gentity_t* player)
++	{
++		const int nah = OWL_Near(s, player);
++		if (!s.warte)
++		{
++			s.warte = level.time;
++		}
++		const int room = OWL_MAXLEBEND - OWL_LevelAlive();
++		const bool lange = level.time - s.warte > 20000;
++		const char* fs = owl.fseite;
++		switch (s.block)
++		{
++		case OWL_KAMPF:
++		case OWL_PATROUILLE:
++		{
++			if (nah > 14 || OWL_Sichtbar(s, player, nah))
++			{
++				return;
++			}
++			const int want = s.block == OWL_KAMPF ? 3 : 2 + static_cast<int>(owl.qname[strlen(owl.qname) - 1] % 2);
++			const int n = want > room ? room : want;
++			if (n < 2 && !(lange && n >= 1))
++			{
++				return; // no room yet: wait (the fights of the station before are still going on)
++			}
++			for (int i = 0; i < n; i++)
++			{
++				if (gentity_t* e = OWL_SpawnOne(owl.feind, i, OW_GEGNER, fs, s.pos, s.yaw, lange))
++				{
++					OWL_Add(s, e);
++					if (s.block == OWL_PATROUILLE)
++					{
++						e->NPC->scriptFlags |= SCF_WALKING;
++					}
++				}
++			}
++			if (!s.num)
++			{
++				return;
++			}
++			OWL_Funk("EINSATZ", s.text);
++			break;
++		}
++		case OWL_HINTERHALT:
++			if (nah > 2 && Distance(player->currentOrigin, s.pos) > 320.0f)
++			{
++				return;
++			}
++			if (room < 2 && !lange)
++			{
++				return;
++			}
++			OW_Holonetz(va("^1HINTERHALT!^7 %s", s.text[0] ? s.text : "Sie kommen von hinten und von vorn!"));
++			s.t0 = level.time;
++			OWL_Jaeger(s, player, 2);
++			if (OWL_LevelAlive() < OWL_MAXLEBEND)
++			{
++				if (gentity_t* e = OWL_SpawnOne(owl.feind, 2, OW_GEGNER, fs, s.pos2, s.yaw + 180.0f, true))
++				{
++					OWL_Add(s, e);
++					OWL_Hostile(e, player);
++				}
++			}
++			break;
++		case OWL_KONTROLLE:
++		case OWL_KURIER:
++		{
++			if (nah > 14 || OWL_Sichtbar(s, player, nah))
++			{
++				return;
++			}
++			if (room < 2 && !lange)
++			{
++				return;
++			}
++			gentity_t* lead = OWL_SpawnOne(owl.feind, 0, OW_WACHE, fs, s.pos, s.yaw, true);
++			if (!lead)
++			{
++				return;
++			}
++			OWL_Add(s, lead);
++			s.fig = lead->s.number;
++			if (gentity_t* e = OWL_SpawnOne(owl.feind, 1, s.block == OWL_KURIER ? OW_GEGNER : OW_WACHE, fs, s.pos, s.yaw,
++				true))
++			{
++				OWL_Add(s, e);
++			}
++			if (s.block == OWL_KURIER)
++			{
++				lead->fullName = G_NewString("Kurier");
++			}
++			break;
++		}
++		case OWL_ZEUGE:
++		case OWL_GEFANGENER:
++		case OWL_ESKORTE:
++		{
++			if (nah > 14 || OWL_Sichtbar(s, player, nah))
++			{
++				return;
++			}
++			gentity_t* z = OWL_SpawnOne(owl.zeuge, k, OW_BUERGER, "keine", s.pos, s.yaw, true);
++			if (!z)
++			{
++				return;
++			}
++			s.fig = z->s.number;
++			owl_mine[z->s.number] = true;
++			z->fullName = G_NewString(s.block == OWL_GEFANGENER ? "Gefangener" : s.block == OWL_ESKORTE ? "Schuetzling" : "Zeuge");
++			if (s.block == OWL_GEFANGENER && room >= 1)
++			{
++				// one guard stands with the prisoner
++				if (gentity_t* e = OWL_SpawnOne(owl.feind, 0, OW_GEGNER, fs, s.pos, s.yaw, true))
++				{
++					OWL_Add(s, e);
++				}
++			}
++			break;
++		}
++		case OWL_TERMINAL:
++		case OWL_SABOTAGE:
++		case OWL_FUND:
++			if (nah > 16)
++			{
++				return;
++			}
++			break;
++		case OWL_VERBUENDET:
++		{
++			bool vorher[MAX_GENTITIES];
++			for (int i = 0; i < MAX_GENTITIES; i++)
++			{
++				vorher[i] = ow_kadett[i];
++			}
++			const int got = OW_TruppRuf(owl.freund, 2, owl.frseite);
++			int m = 0;
++			for (int i = MAX_CLIENTS; i < globals.num_entities && m < 2; i++)
++			{
++				if (ow_kadett[i] && !vorher[i])
++				{
++					owl.helfer[m++] = i;
++				}
++			}
++			OWL_Funk("EINSATZ", s.text[0] ? s.text : "Verstaerkung ist bei dir. Sie folgen dir bis zum Ziel.");
++			s.state = 1;
++			OWL_Fertig(s, k, got <= 0);
++			return;
++		}
++		case OWL_HALTEN:
++			if (nah > 2 && Distance(player->currentOrigin, s.pos) > 300.0f)
++			{
++				return;
++			}
++			OW_Holonetz(va("^1HALTEN:^7 %s", s.text[0] ? s.text : "Sie kommen. Halte diese Stellung!"));
++			s.t0 = level.time;
++			OWL_Jaeger(s, player, 3);
++			s.sub = 1;
++			break;
++		default:
++			break;
++		}
++		s.state = 1;
++		s.t0 = s.t0 ? s.t0 : level.time;
++	}
++
++	void OWL_Run(owl_st_t& s, const int k, gentity_t* player)
++	{
++		const float pd = Distance(player->currentOrigin, s.pos);
++		switch (s.block)
++		{
++		case OWL_KAMPF:
++			if (!OWL_Alive(s))
++			{
++				OWL_Fertig(s, k, false);
++			}
++			else if (OWL_Vorbei(s, 10))
++			{
++				OWL_Fertig(s, k, true); // ran past them: they stay behind (and may follow)
++			}
++			return;
++		case OWL_PATROUILLE:
++		{
++			bool gesehen = false;
++			for (int i = 0; i < s.num; i++)
++			{
++				if (!OWL_Lebt(s.ents[i]))
++				{
++					continue;
++				}
++				gentity_t* e = &g_entities[s.ents[i]];
++				if (e->enemy && e->enemy->s.number == 0)
++				{
++					gesehen = true;
++					continue;
++				}
++				// walk the round: station <-> 4 steps further on
++				const float* goal = s.sub & 1 ? s.pos : s.pos2;
++				if (Distance(e->currentOrigin, goal) < 90.0f || !e->NPC->goalEntity)
++				{
++					if (Distance(e->currentOrigin, goal) < 90.0f)
++					{
++						s.sub++;
++					}
++					vec3_t g;
++					VectorCopy(s.sub & 1 ? s.pos : s.pos2, g);
++					e->NPC->scriptFlags |= SCF_WALKING;
++					NPC_SetMoveGoal(e, g, 24, qfalse);
++				}
++			}
++			if (gesehen)
++			{
++				s.ungesehen = false;
++				owl.schleich_alle = false;
++				if (!s.alarm)
++				{
++					s.alarm = true;
++					OW_Holonetz("^1ALARM!^7 Die Patrouille hat dich gesehen. Verstaerkung ist unterwegs.");
++					OWL_Jaeger(s, player, 2);
++				}
++			}
++			if (!OWL_Alive(s))
++			{
++				OWL_Fertig(s, k, false);
++			}
++			else if (!s.alarm && OWL_Vorbei(s, 5))
++			{
++				// past them unseen: they walk on and disappear
++				for (int i = 0; i < s.num; i++)
++				{
++					if (OWL_Lebt(s.ents[i]))
++					{
++						OW_SendAway(s.ents[i]);
++					}
++				}
++				OW_Holonetz("^2UNGESEHEN:^7 Du bist an der Patrouille vorbeigeschlichen. +50 Credits.");
++				OWL_Credits(50);
++				OWL_Fertig(s, k, false);
++			}
++			return;
++		}
++		case OWL_HINTERHALT:
++			if (!OWL_Alive(s) || OWL_Vorbei(s, 14))
++			{
++				OWL_Fertig(s, k, OWL_Alive(s) > 0);
++			}
++			return;
++		case OWL_KONTROLLE:
++		{
++			if (!s.gesagt && OWL_Lebt(s.fig) && pd < 600.0f)
++			{
++				s.gesagt = true;
++				OW_Holonetz(va("^3KONTROLLPUNKT:^7 %s (Sprich den Posten an: Benutzen.)",
++					s.text[0] ? s.text : "\"Halt! Papiere!\""));
++			}
++			bool kampf = false;
++			for (int i = 0; i < s.num; i++)
++			{
++				const int n = s.ents[i];
++				kampf |= OWL_Lebt(n) && g_entities[n].enemy && g_entities[n].enemy->s.number == 0;
++			}
++			if (kampf && !s.alarm)
++			{
++				s.alarm = true;
++				for (int i = 0; i < s.num; i++)
++				{
++					if (OWL_Lebt(s.ents[i]))
++					{
++						OWL_Hostile(&g_entities[s.ents[i]], player);
++					}
++				}
++				OW_Holonetz("^1ALARM!^7 Der Posten schlaegt Alarm.");
++				OWL_Jaeger(s, player, 2);
++			}
++			if (s.durch || !OWL_Alive(s))
++			{
++				OWL_Fertig(s, k, false);
++			}
++			else if (OWL_Vorbei(s, 6) && !kampf)
++			{
++				OW_Holonetz("^2UNGESEHEN:^7 Du bist am Kontrollpunkt vorbeigekommen.");
++				OWL_Fertig(s, k, false);
++			}
++			return;
++		}
++		case OWL_ZEUGE:
++		case OWL_GEFANGENER:
++			if (!s.gesagt && OWL_Lebt(s.fig) && pd < 500.0f)
++			{
++				s.gesagt = true;
++				OW_Holonetz(va("^3EINSATZ:^7 %s Sprich mit ihm (Benutzen).",
++					s.block == OWL_GEFANGENER ? "Da ist ein Gefangener." : "Da ist jemand, der etwas gesehen hat."));
++			}
++			if (s.durch)
++			{
++				OWL_Fertig(s, k, false);
++			}
++			else if (s.fig >= 0 && !OWL_Lebt(s.fig))
++			{
++				OWL_Funk("FUND", va("Er ist tot. Bei ihm liegt ein Datapad: %s", s.text));
++				OWL_Fertig(s, k, false);
++			}
++			else if (OWL_Vorbei(s, 10))
++			{
++				OWL_Fertig(s, k, true);
++			}
++			return;
++		case OWL_ESKORTE:
++			if (s.durch)
++			{
++				OWL_Fertig(s, k, false);
++			}
++			else if (s.fig >= 0 && !OWL_Lebt(s.fig))
++			{
++				OW_Holonetz("^1EINSATZ:^7 Dein Schuetzling ist tot.");
++				OWL_Fertig(s, k, true);
++			}
++			else if (!s.gesagt && pd < 500.0f)
++			{
++				s.gesagt = true;
++				OWL_Funk("EINSATZ", s.text[0] ? s.text : "Da ist jemand, den du mitnehmen sollst. Sprich mit ihm.");
++			}
++			else if (OWL_Vorbei(s, 10))
++			{
++				OWL_Fertig(s, k, true);
++			}
++			return;
++		case OWL_KURIER:
++		{
++			const bool lebt = OWL_Lebt(s.fig);
++			if (lebt && !s.alarm)
++			{
++				gentity_t* c = &g_entities[s.fig];
++				const bool hurt = c->health < c->max_health;
++				if (hurt || (pd < 650.0f && OW_PlayerCanSee(player, c->currentOrigin)))
++				{
++					s.alarm = true;
++					OW_Holonetz("^1EINSATZ:^7 Der Kurier flieht! Halt ihn auf, bevor er weg ist.");
++					for (int i = 0; i < s.num; i++)
++					{
++						if (s.ents[i] != s.fig && OWL_Lebt(s.ents[i]))
++						{
++							OWL_Hostile(&g_entities[s.ents[i]], player);
++						}
++					}
++					OW_SendAway(s.fig);
++				}
++			}
++			if (!lebt && !s.durch)
++			{
++				s.durch = true; // gone: dead (he dropped something) or escaped
++				const gentity_t* c = s.fig >= 0 ? &g_entities[s.fig] : nullptr;
++				if (c && c->inuse && c->health <= 0)
++				{
++					OWL_Funk("FUND", s.text[0] ? s.text : "Der Kurier ist tot. Sein Datapad zeigt, wohin er wollte. +60 Credits.");
++					OWL_Credits(60);
++				}
++				else
++				{
++					OW_Holonetz("^3EINSATZ:^7 Der Kurier ist entkommen. Er wird das Ziel warnen.");
++				}
++			}
++			if (s.durch && (!OWL_Alive(s) || OWL_Vorbei(s, 8)))
++			{
++				OWL_Fertig(s, k, false);
++			}
++			return;
++		}
++		case OWL_TERMINAL:
++		case OWL_SABOTAGE:
++		{
++			const float* at = s.block == OWL_SABOTAGE && s.sub == 1 ? s.pos2 : s.pos;
++			const int need = s.block == OWL_SABOTAGE ? 2 : 3;
++			if (!s.gesagt && Distance(player->currentOrigin, at) < 600.0f)
++			{
++				s.gesagt = true;
++				OW_Holonetz(s.block == OWL_TERMINAL ? "^3EINSATZ:^7 Da ist das Terminal. Stell dich davor und halte BENUTZEN gedrueckt."
++					: "^3EINSATZ:^7 Hier kommt die erste Ladung hin. Halte BENUTZEN gedrueckt.");
++			}
++			if (Distance(player->currentOrigin, at) < 120.0f && owl_use)
++			{
++				if (s.block == OWL_TERMINAL && !s.alarm)
++				{
++					s.alarm = true;
++					OWL_Jaeger(s, player, 2); // the terminal sends an alarm
++					OW_Holonetz("^1ALARM!^7 Das Terminal hat Alarm ausgeloest. Wachen kommen.");
++				}
++				s.use_s++;
++				gi.SendServerCommand(0, va("cp \"%s %d / %d\"", s.block == OWL_TERMINAL ? "Daten werden gezogen..." : "Ladung wird gesetzt...",
++					s.use_s, need));
++			}
++			else if (s.use_s > 0 && s.use_s < need)
++			{
++				s.use_s = 0; // let go: start again
++			}
++			if (s.use_s >= need)
++			{
++				s.use_s = 0;
++				if (s.block == OWL_TERMINAL)
++				{
++					OWL_Funk("TERMINAL", s.text[0] ? s.text : "Die Daten sind gezogen.");
++					OWL_Fertig(s, k, false);
++				}
++				else if (s.sub == 0)
++				{
++					s.sub = 1;
++					s.gesagt = false;
++					OW_Holonetz("^3EINSATZ:^7 Erste Ladung sitzt. Jetzt die zweite, weiter vorne.");
++				}
++				else
++				{
++					OWL_Funk("SABOTAGE", s.text[0] ? s.text : "Beide Ladungen sitzen. Sie haben es bemerkt. Weiter!");
++					OWL_Jaeger(s, player, 2);
++					OWL_Fertig(s, k, false);
++				}
++			}
++			else if (OWL_Vorbei(s, 12))
++			{
++				OWL_Fertig(s, k, true);
++			}
++			return;
++		}
++		case OWL_FUND:
++			if (pd < 230.0f)
++			{
++				OWL_Funk("SPUR", s.text);
++				OWL_Fertig(s, k, false);
++			}
++			else if (OWL_Vorbei(s, 10))
++			{
++				OWL_Fertig(s, k, true);
++			}
++			return;
++		case OWL_HALTEN:
++			if (OWL_Alive(s))
++			{
++				return;
++			}
++			if (s.sub == 1)
++			{
++				if (!s.wave_at)
++				{
++					s.wave_at = level.time + 5000;
++					OW_Holonetz("^3HALTEN:^7 Die erste Welle ist erledigt. Da kommt noch mehr!");
++				}
++				else if (level.time >= s.wave_at)
++				{
++					s.sub = 2;
++					s.t0 = level.time;
++					OWL_Jaeger(s, player, 3);
++				}
++				return;
++			}
++			OWL_Fertig(s, k, false);
++			return;
++		default:
++			OWL_Fertig(s, k, false);
++			return;
++		}
++	}
++
++	void OWL_Ende(gentity_t* player)
++	{
++		owl.ende = true;
++		int lohn = 0;
++		char buf[256] = "";
++		if (owl.schleich_alle)
++		{
++			lohn += 60;
++			Q_strcat(buf, sizeof buf, " Ungesehen: +60.");
++		}
++		if (owl.num && !owl.uebersprungen)
++		{
++			lohn += 40;
++			Q_strcat(buf, sizeof buf, " Gruendlich: +40.");
++		}
++		int leben = 0;
++		for (const int h : owl.helfer)
++		{
++			leben += h >= MAX_CLIENTS && h < MAX_GENTITIES && g_entities[h].inuse && g_entities[h].client && g_entities[h].health > 0 ? 1 : 0;
++		}
++		if (owl.helfer[0] >= 0 && leben)
++		{
++			Q_strcat(buf, sizeof buf, va(" Deine Leute leben (%d).", leben));
++		}
++		for (int k = 0; k < owl.num; k++)
++		{
++			if (owl.st[k].block == OWL_ESKORTE && owl.st[k].durch && owl.st[k].fig >= 0 && g_entities[owl.st[k].fig].inuse &&
++				g_entities[owl.st[k].fig].health > 0)
++			{
++				lohn += 50;
++				Q_strcat(buf, sizeof buf, " Schuetzling in Sicherheit: +50.");
++				OW_SendAway(owl.st[k].fig);
++			}
++		}
++		if (lohn)
++		{
++			OWL_Credits(lohn);
++		}
++		OW_Holonetz(va("^3EINSATZ:^7 %s ist geschafft.%s", owl.titel, buf));
++		if (owl.final15)
++		{
++			// block 15: the last moment. The giver calls, a last group on the way out (once).
++			OWL_Funk("FUNK", owl.abschluss);
++			owl_st_t& s = owl.st[owl.num > 0 ? owl.num - 1 : 0];
++			s.t0 = level.time;
++			OWL_Jaeger(s, player, 2);
++		}
++	}
++}
++
++// ---------------- called from the rest of the open world ----------------
++
++void OWL_Reset()
++{
++	memset(&owl, 0, sizeof owl);
++	memset(owl_mine, 0, sizeof owl_mine);
++	owl.quest = -1;
++	owl_nkand = 0;
++}
++
++namespace
++{
++	// the first order on this map whose target part is due becomes the level (one at a time)
++	void OWL_Select(gentity_t* player)
++	{
++		if (owl.req || !owl_nkand || ow_num_spots <= 0)
++		{
++			return;
++		}
++		for (int k = 0; k < owl_nkand; k++)
++		{
++			if (!OWQ_FigureWanted(owl_kand[k].quest, owl_kand[k].ab, owl_kand[k].bis))
++			{
++				continue;
++			}
++			owl = owl_kand[k];
++			owl.req = true;
++			OWL_Build(player);
++			if (owl.failed)
++			{
++				return;
++			}
++			// the target and its people move to the far end (they were placed before the order was due)
++			for (int i = 0; i < ow_num_fix; i++)
++			{
++				ow_fix_t& f = ow_fix[i];
++				if (f.quest == owl.quest && f.ab >= owl.ab && f.autopos && f.ent < 0)
++				{
++					f.placed = false;
++				}
++			}
++			for (int i = 0; i < ow_num_fix; i++)
++			{
++				if (ow_fix[i].quest == owl.quest && !ow_fix[i].placed)
++				{
++					OW_PlaceAutoFix(i, player);
++				}
++			}
++			return;
++		}
++	}
++}
++
++void OWL_Plan(const owl_req_t& r)
++{
++	if (owl_nkand >= OWL_KAND)
++	{
++		return; // more orders on this map: they stand like before
++	}
++	for (int k = 0; k < owl_nkand; k++)
++	{
++		if (!Q_stricmp(owl_kand[k].qname, r.qname))
++		{
++			return;
++		}
++	}
++	owl_plan_t& owl = owl_kand[owl_nkand];
++	memset(&owl, 0, sizeof owl);
++	owl.req = true;
++	owl.quest = r.quest;
++	Q_strncpyz(owl.qname, r.qname, sizeof owl.qname);
++	Q_strncpyz(owl.target, r.target, sizeof owl.target);
++	owl.ab = r.ab;
++	owl.bis = r.bis;
++	Q_strncpyz(owl.titel, r.titel ? r.titel : "Einsatz", sizeof owl.titel);
++	Q_strncpyz(owl.ziel_show, r.ziel_show ? r.ziel_show : "das Ziel", sizeof owl.ziel_show);
++	Q_strncpyz(owl.feind, r.feind && r.feind[0] ? r.feind : "human_merc|Weequay|Trandoshan", sizeof owl.feind);
++	Q_strncpyz(owl.fseite, r.feind_seite && r.feind_seite[0] && Q_stricmp(r.feind_seite, "keine") ? r.feind_seite : "bande",
++		sizeof owl.fseite);
++	Q_strncpyz(owl.freund, r.freund ? r.freund : "", sizeof owl.freund);
++	Q_strncpyz(owl.frseite, r.freund_seite ? r.freund_seite : "keine", sizeof owl.frseite);
++	Q_strncpyz(owl.zeuge, r.zeuge && r.zeuge[0] ? r.zeuge : "Prisoner|human_merc_key|Rodian|Merchant", sizeof owl.zeuge);
++	Q_strncpyz(owl.abschluss, r.abschluss ? r.abschluss : "", sizeof owl.abschluss);
++	for (int k = 0; k < r.num; k++)
++	{
++		if (r.st[k].block == OWL_FINALE)
++		{
++			owl.final15 = true;
++			if (r.st[k].text && r.st[k].text[0])
++			{
++				Q_strncpyz(owl.abschluss, r.st[k].text, sizeof owl.abschluss);
++			}
++			continue;
++		}
++		if (r.st[k].block == OWL_ZIEL || r.st[k].block == OWL_ALARM || owl.ndef >= OWL_ST)
++		{
++			continue;
++		}
++		if (r.st[k].block == OWL_VERBUENDET && !owl.freund[0])
++		{
++			continue;
++		}
++		owl.defblock[owl.ndef] = r.st[k].block;
++		Q_strncpyz(owl.deftext[owl.ndef], r.st[k].text ? r.st[k].text : "", sizeof owl.deftext[0]);
++		owl.ndef++;
++	}
++	if (owl.ndef)
++	{
++		owl.req = false; // a candidate (OWL_Select makes it the level)
++		owl_nkand++;
++	}
++}
++
++// the place of a quest figure of the level: the target and its people at the far end (false = not ours)
++bool OWL_FinalPos(const int quest, const int ab, vec3_t pos, float& yaw, const char* name)
++{
++	if (!owl.req || quest != owl.quest || ab < owl.ab)
++	{
++		return false;
++	}
++	if (!owl.built || owl.failed)
++	{
++		return false;
++	}
++	VectorCopy(owl.final_pos, pos);
++	yaw = owl.final_yaw;
++	if (name && Q_stricmp(name, owl.target))
++	{
++		// somebody else of the finale (a rival, a second Inquisitor): a few steps beside him
++		unsigned h = 7;
++		for (const char* c = name; *c; c++)
++		{
++			h = h * 31 + static_cast<unsigned char>(*c);
++		}
++		vec3_t p;
++		OWL_Place(owl.final_pos, 1 + static_cast<int>(h % 5), p);
++		VectorCopy(p, pos);
++	}
++	return true;
++}
++
++// the target and its people only come when the last station is done
++bool OWL_FixAllowed(const int quest, const int ab)
++{
++	if (!owl.req || !owl.built || owl.failed || quest != owl.quest || ab < owl.ab)
++	{
++		return true;
++	}
++	return owl.final_on;
++}
++
++bool OWL_Owns(const int n)
++{
++	return n >= 0 && n < MAX_GENTITIES && owl_mine[n];
++}
++
++void OWL_UseFrame(const int buttons, const bool blocked)
++{
++	owl_use = (buttons & BUTTON_USE) && !blocked;
++}
++
++// once per second, before the quest figures are placed
++void OWL_Think(gentity_t* player)
++{
++	if (!owl.req)
++	{
++		OWL_Select(player);
++		return;
++	}
++	if (owl.ende)
++	{
++		return;
++	}
++	if (owl.failed || level.time < owl.next_check)
++	{
++		return;
++	}
++	owl.next_check = level.time + 1000;
++	if (!OWQ_FigureWanted(owl.quest, owl.ab, owl.bis))
++	{
++		if (owl.final_on)
++		{
++			OWL_Ende(player); // the target part is over (done, failed or reported)
++		}
++		return;
++	}
++	if (owl.cur == 0 && !owl.st[0].state && !owl.st[0].t0)
++	{
++		owl.st[0].t0 = level.time;
++		OW_Holonetz(va("^3EINSATZ:^7 %s. Der Weg zum Ziel fuehrt durch %d Abschnitte. Folge der Markierung.", owl.titel,
++			owl.num + 1));
++	}
++	OWL_Aufraeumen(player);
++	if (owl.cur < owl.num)
++	{
++		owl_st_t& s = owl.st[owl.cur];
++		if (s.state == 0 && level.time >= owl.pause_until)
++		{
++			OWL_Start(s, owl.cur, player);
++		}
++		if (s.state == 1)
++		{
++			OWL_Run(s, owl.cur, player);
++		}
++		return;
++	}
++	if (!owl.final_on && level.time >= owl.pause_until)
++	{
++		owl.final_on = true;
++		OW_Holonetz(va("^3EINSATZ:^7 Letzter Abschnitt: %s ist hier, ganz hinten.", owl.ziel_show));
++	}
++}
++
++// "dialog figur lvl_posten | lvl_zeuge | lvl_gefangener | lvl_eskorte"
++const char* OWL_FigName(const int n)
++{
++	if (n < MAX_CLIENTS || n >= MAX_GENTITIES || !owl_mine[n])
++	{
++		return nullptr;
++	}
++	for (int k = 0; k < owl.num; k++)
++	{
++		const owl_st_t& s = owl.st[k];
++		if (s.fig != n)
++		{
++			continue;
++		}
++		switch (s.block)
++		{
++		case OWL_KONTROLLE: return "lvl_posten";
++		case OWL_ZEUGE: return "lvl_zeuge";
++		case OWL_GEFANGENER: return "lvl_gefangener";
++		case OWL_ESKORTE: return "lvl_eskorte";
++		case OWL_KURIER: return "lvl_kurier";
++		default: return nullptr;
++		}
++	}
++	return nullptr;
++}
++
++// $ltext: what the station's figure has to tell
++const char* OWL_Text(const int n)
++{
++	for (int k = 0; k < owl.num; k++)
++	{
++		if (owl.st[k].fig == n && n >= 0)
++		{
++			return owl.st[k].text[0] ? owl.st[k].text : "Ich weiss nicht viel. Nur, dass er weiter hinten ist.";
++		}
++	}
++	return "";
++}
++
++// "einsatz durch|alarm|zeuge|befreit|liegenlassen|mitkommen" from the dialogue of a station figure
++bool OWL_Command(const char* what, const int npc)
++{
++	for (int k = 0; k < owl.num; k++)
++	{
++		owl_st_t& s = owl.st[k];
++		if (s.fig != npc || npc < 0)
++		{
++			continue;
++		}
++		gentity_t* player = &g_entities[0];
++		if (!Q_stricmp(what, "durch"))
++		{
++			s.durch = true;
++			OW_Holonetz("^2KONTROLLPUNKT:^7 Der Posten winkt dich durch.");
++		}
++		else if (!Q_stricmp(what, "alarm"))
++		{
++			if (!s.alarm)
++			{
++				s.alarm = true;
++				for (int i = 0; i < s.num; i++)
++				{
++					if (OWL_Lebt(s.ents[i]))
++					{
++						OWL_Hostile(&g_entities[s.ents[i]], player);
++					}
++				}
++				OW_Holonetz("^1ALARM!^7 Der Posten schlaegt Alarm.");
++				OWL_Jaeger(s, player, 2);
++			}
++		}
++		else if (!Q_stricmp(what, "zeuge") || !Q_stricmp(what, "befreit") || !Q_stricmp(what, "liegenlassen"))
++		{
++			if (!s.durch)
++			{
++				s.durch = true;
++				OWL_Funk(s.block == OWL_GEFANGENER ? "GEFANGENER" : "ZEUGE", s.text);
++				if (!Q_stricmp(what, "liegenlassen"))
++				{
++					// stays where he is (and the guards will find him)
++				}
++				else
++				{
++					OW_SendAway(npc);
++				}
++			}
++		}
++		else if (!Q_stricmp(what, "mitkommen"))
++		{
++			if (!s.durch && OWL_Lebt(npc))
++			{
++				s.durch = true;
++				OWL_Follow(&g_entities[npc], player, 2);
++				owl.eskorte = npc;
++				OW_Holonetz("^3EINSATZ:^7 Er folgt dir. Bring ihn heil bis ans Ende.");
++			}
++		}
++		else
++		{
++			return false;
++		}
++		return true;
++	}
++	return false;
++}
++
++// "braucht einsatz ausweis": the guards are of your own side (papers are real)
++int OWL_Check(const char* what, const int npc)
++{
++	if (!Q_stricmp(what, "ausweis"))
++	{
++		return OW_SeiteFromWord(owl.fseite) == OW_PlayerSide() ? 1 : 0;
++	}
++	if (!Q_stricmp(what, "droide"))
++	{
++		// droids are not fooled by a mind trick (Lore)
++		const gentity_t* e = npc >= MAX_CLIENTS && npc < MAX_GENTITIES ? &g_entities[npc] : nullptr;
++		return e && e->NPC_type && (Q_stristr(e->NPC_type, "droid") || Q_stristr(e->NPC_type, "bx")) ? 1 : 0;
++	}
++	return -1;
++}
++
++// HUD marker: the current station while the level runs
++bool OWL_Marker(vec3_t pos, char* text, const int size)
++{
++	if (!OWL_Laeuft() || owl.final_on || owl.cur >= owl.num || owl.ende)
++	{
++		return false;
++	}
++	const owl_st_t& s = owl.st[owl.cur];
++	VectorCopy(s.block == OWL_SABOTAGE && s.sub == 1 ? s.pos2 : s.pos, pos);
++	Q_strncpyz(text, va("%s - Abschnitt %d/%d: %s", owl.titel, owl.cur + 1, owl.num + 1, OWL_BlockName(s.block)), size);
++	return true;
++}
++
++// for the quest log: where the level stands
++const char* OWL_Stand()
++{
++	if (!owl.req || !owl.built || owl.failed)
++	{
++		return "";
++	}
++	if (owl.ende)
++	{
++		return "Einsatz-Level geschafft.";
++	}
++	if (owl.final_on)
++	{
++		return va("Abschnitt %d von %d: das Ziel.", owl.num + 1, owl.num + 1);
++	}
++	return va("Abschnitt %d von %d: %s.", owl.cur + 1, owl.num + 1, OWL_BlockName(owl.st[owl.cur < owl.num ? owl.cur : 0].block));
++}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..bb46d66
+index 0000000..325c96b
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,6611 @@
+@@ -0,0 +1,6935 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -13337,6 +14905,7 @@ index 0000000..bb46d66
 +
 +#include "g_local.h"
 +#include "g_openworld_journal.h"
++#include "g_openworld_level.h"
 +#include <string>
 +
 +extern void OW_AddFixed(const char* types, const char* name, const char* show, const vec3_t pos, float yaw, bool autopos,
@@ -15143,6 +16712,271 @@ index 0000000..bb46d66
 +		return types; // grave robbers (Weequay, Trandoshan), Jedi, droids and soldiers stay
 +	}
 +
++	// ---------------- v2.39 (Joel 10.12., Expertenrunde 9): every order becomes a level ----------------
++	// Stations from the arrival to the target (block numbers: g_openworld_level.h). Texts = what the world tells.
++	struct owl_rezept_t
++	{
++		const char* titel;
++		owl_def_t st[6]; // block 0 = end
++	};
++	const owl_rezept_t owl_rezepte[] = {
++		// Imperium
++		{ "Rebellenzelle", { { OWL_FUND, "Das Sternvogel-Zeichen der Rebellion, frisch an die Wand gespruehrt. Die Farbe ist noch feucht. Sie sind nah." },
++			{ OWL_PATROUILLE, "Zwei Rebellen gehen Streife. Bleib im Schatten." },
++			{ OWL_TERMINAL, "Der Anschlagsplan der Zelle: Thermaldetonatoren unter dem Garnisonstor, heute Nacht. Der Anfuehrer wartet weiter hinten auf die Lieferung." },
++			{ OWL_HINTERHALT, "Die Zelle hat ihre Leute verteilt. Sie haben dich erwartet!" },
++			{ OWL_FINALE, "GARNISON: Gute Arbeit, Agent. Die Zelle ist zerschlagen. Reste sind noch unterwegs, sichern Sie Ihren Rueckweg." } } },
++		{ "Der ISB-Maulwurf", { { OWL_KONTROLLE, "Ein Schlaeger versperrt den Hinterhof. \"Hier ist privat. Was willst du?\"" },
++			{ OWL_ZEUGE, "Der Kontaktmann fluestert: \"Der Offizier trifft seinen Kaeufer ganz hinten. Zwei Leibwachen. Wenn er dich zu frueh sieht, rennt er.\"" },
++			{ OWL_PATROUILLE, "Seine Leute halten Ausschau. Lass dich nicht sehen." } } },
++		{ "Gestohlene Plaene", { { OWL_FUND, "Ein toter Werftarbeiter. In seiner Hand ein Zettel: \"Lager drei. Kiste mit dem Kuat-Siegel.\"" },
++			{ OWL_KAMPF, "Ein Posten der Schmuggler sichert den Weg zum Lager." },
++			{ OWL_TERMINAL, "Lagerliste: \"Ware aus Kuat, Abholung heute. Der Boss nimmt sie selbst mit.\" Er ist weiter hinten." },
++			{ OWL_KURIER, "Der Laeufer der Schmuggler ist tot. Sein Datapad nennt den Treffpunkt des Bosses. +60 Credits." } } },
++		{ "Jedi-Fluechtling", { { OWL_FUND, "Drei Tote, keine einzige Blasterwunde. Ihre Waffen liegen zehn Meter entfernt. Hier war die Macht am Werk." },
++			{ OWL_ZEUGE, "\"Ein Mann in einem Kapuzenmantel... er hat meine Tochter gerettet. Bitte tut ihm nichts. Er ist da hinten.\"" },
++			{ OWL_HINTERHALT, "Seine Helfer wollen ihn decken!" } } },
++		{ "Ein Jedi fuer das Inquisitorius", { { OWL_KAMPF, "Die Beschuetzer des Jedi halten den Zugang." },
++			{ OWL_KONTROLLE, "Ein Rebellenposten: \"Die Losung. Sofort.\"" },
++			{ OWL_PATROUILLE, "Noch eine Streife. Der Jedi darf nicht gewarnt werden." },
++			{ OWL_FINALE, "INQUISITORIUS: Ein Transport wartet am Ausgang. Lord Vader erwartet den Gefangenen." } } },
++		{ "Der Waffenhaendler", { { OWL_KONTROLLE, "Die Wache am Treffpunkt: \"Der Boss redet nur mit dem, der bezahlt.\"" },
++			{ OWL_ZEUGE, "Der Mittelsmann: \"Die Daten hat er dabei. Aber er hat mehr Leute mitgebracht als abgemacht. Pass auf.\"" },
++			{ OWL_FINALE, "GARNISON: Die Daten sind echt, die Rebellenlager werden ausgehoben. Raus da, bevor seine Freunde kommen." } } },
++		// Rebellen
++		{ "Der Verhoeroffizier", { { OWL_PATROUILLE, "Sturmtruppen gehen Streife. Kein Alarm, sonst ist er gewarnt." },
++			{ OWL_GEFANGENER, "\"Sie haben mich drei Tage befragt. Der Offizier sitzt ganz hinten. Er hat die Namen von zwei Zellen.\"" },
++			{ OWL_TERMINAL, "Verhoerprotokolle mit den Namen zweier Rebellenzellen. Du loeschst sie. Die Zellen sind sicher." },
++			{ OWL_KAMPF, "Seine Wachen sichern den letzten Gang." } } },
++		{ "Der Ueberlaeufer", { { OWL_FUND, "Ein Funkspruch auf der alten Rebellenfrequenz: \"Hier TK... ich warte am Ende der Strasse. Beeilt euch.\"" },
++			{ OWL_KONTROLLE, "Ein Sturmtruppler hebt die Hand: \"Halt! Gesperrte Zone. Ausweis!\"" },
++			{ OWL_HINTERHALT, "Sie suchen ihn schon. Und jetzt auch dich!" },
++			{ OWL_FINALE, "BASIS: Wir haben ihn auf dem Schirm. Bring ihn zum Treffpunkt, die Sturmtruppen sind hinter euch!" } } },
++		{ "Die Plaene", { { OWL_FUND, "Abgehoerter Funk: \"Kurier mit Datenkarte unterwegs. Begleitschutz verstaerken.\"" },
++			{ OWL_PATROUILLE, "Der Begleitschutz geht Streife." },
++			{ OWL_KURIER, "Der Vorauslaeufer ist tot. Seine Nachricht: \"Kurier wartet am Ende der Strasse.\" +60 Credits." },
++			{ OWL_KAMPF, "Sturmtruppen sichern den Kurier." } } },
++		{ "Der Informant", { { OWL_VERBUENDET, "Zwei Leute der Zelle schliessen sich dir an. \"Wir passen auf dich auf.\"" },
++			{ OWL_KONTROLLE, "Ein Schlaeger: \"Der Informant empfaengt nur, wenn ich es sage.\"" },
++			{ OWL_ZEUGE, "Ein Strassenjunge: \"Da waren Maenner in grauen Uniformen. ISB. Dein Mann ist da hinten.\"" },
++			{ OWL_FINALE, "BASIS: Das ISB wusste vom Treffen. Raus da, sofort!" } } },
++		// Jedi im Exil
++		{ "Der Jedi-Jaeger", { { OWL_FUND, "Ein leerer Kaefig. Darin ein zerrissener Jedi-Umhang. Er hat schon einen erwischt." },
++			{ OWL_KAMPF, "Die Leute des Jaegers." },
++			{ OWL_GEFANGENER, "\"Er hat zwei von uns ans Imperium verkauft. Ich waere der dritte gewesen. Er ist da hinten, bei seinem Schiff.\"" } } },
++		{ "Der verborgene Pfad", { { OWL_FUND, "Eingeritzte Zeichen an der Wand: der Pfad. Jemand hat sie fuer Ueberlebende hinterlassen." },
++			{ OWL_PATROUILLE, "Purge Trooper. Lass dich nicht sehen." },
++			{ OWL_ZEUGE, "\"Der Jedi? Er hat sich weiter hinten versteckt. Die Trooper durchsuchen schon die Haeuser.\"" },
++			{ OWL_HALTEN, "Die Purge Trooper haben die Spur gefunden. Halte sie auf, bis der Weg frei ist!" } } },
++		{ "Das Holocron der Juenglinge", { { OWL_KONTROLLE, "Der Tuersteher des Hehlers: \"Kaufen oder verschwinden.\"" },
++			{ OWL_KAMPF, "Die Leute des Hehlers." },
++			{ OWL_TERMINAL, "Die Kaeuferliste des Hehlers: Ein Spaeher des Inquisitoriums hat schon geboten. Das Holocron ist hinten, beim Hehler selbst." },
++			{ OWL_HINTERHALT, "Der Hehler hat Wind bekommen!" } } },
++		{ "Falsche Papiere", { { OWL_PATROUILLE, "Eine Streife. Mit deinem Gesicht auf ihren Datapads." },
++			{ OWL_ZEUGE, "\"Der Faelscher? Hinten in der Werkstatt. Aber vorhin waren Maenner in weissen Ruestungen da...\"" },
++			{ OWL_HINTERHALT, "Eine Falle!" },
++			{ OWL_FINALE, "Du hast, was du brauchst. Jetzt nichts wie weg, bevor die Purge Trooper kommen." } } },
++		{ "Der Spaeher", { { OWL_FUND, "Eine abgestuerzte Suchsonde. Ihr letztes Signal zeigt nach vorn." },
++			{ OWL_PATROUILLE, "Seine Truppen gehen Streife." },
++			{ OWL_TERMINAL, "Du loeschst die Aufzeichnungen der Sonden. Der Spaeher ist blind." },
++			{ OWL_KAMPF, "Sein letzter Posten." } } },
++		// Jedi-Orden (Klonkriege)
++		{ "Der verschwundene Padawan", { { OWL_VERBUENDET, "Zwei Klone melden sich: \"General, wir sind bei Ihnen.\"" },
++			{ OWL_KAMPF, "Sklavenhaendler bewachen den Weg." },
++			{ OWL_TERMINAL, "Der Kaefig-Code: vier, eins, sieben. Der Padawan wird hinten festgehalten." },
++			{ OWL_PATROUILLE, "Noch eine Streife der Sklavenhaendler." } } },
++		{ "Kyber in falschen Haenden", { { OWL_FUND, "Bruchstuecke einer Kiste aus Eis von Ilum. Hier wurde umgeladen." },
++			{ OWL_KAMPF, "Ein Posten des Hehlers." },
++			{ OWL_KONTROLLE, "Die Wache des Hehlers: \"Nur Kaeufer mit Einladung.\"" },
++			{ OWL_HINTERHALT, "Die Kaeufer der Separatisten sind schon da!" } } },
++		{ "Kommandotrupp", { { OWL_VERBUENDET, "Zwei Klone schliessen sich an: \"Droiden voraus, General.\"" },
++			{ OWL_KAMPF, "Kampfdroiden sichern die Strasse." },
++			{ OWL_SABOTAGE, "Beide Bomben der Droiden sind entschaerft. Sie haben es bemerkt!" },
++			{ OWL_HALTEN, "Die Droiden schicken Verstaerkung. Halten!" } } },
++		{ "Der Saboteur", { { OWL_FUND, "Thermalpaste auf dem Boden. Sprengstoff. Er ist nah." },
++			{ OWL_PATROUILLE, "Droiden gehen Streife." },
++			{ OWL_SABOTAGE, "Seine Ladungen sind entschaerft. Das Kraftwerk ist sicher." },
++			{ OWL_KURIER, "Sein Helfer ist tot. Auf dem Datapad: der Fluchtweg des Saboteurs. +60 Credits." } } },
++		{ "Der Vermittler", { { OWL_KONTROLLE, "Die Wache des Vermittlers: \"Waffen weg. Dann reden wir.\"" },
++			{ OWL_ZEUGE, "\"Der Vermittler hatte heute schon Besuch. Kopfgeldjaeger. Sei vorsichtig.\"" },
++			{ OWL_FINALE, "TEMPEL: Dooku wusste von dem Treffen. Komm zurueck, bevor seine Jaeger dich finden." } } },
++		// Sith (Klonkriege)
++		{ "Der Jedi-Spaeher", { { OWL_FUND, "Ein Funkgeraet der Republik, achtlos liegengelassen. Der Jedi ist nah." },
++			{ OWL_PATROUILLE, "Klone gehen Streife. Halte deine Macht zurueck, sonst spuert er dich." },
++			{ OWL_HINTERHALT, "Er hat dich gespuert. Seine Klone kommen!" } } },
++		{ "Die Holocron-Jagd", { { OWL_KAMPF, "Grabraeuber am Eingang." },
++			{ OWL_TERMINAL, "Ein Grabsiegel. Du brichst es mit der Macht. Dahinter fuehrt ein Gang tiefer hinein." },
++			{ OWL_HINTERHALT, "Die Grabraeuber haben dich gehoert!" } } },
++		{ "Der zoegernde Senator", { { OWL_KONTROLLE, "Die Senatswache: \"Der Senator empfaengt heute niemanden.\"" },
++			{ OWL_PATROUILLE, "Klone der Senatswache." },
++			{ OWL_ZEUGE, "Sein Assistent zittert: \"Er ist ganz hinten. Er hat Angst. Bitte, er wollte nie...\"" } } },
++		{ "Verrat ist der Weg", { { OWL_FUND, "Ein toter Akolyth. Die Wunde ist von einem Lichtschwert. Dein Rivale raeumt auf." },
++			{ OWL_KAMPF, "Diener des Rivalen." },
++			{ OWL_HINTERHALT, "Er hat dir seine Diener in den Weg gestellt!" } } },
++		// Sith (Imperium)
++		{ "Der Rebellenfuehrer", { { OWL_PATROUILLE, "Eine Rebellenstreife." },
++			{ OWL_TERMINAL, "Rebellenfunk: Ihr Anfuehrer haelt sich ganz hinten versteckt. Er glaubt, dass ihn niemand findet." },
++			{ OWL_KAMPF, "Seine Leibgarde." } } },
++		{ "Der Ueberlebende", { { OWL_FUND, "Verbrannte Waende. Spuren eines Lichtschwerts. Er hat hier gekaempft." },
++			{ OWL_ZEUGE, "\"Bitte... er hat uns nur beschuetzt. Er ist da hinten.\"" },
++			{ OWL_HINTERHALT, "Die Leute, die ihn verstecken!" } } },
++		{ "Kyber bluten lassen", { { OWL_KONTROLLE, "Der Tuersteher: \"Was willst du hier?\"" },
++			{ OWL_KAMPF, "Die Leute des Hehlers." },
++			{ OWL_FINALE, "Der Kristall in deiner Hand singt. Du zwingst ihn zu schweigen, bis er rot glueht." } } },
++		// Inquisitorius
++		{ "Die Machtsignatur", { { OWL_FUND, "Die Signatur ist hier am staerksten. Ein Abdruck in der Macht, wie eine Narbe." },
++			{ OWL_ZEUGE, "\"Ein Fremder... Er hat einen Jungen geheilt, mit blossen Haenden. Er ist da hinten.\"" },
++			{ OWL_PATROUILLE, "Seine Helfer gehen Streife." },
++			{ OWL_HINTERHALT, "Sie wollen ihn decken!" } } },
++		{ "Meister im Versteck", { { OWL_KAMPF, "Der erste Ring seiner Beschuetzer." },
++			{ OWL_HINTERHALT, "Sie kommen von hinten!" },
++			{ OWL_KAMPF, "Der zweite Ring. Der Meister ist direkt dahinter." } } },
++		{ "Der Sympathisant", { { OWL_KONTROLLE, "Ein Schlaeger vor der Tuer: \"Hier wohnt niemand.\"" },
++			{ OWL_ZEUGE, "Der Nachbar: \"Er versteckt Leute im Keller. Ich habe nichts gesagt! Er ist da hinten.\"" },
++			{ OWL_PATROUILLE, "Seine Leute halten Wache." },
++			{ OWL_FINALE, "FESTUNG: Ein Transport wartet am Ausgang. Bringen Sie ihn zur Festung." } } },
++		{ "Das Holocron", { { OWL_KONTROLLE, "Der Schwarzmarkt-Tuersteher: \"Nur mit Einladung.\"" },
++			{ OWL_KAMPF, "Leute des Hehlers." },
++			{ OWL_TERMINAL, "Die Verkaufsliste: Das Holocron liegt beim Hehler selbst, ganz hinten." } } },
++		{ "Lebend fuer Lord Vader", { { OWL_FUND, "Ein Meditationsplatz. Er war vor Kurzem hier." },
++			{ OWL_PATROUILLE, "Seine Beschuetzer gehen Streife." },
++			{ OWL_HINTERHALT, "Sie haben dich bemerkt!" } } },
++		{ "Ein Angebot", { { OWL_KONTROLLE, "Ein Wachposten: \"Der Informant? Wer fragt?\"" },
++			{ OWL_ZEUGE, "\"Ich hab ihn mit Leuten in braunen Roben reden sehen. Jedi... und Rebellen. Pass auf.\"" },
++			{ OWL_FINALE, "INQUISITORIUS: Eine Falle der Rebellen. Kehren Sie zurueck. Wir finden ihn trotzdem." } } },
++		// Separatisten
++		{ "Der Jedi-General", { { OWL_KAMPF, "Klone sichern die Strasse." },
++			{ OWL_HINTERHALT, "Klon-Verstaerkung!" },
++			{ OWL_VERBUENDET, "Zwei Kampfdroiden melden sich: \"Roger, roger.\"" },
++			{ OWL_KAMPF, "Seine Leibwache. Er ist direkt dahinter." } } },
++		{ "Die Kommando-Codes", { { OWL_PATROUILLE, "Eine Klonstreife." },
++			{ OWL_KURIER, "Der Vorauslaeufer ist tot. Das Ziel des Kuriers steht auf seinem Datapad. +60 Credits." },
++			{ OWL_TERMINAL, "Die Codes der Klon-Kommandokette, verschluesselt. Graf Dooku wird zufrieden sein." } } },
++		{ "Der wankende Senator", { { OWL_KONTROLLE, "Die Senatsgarde: \"Halt. Ausweis.\"" },
++			{ OWL_ZEUGE, "Sein Diener: \"Der Senator wartet hinten auf die Republik. Er hat Angst vor dem Grafen.\"" },
++			{ OWL_VERBUENDET, "Zwei Droiden schliessen sich an, um den Senator zurueckzubringen." } } },
++		{ "Die Plaene von Kamino", { { OWL_KONTROLLE, "Die Wache des Waffenschiebers: \"Erst das Geld.\"" },
++			{ OWL_ZEUGE, "\"Der Waffenschieber? Der redet mit allen. Auch mit Klonen.\"" },
++			{ OWL_FINALE, "FLAGGSCHIFF: Eine Falle der Republik. Zurueck, sofort! *hust*" } } },
++		{ "Der Klon-Kommandant", { { OWL_FUND, "Zerstoerte Droiden, sauber in einer Reihe. Klon-Taktik. Er war hier." },
++			{ OWL_KAMPF, "Ein Posten seiner Klone." },
++			{ OWL_HINTERHALT, "Seine Klone umgehen dich!" } } },
++		{ "Der Blockadebrecher", { { OWL_SABOTAGE, "Der Treibstoff ist sabotiert. Sein Schiff hebt nicht mehr ab." },
++			{ OWL_KAMPF, "Seine Mannschaft." } } },
++	};
++
++	const owl_def_t* OWL_Rezept(const char* titel, const int typ, int& n)
++	{
++		static const owl_def_t aus[] = { { OWL_FUND, "Spuren eines Kampfes. Das Ziel ist nicht mehr weit." },
++			{ OWL_KAMPF, "Ein Posten seiner Leute." }, { OWL_PATROUILLE, "Eine Streife." }, { OWL_HINTERHALT, "" } };
++		static const owl_def_t lebend[] = { { OWL_KONTROLLE, "\"Halt. Wohin?\"" },
++			{ OWL_ZEUGE, "\"Den, den du suchst? Er ist da hinten. Er hat Leute bei sich.\"" }, { OWL_PATROUILLE, "Eine Streife." } };
++		static const owl_def_t bergen[] = { { OWL_KAMPF, "Ein Posten seiner Leute." },
++			{ OWL_TERMINAL, "Eine Liste: Die Ware ist bei ihm selbst, ganz hinten." },
++			{ OWL_KURIER, "Sein Laeufer ist tot. Das Datapad nennt den Ort. +60 Credits." } };
++		static const owl_def_t falle[] = { { OWL_KONTROLLE, "\"Wer schickt dich?\"" },
++			{ OWL_ZEUGE, "\"Da hinten wartet er. Aber er hat mehr Leute dabei, als man fuer ein Treffen braucht.\"" },
++			{ OWL_FINALE, "Das war eine Falle. Raus da!" } };
++		for (const auto& r : owl_rezepte)
++		{
++			if (titel && !Q_stricmp(r.titel, titel))
++			{
++				n = 0;
++				while (n < 6 && r.st[n].block)
++				{
++					n++;
++				}
++				return r.st;
++			}
++		}
++		switch (typ)
++		{
++		case OWE_LEBEND: n = 3; return lebend;
++		case OWE_BERGEN: n = 3; return bergen;
++		case OWE_FALLE: n = 3; return falle;
++		default: n = 4; return aus;
++		}
++	}
++
++	// the soldiers of the player's faction who may come along (block 9)
++	void OWL_Freunde(const int fraktion, const char*& typen, const char*& seite)
++	{
++		switch (fraktion)
++		{
++		case 1: typen = "stormtrooper"; seite = "imperium"; return;
++		case 2: typen = "rebel2|rebel"; seite = "rebellen"; return;
++		case 4: typen = "md_clo_212th|md_clo_red_player"; seite = "republik"; return;
++		case 5: typen = OWF_EraBit() == 1 ? "battledroid" : "stormtrooper"; seite = OWF_EraBit() == 1 ? "separatisten" : "imperium";
++			return;
++		case 6: typen = "purge_trooper|stormtrooper"; seite = "imperium"; return;
++		case 7: typen = "battledroid|bxdroid"; seite = "separatisten"; return;
++		default: typen = ""; seite = "keine"; return; // Jedi in exile: alone
++		}
++	}
++
++	bool OWE_AufKorriban();
++	const char* OWE_KorribanTypes(const char* types);
++	const char* OWQ_Garde(const char* types);
++
++	// v2.39: the order's target map becomes a level (only one level at a time; the first order on this map wins)
++	void OWE_LevelPlan(const owb_auftrag_t& a, const owe_tpl_t* z, const int qi, const char* zshow, const int bis)
++	{
++		int n = 0;
++		const owl_def_t* st = OWL_Rezept(z->titel, z->spezial ? OWE_LEBEND : z->typ, n);
++		static char feind[256];
++		static char fseite[16];
++		if (z->wtypes && z->wtypes[0])
++		{
++			Q_strncpyz(feind, OWE_KorribanTypes(OWQ_Garde(z->wtypes)), sizeof feind);
++			Q_strncpyz(fseite, z->wseite, sizeof fseite);
++		}
++		else
++		{
++			// a lone Jedi: the people who hide him stand in the way (Rebels in the Empire era, else locals)
++			const bool reb = OWF_EraBit() == 4;
++			Q_strncpyz(feind, reb ? "rebel2|rebel" : "human_merc|human_merc_key|Weequay", sizeof feind);
++			Q_strncpyz(fseite, reb ? "rebellen" : "bande", sizeof fseite);
++		}
++		owl_req_t r;
++		memset(&r, 0, sizeof r);
++		r.quest = qi;
++		r.qname = a.name;
++		r.target = a.name;
++		r.ab = 3;
++		r.bis = bis;
++		r.titel = z->titel;
++		r.ziel_show = zshow;
++		r.feind = feind;
++		r.feind_seite = fseite;
++		OWL_Freunde(z->fraktion, r.freund, r.freund_seite);
++		r.zeuge = OWE_AufKorriban() ? "Weequay|Trandoshan|human_merc" : "Prisoner|human_merc_key|Rodian|Merchant|ithorian";
++		r.st = st;
++		r.num = n;
++		OWL_Plan(r);
++	}
++
++	void OWL_PlanEinfach(const char* qname, const int qi, const char* titel, const char* zshow, const char* feind,
++		const owl_def_t* st, const int n)
++	{
++		owl_req_t r;
++		memset(&r, 0, sizeof r);
++		r.quest = qi;
++		r.qname = qname;
++		r.target = qname;
++		r.ab = 1;
++		r.bis = 1;
++		r.titel = titel;
++		r.ziel_show = zshow;
++		r.feind = feind;
++		r.feind_seite = "bande";
++		r.freund = "";
++		r.freund_seite = "keine";
++		r.zeuge = "Prisoner|human_merc_key|Rodian|Merchant|ithorian";
++		r.st = st;
++		r.num = n;
++		OWL_Plan(r);
++	}
++
 +	owq_quest_t* OWS_SynBuild(const owb_auftrag_t& a);
 +	owq_quest_t* OWF_Build(const owb_auftrag_t& a)
 +	{
@@ -15309,11 +17143,14 @@ index 0000000..bb46d66
 +		}
 +		if (!Q_stricmp(ziel, here) && sp != 1) // v2.35: Grievous is there already (giver on his flagship)
 +		{
++			OWE_LevelPlan(a, z, qi, f.show, last_main); // v2.39: the map is the mission (before the figures are placed)
 +			const bool gnade = z->typ == OWE_AUS && wendung == 3; // twist: he begs for mercy (talks first)
 +			const bool reden = z->typ == OWE_LEBEND || z->typ == OWE_FALLE || gnade || sp;
 +			OW_AddFixedNear(OWQ_Rot(OWE_KorribanTypes(OWQ_Garde(z->types)), qi), a.name, f.show, reden ? "wache" : "gegner", gnade ? "keine" : z->seite, qi, 3,
 +				last_main, nullptr);
-+			for (int w = 0; w < z->wachen; w++)
++			// v2.39: at the end the target has at most 2 bodyguards (the trap keeps its 3), the rest stands on the way
++			const int wn = z->typ == OWE_FALLE || z->wachen < 2 ? z->wachen : 2;
++			for (int w = 0; w < wn; w++)
 +			{
 +				OW_AddFixedNear(OWQ_Rot(OWE_KorribanTypes(OWQ_Garde(z->wtypes)), qi + w), va("w%s_%d", a.name, w + 1), nullptr,
 +					z->typ == OWE_FALLE || gnade ? "wache" : "gegner", gnade ? "keine" : z->wseite, qi, 3,
@@ -15404,6 +17241,21 @@ index 0000000..bb46d66
 +		const char* wach_typen = r >= 0 ? OW_SynTypen(r, true) : "human_merc";
 +		if (!Q_stricmp(map, level.mapname))
 +		{
++			// v2.39: every syndicate job is a level too
++			static const owl_def_t syn_st[5][3] = {
++				{ { OWL_KAMPF, "Ein Posten der Konkurrenz." }, { OWL_PATROUILLE, "Ihre Leute gehen Streife." }, { OWL_KAMPF, "Ihr letzter Posten." } },
++				{ { OWL_KONTROLLE, "\"Das ist jetzt unser Revier. Was willst du?\"" }, { OWL_ZEUGE, "Der Haendler fluestert: \"Er kassiert hinten im Hof. Er hat Leute dabei.\"" }, { OWL_KAMPF, "" } },
++				{ { OWL_SABOTAGE, "Das Waffenlager ist vermint. Sie haben es bemerkt!" }, { OWL_HINTERHALT, "" }, { 0, nullptr } },
++				{ { OWL_ZEUGE, "\"Der Verraeter? Er packt gerade. Er will heute Nacht weg. Da hinten.\"" }, { OWL_KURIER, "Sein Bote ist tot. Auf dem Datapad: die Namen, die er verkaufen wollte. +60 Credits." }, { 0, nullptr } },
++				{ { OWL_KONTROLLE, "\"Der Schuldner steht unter unserem Schutz.\"" }, { OWL_KAMPF, "" }, { 0, nullptr } } };
++			const int ji = static_cast<int>(&j - ows_jobs);
++			const owl_def_t* sst = syn_st[ji >= 0 && ji < 5 ? ji : 0];
++			int sn = 0;
++			while (sn < 3 && sst[sn].block)
++			{
++				sn++;
++			}
++			OWL_PlanEinfach(a.name, qi, q->title, f.show, wach_typen, sst, sn);
 +			OW_AddFixedNear(ziel_typen, a.name, f.show, "gegner", "bande", qi, 1, 1, nullptr);
 +			for (int w = 0; w < j.wachen; w++)
 +			{
@@ -15452,6 +17304,14 @@ index 0000000..bb46d66
 +		const int qi = static_cast<int>(q - owq);
 +		if (!Q_stricmp(o.map, level.mapname))
 +		{
++			// v2.39 (Expertenrunde 9): the target is no longer in sight when you arrive. A witness, his lookouts, his
++			// runner, then him.
++			static char ztext[256];
++			Q_strncpyz(ztext, va("\"%s? Den hab ich gesehen. Er versteckt sich weiter hinten und hat Leute bei sich.\"", o.name),
++				sizeof ztext);
++			const owl_def_t kst[3] = { { OWL_ZEUGE, ztext }, { OWL_PATROUILLE, "Seine Aufpasser gehen Streife." },
++				{ OWL_KURIER, "Sein Laeufer ist tot. Das Datapad zeigt, wo er sich verkrochen hat. +60 Credits." } };
++			OWL_PlanEinfach(a.name, qi, q->title, o.name, o.wart->types, kst, 3);
 +			OW_AddFixedNear(o.art->types, a.name, o.name, o.gefaehrlich ? "gegner" : "wache", "bande", qi, 1, 1, nullptr);
 +			for (int w = 0; w < o.wachen; w++)
 +			{
@@ -16443,8 +18303,15 @@ index 0000000..bb46d66
 +}
 +
 +// "einsatz neu|bericht|gefangen|gnade|falle"
++extern bool OWL_Command(const char* what, int npc);
++extern int OWL_Check(const char* what, int npc);
++extern const char* OWL_Text(int n);
 +void OWE_Command(const char* what, const int npc)
 +{
++	if (OWL_Command(what, npc))
++	{
++		return; // v2.39 a station figure of the mission level
++	}
 +	if (!Q_stricmp(what, "neu"))
 +	{
 +		OWF_Neu(0, false);
@@ -16523,6 +18390,13 @@ index 0000000..bb46d66
 +// "braucht einsatz frei|bericht|lebend|gnade|falle"
 +bool OWE_Check(const char* what, const int npc)
 +{
++	{
++		const int l = OWL_Check(what, npc); // v2.39 "braucht einsatz ausweis|droide"
++		if (l >= 0)
++		{
++			return l != 0;
++		}
++	}
 +	if (!Q_stricmp(what, "frei"))
 +	{
 +		return OWF_Active() < 0;
@@ -17674,6 +19548,11 @@ index 0000000..bb46d66
 +			rep = va("%d", OWS_Wert(nm));
 +			skip = static_cast<int>(e - p) + 1;
 +		}
++		else if (!Q_stricmpn(p, "$ltext", 6))
++		{
++			rep = OWL_Text(npc); // v2.39 what a station figure tells
++			skip = 6;
++		}
 +		else if (!Q_stricmpn(p, "$vtext", 6))
 +		{
 +			rep = OWV_Text();
@@ -17856,6 +19735,19 @@ index 0000000..bb46d66
 +				owq_mk_on = owq_mk_here = true;
 +				owq_mk_kopf = q.contract;
 +			}
++		}
++	}
++	{
++		// v2.39: while a mission level runs, the marker shows the next station on the way
++		extern bool OWL_Marker(vec3_t pos, char* text, int size);
++		vec3_t lp;
++		char lt[192];
++		if (OWL_Marker(lp, lt, sizeof lt))
++		{
++			VectorCopy(lp, owq_mk_pos);
++			Q_strncpyz(owq_mk_text, lt, sizeof owq_mk_text);
++			owq_mk_on = owq_mk_here = true;
++			owq_mk_kopf = false;
 +		}
 +	}
 +	if (!owq_mk_on && other[0])
