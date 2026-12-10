@@ -15768,10 +15768,10 @@ index 0000000..0924671
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..442e976
+index 0000000..d016c6e
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,7277 @@
+@@ -0,0 +1,7364 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -16979,6 +16979,11 @@ index 0000000..442e976
 +		"Separatisten" };
 +	const char* owf_ruf[8] = { "hutten", "imperium", "rebellen", "jedi", "jedi", "sith", "imperium", "separatisten" };
 +	// eras: 1 = Klonkriege, 2 = nach Order 66, 4 = Imperium
++	const char* owf_namen2[] = { "Kael Venn", "Tarsa Vell", "Doran Kest", "Mira Talon", "Joss Arden", "Ilen Draak", "Rhen Sallo",
++		"Vesh Taran", "Corin Dax", "Lyra Senn", "Bren Okara", "Sela Marn", "Toma Rusk", "Venna Kor", "Hadrik Vole", "Nyla Tesh",
++		"Garm Ostrin", "Ziva Rell", "Dace Morrow", "Kira Lunn", "Orsk Valen", "Teela Varr", "Jaro Fenn", "Liss Andro",
++		"Pell Grast", "Uma Corvane", "Rask Dorne", "Ysolde Kai", "Marek Tolle", "Sabe Orin", "Fenn Rakos", "Tula Marsk",
++		"Vorn Daska", "Elia Quell", "Hoban Strake", "Nessa Dray", "Kord Bastin", "Ryla Venn", "Seth Arvo", "Dalla Keen" };
 +	const char* owf_namen[] = { "Kael Venn", "Tarsa Vell", "Doran Kest", "Mira Talon", "Joss Arden", "Ilen Draak", "Rhen Sallo",
 +		"Vesh Taran", "Corin Dax", "Lyra Senn" };
 +
@@ -17176,6 +17181,7 @@ index 0000000..442e976
 +		int pools;           // where he hides
 +		const char* ding;    // recover: what to take from him
 +		int spezial;         // v2.35 story finale: 1 Grievous' test, 2 Ventress, 3 Die Schattenhand (Mustafar)
++		int neu;             // v2.40f: only for orders given from v2.40f on (old saved orders keep their template)
 +	};
 +	// fraktion: 1 Imperium, 2 Rebellen, 3 Jedi im Exil, 4 Jedi-Orden, 5 Sith, 6 Inquisitorius
 +	const owe_tpl_t owe_tpl[] = {
@@ -17211,6 +17217,17 @@ index 0000000..442e976
 +		{ 5, 4, OWE_AUS, "Der Rebellenfuehrer", "Ein Rebellenfuehrer verhoehnt das Imperium. Bring mir sein Ende.", "Rebellen-Anfuehrer", "rebel2|rebel", "rebellen", "rebel2|rebel", "rebellen", 2, K_STADT | K_REB, nullptr },
 +		{ 5, 6, OWE_AUS, "Der Ueberlebende", "Ein Jedi lebt noch. Toete ihn und beweise deine Staerke.", "Jedi-Ueberlebender", OWE_JEDI, "jedi", "", "keine", 0, K_VERSTECK, nullptr },
 +		{ 5, 6, OWE_BERGEN, "Kyber bluten lassen", "Ein Hehler verkauft Kyberkristalle an Jedi-Fluechtlinge. Nimm ihm einen ab. Ein Sith laesst seinen Kristall selbst bluten.", "Kristall-Hehler", OWE_HEHLER, "bande", OWE_SCHLAEGER, "bande", 2, K_STADT | K_WILD, "Kyberkristall" },
++		// v2.40f (Joel 10.12.: chapter after chapter only "Kyber bluten lassen"): after Order 66 the Sith had only 2 orders, and
++		// "Der Ueberlebende" needs a hideout map, so on Coruscant/Bespin it was always the Kyber order. Six more (lore: the
++		// Emperor's hand hunts the last Separatists, deserting clones, the Petition of the 2000, force-sensitives; Sidious
++		// tests his apprentices with traps).
++		{ 5, 2, OWE_AUS, "Die letzten Separatisten", "Die Konfoederation ist zerschlagen, doch ein Separatisten-Offizier sammelt Soeldner um sich. Der Imperator duldet keine Reste. Beende es.", "Separatisten-Loyalist", "human_merc_key|Rodian", "bande", OWE_SCHLAEGER, "bande", 3, K_STADT | K_WILD, nullptr, 0, 1 },
++		{ 5, 2, OWE_AUS, "Der Klon, der nicht gehorcht", "Ein Klon hat Order 66 verweigert und ist desertiert. Ein Soldat, der nicht gehorcht, ist eine Seuche. Finde ihn.", "Klon-Deserteur", "md_clo_212th|md_clo_red_player", "keine", OWE_SCHLAEGER, "bande", 2, K_STADT | K_VERSTECK, nullptr, 0, 1 },
++		{ 5, 2, OWE_LEBEND, "Die Petition der Zweitausend", "Ein Senator der Petition der Zweitausend trifft sich heimlich mit Verschwoerern. Bring ihn mir. Lebend. Er wird reden.", "Senator", "human_merc_key|Merchant", "keine", OWE_SCHLAEGER, "bande", 2, K_STADT, nullptr, 0, 1 },
++		{ 5, 4, OWE_LEBEND, "Der Verschwoerer im Senat", "Ein Senator versorgt die Rebellen mit Geld und Namen. Bring ihn mir lebend. Er wird mir alle Namen nennen.", "Senator", "human_merc_key|Merchant", "keine", "rebel2|rebel", "rebellen", 2, K_STADT, nullptr, 0, 1 },
++		{ 5, 6, OWE_BERGEN, "Das Holocron aus dem Tempel", "Aus dem gepluenderten Jedi-Tempel wurde ein Holocron verkauft. Es gehoert dem Imperator. Hol es zurueck.", "Hehler", OWE_HEHLER, "bande", OWE_SCHLAEGER, "bande", 2, K_STADT, "Holocron", 0, 1 },
++		{ 5, 6, OWE_FALLE, "Die Pruefung des Meisters", "Ein Kopfgeldjaeger hat einen Auftrag auf dich angenommen. Ich weiss davon. Triff ihn. Zeig mir, dass du es wert bist.", "Kopfgeldjaeger", "Trandoshan|human_merc|Rodian", "bande", "Trandoshan|human_merc", "bande", 3, K_STADT, nullptr, 0, 1 },
++		{ 5, 6, OWE_LEBEND, "Ein Funke der Macht", "Ein Machtsensitiver versteckt sich vor dem Imperium. Bring ihn mir lebend. Vielleicht wird ein Werkzeug aus ihm.", "Machtsensitiver", "human_merc_key|Merchant|Rodian", "keine", OWE_SCHLAEGER, "bande", 2, K_STADT | K_VERSTECK, nullptr, 0, 1 },
 +		// Inquisitorius
 +		{ 6, 6, OWE_AUS, "Die Machtsignatur", "Eine Machtsignatur wurde gespuert. Finde den Jedi und vernichte ihn.", "Jedi-Ueberlebender", OWE_JEDI, "jedi", "", "keine", 0, K_VERSTECK, nullptr },
 +		{ 6, 6, OWE_AUS, "Meister im Versteck", "Ein Jedi-Meister versteckt sich mit Beschuetzern. Kein Jedi entkommt dem Inquisitorius.", "Jedi-Meister im Versteck", "md_jedimaster3_jt|md_jedimaster5_jt|md_jed4|md_jed15|md_jed1|md_jed_nikto_robed|md_jediveteran3_jt", "jedi", "rebel2|Weequay|human_merc", "bande", 2, K_VERSTECK, nullptr },
@@ -17426,18 +17443,26 @@ index 0000000..442e976
 +		return h;
 +	}
 +
++	// v2.40f: seeds with bit 30 carry the chosen template ((seed >> 16) & 0x3fff) and see the new templates too.
++	// Older seeds (all below 32769) pick as before, without the new ones, so a running order keeps its template.
++	constexpr unsigned OWF_SEED_NEU = 0x40000000u;
 +	const owe_tpl_t* OWF_Pick(const unsigned seed, const int fraktion)
 +	{
-+		const owe_tpl_t* c[32];
++		const owe_tpl_t* c[64];
 +		int n = 0;
++		const bool neu = (seed & OWF_SEED_NEU) != 0;
 +		for (const auto& z : owe_tpl)
 +		{
-+			if (z.fraktion == fraktion && z.eras & OWF_EraBit() && n < 32)
++			if (z.fraktion == fraktion && z.eras & OWF_EraBit() && (neu || !z.neu) && n < 64)
 +			{
 +				c[n++] = &z;
 +			}
 +		}
-+		return n ? c[seed % n] : nullptr;
++		if (!n)
++		{
++			return nullptr;
++		}
++		return neu ? c[((seed >> 16) & 0x3fffu) % static_cast<unsigned>(n)] : c[seed % n];
 +	}
 +
 +	const char* OWE_Karte(const unsigned seed, const unsigned salt, int pools, const char* not1, const char* not2,
@@ -17820,6 +17845,28 @@ index 0000000..442e976
 +		{ "Kyber bluten lassen", { { OWL_KONTROLLE, "Der Tuersteher: \"Was willst du hier?\"" },
 +			{ OWL_KAMPF, "Die Leute des Hehlers." },
 +			{ OWL_FINALE, "Der Kristall in deiner Hand singt. Du zwingst ihn zu schweigen, bis er rot glueht." } } },
++		// v2.40f new Sith orders
++		{ "Die letzten Separatisten", { { OWL_FUND, "Eine alte Fahne der Konfoederation, frisch aufgehaengt. Sie glauben noch daran." },
++			{ OWL_KAMPF, "Seine Soeldner." },
++			{ OWL_TERMINAL, "Ein Funkspruch: \"Der Kommandant wartet hinten. Keine Kapitulation.\"" } } },
++		{ "Der Klon, der nicht gehorcht", { { OWL_ZEUGE, "\"Ein Klon? Er hat die Ruestung schwarz uebermalt. Er ist da hinten.\"" },
++			{ OWL_FUND, "Ein abgelegter Helm. Darin ein zerkratzter Chip." },
++			{ OWL_HINTERHALT, "Die Leute, die ihn verstecken!" } } },
++		{ "Die Petition der Zweitausend", { { OWL_KONTROLLE, "\"Ein privates Treffen. Wer schickt dich?\"" },
++			{ OWL_TERMINAL, "Eine Namensliste. Zweitausend Unterschriften. Er steht ganz oben." },
++			{ OWL_PATROUILLE, "Seine Leibwache." } } },
++		{ "Der Verschwoerer im Senat", { { OWL_KONTROLLE, "\"Der Senator empfaengt heute niemanden.\"" },
++			{ OWL_TERMINAL, "Ueberweisungen an Tarnfirmen. Das Geld geht an die Rebellen." },
++			{ OWL_KAMPF, "Rebellen, die ihn schuetzen." } } },
++		{ "Das Holocron aus dem Tempel", { { OWL_KAMPF, "Ein Posten des Hehlers." },
++			{ OWL_FUND, "Ein leerer Kasten mit dem Siegel des Jedi-Tempels." },
++			{ OWL_FINALE, "Das Holocron ist kalt in deiner Hand. Es weiss, wem du dienst." } } },
++		{ "Die Pruefung des Meisters", { { OWL_ZEUGE, "\"Ein Jaeger hat nach dir gefragt. Er wartet da hinten.\"" },
++			{ OWL_PATROUILLE, "Seine Partner." },
++			{ OWL_FINALE, "Der Meister hat dich gesehen. Er sagt nichts. Das ist sein Lob." } } },
++		{ "Ein Funke der Macht", { { OWL_FUND, "Kisten schweben einen Fingerbreit ueber dem Boden. Er war hier." },
++			{ OWL_ZEUGE, "\"Lass ihn in Ruhe! Er hat niemandem etwas getan.\"" },
++			{ OWL_KAMPF, "Die Leute, die ihn verstecken." } } },
 +		// Inquisitorius
 +		{ "Die Machtsignatur", { { OWL_FUND, "Die Signatur ist hier am staerksten. Ein Abdruck in der Macht, wie eine Narbe." },
 +			{ OWL_ZEUGE, "\"Ein Fremder... Er hat einen Jungen geheilt, mit blossen Haenden. Er ist da hinten.\"" },
@@ -18211,6 +18258,19 @@ index 0000000..442e976
 +		const char* falsch = OWE_Karte(a.seed, 4, K_STADT | K_WILD, ziel, spur, planet);
 +		const char* nm = owf_namen[(h >> 16) % (sizeof owf_namen / sizeof owf_namen[0])];
 +		const char* inm = owf_namen[(h >> 20) % (sizeof owf_namen / sizeof owf_namen[0])];
++		if (a.seed & OWF_SEED_NEU)
++		{
++			// v2.40f (Joel: always the same names): 40 names instead of 10, target and informant never the same
++			constexpr unsigned nn = sizeof owf_namen2 / sizeof owf_namen2[0];
++			const unsigned i1 = (h >> 16) % nn;
++			unsigned i2 = (h >> 22) % nn;
++			if (i2 == i1)
++			{
++				i2 = (i2 + 7) % nn;
++			}
++			nm = owf_namen2[i1];
++			inm = owf_namen2[i2];
++		}
 +		const int sp = z->spezial;
 +		// 0 none, 1 rival, 2 betrayal, 3 mercy (v2.35: written story finales have no random twist)
 +		const int wendung = sp ? 0 : static_cast<int>((h >> 4) % 4);
@@ -19055,17 +19115,44 @@ index 0000000..442e976
 +	// v2.34: the Force trail of this planet is complete: this order leads to the Jedi's hiding place
 +	const bool jagd = !frei && planet >= 0 && (k == 1 || k == 5 || k == 6) && OWF_EraBit() != 1 && OWQ_SpurWert(planet) >= 100 &&
 +		!(nr == OWE_KAP_LEN && OWE_Finale(k, kap));
-+	if (planet >= 0)
 +	{
-+		// a target that fits the planet (a Rebel leader is not hiding in a Sith tomb)
-+		for (int t = 0; t < 64; t++)
++		// v2.40f (Joel 10.12.: always "Kyber bluten lassen"): verified, the old loop rolled seeds over a pool of only 2
++		// Sith orders after Order 66, one of them needs a hideout map. Now: all orders of the faction, the last two given
++		// are skipped, then the ones that fit the planet (a Rebel leader is not hiding in a Sith tomb).
++		const owe_tpl_t* c[64];
++		int n = 0;
++		for (const auto& z : owe_tpl)
 +		{
-+			const owe_tpl_t* z = OWF_Pick(seed, k);
-+			if (z && (OWE_PlanetHatPool(planet, z->pools) || t >= 40) && (!jagd || !Q_stricmp(z->types, OWE_JEDI)))
++			if (z.fraktion == k && z.eras & OWF_EraBit() && n < 64)
 +			{
-+				break;
++				c[n++] = &z;
 +			}
-+			seed = static_cast<unsigned>(Q_irand(1, 0x7fffffff));
++		}
++		const int l1 = OWS_Wert(va("ftpl1_%d", k));
++		const int l2 = OWS_Wert(va("ftpl2_%d", k));
++		int ok[64];
++		int m = 0;
++		for (int pass = 0; pass < 4 && !m; pass++)
++		{
++			for (int i = 0; i < n; i++)
++			{
++				const int gi_ = static_cast<int>(c[i] - owe_tpl) + 1;
++				const bool frisch = gi_ != l1 && gi_ != l2;
++				const bool passt = planet < 0 || OWE_PlanetHatPool(planet, c[i]->pools);
++				const bool jagd_ok = !jagd || !Q_stricmp(c[i]->types, OWE_JEDI);
++				if ((pass == 0 && frisch && passt && jagd_ok) || (pass == 1 && passt && jagd_ok) || (pass == 2 && jagd_ok) ||
++					pass == 3)
++				{
++					ok[m++] = i;
++				}
++			}
++		}
++		if (m)
++		{
++			const int i = ok[Q_irand(0, m - 1)];
++			OWS_SetWert(va("ftpl2_%d", k), l1);
++			OWS_SetWert(va("ftpl1_%d", k), static_cast<int>(c[i] - owe_tpl) + 1);
++			seed = OWF_SEED_NEU | static_cast<unsigned>(i) << 16 | static_cast<unsigned>(Q_irand(0, 0x7fff));
 +		}
 +	}
 +	const int id = OWS_Wert("naechster") + 1;
