@@ -150,10 +150,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..f5f3a0f
+index 0000000..9bd259c
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,9895 @@
+@@ -0,0 +1,9956 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -211,6 +211,7 @@ index 0000000..f5f3a0f
 +void OWL_Think(gentity_t* player);
 +void OWL_Reset();
 +const char* OWL_FigName(int n);
++bool OWL_Konsole(const char* cmd); // v2.40 "Station hier setzen" (star map)
 +extern void OWS_AddDing(const char* name, int n);
 +extern int OWS_GetWert(const char* name);
 +extern void OWF_Befehl();
@@ -4077,10 +4078,51 @@ index 0000000..f5f3a0f
 +		}
 +	}
 +
++	// v2.40 (Joel: stormtroopers in the Clone Wars on Tatooine, Sith campaign): stormtroopers and Imperial officers
++	// did not exist before Order 66. The map's own NPCs of these types go in era 1 on every map, like an "entferne" line.
++	// Inquisitors, Vader, Royal Guards and Sith stay (heroes and guards of the Senate exist in the Clone Wars).
++	bool OW_IstImperialerTruppler(const char* typ)
++	{
++		if (!typ || !typ[0])
++		{
++			return false;
++		}
++		char t[64];
++		Q_strncpyz(t, typ, sizeof t);
++		Q_strlwr(t);
++		if (strstr(t, "clo") || strstr(t, "clone"))
++		{
++			return false; // clone troopers (md_clo_*, shadowclone) belong to the Clone Wars
++		}
++		static const char* keys[] = { "storm", "stofficer", "stcommander", "stshock", "scouttrooper", "snowtrooper",
++			"sandtrooper", "deathtrooper", "shoretrooper", "tanktrooper", "swamptrooper", "rockettrooper", "evotrooper",
++			"shadowtrooper", "purge", "impofficer", "impcommander", "impworker", "imperial", "501st_st", "tiepilot",
++			"tie_pilot", "atatpilot", "atat_pilot" };
++		for (const char* k : keys)
++		{
++			if (strstr(t, k))
++			{
++				return true;
++			}
++		}
++		const size_t len = strlen(t);
++		if (len > 3 && !strcmp(t + len - 3, "_ts"))
++		{
++			return true; // Triton Squad
++		}
++		// Joel's MatGaunt stormtrooper models: ST, ST_shock, ST_sandtrooper, ST_Officer
++		return !strcmp(t, "st") || !strncmp(t, "st_", 3);
++	}
++
++	bool OW_KlonkriegsRegel()
++	{
++		return ow_aera && ow_aera->integer == 1;
++	}
++
 +	// the map's own NPCs that don't fit (entferne lines), also vehicles that are rented later
 +	void OW_EntferneThink()
 +	{
-+		if ((ow_num_entferne <= 0 && ow_fz_haufen <= 0) || level.time < ow_next_entferne)
++		if ((ow_num_entferne <= 0 && ow_fz_haufen <= 0 && !OW_KlonkriegsRegel()) || level.time < ow_next_entferne)
 +		{
 +			return;
 +		}
@@ -4141,6 +4183,17 @@ index 0000000..f5f3a0f
 +			if (e->m_pVehicle && e->m_pVehicle->m_pPilot)
 +			{
 +				continue; // somebody rides it
++			}
++			if (OW_KlonkriegsRegel() && e->client && OW_IstImperialerTruppler(e->NPC_type))
++			{
++				gi.Printf("[OpenWorld] Klonkriege: karteneigener %s entfernt (keine Sturmtruppler vor Order 66)\n", e->NPC_type);
++				if (e->NPC && e->NPC->tempGoal)
++				{
++					G_FreeEntity(e->NPC->tempGoal);
++					e->NPC->tempGoal = nullptr;
++				}
++				G_FreeEntity(e);
++				continue;
 +			}
 +			for (int k = 0; k < ow_num_entferne; k++)
 +			{
@@ -7410,6 +7463,10 @@ index 0000000..f5f3a0f
 +			}
 +			OW_RestorePlayer(&g_entities[0]);
 +		}
++		if ((ow_num_types <= 0 || ow_num_spots <= 0) && OW_KlonkriegsRegel())
++		{
++			OW_EntferneThink(); // v2.40: also on maps without our lists (mission maps): no stormtroopers before Order 66
++		}
 +	}
 +	if (!ow_aktiv || !ow_aktiv->integer || ow_num_types <= 0 || ow_num_spots <= 0)
 +	{
@@ -7839,6 +7896,10 @@ index 0000000..f5f3a0f
 +// ----------------------------------------------------------------------
 +bool OW_ConsoleCommand(const char* cmd)
 +{
++	if (OWL_Konsole(cmd))
++	{
++		return true;
++	}
 +	if (!Q_stricmp(cmd, "ow_hier"))
 +	{
 +		const gentity_t* player = &g_entities[0];
@@ -13392,10 +13453,10 @@ index 0000000..5b35d3d
 +void OWL_Plan(const owl_req_t& r);
 diff --git a/code/game/g_openworld_level.inc b/code/game/g_openworld_level.inc
 new file mode 100644
-index 0000000..134ae1f
+index 0000000..301517f
 --- /dev/null
 +++ b/code/game/g_openworld_level.inc
-@@ -0,0 +1,1505 @@
+@@ -0,0 +1,1790 @@
 +// ======================================================================
 +// v2.39 (Joel 10.12.2026, Expertenrunde 9): missions as Raven levels. Included at the end of g_openworld.cpp
 +// (same unit: uses the walk net, the spawner and the arrays of the open world directly).
@@ -13445,6 +13506,9 @@ index 0000000..134ae1f
 +		bool schleich_alle; // every patrol passed unseen
 +		int patrouillen, erledigt, uebersprungen;
 +		bool final15;
++		bool verkleidet;   // v2.40: wears the guards' uniform from a find (bluff at the checkpoint is safe)
++		int tote;          // v2.40: people of the level who died (0 at the end = mercy bonus)
++		int gespawnt;      // v2.40: enemies who came at all
 +		bool benutzt; // candidate: was the level already on this map visit
 +		int kand;     // which candidate it came from
 +	};
@@ -13460,6 +13524,7 @@ index 0000000..134ae1f
 +	short owl_adist[OW_MAX_SPOTS];
 +	short owl_par[OW_MAX_SPOTS];
 +	bool owl_use = false;
++	bool owl_tot_gezaehlt[MAX_GENTITIES]; // v2.40: dead of this level already counted
 +
 +	const char* OWL_BlockName(const int b)
 +	{
@@ -13636,6 +13701,7 @@ index 0000000..134ae1f
 +		{
 +			owl_mine[e->s.number] = true;
 +			s.ents[s.num++] = e->s.number;
++			owl.gespawnt++;
 +		}
 +	}
 +
@@ -13683,6 +13749,73 @@ index 0000000..134ae1f
 +		e->NPC->goalEntity = nullptr;
 +	}
 +
++	// ---------------- v2.40: stations set by hand (star map "Station hier setzen") ----------------
++	// openworld/MAP_stationen.txt: "station X Y Z" in walking order, "ziel X Y Z" = where the target stands.
++	// When a map has them, the level uses them instead of the automatic way (Joel: bad places can be fixed by hand).
++	constexpr int OWL_HAND = 8;
++	vec3_t owl_hand[OWL_HAND];
++	int owl_nhand = -1; // -1 = not read yet on this map
++	vec3_t owl_hand_ziel;
++	bool owl_hand_hat_ziel = false;
++
++	const char* OWL_HandFile()
++	{
++		return va("openworld/%s_stationen.txt", level.mapname);
++	}
++
++	void OWL_HandLaden()
++	{
++		if (owl_nhand >= 0)
++		{
++			return;
++		}
++		owl_nhand = 0;
++		owl_hand_hat_ziel = false;
++		char* buf = nullptr;
++		const long len = gi.FS_ReadFile(OWL_HandFile(), reinterpret_cast<void**>(&buf));
++		if (len <= 0 || !buf)
++		{
++			return;
++		}
++		const char* p = buf;
++		while (*p)
++		{
++			char line[256];
++			int n = 0;
++			while (*p && *p != '\n' && *p != '\r' && n < 255)
++			{
++				line[n++] = *p++;
++			}
++			line[n] = 0;
++			while (*p == '\n' || *p == '\r')
++			{
++				p++;
++			}
++			char w[32];
++			float x, y, z;
++			if (sscanf(line, "%31s %f %f %f", w, &x, &y, &z) != 4)
++			{
++				continue;
++			}
++			if (!Q_stricmp(w, "station") && owl_nhand < OWL_HAND)
++			{
++				VectorSet(owl_hand[owl_nhand], x, y, z);
++				owl_nhand++;
++			}
++			else if (!Q_stricmp(w, "ziel"))
++			{
++				VectorSet(owl_hand_ziel, x, y, z);
++				owl_hand_hat_ziel = true;
++			}
++		}
++		gi.FS_FreeFile(buf);
++		if (owl_nhand || owl_hand_hat_ziel)
++		{
++			gi.Printf("[OpenWorld] %s: %d Stationen von Hand%s\n", level.mapname, owl_nhand,
++				owl_hand_hat_ziel ? ", Ziel von Hand" : "");
++		}
++	}
++
 +	// ---------------- the route ----------------
 +	int OWL_Score(const int block, const int si)
 +	{
@@ -13715,6 +13848,7 @@ index 0000000..134ae1f
 +	void OWL_Build(const gentity_t* player)
 +	{
 +		owl.built = true;
++		memset(owl_tot_gezaehlt, 0, sizeof owl_tot_gezaehlt);
 +		const int a = OW_NearestSpot(player->currentOrigin);
 +		if (a < 0 || ow_num_spots <= 0)
 +		{
@@ -13744,7 +13878,9 @@ index 0000000..134ae1f
 +		}
 +		// the target stands far away, but not beyond ~10000 units of walking (huge desert maps)
 +		const int cap = maxd > 80 ? 80 : maxd;
-+		if (cap < 8)
++		OWL_HandLaden(); // v2.40: stations set by hand on this map
++		const bool hand = owl_nhand > 0 || owl_hand_hat_ziel;
++		if (cap < 8 && !hand)
 +		{
 +			owl.failed = true; // a small duel map: the old way (target near the arrival)
 +			OW_Debug("Einsatz-Level: Karte zu klein (%d Schritte), Ziel wie frueher", maxd);
@@ -13763,11 +13899,20 @@ index 0000000..134ae1f
 +				cand[nc++] = si;
 +			}
 +		}
-+		if (nc)
++		if (owl_hand_hat_ziel)
++		{
++			const int zs = OW_NearestSpot(owl_hand_ziel);
++			ziel = zs >= 0 && owl_adist[zs] >= 0 ? zs : -1;
++			if (ziel < 0)
++			{
++				ziel = nc ? cand[h % nc] : -1;
++			}
++		}
++		else if (nc)
 +		{
 +			ziel = cand[h % nc];
 +		}
-+		else
++		if (ziel < 0)
 +		{
 +			for (int si = 0; si < ow_num_spots; si++)
 +			{
@@ -13800,7 +13945,7 @@ index 0000000..134ae1f
 +		int n = 0;
 +		int blocks[OWL_ST];
 +		char texts[OWL_ST][256];
-+		const int maxn = L / 8 < 1 ? 1 : L / 8;
++		const int maxn = owl_nhand > 0 ? owl_nhand : L / 8 < 1 ? 1 : L / 8;
 +		int drop = owl.ndef - maxn;
 +		for (int k = 0; k < owl.ndef; k++)
 +		{
@@ -13871,12 +14016,28 @@ index 0000000..134ae1f
 +			vec3_t to;
 +			VectorSubtract(ow_spots[route[idx[k] > 0 ? idx[k] - 1 : 0]], s.pos, to);
 +			s.yaw = vectoyaw(to); // looks back towards the way the player comes
++			if (owl_nhand > 0 && k < owl_nhand)
++			{
++				// v2.40: Joel set this station by hand: exactly there
++				VectorCopy(owl_hand[k], s.pos);
++				const int hs = OW_NearestSpot(s.pos);
++				s.spot = hs;
++				s.adist = hs >= 0 && owl_adist[hs] >= 0 ? owl_adist[hs] : 30000; // unknown: "passed it" never fires
++				vec3_t next, mid;
++				VectorCopy(k + 1 < owl_nhand ? owl_hand[k + 1] : owl_hand_hat_ziel ? owl_hand_ziel : ow_spots[ziel], next);
++				VectorAdd(s.pos, next, mid);
++				VectorScale(mid, 0.5f, mid);
++				const int ms = OW_NearestSpot(mid);
++				VectorCopy(ms >= 0 ? ow_spots[ms] : next, s.pos2);
++				VectorSubtract(k > 0 ? owl_hand[k - 1] : player->currentOrigin, s.pos, to);
++				s.yaw = vectoyaw(to);
++			}
 +			if (s.block == OWL_PATROUILLE)
 +			{
 +				owl.patrouillen++;
 +			}
 +		}
-+		VectorCopy(ow_spots[ziel], owl.final_pos);
++		VectorCopy(owl_hand_hat_ziel ? owl_hand_ziel : ow_spots[ziel], owl.final_pos);
 +		owl.final_adist = owl_adist[ziel];
 +		{
 +			vec3_t to;
@@ -13886,8 +14047,8 @@ index 0000000..134ae1f
 +		owl.cur = 0;
 +		owl.schleich_alle = owl.patrouillen > 0;
 +		owl.helfer[0] = owl.helfer[1] = owl.eskorte = -1;
-+		gi.Printf("[OpenWorld] Einsatz-Level '%s': %d Abschnitte, Weg %d Schritte (%d Einheiten), Ziel bei %.0f %.0f %.0f\n",
-+			owl.titel, n, L, L * 128, owl.final_pos[0], owl.final_pos[1], owl.final_pos[2]);
++		gi.Printf("[OpenWorld] Einsatz-Level '%s': %d Abschnitte%s, Weg %d Schritte (%d Einheiten), Ziel bei %.0f %.0f %.0f\n",
++			owl.titel, n, hand ? " (von Hand gesetzt)" : "", L, L * 128, owl.final_pos[0], owl.final_pos[1], owl.final_pos[2]);
 +	}
 +
 +	bool OWL_Laeuft()
@@ -14004,6 +14165,72 @@ index 0000000..134ae1f
 +		return !(nah <= 5 && level.time - s.sicht > 6000);
 +	}
 +
++	// ---------------- v2.40: companions talk about the stations ----------------
++	// a living companion (not a faction troop) and his kind (j Jedi, s Sith, k clone, r rebel, i Empire, n other)
++	gentity_t* OWL_Begleiter(char& art)
++	{
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			gentity_t* e = &g_entities[i];
++			if (!ow_begl_slot[i] || !e->inuse || !e->client || e->health <= 0 || !e->fullName)
++			{
++				continue;
++			}
++			for (int k = 0; k < ow_num_begl; k++)
++			{
++				if (!OW_BeglIsTruppe(ow_begl[k].art) && !Q_stricmp(ow_begl[k].name, e->fullName))
++				{
++					art = ow_begl[k].art[0];
++					return e;
++				}
++			}
++		}
++		return nullptr;
++	}
++
++	void OWL_BeglSagt(const int block, const int k)
++	{
++		char art = 'n';
++		const gentity_t* b = OWL_Begleiter(art);
++		if (!b || (k % 2 && block != OWL_KONTROLLE))
++		{
++			return; // every second station only: no chatter
++		}
++		const int typ = block == OWL_KAMPF || block == OWL_HINTERHALT || block == OWL_HALTEN ? 0 :
++			block == OWL_PATROUILLE || block == OWL_KONTROLLE || block == OWL_KURIER ? 1 : 2;
++		static const char* j[3] = { "Ich spuere sie. Vorsicht, sie warten auf uns.", "Leise. Die Macht verbirgt uns, wenn wir es zulassen.",
++			"Hier ist etwas geschehen. Die Macht ist unruhig." };
++		static const char* si[3] = { "Endlich. Lass sie deinen Zorn spueren.", "Schleichen ist fuer Schwache. Aber gut, wie du willst.",
++			"Angst liegt in der Luft. Sie wissen, dass wir kommen." };
++		static const char* kl[3] = { "Kontakt voraus! Ich gebe dir Deckung.", "Streife voraus. Ich halte mich hinter dir, wie im Training.",
++			"Sieh dir das an. Das war kein Zufall." };
++		static const char* r[3] = { "Da vorne sind welche. Bleib in Deckung.", "Ruhig jetzt. Wir sind nur Haendler, klar?",
++			"Hm. Das sollten wir uns merken." };
++		static const char* im[3] = { "Feindkontakt. Ich decke die Flanke.", "Lassen Sie mich reden. Uniformen oeffnen Tueren.",
++			"Interessant. Das gehoert in den Bericht." };
++		static const char* n[3] = { "Aerger voraus. Ich bin bereit.", "Kein Laerm jetzt. Ich will heute noch bezahlt werden.",
++			"Schau mal. Da hat jemand Spuren hinterlassen." };
++		const char** t = art == 'j' ? j : art == 's' ? si : art == 'k' ? kl : art == 'r' ? r : art == 'i' ? im : n;
++		OW_Holonetz(va("^5%s:^7 \"%s\"", b->fullName, t[typ]));
++	}
++
++	// a companion of the guards' own side waves the player through (a clone at a clone checkpoint, ...)
++	bool OWL_BeglWinkt(owl_st_t& s)
++	{
++		char art = 'n';
++		const gentity_t* b = OWL_Begleiter(art);
++		if (!b || !art || !strchr("kirs", art) || OW_BeglSeite(&art) != OW_SeiteFromWord(owl.fseite))
++		{
++			return false;
++		}
++		static const char* worte[] = { "Ist gut, Bruder. Er gehoert zu mir. Befehl von oben.", "Ruhig. Wir sind auf derselben Seite.",
++			"Ich buerge fuer ihn. Lass uns durch." };
++		OW_Holonetz(va("^5%s:^7 \"%s\"", b->fullName, worte[art == 'k' ? 0 : art == 'r' ? 2 : 1]));
++		OW_Holonetz("^2KONTROLLPUNKT:^7 Der Posten nickt und winkt euch durch.");
++		s.durch = true;
++		return true;
++	}
++
 +	// ---------------- one station ----------------
 +	void OWL_Start(owl_st_t& s, const int k, gentity_t* player)
 +	{
@@ -14017,6 +14244,13 @@ index 0000000..134ae1f
 +		if (lange && ow_hartmax > 0 && level.time - s.warte > 30000 && s.block != OWL_VERBUENDET)
 +		{
 +			OWL_Fertig(s, k, true); // a map with a hard limit stays full: this station is left out, never piles up
++			return;
++		}
++		// v2.40: a station that can never start (its people are not installed, the player went past it, or 90 s of
++		// waiting) is left out instead of blocking the whole level
++		if (s.block != OWL_VERBUENDET && (OWL_Vorbei(s, 8) || (s.warte && level.time - s.warte > 90000)))
++		{
++			OWL_Fertig(s, k, true);
 +			return;
 +		}
 +		const char* fs = owl.fseite;
@@ -14173,6 +14407,7 @@ index 0000000..134ae1f
 +		}
 +		s.state = 1;
 +		s.t0 = s.t0 ? s.t0 : level.time;
++		OWL_BeglSagt(s.block, k); // v2.40
 +	}
 +
 +	void OWL_Run(owl_st_t& s, const int k, gentity_t* player)
@@ -14263,6 +14498,10 @@ index 0000000..134ae1f
 +				s.gesagt = true;
 +				OW_Holonetz(va("^3KONTROLLPUNKT:^7 %s (Sprich den Posten an: Benutzen.)",
 +					s.text[0] ? s.text : "\"Halt! Papiere!\""));
++				if (!OWL_BeglWinkt(s) && owl.verkleidet)
++				{
++					OW_Holonetz("^3VERKLEIDUNG:^7 Du traegst ihre Uniform. Sprich ihn an und waehle [Verkleidung].");
++				}
 +			}
 +			bool kampf = false;
 +			for (int i = 0; i < s.num; i++)
@@ -14435,6 +14674,21 @@ index 0000000..134ae1f
 +			if (pd < 230.0f)
 +			{
 +				OWL_Funk("SPUR", s.text);
++				// v2.40 disguise: a uniform of the guards lies here when a checkpoint of a uniformed side comes later
++				const int fsd = OW_SeiteFromWord(owl.fseite);
++				bool kontrolle = false;
++				for (int m = k + 1; m < owl.num; m++)
++				{
++					kontrolle |= owl.st[m].block == OWL_KONTROLLE;
++				}
++				if (kontrolle && !owl.verkleidet && (fsd == OW_SEITE_IMPERIUM || fsd == OW_SEITE_REPUBLIK ||
++					fsd == OW_SEITE_REBELLEN))
++				{
++					owl.verkleidet = true;
++					OW_Holonetz(fsd == OW_SEITE_REPUBLIK ? "^3FUND:^7 Daneben liegt eine Klonruestung, sauber gestapelt. Du ziehst sie an. Am Kontrollpunkt hilft das."
++						: fsd == OW_SEITE_IMPERIUM ? "^3FUND:^7 Daneben haengt eine Uniform der Garnison. Du ziehst sie an. Am Kontrollpunkt hilft das."
++						: "^3FUND:^7 Daneben liegt eine Jacke mit dem Abzeichen der Zelle. Du ziehst sie an. Am Kontrollpunkt hilft das.");
++				}
 +				OWL_Fertig(s, k, false);
 +			}
 +			else if (OWL_Vorbei(s, 10))
@@ -14504,6 +14758,22 @@ index 0000000..134ae1f
 +				OW_SendAway(owl.st[k].fig);
 +			}
 +		}
++		if (owl.gespawnt > 0 && owl.tote == 0)
++		{
++			// v2.40 mercy: nobody of the level died (sneaked, bluffed, talked, ran past)
++			lohn += 80;
++			const int fr = OW_Fraktion();
++			if (fr == 5 || fr == 6)
++			{
++				Q_strcat(buf, sizeof buf, " Ohne Tote: +80. Dein Meister nennt Gnade Schwaeche, aber die Arbeit ist sauber.");
++			}
++			else
++			{
++				Q_strcat(buf, sizeof buf, " GNADE, niemand ist gestorben: +80, Moral +1.");
++				const int m = gi.cvar("ow_moral", "0", CVAR_ARCHIVE)->integer + 1;
++				gi.cvar_set("ow_moral", va("%d", m > 100 ? 100 : m));
++			}
++		}
 +		if (lohn)
 +		{
 +			OWL_Credits(lohn);
@@ -14528,7 +14798,69 @@ index 0000000..134ae1f
 +	memset(owl_mine, 0, sizeof owl_mine);
 +	owl.quest = -1;
 +	owl_nkand = 0;
++	owl_nhand = -1; // v2.40: read the hand-set stations of the new map again
 +	OWL_SelectReset();
++}
++
++// v2.40 star map page 9: "Station hier", "Ziel hier", "Stationen loeschen" (saved per map, used by the next level)
++bool OWL_Konsole(const char* cmd)
++{
++	const bool station = !Q_stricmp(cmd, "ow_station_hier");
++	const bool ziel = !Q_stricmp(cmd, "ow_ziel_hier");
++	if (station || ziel)
++	{
++		const gentity_t* player = &g_entities[0];
++		if (!player->client)
++		{
++			return true;
++		}
++		OWL_HandLaden();
++		if (station && owl_nhand >= OWL_HAND)
++		{
++			OW_Holonetz(va("^1STATIONEN:^7 Diese Karte hat schon %d Stationen. Erst loeschen.", OWL_HAND));
++			return true;
++		}
++		const vec3_t& o = player->currentOrigin;
++		const char* line = va("%s %.0f %.0f %.0f\r\n", station ? "station" : "ziel", o[0], o[1], o[2]);
++		fileHandle_t f = 0;
++		gi.FS_FOpenFile(OWL_HandFile(), &f, FS_APPEND);
++		if (!f)
++		{
++			gi.Printf(S_COLOR_RED "[OpenWorld] Konnte %s nicht schreiben\n", OWL_HandFile());
++			return true;
++		}
++		gi.FS_Write(line, strlen(line), f);
++		gi.FS_FCloseFile(f);
++		if (station)
++		{
++			VectorCopy(o, owl_hand[owl_nhand]);
++			owl_nhand++;
++			OW_Holonetz(va("^3STATIONEN:^7 Station %d auf dieser Karte gesetzt. Sie gilt ab dem naechsten Einsatz hier.", owl_nhand));
++		}
++		else
++		{
++			VectorCopy(o, owl_hand_ziel);
++			owl_hand_hat_ziel = true;
++			OW_Holonetz("^3STATIONEN:^7 Hier steht ab dem naechsten Einsatz das Ziel.");
++		}
++		return true;
++	}
++	if (!Q_stricmp(cmd, "ow_stationen_loeschen"))
++	{
++		fileHandle_t f = 0;
++		gi.FS_FOpenFile(OWL_HandFile(), &f, FS_WRITE);
++		if (f)
++		{
++			const char* head = "# Einsatz-Stationen von Hand (Sternkarte Seite 9), in Laufreihenfolge\r\n";
++			gi.FS_Write(head, strlen(head), f);
++			gi.FS_FCloseFile(f);
++		}
++		owl_nhand = 0;
++		owl_hand_hat_ziel = false;
++		OW_Holonetz("^3STATIONEN:^7 Alle Stationen dieser Karte geloescht. Der Weg wird wieder automatisch gewaehlt.");
++		return true;
++	}
++	return false;
 +}
 +
 +namespace
@@ -14713,6 +15045,16 @@ index 0000000..134ae1f
 +		return;
 +	}
 +	owl.next_check = level.time + 1000;
++	for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++	{
++		// v2.40: count the dead of this level once (mercy bonus)
++		const gentity_t* e = &g_entities[i];
++		if (owl_mine[i] && !owl_tot_gezaehlt[i] && e->inuse && e->client && e->health <= 0)
++		{
++			owl_tot_gezaehlt[i] = true;
++			owl.tote++;
++		}
++	}
 +	if (!OWQ_FigureWanted(owl.quest, owl.ab, owl.bis))
 +	{
 +		if (owl.final_on)
@@ -14862,6 +15204,10 @@ index 0000000..134ae1f
 +	{
 +		return OW_SeiteFromWord(owl.fseite) == OW_PlayerSide() ? 1 : 0;
 +	}
++	if (!Q_stricmp(what, "verkleidung"))
++	{
++		return owl.verkleidet && OW_SeiteFromWord(owl.fseite) != OW_PlayerSide() ? 1 : 0; // v2.40
++	}
 +	if (!Q_stricmp(what, "droide"))
 +	{
 +		// droids are not fooled by a mind trick (Lore)
@@ -14903,10 +15249,10 @@ index 0000000..134ae1f
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..90f44dc
+index 0000000..2d8245d
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,7040 @@
+@@ -0,0 +1,7256 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -17030,6 +17376,202 @@ index 0000000..90f44dc
 +		}
 +	}
 +
++	// ---------------- v2.40: own stations for every chapter finale (before: type fallback) ----------------
++	// feind/freund nullptr = as the finale says. A finale without enemies on the way only has traces (Fund).
++	struct owl_finrezept_t
++	{
++		int fraktion, kapitel;
++		const char* titel;
++		const char* feind;
++		const char* fseite;
++		const char* freund;
++		const char* frseite;
++		owl_def_t st[6];
++	};
++	const owl_finrezept_t owl_finrezepte[] = {
++		// Separatisten
++		{ 7, 1, "Der Senator auf der Gehaltsliste", nullptr, nullptr, nullptr, nullptr, {
++			{ OWL_KONTROLLE, "Ein Klon der Coruscant-Garde: \"Halt. Diese Ebene ist gesperrt. Ihre Freigabe?\"" },
++			{ OWL_ZEUGE, "Der Sekretaer des Senators, nervoes: \"Er wartet ganz hinten. Aber heute Morgen war die Garde bei ihm. Seien Sie vorsichtig.\"" },
++			{ OWL_PATROUILLE, "Eine Streife der Coruscant-Garde. Kein Klon darf dich sehen." },
++			{ OWL_FINALE, "GUNRAY: Er hat uns verraten?! Die Garde riegelt die Ebene ab. Verschwinde! *hust*" } } },
++		{ 7, 2, "Die Droidenschmiede", nullptr, nullptr, nullptr, nullptr, {
++			{ OWL_FUND, "Ein Fliessband steht still. Zerschnittene Kabel, sauber und militaerisch. Republik-Kommandos." },
++			{ OWL_KAMPF, "Zwei Kommandos sichern den Gang zur Fabrikhalle." },
++			{ OWL_TERMINAL, "Die Fabriksteuerung: Die Kommandos haben Ladungen am Hauptreaktor gesetzt. Ihr Anfuehrer sichert den Reaktor, ganz hinten." },
++			{ OWL_HINTERHALT, "Die Kommandos haben dich kommen sehen!" } } },
++		{ 7, 3, "Das Buendnis", nullptr, nullptr, nullptr, nullptr, {
++			{ OWL_KONTROLLE, "Ein Death-Watch-Krieger: \"Sundari schlaeft. Wir nicht. Wer schickt dich?\"" },
++			{ OWL_ZEUGE, "Eine Frau aus Sundari fluestert: \"Heute Nacht sind mehr Krieger der Death Watch in der Stadt als je zuvor. Fuer ein Treffen braucht man nicht so viele.\"" },
++			{ OWL_PATROUILLE, "Death-Watch-Krieger auf Streife. Bleib im Schatten." },
++			{ OWL_FINALE, "GRIEVOUS: Ich sagte doch, man kann ihnen nicht trauen! *hust* Raus da!" } } },
++		{ 7, 4, "Der Ueberfall auf Kamino", nullptr, nullptr, nullptr, nullptr, {
++			{ OWL_VERBUENDET, "Zwei Kampfdroiden aus dem Landungsboot: \"Roger, roger. Wir folgen.\"" },
++			{ OWL_KAMPF, "Klone verteidigen den Gang zu den Brutkammern." },
++			{ OWL_HALTEN, "Die Klone stossen nach. Halte den Gang!" },
++			{ OWL_KAMPF, "Die Wache vor dem Kommandostand. Der Kommandant ist direkt dahinter." } } },
++		{ 7, 5, "Grievous' Pruefung", "md_magnaguard_tcw|battledroid", "bande", nullptr, nullptr, {
++			{ OWL_FUND, "Zerschnittene Droiden am Boden. Grievous testet seine Wachen selbst. Wer nicht bestand, liegt hier." },
++			{ OWL_KAMPF, "Grievous' Leibwache versperrt den Gang. Sein Funk: \"Zeig mir, wie du kaempfst. *hust*\"" },
++			{ OWL_HINTERHALT, "Sie kommen von hinten! Auch das gehoert zur Pruefung." } } },
++		{ 7, 6, "Der Marionetten-Koenig", nullptr, nullptr, nullptr, nullptr, {
++			{ OWL_VERBUENDET, "Zwei Super-Kampfdroiden von Koenig Rash schliessen sich an." },
++			{ OWL_PATROUILLE, "Rebellen aus den Bergen auf Streife. Saw Gerreras Leute, von Jedi ausgebildet." },
++			{ OWL_ZEUGE, "Ein Haendler aus Iziz: \"Die Rebellen haben ein Versteck hinter dem Markt. Ihr Anfuehrer ist ganz hinten.\"" },
++			{ OWL_HINTERHALT, "Die Rebellen von Onderon kennen jede Gasse!" } } },
++		{ 7, 7, "Verrat ist der Weg", nullptr, nullptr, nullptr, nullptr, {
++			{ OWL_FUND, "Zwei Kampfdroiden, sauber halbiert. Rote Schnitte. Sie weiss, dass jemand kommt." },
++			{ OWL_FUND, "Ein Logbuch auf der Konsole: Graf Dooku hat ihren Funk sperren lassen. Sie ahnt den Verrat." } } },
++		{ 7, 8, "Die Schattenhand", nullptr, nullptr, nullptr, nullptr, {
++			{ OWL_FUND, "Lavaspritzer an den Fenstern. Die Anlage ist still. Zu still." },
++			{ OWL_FUND, "Ein Funkspruch auf der Konsole, verschluesselt mit dem Code von Lord Sidious: \"Ein neuer Schueler wird kommen. Er kuemmert sich um sie.\"" } } },
++		// Jedi-Orden (Klonkriege)
++		{ 4, 1, "Der verschwundene Padawan", nullptr, nullptr, nullptr, nullptr, {
++			{ OWL_KONTROLLE, "Ein Trandoshaner vor dem Tor: \"Der Markt ist heute geschlossen. Fuer dich jedenfalls.\"" },
++			{ OWL_ZEUGE, "Ein Rodianer: \"Den jungen Jedi? Er hat einen Wachmann mit der Macht gegen die Wand geworfen. Jetzt traegt er ein Halsband. Ganz hinten.\"" },
++			{ OWL_PATROUILLE, "Sklavenhaendler auf Streife." },
++			{ OWL_GEFANGENER, "Ein Sklave im Pferch: \"Der Junge? Sie wollen ihn heute noch verkaufen. Beeil dich.\"" },
++			{ OWL_FINALE, "RAT: Gut gemacht. Bring den Padawan in den Tempel. Meister Yoda erwartet ihn." } } },
++		{ 4, 2, "Diplomatie auf Mandalore", nullptr, nullptr, nullptr, nullptr, {
++			{ OWL_FUND, "Ein zerschossener Wachdroide der Herzogin. Spuren von Jetpacks auf dem Dach." },
++			{ OWL_PATROUILLE, "Zwei Death-Watch-Krieger spaehen den Palast aus." },
++			{ OWL_ZEUGE, "Ein Waechter der Herzogin: \"Er ist an mir vorbei. Er traegt das Zeichen der Death Watch. Da hinten.\"" },
++			{ OWL_HINTERHALT, "Die Death Watch hat auf dich gewartet!" },
++			{ OWL_FINALE, "SATINE: Danke, Jedi. Mandalore bleibt neutral. Sag das deinem Rat." } } },
++		{ 4, 3, "Die Rueckkehr nach Geonosis", nullptr, nullptr, nullptr, nullptr, {
++			{ OWL_VERBUENDET, "Zwei Klone melden sich: \"Bereit, General. Wir folgen Ihnen.\"" },
++			{ OWL_PATROUILLE, "Eine Droidenstreife." },
++			{ OWL_SABOTAGE, "Zwei Ladungen an den Fliessbaendern, und hier wird nie wieder ein Droide gebaut." },
++			{ OWL_KAMPF, "Die Wachdroiden vor dem Kommandoraum." } } },
++		{ 4, 4, "Kamino-Alarm", nullptr, nullptr, nullptr, nullptr, {
++			{ OWL_VERBUENDET, "Zwei Klone: \"Die Klonfabrik muss halten, General!\"" },
++			{ OWL_HALTEN, "Droiden stuermen den Gang zu den Brutkammern. Halte sie auf!" },
++			{ OWL_FUND, "Ein zerstoerter Kampfdroide mit Befehlschip: Der Kommandodroide fuehrt den Angriff von ganz hinten." },
++			{ OWL_KAMPF, "Ein Trupp Kampfdroiden deckt den Kommandodroiden." } } },
++		// Sith
++		{ 5, 1, "Akolythen-Pruefung", "md_magnaguard_tcw|battledroid", "bande", nullptr, nullptr, {
++			{ OWL_FUND, "Brandspuren eines roten Lichtschwerts. Der andere Akolyth hat hier trainiert." },
++			{ OWL_KAMPF, "Graf Dookus Leibwache. Sein Funk: \"Zeig mir, ob du wuerdig bist.\"" },
++			{ OWL_FUND, "Ein Datapad des Rivalen: Er hat geschworen, dich zu toeten, bevor der Graf waehlt." },
++			{ OWL_FINALE, "DOOKU: Gut. Es kann nur einen Schueler geben. Du bist es. Vorerst." } } },
++		{ 5, 2, "Die Holocron-Jagd", nullptr, nullptr, nullptr, nullptr, {
++			{ OWL_FUND, "Zerbrochene Siegel an einer Grabtuer. Die Grabraeuber waren hier." },
++			{ OWL_KAMPF, "Grabraeuber sichern ihre Beute." },
++			{ OWL_FUND, "Ein toter Grabraeuber. Seine Augen sind schwarz. Das Holocron fluestert schon zu ihnen." },
++			{ OWL_HINTERHALT, "Sie haben dich gehoert!" } } },
++		{ 5, 3, "Der Jedi-Beschuetzer", nullptr, nullptr, nullptr, nullptr, {
++			{ OWL_KONTROLLE, "Die Coruscant-Garde: \"Halt. Diese Ebene ist fuer Senatoren reserviert.\"" },
++			{ OWL_ZEUGE, "Ein Diener des Senators: \"Ein Jedi bewacht ihn Tag und Nacht. Sie sind ganz hinten.\"" },
++			{ OWL_PATROUILLE, "Klone der Garde auf Streife." },
++			{ OWL_FINALE, "DOOKU: Der Jedi ist gefallen. Der Senator wird schweigen. Gut." } } },
++		{ 5, 1, "Der Ueberlebende von Jedha", nullptr, nullptr, nullptr, nullptr, {
++			{ OWL_FUND, "Eine Pilgerin betet vor einem zerbrochenen Kyber-Schrein. Er war hier." },
++			{ OWL_ZEUGE, "\"Ein Mann ohne Namen hilft den Pilgern. Er heilt Kranke. Er ist da hinten.\"" },
++			{ OWL_HINTERHALT, "Die Leute, die ihn verstecken!" } } },
++		{ 5, 2, "Kyber bluten lassen", nullptr, nullptr, nullptr, nullptr, {
++			{ OWL_FUND, "Fussspuren im Schnee, frisch. Einer allein." },
++			{ OWL_FUND, "Ein verlassenes Lager. Ein Meditationskreis, ein Kristallsplitter. Er singt noch." },
++			{ OWL_FINALE, "Der Kristall in deiner Hand singt. Du zwingst ihn zu schweigen, bis er rot glueht." } } },
++		// Inquisitorius
++		{ 6, 1, "Die Machtsignatur", nullptr, nullptr, nullptr, nullptr, {
++			{ OWL_FUND, "Die Signatur ist hier am staerksten. Im Sand liegt ein Tusken, bewusstlos, ohne einen Kratzer." },
++			{ OWL_ZEUGE, "Ein Feuchtfarmer: \"Der Einsiedler? Er kommt nur nachts. Da hinten in den Felsen.\"" },
++			{ OWL_PATROUILLE, "Leute, die er bezahlt, halten Wache." },
++			{ OWL_HINTERHALT, "Sie wollen ihn decken!" } } },
++		{ 6, 2, "Der Verraeter im Inquisitorius", "md_darkjedi|md_darkjedi2|reborn", "bande", nullptr, nullptr, {
++			{ OWL_FUND, "Ein toter Purge Trooper. Ein Lichtschwert durch den Panzer. Der Verraeter raeumt Zeugen aus dem Weg." },
++			{ OWL_GEFANGENER, "Ein Gefangener in der Zelle: \"Der Bruder war hier. Er hat Wachen bestochen. Er ist weiter oben.\"" },
++			{ OWL_KAMPF, "Seine Anhaenger, abtruennige Akolythen." },
++			{ OWL_FINALE, "VADER: Bring ihn in meine Kammer. Er wird lernen, was Verrat kostet." } } },
++		{ 6, 3, "Meister im Versteck", nullptr, nullptr, nullptr, nullptr, {
++			{ OWL_ZEUGE, "Ein Pilger, voller Angst: \"Sie verstecken einen alten Jedi in den Katakomben. Bitte, ich habe Kinder.\"" },
++			{ OWL_KAMPF, "Der erste Ring seiner Beschuetzer." },
++			{ OWL_HINTERHALT, "Sie kommen von hinten!" },
++			{ OWL_KAMPF, "Der zweite Ring. Der Meister ist direkt dahinter." } } },
++		{ 6, 4, "Kyber fuer den Inquisitor", nullptr, nullptr, nullptr, nullptr, {
++			{ OWL_FUND, "Frische Spuren im Schnee. Er ist allein und erschoepft." },
++			{ OWL_FUND, "Die Hoehle singt. Er hat seinen Kristall gefunden. Er ist ganz hinten." },
++			{ OWL_FINALE, "VADER: Lass ihn bluten. Dann bist du einer von uns." } } },
++		// Imperium
++		{ 1, 1, "Der ISB-Maulwurf", "ImpWorker|ImpOfficer", "bande", nullptr, nullptr, {
++			{ OWL_FUND, "Ein abgeschalteter Holo-Rekorder. Jemand hat die letzten Minuten geloescht." },
++			{ OWL_KONTROLLE, "Ein Techniker versperrt den Gang: \"Dieser Bereich ist in Wartung.\"" },
++			{ OWL_TERMINAL, "Zugriffsprotokoll: Die Flottenplaene wurden kopiert. Der Code gehoert einem Lieutenant. Er ist auf dem Weg nach hinten." } } },
++		{ 1, 2, "Jagd mit den Purge Troopern", OWE_SCHLAEGER, "bande", "purge_trooper|stormtrooper", "imperium", {
++			{ OWL_VERBUENDET, "Zwei Purge Trooper melden sich: \"Wir folgen, Agent. Kein Jedi entkommt.\"" },
++			{ OWL_FUND, "Ein Lichtschwertschnitt in einem Feuchtigkeitsverdampfer. Sauber. Er war hier." },
++			{ OWL_ZEUGE, "Ein Haendler: \"Der Fremde hat bei mir Wasser gekauft. Er ist da hinten, bei den alten Huetten.\"" },
++			{ OWL_HINTERHALT, "Die Leute, die ihn verstecken!" } } },
++		{ 1, 2, "Die Rebellenzelle", nullptr, nullptr, nullptr, nullptr, {
++			{ OWL_KONTROLLE, "Ein Partisan: \"Saw schickt dich nicht. Wer dann?\"" },
++			{ OWL_ZEUGE, "Ein Pilger: \"Da hinten sitzen mehr Partisanen, als man fuer ein Gespraech braucht.\"" },
++			{ OWL_PATROUILLE, "Partisanen auf Streife." },
++			{ OWL_FINALE, "ISB: Eine Falle, wie erwartet. Ziehen Sie sich zurueck, Agent." } } },
++		{ 1, 3, "Fracht fuer den Todesstern", nullptr, nullptr, "md_shoretrooper_elite|stormtrooper", "imperium", {
++			{ OWL_VERBUENDET, "Zwei Shoretrooper schliessen sich an: \"Die Zitadelle haelt, Sir.\"" },
++			{ OWL_KAMPF, "Rebellen haben sich am Landeplatz verschanzt." },
++			{ OWL_HALTEN, "Die Rebellen greifen an! Halte die Stellung!" },
++			{ OWL_HINTERHALT, "Sie kommen von hinten!" },
++			{ OWL_FINALE, "KRENNIC: Die Plaene duerfen die Zitadelle nicht verlassen! Sichern Sie den Rueckweg!" } } },
++		// Rebellen
++		{ 2, 1, "Der Ueberlaeufer", nullptr, nullptr, nullptr, nullptr, {
++			{ OWL_KONTROLLE, "Ein Sturmtruppler: \"Halt. Wir suchen einen Deserteur. Ausweis!\"" },
++			{ OWL_ZEUGE, "Ein Rodianer: \"Der Imperiale ohne Helm? Versteckt sich hinten. Sie suchen ihn schon.\"" },
++			{ OWL_PATROUILLE, "Sturmtruppler durchkaemmen die Gassen." },
++			{ OWL_FINALE, "MON MOTHMA: Bringt ihn sicher hinaus. Seine Plaene retten Leben." } } },
++		{ 2, 2, "Gefangene befreien", nullptr, nullptr, nullptr, nullptr, {
++			{ OWL_KONTROLLE, "Ein Offizier am Tor: \"Gefangenentransport? Davon weiss ich nichts.\"" },
++			{ OWL_KAMPF, "Wachen vor dem Zellenblock." },
++			{ OWL_GEFANGENER, "Ein Rebell in der Zelle: \"Der Kommandant hat die Codes fuer alle Zellen. Er sitzt ganz hinten im Kontrollraum.\"" },
++			{ OWL_FINALE, "MON MOTHMA: Die Zellen sind offen. Bringt alle heraus, bevor Verstaerkung kommt." } } },
++		{ 2, 3, "Echo-Basis halten", nullptr, nullptr, nullptr, nullptr, {
++			{ OWL_VERBUENDET, "Zwei Soldaten der Echo-Basis: \"Fuer die Rebellion!\"" },
++			{ OWL_HALTEN, "Snowtrooper stuermen den Graben! Halten, bis die Transporter starten!" },
++			{ OWL_KAMPF, "Ein Trupp Snowtrooper am Generator." },
++			{ OWL_FINALE, "ECHO-BASIS: Der erste Transporter ist durch! Zurueck zu den Schiffen!" } } },
++		// Jedi im Exil
++		{ 3, 1, "Der verborgene Pfad", nullptr, nullptr, nullptr, nullptr, {
++			{ OWL_FUND, "Ein Kreidezeichen an der Wand: das Zeichen des Verborgenen Pfads. Er ist nah." },
++			{ OWL_PATROUILLE, "Purge Trooper durchkaemmen die Gassen. Lass dich nicht sehen." },
++			{ OWL_ZEUGE, "\"Ein alter Mann mit Kapuze... Er hat sich da hinten versteckt. Die Purge Trooper suchen ihn.\"" },
++			{ OWL_KONTROLLE, "Ein Kontrollpunkt der Purge Trooper: \"Halt. Ausweis.\"" },
++			{ OWL_FINALE, "VERBORGENER PFAD: Bring ihn zum Treffpunkt. Wir schaffen ihn vom Planeten." } } },
++		{ 3, 2, "Falsche Papiere", nullptr, nullptr, nullptr, nullptr, {
++			{ OWL_KONTROLLE, "Ein Schlaeger: \"Der Faelscher empfaengt niemanden. Ausser er bezahlt.\"" },
++			{ OWL_ZEUGE, "\"Der Faelscher? Gestern hat er mit einem imperialen Offizier gesprochen. Leise.\"" },
++			{ OWL_PATROUILLE, "Seine Leute halten Ausschau." },
++			{ OWL_FINALE, "Das war eine Falle! Er hat dich ans Imperium verkauft. Raus da!" } } },
++		{ 3, 3, "Der gefallene Freund", nullptr, nullptr, nullptr, nullptr, {
++			{ OWL_PATROUILLE, "Purge Trooper bewachen die Gaenge der Festung." },
++			{ OWL_GEFANGENER, "Ein gefangener Jedi: \"Er war hier. Er hat mich nicht verraten. Da ist noch Licht in ihm.\"" },
++			{ OWL_KAMPF, "Purge Trooper vor seiner Kammer." },
++			{ OWL_FINALE, "VERBORGENER PFAD: Wenn er mit dir kommt, gibt es Hoffnung. Raus aus der Festung!" } } },
++		{ 3, 4, "Das Holocron der Juenglinge", nullptr, nullptr, nullptr, nullptr, {
++			{ OWL_KONTROLLE, "Ein Tuersteher: \"Der Haendler verkauft nur an Leute mit Credits.\"" },
++			{ OWL_FUND, "Ein Abzeichen des Inquisitoriums neben einem toten Kurier. Sie sind schon in der Stadt." },
++			{ OWL_KAMPF, "Die Leute des Hehlers." },
++			{ OWL_FINALE, "VERBORGENER PFAD: Die Namen der Kinder sind sicher. Keiner wird sie finden." } } },
++	};
++
++	const owl_finrezept_t* OWL_FinRezept(const owe_tpl_t* z)
++	{
++		for (const auto& f : owe_finale)
++		{
++			if (&f.tpl != z)
++			{
++				continue;
++			}
++			for (const auto& r : owl_finrezepte)
++			{
++				if (r.fraktion == f.fraktion && r.kapitel == f.kapitel && !Q_stricmp(r.titel, z->titel))
++				{
++					return &r;
++				}
++			}
++		}
++		return nullptr;
++	}
++
 +	// the soldiers of the player's faction who may come along (block 9)
 +	void OWL_Freunde(const int fraktion, const char*& typen, const char*& seite)
 +	{
@@ -17055,9 +17597,24 @@ index 0000000..90f44dc
 +	{
 +		int n = 0;
 +		const owl_def_t* st = OWL_Rezept(z->titel, z->spezial ? OWE_LEBEND : z->typ, n);
++		const owl_finrezept_t* fr = OWL_FinRezept(z); // v2.40: a chapter finale has its own stations
++		if (fr)
++		{
++			st = fr->st;
++			n = 0;
++			while (n < 6 && fr->st[n].block)
++			{
++				n++;
++			}
++		}
 +		static char feind[256];
 +		static char fseite[16];
-+		if (z->wtypes && z->wtypes[0])
++		if (fr && fr->feind)
++		{
++			Q_strncpyz(feind, OWE_KorribanTypes(fr->feind), sizeof feind);
++			Q_strncpyz(fseite, fr->fseite ? fr->fseite : "bande", sizeof fseite);
++		}
++		else if (z->wtypes && z->wtypes[0])
 +		{
 +			Q_strncpyz(feind, OWE_KorribanTypes(OWQ_Garde(z->wtypes)), sizeof feind);
 +			Q_strncpyz(fseite, z->wseite, sizeof fseite);
@@ -17081,6 +17638,11 @@ index 0000000..90f44dc
 +		r.feind = feind;
 +		r.feind_seite = fseite;
 +		OWL_Freunde(z->fraktion, r.freund, r.freund_seite);
++		if (fr && fr->freund)
++		{
++			r.freund = fr->freund;
++			r.freund_seite = fr->frseite ? fr->frseite : "keine";
++		}
 +		r.zeuge = OWE_AufKorriban() ? "Weequay|Trandoshan|human_merc" : "Prisoner|human_merc_key|Rodian|Merchant|ithorian";
 +		r.st = st;
 +		r.num = n;
