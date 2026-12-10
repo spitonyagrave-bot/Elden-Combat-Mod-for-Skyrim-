@@ -23,3 +23,11 @@ pk3 = unveraendert aus v2.39. Lieferung: OpenWorld-v2.40.zip + Sternkarte-v24.zi
 - Joels Live-Feedback zu v2.39/v2.40 (Order-66-Story, Sidious-Dialog pruefen).
 - Nicht gebaut: Stationen in Joels quests.txt-Quests, Regel der Zwei (Texte zuerst Joel zeigen),
   Inquisition-Laufbahn, Kopfgeldjaeger-Kapitel.
+
+## v2.40b (10.12. ~06:30 Zurich), DLL 531fee7
+- VERIFIZIERT (Joels Konsole "96 Dialoge"): OWD_MAX_DIALOGS war 96, dialoge.txt hat 109 -> alle Dialoge nach dem 96.
+  fehlten (Order-66-Figuren inkl. s_sidious/a_sidious, lvl_* Level-Figuren). Jetzt 256 (Knoten 1536, Antworten/Varianten 4096),
+  rote Warnung bei Ueberlauf.
+- OWQ_MapName: Ortsnamen = Sternkarten-Knopftexte. quests_o66.txt Zeile 57/169: Knopf genannt (pk3 neu gepackt).
+- Einsatz-Level: Konsole meldet "vorgemerkt", Start, oder Grund fuer Rueckfall. Joel: in v2.39 liefen Missionen ohne Abschnitte;
+  Ursache offen (Vermutung: Laufnetz zu klein / Figur-Dialoge fehlten). Konsolenfoto abwarten.
