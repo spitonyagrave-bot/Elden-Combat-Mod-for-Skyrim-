@@ -150,10 +150,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..8056695
+index 0000000..52e3ae8
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,9998 @@
+@@ -0,0 +1,10025 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -207,6 +207,7 @@ index 0000000..8056695
 +// v2.39 mission levels (g_openworld_level.inc, included at the end of this file)
 +bool OWL_FinalPos(int quest, int ab, vec3_t pos, float& yaw, const char* name);
 +bool OWL_FixAllowed(int quest, int ab);
++bool OWL_ZielJetzt(int quest, int ab); // v2.40c
 +bool OWL_Owns(int n);
 +void OWL_Think(gentity_t* player);
 +void OWL_Reset();
@@ -2140,6 +2141,7 @@ index 0000000..8056695
 +	// a figure that comes and goes (collector): no saved "gone" mark, gone for this map load
 +	bool ow_fix_fluechtig[OW_MAX_FIX];
 +	bool ow_fix_weg[OW_MAX_FIX];
++	int ow_fix_sicht_seit[OW_MAX_FIX]; // v2.40c: since when a due figure waits because the player looks at its place
 +	bool ow_fix_tot[OW_MAX_FIX]; // v2.37: a figure of a fight goal ("kampf") died: gone for this map load
 +
 +	void OW_SynHerrCheck(const bool melden)
@@ -3998,10 +4000,27 @@ index 0000000..8056695
 +				continue;
 +			}
 +			const bool at_start = level.time - ow_level_start < 5000;
-+			if (!at_start && OW_PlayerCanSee(player, f.pos) && Distance(player->currentOrigin, f.pos) < 2500.0f)
++			// v2.40c (Joel: the quest marker shows the place, but the target only comes 4-5 s later): verified cause
++			// was this wait, retried once a second for as long as the player looks there (he looks, because the
++			// marker points there). Now: the target of a level that just reached its end comes at once, everybody
++			// else waits at most 2 s, and only when the player is close (under 1200 units).
++			const bool sieht = !at_start && OW_PlayerCanSee(player, f.pos) && Distance(player->currentOrigin, f.pos) < 1200.0f;
++			if (!sieht || OWL_ZielJetzt(f.quest, f.ab))
 +			{
-+				f.next_try = level.time + 1000;
-+				continue; // never pops up in front of the player
++				ow_fix_sicht_seit[i] = 0;
++			}
++			else
++			{
++				if (!ow_fix_sicht_seit[i])
++				{
++					ow_fix_sicht_seit[i] = level.time;
++				}
++				if (level.time - ow_fix_sicht_seit[i] < 2000)
++				{
++					f.next_try = level.time + 250;
++					continue; // does not pop up right in front of the player (short wait only)
++				}
++				ow_fix_sicht_seit[i] = 0;
 +			}
 +			ow_type_t& t = ow_types[f.type];
 +			// measured places are floor height + a little: find the floor there, or a free place right next to it
@@ -6157,6 +6176,13 @@ index 0000000..8056695
 +			{
 +				OW_BeglLeave(k, "meldet sich bei seiner Einheit zurueck.");
 +			}
++			else if (ow_aera && ow_aera->integer != 1 && (Q_stristr(ow_begl[k].type, "droid") ||
++				Q_stristr(ow_begl[k].type, "magnaguard") || Q_stristr(ow_begl[k].type, "sbd")))
++			{
++				// v2.40c (Joel: Clone Wars droids kept trying to follow him after Order 66). Lore: after the war the
++				// Separatist droid army was shut down by Sidious' order.
++				OW_BeglLeave(k, "ist abgeschaltet. Nach dem Ende der Klonkriege wurde die Droidenarmee deaktiviert.");
++			}
 +		}
 +	}
 +
@@ -6613,6 +6639,7 @@ index 0000000..8056695
 +	ow_list_max = 12;
 +	ow_num_fix = 0;
 +	ow_fix_placed = false;
++	memset(ow_fix_sicht_seit, 0, sizeof ow_fix_sicht_seit); // v2.40c
 +	OWL_Reset(); // v2.39
 +	ow_num_sperren = 0;
 +	ow_num_entferne = 0;
@@ -13499,10 +13526,10 @@ index 0000000..5b35d3d
 +void OWL_Plan(const owl_req_t& r);
 diff --git a/code/game/g_openworld_level.inc b/code/game/g_openworld_level.inc
 new file mode 100644
-index 0000000..545d179
+index 0000000..0924671
 --- /dev/null
 +++ b/code/game/g_openworld_level.inc
-@@ -0,0 +1,1794 @@
+@@ -0,0 +1,1801 @@
 +// ======================================================================
 +// v2.39 (Joel 10.12.2026, Expertenrunde 9): missions as Raven levels. Included at the end of g_openworld.cpp
 +// (same unit: uses the walk net, the spawner and the arrays of the open world directly).
@@ -14177,7 +14204,7 @@ index 0000000..545d179
 +		owl.cur = k + 1;
 +		const bool kampf = s.block == OWL_KAMPF || s.block == OWL_HINTERHALT || s.block == OWL_HALTEN ||
 +			s.block == OWL_PATROUILLE;
-+		owl.pause_until = level.time + (kampf ? 18000 : 8000); // a breath between the fights
++		owl.pause_until = level.time + (kampf ? 6000 : 2000); // v2.40c: a short breath (was 18 / 8 s: felt like a delay)
 +		if (uebersprungen)
 +		{
 +			owl.uebersprungen++;
@@ -15061,6 +15088,13 @@ index 0000000..545d179
 +		return true;
 +	}
 +	return owl.final_on;
++}
++
++// v2.40c: the level's target is due right now (last station done): it comes at once, the player is meant to see it
++bool OWL_ZielJetzt(const int quest, const int ab)
++{
++	return owl.req && owl.built && !owl.failed && owl.final_on && !owl.ende && quest == owl.quest && ab >= owl.ab &&
++		ab <= owl.bis;
 +}
 +
 +bool OWL_Owns(const int n)
