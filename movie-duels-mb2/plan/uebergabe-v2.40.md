@@ -62,3 +62,5 @@ Joel (stark, wuetend): Held laden hat Story auf Kapitel 5 4/5 zurueckgesetzt. Re
 Gebaut: OWH_Laden(n>0) setzt nur ow_spieler, g_saber*, gear; kein Stand/Fraktion/Aera/Credits/Begleiter/Nemesis; kein Backup in Slot 0
 mehr; OW_FigurWechsel. Slot 0 "Letzter Stand" = volle Wiederherstellung (Rettung: letzter.txt = Stand vor dem v2.40e-Laden).
 - Fix nach: Letzter Stand/Neuer Held -> maptransition aktuelle Karte (VERIFIZIERT: owq wird nur in OWQ_Init aus owb gebaut). DLL f51202e.
+
+## Nachtrag 11.12. (Thread MB2-Kampf glaetten): mb2-u8.patch = MB2 v42 von Branch claude/project-thread-zq8wg8 (8299cf6) uebernommen. Lokal: Branch mb2only = 2ee6492 + v42, work = darauf openworld-Patch. Naechster DLL-Build enthaelt die Saber-Fixes.
