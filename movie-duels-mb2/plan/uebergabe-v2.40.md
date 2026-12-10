@@ -39,3 +39,13 @@ pk3 = unveraendert aus v2.39. Lieferung: OpenWorld-v2.40.zip + Sternkarte-v24.zi
 - Droiden-Begleiter (droid/magnaguard/sbd) verlassen den Spieler, wenn ow_aera != 1.
 - Geprueft und NICHT die Ursache: mitten auf der Karte neue Auftraege werden sofort platziert (Zeile ~506 OW_AddFixedImpl).
 - Joel 06:48: erster Absturz (v2.40b), Ursache unbekannt, Details angefragt.
+- v2.40d: Hutten-Syndikat typen gamorrean -> Weequay; Gamorreaner aus ffa_ns_streets/hideout Listen entfernt (Joel 07:04).
+
+## v2.40e (10.12. ~07:20 Zurich, DLL 37956d2, OpenWorld-v2.40e.zip, UNGETESTET)
+Joel 07:10: Heldenladen reiste zur Speicherkarte; selbst hinzugefuegte Kraefte/Saber gingen bei jedem Kartenstart
+und im Helden verloren (VERIFIZIERT: OW_RestorePlayer -> playermodel baut Figur aus NPC-Datei neu; owh_cvars hatten keine Kraefte).
+Gebaut (g_openworld.cpp, Block "v2.40e ... OWN equipment"): openworld/ausruestung.txt ("gear fuer/kraft/stil/saber/waffen/munition/inventar"),
+alle 2 s gemerkt wenn geaendert (nicht bei ow_rolle, nicht bei Stormtrooper-Ersatz, erst nach Wiederherstellung);
+OW_RestorePlayer -> playermodel + 500 ms spaeter OW_GearAnwenden (nur wenn "fuer" = ow_spieler).
+Heldendatei hat "gear"-Zeilen; OWH_Laden/OWH_Neu ohne maptransition -> OW_HeldWechsel (Begleiter weg, ow_begl_zeit 0, OWL_Reset, Figur neu).
+Rolle zurueck -> OW_GearNachModell.
