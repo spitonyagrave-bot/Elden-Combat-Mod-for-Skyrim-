@@ -61,3 +61,4 @@ Neue Seeds: owf_namen2 (40), Ziel != Informant. Achtung: Templates nie mitten ei
 Joel (stark, wuetend): Held laden hat Story auf Kapitel 5 4/5 zurueckgesetzt. Regel: Held = NUR Figur + Inventar + Macht, NIE Questfortschritt.
 Gebaut: OWH_Laden(n>0) setzt nur ow_spieler, g_saber*, gear; kein Stand/Fraktion/Aera/Credits/Begleiter/Nemesis; kein Backup in Slot 0
 mehr; OW_FigurWechsel. Slot 0 "Letzter Stand" = volle Wiederherstellung (Rettung: letzter.txt = Stand vor dem v2.40e-Laden).
+- Fix nach: Letzter Stand/Neuer Held -> maptransition aktuelle Karte (VERIFIZIERT: owq wird nur in OWQ_Init aus owb gebaut). DLL f51202e.
