@@ -56,3 +56,8 @@ Joel: Kapitel 5 und 7 (Sith nach O66) immer "Kyber bluten lassen", gleiche Namen
 (+ Stationsrezepte); OWF_Neu waehlt Template direkt (alle passenden, letzte 2 pro Fraktion uebersprungen: OWS ftpl1_/ftpl2_<k>),
 Seed mit Bit 30 traegt Template-Index ((seed>>16)&0x3fff); alte Seeds waehlen wie frueher ohne neue Templates (laufende Befehle bleiben).
 Neue Seeds: owf_namen2 (40), Ziel != Informant. Achtung: Templates nie mitten einfuegen ohne Rueckwirkung auf neue Seeds zu bedenken.
+
+## v2.40g (10.12. ~08:25 Zurich, DLL f9e4e4a, OpenWorld-v2.40g.zip, UNGETESTET)
+Joel (stark, wuetend): Held laden hat Story auf Kapitel 5 4/5 zurueckgesetzt. Regel: Held = NUR Figur + Inventar + Macht, NIE Questfortschritt.
+Gebaut: OWH_Laden(n>0) setzt nur ow_spieler, g_saber*, gear; kein Stand/Fraktion/Aera/Credits/Begleiter/Nemesis; kein Backup in Slot 0
+mehr; OW_FigurWechsel. Slot 0 "Letzter Stand" = volle Wiederherstellung (Rettung: letzter.txt = Stand vor dem v2.40e-Laden).
