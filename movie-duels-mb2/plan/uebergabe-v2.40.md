@@ -31,3 +31,11 @@ pk3 = unveraendert aus v2.39. Lieferung: OpenWorld-v2.40.zip + Sternkarte-v24.zi
 - OWQ_MapName: Ortsnamen = Sternkarten-Knopftexte. quests_o66.txt Zeile 57/169: Knopf genannt (pk3 neu gepackt).
 - Einsatz-Level: Konsole meldet "vorgemerkt", Start, oder Grund fuer Rueckfall. Joel: in v2.39 liefen Missionen ohne Abschnitte;
   Ursache offen (Vermutung: Laufnetz zu klein / Figur-Dialoge fehlten). Konsolenfoto abwarten.
+
+## v2.40c (10.12. ~07:00 Zurich), DLL 9f215ef
+- VERIFIZIERT: OW_FixThink wartete jede Sekunde, solange der Spieler den Platz sah (<2500u) -> Ziel kam spaet (Marker zeigt hin).
+  Jetzt: Level-Ziel nach letzter Station sofort (OWL_ZielJetzt), sonst max 2 s und nur <1200u (ow_fix_sicht_seit).
+- OWL_Fertig Pause 6 s / 2 s (vorher 18 / 8).
+- Droiden-Begleiter (droid/magnaguard/sbd) verlassen den Spieler, wenn ow_aera != 1.
+- Geprueft und NICHT die Ursache: mitten auf der Karte neue Auftraege werden sofort platziert (Zeile ~506 OW_AddFixedImpl).
+- Joel 06:48: erster Absturz (v2.40b), Ursache unbekannt, Details angefragt.
