@@ -150,10 +150,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..9bd259c
+index 0000000..8056695
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,9956 @@
+@@ -0,0 +1,9998 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -8790,8 +8790,50 @@ index 0000000..9bd259c
 +	{
 +		return "nemesis"; // v2.32: the nemesis gave up, "dialog figur nemesis"
 +	}
-+	if (entnum < MAX_CLIENTS || entnum >= MAX_GENTITIES || ow_fix_of[entnum] < 0)
++	if (entnum < MAX_CLIENTS || entnum >= MAX_GENTITIES)
 +	{
++		return "";
++	}
++	if (ow_fix_of[entnum] < 0)
++	{
++		// v2.40 (Joel: Darth Sidious in the Order 66 mission talked like a normal NPC): a figure that is not ours
++		// (placed by the map or by the Movie Duels menu) but has the model of a quest figure that is due now on this
++		// map gets that figure's dialogue.
++		const gentity_t* e = &g_entities[entnum];
++		if (!e->inuse || !e->NPC_type || !e->NPC_type[0] || OW_IsOurs(e))
++		{
++			return "";
++		}
++		for (int i = 0; i < ow_num_fix; i++)
++		{
++			const ow_fix_t& f = ow_fix[i];
++			if (!f.name[0] || f.quest < 0 || !OWQ_FigureWanted(f.quest, f.ab, f.bis))
++			{
++				continue;
++			}
++			bool passt = false;
++			const size_t tl = strlen(e->NPC_type);
++			for (const char* t = f.alts; *t && !passt;)
++			{
++				const char* bar = strchr(t, '|');
++				const size_t n = bar ? static_cast<size_t>(bar - t) : strlen(t);
++				passt = n == tl && !Q_stricmpn(t, e->NPC_type, static_cast<int>(n));
++				t = bar ? bar + 1 : t + n;
++			}
++			{
++				if (passt)
++				{
++					static int gemeldet = -1;
++					if (gemeldet != entnum)
++					{
++						gemeldet = entnum;
++						gi.Printf("[OpenWorld] %s (%s) gehoert nicht zur Open World, bekommt den Dialog von %s\n", e->NPC_type,
++							e->fullName ? e->fullName : "", f.name);
++					}
++					return f.name;
++				}
++			}
++		}
 +		return "";
 +	}
 +	return ow_fix[ow_fix_of[entnum]].name;
