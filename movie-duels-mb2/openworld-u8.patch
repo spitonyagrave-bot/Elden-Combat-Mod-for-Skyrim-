@@ -150,10 +150,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..c988301
+index 0000000..895a34b
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,10025 @@
+@@ -0,0 +1,10460 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -7430,6 +7430,422 @@ index 0000000..c988301
 +	return false;
 +}
 +
++// ======================================================================
++// v2.40e (Joel 10.12.): the player's OWN equipment. Force powers and saber setups added by hand (console, MD menus)
++// used to be lost on every map start: the character is rebuilt from its NPC file there (playermodel). Now the
++// current equipment is noted in openworld/ausruestung.txt (only when it changes, checked every 2 s) and laid on top
++// of the freshly spawned character again. It belongs to one character: another character starts with its defaults.
++// Not noted: while a borrowed Order-66 role runs, while the stormtrooper safety net runs, right after a map start.
++// ======================================================================
++extern void WP_SetSaber(gentity_t* ent, int saberNum, const char* saber_name);
++extern void WP_RemoveSaber(gentity_t* ent, int saberNum);
++extern void G_SetWeapon(gentity_t* self, int wp);
++namespace
++{
++	constexpr int OW_GEAR_MAX = 2048;
++	const char* OW_GEAR_FILE = "openworld/ausruestung.txt";
++	char ow_gear_last[OW_GEAR_MAX];
++	bool ow_gear_gelesen = false;
++	bool ow_gear_bereit = false;  // the restore of this map is done: changes may be noted
++	bool ow_gear_ersatz = false;  // stormtrooper safety net: never note that
++	int ow_gear_apply_at = 0;     // lay the equipment on at (0 = nothing planned)
++	int ow_gear_next = 0;
++	bool ow_spieler_zwingen = false; // hero switch: build the character fresh even if the model is the same
++
++	void OW_GearLesen()
++	{
++		if (ow_gear_gelesen)
++		{
++			return;
++		}
++		ow_gear_gelesen = true;
++		ow_gear_last[0] = 0;
++		char* buf = nullptr;
++		const long len = gi.FS_ReadFile(OW_GEAR_FILE, reinterpret_cast<void**>(&buf));
++		if (len > 0 && buf)
++		{
++			const int n = len < OW_GEAR_MAX - 1 ? static_cast<int>(len) : OW_GEAR_MAX - 1;
++			memcpy(ow_gear_last, buf, n);
++			ow_gear_last[n] = 0;
++		}
++		if (buf)
++		{
++			gi.FS_FreeFile(buf);
++		}
++	}
++
++	void OW_GearSchreiben(const char* text)
++	{
++		Q_strncpyz(ow_gear_last, text ? text : "", sizeof ow_gear_last);
++		ow_gear_gelesen = true;
++		fileHandle_t f = 0;
++		gi.FS_FOpenFile(OW_GEAR_FILE, &f, FS_WRITE);
++		if (!f)
++		{
++			return;
++		}
++		const int len = static_cast<int>(strlen(ow_gear_last));
++		if (len > 0)
++		{
++			gi.FS_Write(ow_gear_last, len, f);
++		}
++		gi.FS_FCloseFile(f);
++	}
++
++	void OW_GearAdd(char* out, const char* s)
++	{
++		Q_strcat(out, OW_GEAR_MAX, s);
++	}
++
++	// the equipment of the player right now, as "gear ..." lines
++	void OW_GearText(char* out)
++	{
++		out[0] = 0;
++		const gentity_t* pl = &g_entities[0];
++		if (!pl->client)
++		{
++			return;
++		}
++		const playerState_t& ps = pl->client->ps;
++		char sp[MAX_CVAR_VALUE_STRING] = { 0 };
++		gi.Cvar_VariableStringBuffer("ow_spieler", sp, sizeof sp);
++		OW_GearAdd(out, va("gear fuer %s\r\n", sp[0] ? sp : "-"));
++		OW_GearAdd(out, va("gear kraft %d %d", ps.forcePowersKnown, ps.forcePowerMax));
++		for (int i = 0; i < NUM_FORCE_POWERS; i++)
++		{
++			OW_GearAdd(out, va(" %d", ps.forcePowerLevel[i]));
++		}
++		OW_GearAdd(out, "\r\n");
++		OW_GearAdd(out, va("gear stil %d %d\r\n", ps.saberStylesKnown, ps.saberAnimLevel));
++		for (int s = 0; s < 2; s++)
++		{
++			const bool hat = s == 0 ? ps.saber[0].name && ps.saber[0].name[0] : ps.dualSabers && ps.saber[1].name && ps.saber[1].name[0];
++			OW_GearAdd(out, va("gear saber %d %s", s, hat ? ps.saber[s].name : "none"));
++			for (int b = 0; b < MAX_BLADES; b++)
++			{
++				OW_GearAdd(out, va(" %d", static_cast<int>(ps.saber[s].blade[b].color)));
++			}
++			OW_GearAdd(out, "\r\n");
++		}
++		OW_GearAdd(out, "gear waffen");
++		for (int w = 0; w < MAX_WEAPONS; w++)
++		{
++			if (ps.weapons[w])
++			{
++				OW_GearAdd(out, va(" %d", w));
++			}
++		}
++		OW_GearAdd(out, "\r\ngear munition");
++		for (int a = 0; a < MAX_AMMO; a++)
++		{
++			OW_GearAdd(out, va(" %d", ps.ammo[a]));
++		}
++		OW_GearAdd(out, "\r\ngear inventar");
++		for (int v = 0; v < MAX_INVENTORY; v++)
++		{
++			OW_GearAdd(out, va(" %d", ps.inventory[v]));
++		}
++		OW_GearAdd(out, "\r\n");
++	}
++
++	// split one line into words (no strtok: other code may be inside a strtok run)
++	int OW_GearWorte(const char* line, char w[][64], const int max)
++	{
++		int n = 0;
++		const char* p = line;
++		while (*p && n < max)
++		{
++			while (*p == ' ' || *p == '\t')
++			{
++				p++;
++			}
++			if (!*p)
++			{
++				break;
++			}
++			int k = 0;
++			while (*p && *p != ' ' && *p != '\t')
++			{
++				if (k < 63)
++				{
++					w[n][k++] = *p;
++				}
++				p++;
++			}
++			w[n][k] = 0;
++			n++;
++		}
++		return n;
++	}
++
++	// lay saved equipment on the player. Only when it belongs to the character he is now.
++	bool OW_GearAnwenden(const char* text)
++	{
++		gentity_t* pl = &g_entities[0];
++		if (!text || !text[0] || !pl->inuse || !pl->client)
++		{
++			return false;
++		}
++		char sp[MAX_CVAR_VALUE_STRING] = { 0 };
++		gi.Cvar_VariableStringBuffer("ow_spieler", sp, sizeof sp);
++		static char w[96][64];
++		// first pass: whose equipment is it?
++		bool passt = false;
++		const char* p = text;
++		char line[1024];
++		while (*p)
++		{
++			int k = 0;
++			while (*p && *p != '\n')
++			{
++				if (*p != '\r' && k < static_cast<int>(sizeof line) - 1)
++				{
++					line[k++] = *p;
++				}
++				p++;
++			}
++			line[k] = 0;
++			if (*p)
++			{
++				p++;
++			}
++			const int n = OW_GearWorte(line, w, 96);
++			if (n >= 3 && !Q_stricmp(w[0], "gear") && !Q_stricmp(w[1], "fuer"))
++			{
++				passt = sp[0] && !Q_stricmp(w[2], sp);
++			}
++		}
++		if (!passt)
++		{
++			return false;
++		}
++		playerState_t& ps = pl->client->ps;
++		int stile = -1, anim = -1;
++		bool waffen_da = false;
++		char neue_waffen[MAX_WEAPONS] = { 0 };
++		p = text;
++		while (*p)
++		{
++			int k = 0;
++			while (*p && *p != '\n')
++			{
++				if (*p != '\r' && k < static_cast<int>(sizeof line) - 1)
++				{
++					line[k++] = *p;
++				}
++				p++;
++			}
++			line[k] = 0;
++			if (*p)
++			{
++				p++;
++			}
++			const int n = OW_GearWorte(line, w, 96);
++			if (n < 2 || Q_stricmp(w[0], "gear"))
++			{
++				continue;
++			}
++			if (!Q_stricmp(w[1], "kraft") && n >= 4)
++			{
++				ps.forcePowersKnown = atoi(w[2]);
++				ps.forcePowerMax = atoi(w[3]);
++				for (int i = 0; i < NUM_FORCE_POWERS && 4 + i < n; i++)
++				{
++					ps.forcePowerLevel[i] = atoi(w[4 + i]);
++				}
++				ps.forcePower = ps.forcePowerMax;
++			}
++			else if (!Q_stricmp(w[1], "stil") && n >= 4)
++			{
++				stile = atoi(w[2]);
++				anim = atoi(w[3]);
++			}
++			else if (!Q_stricmp(w[1], "saber") && n >= 4)
++			{
++				const int s = atoi(w[2]) == 1 ? 1 : 0;
++				if (Q_stricmp(w[3], "none"))
++				{
++					if (!ps.saber[s].name || Q_stricmp(ps.saber[s].name, w[3]) || (s == 1 && !ps.dualSabers))
++					{
++						WP_SetSaber(pl, s, w[3]);
++					}
++					gi.cvar_set(s ? "g_saber2" : "g_saber", w[3]);
++				}
++				else if (s == 1 && ps.dualSabers)
++				{
++					WP_RemoveSaber(pl, 1);
++					gi.cvar_set("g_saber2", "");
++				}
++				if (Q_stricmp(w[3], "none"))
++				{
++					for (int b = 0; b < MAX_BLADES && 4 + b < n; b++)
++					{
++						ps.saber[s].blade[b].color = static_cast<saber_colors_t>(atoi(w[4 + b]));
++					}
++				}
++			}
++			else if (!Q_stricmp(w[1], "waffen"))
++			{
++				waffen_da = true;
++				for (int i = 2; i < n; i++)
++				{
++					const int x = atoi(w[i]);
++					if (x > 0 && x < MAX_WEAPONS)
++					{
++						neue_waffen[x] = 1;
++					}
++				}
++			}
++			else if (!Q_stricmp(w[1], "munition"))
++			{
++				for (int a = 0; a < MAX_AMMO && 2 + a < n; a++)
++				{
++					ps.ammo[a] = atoi(w[2 + a]);
++				}
++			}
++			else if (!Q_stricmp(w[1], "inventar"))
++			{
++				for (int v = 0; v < MAX_INVENTORY && 2 + v < n; v++)
++				{
++					ps.inventory[v] = atoi(w[2 + v]);
++				}
++			}
++		}
++		if (stile > 0)
++		{
++			// after the sabers: setting a saber adds its own styles
++			ps.saberStylesKnown = stile;
++			if (anim > 0 && anim < SS_NUM_SABER_STYLES && stile & 1 << anim)
++			{
++				ps.saberAnimLevel = anim;
++			}
++		}
++		if (waffen_da)
++		{
++			for (int x = 0; x < MAX_WEAPONS; x++)
++			{
++				ps.weapons[x] = neue_waffen[x];
++			}
++			if (ps.weapon <= 0 || ps.weapon >= MAX_WEAPONS || !ps.weapons[ps.weapon])
++			{
++				int nimm = ps.weapons[WP_SABER] ? static_cast<int>(WP_SABER) : 0;
++				for (int x = 1; x < MAX_WEAPONS && !nimm; x++)
++				{
++					if (ps.weapons[x])
++					{
++						nimm = x;
++					}
++				}
++				if (nimm)
++				{
++					G_SetWeapon(pl, nimm);
++				}
++			}
++		}
++		return true;
++	}
++
++	void OW_GearPlan(const int delay)
++	{
++		ow_gear_bereit = false;
++		ow_gear_apply_at = level.time + delay;
++	}
++
++	void OW_GearTick()
++	{
++		const gentity_t* pl = &g_entities[0];
++		if (ow_gear_apply_at)
++		{
++			if (level.time < ow_gear_apply_at)
++			{
++				return;
++			}
++			ow_gear_apply_at = 0;
++			OW_GearLesen();
++			if (OW_GearAnwenden(ow_gear_last))
++			{
++				gi.Printf("[OpenWorld] Eigene Ausruestung (Kraefte, Lichtschwert) wieder angelegt\n");
++			}
++			ow_gear_bereit = true;
++			ow_gear_next = level.time + 2000;
++			return;
++		}
++		if (!ow_gear_bereit || ow_gear_ersatz || level.time < ow_gear_next || !pl->inuse || !pl->client || pl->health <= 0)
++		{
++			return;
++		}
++		ow_gear_next = level.time + 2000;
++		char rolle[64] = { 0 };
++		gi.Cvar_VariableStringBuffer("ow_rolle", rolle, sizeof rolle);
++		if (rolle[0])
++		{
++			return; // a borrowed role (Anakin, clone): your own equipment stays as it was
++		}
++		static char jetzt[OW_GEAR_MAX];
++		OW_GearText(jetzt);
++		OW_GearLesen();
++		if (jetzt[0] && strcmp(jetzt, ow_gear_last))
++		{
++			OW_GearSchreiben(jetzt);
++		}
++	}
++}
++
++// hero profiles (g_openworld_quest.cpp): the current equipment as text, and setting a loaded one
++void OW_GearAktuell(char* out, const int size)
++{
++	static char t[OW_GEAR_MAX];
++	if (ow_gear_bereit && !ow_gear_ersatz && g_entities[0].inuse && g_entities[0].client)
++	{
++		char rolle[64] = { 0 };
++		gi.Cvar_VariableStringBuffer("ow_rolle", rolle, sizeof rolle);
++		if (!rolle[0])
++		{
++			OW_GearText(t);
++			OW_GearSchreiben(t);
++		}
++	}
++	OW_GearLesen();
++	Q_strncpyz(out, ow_gear_last, size);
++}
++
++void OW_GearSetzen(const char* text)
++{
++	OW_GearSchreiben(text);
++}
++
++// Order-66 role ends: your own character comes back, then his equipment
++void OW_GearNachModell()
++{
++	OW_GearPlan(500);
++}
++
++// v2.40e (Joel 10.12.): switch hero ON THE SPOT. No travel, no reload: the old companions leave, the level
++// engine starts fresh, the character is rebuilt and the saved equipment laid on. Quest figures follow the
++// loaded progress by themselves (the figure check runs every frame).
++void OW_HeldWechsel()
++{
++	for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++	{
++		gentity_t* e = &g_entities[i];
++		if (ow_begl_slot[i] && e->inuse && e->client && e->NPC && OW_IsOurs(e))
++		{
++			ow_begl_slot[i] = 0;
++			ow_kadett[i] = false;
++			e->client->leader = nullptr;
++			e->NPC->behaviorState = e->NPC->defaultBehavior = BS_DEFAULT;
++			OW_SendAway(i);
++		}
++	}
++	ow_begl_zeit = 0; // the companions of the loaded hero come in 3 s
++	OWL_Reset();
++	ow_spieler_done = false;
++	ow_spieler_ersatz = false;
++	ow_gear_ersatz = false;
++	ow_spieler_zwingen = true;
++	ow_gear_bereit = false;
++}
++
 +// called by G_ChangePlayerModel for the player
 +void OW_RememberPlayer(const char* model)
 +{
@@ -7455,13 +7871,23 @@ index 0000000..c988301
 +		return;
 +	}
 +	ow_spieler_done = true;
++	ow_gear_ersatz = false;
++	const bool zwingen = ow_spieler_zwingen;
++	ow_spieler_zwingen = false;
 +	if (!ow_spieler)
 +	{
 +		ow_spieler = gi.cvar("ow_spieler", "", CVAR_ARCHIVE);
 +	}
 +	const char* want = ow_spieler->string;
-+	if (!want[0] || (pl->NPC_type && !Q_stricmp(pl->NPC_type, want)))
++	if (!want[0])
 +	{
++		ow_gear_bereit = true;
++		ow_gear_next = level.time + 2000;
++		return;
++	}
++	if (!zwingen && pl->NPC_type && !Q_stricmp(pl->NPC_type, want))
++	{
++		OW_GearPlan(200); // same character: only lay the own equipment on again (v2.40e)
 +		return;
 +	}
 +	if (Q_stricmp(want, "player") && !strchr(want, '|') && !OW_NpcExists(want))
@@ -7469,10 +7895,15 @@ index 0000000..c988301
 +		// the mod with this character is gone: a stormtrooper, just as a safety net (the choice stays remembered)
 +		gi.Printf("[OpenWorld] Charakter '%s' gibt es nicht mehr, nehme stormtrooper\n", want);
 +		ow_spieler_ersatz = true;
++		ow_gear_ersatz = true;
++		ow_gear_bereit = true;
 +		want = "stormtrooper";
++		gi.SendConsoleCommand(va("playermodel %s\n", want));
++		return;
 +	}
 +	gi.Printf("[OpenWorld] Spielfigur wiederhergestellt: %s\n", want);
 +	gi.SendConsoleCommand(va("playermodel %s\n", want));
++	OW_GearPlan(500); // v2.40e: then the own force powers and sabers on top of the fresh character
 +}
 +
 +void OW_RunFrame()
@@ -7489,6 +7920,10 @@ index 0000000..c988301
 +				gi.Printf("[OpenWorld] %s: %d NPC-Typen, %d Laufpunkte\n", level.mapname, ow_num_types, ow_num_spots);
 +			}
 +			OW_RestorePlayer(&g_entities[0]);
++			if (ow_spieler_done)
++			{
++				OW_GearTick(); // v2.40e
++			}
 +		}
 +		if ((ow_num_types <= 0 || ow_num_spots <= 0) && OW_KlonkriegsRegel())
 +		{
@@ -15333,10 +15768,10 @@ index 0000000..0924671
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..6e572c2
+index 0000000..442e976
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,7256 @@
+@@ -0,0 +1,7277 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -21775,6 +22210,12 @@ index 0000000..6e572c2
 +	}
 +}
 +
++// v2.40e own equipment (g_openworld.cpp)
++void OW_GearAktuell(char* out, int size);
++void OW_GearSetzen(const char* text);
++void OW_GearNachModell();
++void OW_HeldWechsel();
++
 +// ======================================================================
 +// v2.36 (Joel 9.12.): hero loadouts. Star map page "Helden": 8 places.
 +// A hero = the Movie Duels character (ow_spieler), both sabers and colours, faction, side, era, class, legion,
@@ -21840,6 +22281,12 @@ index 0000000..6e572c2
 +			char v[MAX_CVAR_VALUE_STRING] = { 0 };
 +			gi.Cvar_VariableStringBuffer(c, v, sizeof v);
 +			out += va("cvar %s %s\r\n", c, v);
++		}
++		{
++			// v2.40e: own force powers, styles, sabers + colours, weapons, ammo, items (what you added by hand too)
++			static char gear[2048];
++			OW_GearAktuell(gear, sizeof gear);
++			out += gear;
 +		}
 +		out += "spielstand\r\n";
 +		char* buf = nullptr;
@@ -21932,7 +22379,7 @@ index 0000000..6e572c2
 +	{
 +		OWH_Write(0); // the hero you leave, as a backup
 +	}
-+	std::string stand, karte;
++	std::string stand, karte, gear;
 +	size_t p = 0;
 +	bool in_stand = false;
 +	while (p < text.size())
@@ -21956,6 +22403,10 @@ index 0000000..6e572c2
 +		if (line == "spielstand")
 +		{
 +			in_stand = true;
++		}
++		else if (!line.compare(0, 5, "gear "))
++		{
++			gear += line + "\r\n";
 +		}
 +		else if (!line.compare(0, 6, "karte "))
 +		{
@@ -21982,10 +22433,14 @@ index 0000000..6e572c2
 +	OWH_Copy(OWH_File(n, true), "openworld/nemesis.txt");
 +	char name[MAX_CVAR_VALUE_STRING] = { 0 };
 +	gi.Cvar_VariableStringBuffer(va("ow_held%d", n), name, sizeof name);
-+	OW_Holonetz(n ? va("HELD GELADEN: %s. Reise zu seinem letzten Ort ...", name[0] ? name : va("Platz %d", n))
-+		: "HELD: Letzter Stand wiederhergestellt. Reise ...");
-+	// a fresh map load builds everything from the loaded hero (character, companions, quests)
-+	gi.SendConsoleCommand(va("maptransition %s\n", karte.empty() ? level.mapname : karte.c_str()));
++	OW_Holonetz(n ? va("HELD GELADEN: %s. Wechsel hier an Ort und Stelle.", name[0] ? name : va("Platz %d", n))
++		: "HELD: Letzter Stand wiederhergestellt, hier an Ort und Stelle.");
++	// v2.40e (Joel 10.12.): no more travel to the map of the save. The character changes right here: figure,
++	// own equipment (force, sabers), companions and quests come from the loaded hero. A borrowed role ends.
++	(void)karte;
++	OW_GearSetzen(gear.c_str()); // old hero files without equipment: the character's own defaults
++	gi.cvar_set("ow_rolle", "");
++	OW_HeldWechsel();
 +}
 +
 +// a new hero from zero: progress empty, credits 0, morality 0, no companions; licence and messages stay
@@ -22002,7 +22457,7 @@ index 0000000..6e572c2
 +	gi.cvar_set("ow_begleiter", "");
 +	gi.cvar_set("ow_verfolgt", "");
 +	OW_Holonetz("NEUER HELD: Alles auf Anfang (Lizenz bleibt). Dein alter Stand liegt unter \"Letzter Stand\".");
-+	gi.SendConsoleCommand(va("maptransition %s\n", level.mapname));
++	OW_HeldWechsel(); // v2.40e: right here, no reload (character and equipment stay)
 +}
 +
 +// on every map load: refresh the star map lines of all filled places
@@ -22150,6 +22605,7 @@ index 0000000..6e572c2
 +				gi.SendConsoleCommand(va("saberColor 1 %s %s %s %s\n", c1, c1, c1, c1));
 +			}
 +			gi.cvar_set("ow_rolle", "");
++			OW_GearNachModell(); // v2.40e: your own force powers and sabers come back with you
 +			char karte[64] = { 0 };
 +			gi.Cvar_VariableStringBuffer("ow_rolle_karte", karte, sizeof karte);
 +			OW_Holonetz("^3ROLLE BEENDET.^7 Du bist wieder dein eigener Held. Die Welt bleibt, wie die Nacht sie gemacht hat.");
