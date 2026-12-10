@@ -1,0 +1,25 @@
+# Uebergabe v2.40 (10.12.2026, Thread "Open World v2.40 bauen")
+
+Baut auf v2.39 (Branch claude/project-thread-u9jp36, 4758a01). Branch: claude/project-thread-ymx0ha.
+Daten: /mnt/project-files/movie-duels-openworld/wip-v2.40/ (nur dialoge.txt geaendert: [Verkleidung] bei lvl_posten).
+pk3 = unveraendert aus v2.39. Lieferung: OpenWorld-v2.40.zip + Sternkarte-v24.zip. UNGETESTET.
+
+## Code (alles in openworld-u8.patch)
+- g_openworld.cpp: OW_IstImperialerTruppler + OW_KlonkriegsRegel; OW_EntferneThink entfernt in ow_aera 1 karteneigene
+  Sturmtruppler-Typen (nicht unsere NPCs), laeuft auch auf Karten ohne Liste. OW_FixName: fremde Figur mit Modell einer
+  faelligen Quest-Figur bekommt deren Namen/Dialog (Vermutung zu Joels Sidious-Problem, Konsole meldet es).
+  OW_ConsoleCommand ruft zuerst OWL_Konsole.
+- g_openworld_level.inc: Stationen von Hand (openworld/KARTE_stationen.txt, "station X Y Z"/"ziel X Y Z",
+  Befehle ow_station_hier, ow_ziel_hier, ow_stationen_loeschen), Begleiter-Kommentare (OWL_BeglSagt, jede 2. Station),
+  Begleiter gleicher Seite winkt am Kontrollpunkt durch (OWL_BeglWinkt), Verkleidung (Uniform bei FUND, wenn spaeter
+  KONTROLLE von imperium/republik/rebellen; Check "einsatz verkleidung"), Gnade-Bonus (owl.tote, +80, Moral +1 ausser
+  Sith/Inquisitor), Station ueberspringen wenn vorbei oder 90 s Wartezeit.
+- g_openworld_quest.cpp: owl_finrezepte[] = eigene Stationen fuer alle 32 Kapitel-Finale (mit eigenem Feind/Freund
+  wo noetig, z.B. MagnaGuards, Purge Trooper, Shoretrooper), OWL_FinRezept in OWE_LevelPlan.
+- Lokal pruefen: g++ -fsyntax-only (Skript /tmp/chk.sh: -I.. -I. -I../../shared -DARCH_STRING=\"x86_64\").
+- CI: workflow_dispatch auf md-mb2.yml mit ref = Branch.
+
+## Offen / naechster Thread
+- Joels Live-Feedback zu v2.39/v2.40 (Order-66-Story, Sidious-Dialog pruefen).
+- Nicht gebaut: Stationen in Joels quests.txt-Quests, Regel der Zwei (Texte zuerst Joel zeigen),
+  Inquisition-Laufbahn, Kopfgeldjaeger-Kapitel.
