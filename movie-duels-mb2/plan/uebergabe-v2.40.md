@@ -66,3 +66,4 @@ mehr; OW_FigurWechsel. Slot 0 "Letzter Stand" = volle Wiederherstellung (Rettung
 ## Nachtrag 11.12. (Thread MB2-Kampf glaetten): mb2-u8.patch = MB2 v42 von Branch claude/project-thread-zq8wg8 (8299cf6) uebernommen. Lokal: Branch mb2only = 2ee6492 + v42, work = darauf openworld-Patch. Naechster DLL-Build enthaelt die Saber-Fixes.
 - 11.12.: mb2-u8.patch jetzt MB2 v42c (zq8wg8 6d35c85).
 - 11.12. 13:40: mb2-u8.patch jetzt MB2 v42d (zq8wg8 e5675a8).
+- 11.12. 17:10: Joel will v42-v42d NICHT; mb2-u8.patch zurueck auf Stand 70c593d (vor v42). Lokal mb2only/work wieder v41-Stand.

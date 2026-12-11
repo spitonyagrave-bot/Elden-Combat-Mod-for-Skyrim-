@@ -104,7 +104,7 @@ index e0c7a90..6b97b4d 100644
  	"${SPDir}/game/wp_stun_baton.cpp"
  	"${SPDir}/game/wp_thermal.cpp"
 diff --git a/code/game/bg_panimate.cpp b/code/game/bg_panimate.cpp
-index 97f7dfc..81a3ede 100644
+index 97f7dfc..20a38d0 100644
 --- a/code/game/bg_panimate.cpp
 +++ b/code/game/bg_panimate.cpp
 @@ -720,6 +720,8 @@ qboolean PM_VelocityForBlockedMove(const playerState_t* ps, vec3_t throw_dir)
@@ -149,27 +149,7 @@ index 97f7dfc..81a3ede 100644
  			{
  				//strong attack: jump-hack
  				if (pm->ps->clientNum >= MAX_CLIENTS && !PM_ControlledByPlayer())
-@@ -5219,6 +5236,7 @@ static saberMoveName_t PM_CheckPlayerAttackFromParry(const int curmove)
- 	return LS_NONE;
- }
- 
-+extern int MB2_AttackAfterRebound(int curmove);
- saberMoveName_t PM_SaberAttackForMovement(const int forwardmove, const int rightmove, const int curmove)
- {
- 	qboolean no_specials = qfalse;
-@@ -5742,6 +5760,11 @@ saberMoveName_t PM_SaberAttackForMovement(const int forwardmove, const int right
- 			{
- 				//player uses chain-attack
- 				newmove = saberMoveData[curmove].chain_attack;
-+				const int mb2_next = MB2_AttackAfterRebound(curmove);
-+				if (mb2_next != LS_NONE)
-+				{
-+					newmove = static_cast<saberMoveName_t>(mb2_next); // v42 MB2: next swing starts where the rebound ended
-+				}
- 			}
- 			if (PM_SaberKataDone(curmove, newmove))
- 			{
-@@ -6355,6 +6378,9 @@ extern qboolean PM_InSaberAnim(int anim);
+@@ -6355,6 +6372,9 @@ extern qboolean PM_InSaberAnim(int anim);
  // 1) The invalid bitwise-OR anim exclusion check
  // 2) Parentheses around fatigue flag tests
  //======================================================================
@@ -179,7 +159,7 @@ index 97f7dfc..81a3ede 100644
  void PM_SaberStartTransAnim(const int saberAnimLevel,
  	const int anim_in,
  	float* animSpeed,
-@@ -6381,6 +6407,18 @@ void PM_SaberStartTransAnim(const int saberAnimLevel,
+@@ -6381,6 +6401,18 @@ void PM_SaberStartTransAnim(const int saberAnimLevel,
  		return;
  	}
  
@@ -198,7 +178,7 @@ index 97f7dfc..81a3ede 100644
  	//======================================================================
  	// 1. Base JKA speeds for all modes
  	//======================================================================
-@@ -6820,6 +6858,11 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+@@ -6820,6 +6852,11 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
  	const int anim_hold_m_sec = anim_holdless && time_scale_mod == 1.0f
  		? (anim_dur_m_sec > 1 ? anim_dur_m_sec - 1 : anim_fps)
  		: anim_dur_m_sec;
@@ -211,7 +191,7 @@ index 97f7dfc..81a3ede 100644
  	int anim_start = cur_anim.firstFrame;
  	int anim_end = cur_anim.firstFrame + animations[anim].numFrames;
 diff --git a/code/game/bg_pmove.cpp b/code/game/bg_pmove.cpp
-index ef68241..034e358 100644
+index ef68241..0182f60 100644
 --- a/code/game/bg_pmove.cpp
 +++ b/code/game/bg_pmove.cpp
 @@ -108,6 +108,9 @@ extern saberMoveName_t PM_SaberBackflipAttackMove();
@@ -353,18 +333,17 @@ index ef68241..034e358 100644
  			pm->ps->SaberActivate();
  			if (pm->ps->dualSabers && pm->gent->weaponModel[1] == -1)
  			{
-@@ -27205,6 +27217,10 @@ static qboolean InSaberDelayAnimation(const int move)
+@@ -27205,6 +27217,9 @@ static qboolean InSaberDelayAnimation(const int move)
  	return qfalse;
  }
  
 +extern void MB2_BodyLockTick(int ent_num, playerState_t* ps);
-+extern void MB2_AttackProbe(const playerState_t* ps, const usercmd_t* cmd);
 +extern qboolean MB2_BodyChain(int ent_num);
 +
  static qboolean PM_SaberBlocking()
  {
  	const qboolean is_holding_block_button_and_attack = ((pm->ps->ManualBlockingFlags & (1 << MBF_HOLDINGBLOCKANDATTACK)) != 0) ? qtrue : qfalse;
-@@ -27303,7 +27319,8 @@ static qboolean PM_SaberBlocking()
+@@ -27303,7 +27318,8 @@ static qboolean PM_SaberBlocking()
  					}
  					else if (pm->ps->userInt3 & 1 << FLAG_SLOWBOUNCE && !(pm->ps->userInt3 & 1 <<
  						FLAG_OLDSLOWBOUNCE)
@@ -374,7 +353,7 @@ index ef68241..034e358 100644
  					{
  						//already in the bounce, go into an attack or transition to ready.. should never get here since can't be blocked in a bounce!
  						int next_move = 0;
-@@ -27659,7 +27676,8 @@ static qboolean PM_SaberBlocking()
+@@ -27659,7 +27675,8 @@ static qboolean PM_SaberBlocking()
  						//an actual bounce?  Other bounces before this are actually transitions?
  						pm->ps->saberBlocked = BLOCKED_NONE;
  					}
@@ -384,7 +363,7 @@ index ef68241..034e358 100644
  					{
  						//already in the bounce, go into an attack or transition to ready.. should never get here since can't be blocked in a bounce!
  						int next_move = 0;
-@@ -28238,6 +28256,9 @@ While this is a little different than the Quake 3 code, there is no clean way of
+@@ -28238,6 +28255,9 @@ While this is a little different than the Quake 3 code, there is no clean way of
  // Ultimate goal is to set the sabermove to the proper next location
  // Note that if the resultant animation is NONE, then the animation is essentially "idle", and is set in WP_TorsoAnim
  
@@ -394,7 +373,7 @@ index ef68241..034e358 100644
  int PM_ReturnforQuad(const int quad)
  {
  	switch (quad)
-@@ -29127,8 +29148,11 @@ static void PM_KataAnimationStyle(void)
+@@ -29127,8 +29147,10 @@ static void PM_KataAnimationStyle(void)
  	}
  }
  
@@ -402,11 +381,10 @@ index ef68241..034e358 100644
  static void PM_WeaponLightsaber(void)
  {
 +	MB2_BodyLockTick(pm->ps->clientNum, pm->ps); // MB2: body hit -> swing rebounds into the next one
-+	MB2_AttackProbe(pm->ps, &pm->cmd); // v42: test log, attack pressed but no swing
  	// ----------------------------------------------------------------------
  	// Local state and precomputed flags
  	// ----------------------------------------------------------------------
-@@ -29175,6 +29199,20 @@ static void PM_WeaponLightsaber(void)
+@@ -29175,6 +29197,20 @@ static void PM_WeaponLightsaber(void)
  		return;
  	}
  
@@ -427,7 +405,7 @@ index ef68241..034e358 100644
  	// ----------------------------------------------------------------------
  	// Camera / preblock interruption logic
  	// ----------------------------------------------------------------------
-@@ -29266,6 +29304,10 @@ static void PM_WeaponLightsaber(void)
+@@ -29266,6 +29302,10 @@ static void PM_WeaponLightsaber(void)
  	// ----------------------------------------------------------------------
  	// Saber style overrides based on weapons and saber configuration.
  	// ----------------------------------------------------------------------
@@ -438,7 +416,7 @@ index ef68241..034e358 100644
  	if ((pm->ps->weapon == WP_SCEPTER) &&
  		!pm->ps->dualSabers &&
  		pm->gent &&
-@@ -29281,8 +29323,24 @@ static void PM_WeaponLightsaber(void)
+@@ -29281,8 +29321,24 @@ static void PM_WeaponLightsaber(void)
  		!pm->ps->saber[0].blade[1].active)
  	{
  		// Single-blade staff: force specified single-blade style.
@@ -465,7 +443,7 @@ index ef68241..034e358 100644
  	}
  	else if (pm->gent
  		&& (pm->ps->clientNum < MAX_CLIENTS || PM_ControlledByPlayer()) // bug fix 2026-11-10: cg.saberAnimLevelPending is the player's style; for NPCs it skipped the checks below, so a dual / staff NPC kept a single-saber style (e.g. fast) whenever the player used dual or staff
-@@ -29570,6 +29628,17 @@ static void PM_WeaponLightsaber(void)
+@@ -29570,6 +29626,17 @@ static void PM_WeaponLightsaber(void)
  	// ----------------------------------------------------------------------
  	if (pm->ps->weaponTime > 0)
  	{
@@ -483,7 +461,7 @@ index ef68241..034e358 100644
  		if ((pm->ps->clientNum < MAX_CLIENTS || PM_ControlledByPlayer()) &&
  			PM_SaberInReturn(pm->ps->saberMove) &&
  			pm->ps->saberBlocked == BLOCKED_NONE &&
-@@ -30026,7 +30095,7 @@ static void PM_WeaponLightsaber(void)
+@@ -30026,7 +30093,7 @@ static void PM_WeaponLightsaber(void)
  			if (curmove >= LS_S_TL2BR && curmove <= LS_S_T2B)
  			{
  				// NPCs never do attack fakes, they always follow through.
@@ -492,7 +470,7 @@ index ef68241..034e358 100644
  				{
  					// NPC: convert start-swing to actual attack swing.
  					newmove = LS_A_TL2BR + (curmove - LS_S_TL2BR);
-@@ -30047,7 +30116,7 @@ static void PM_WeaponLightsaber(void)
+@@ -30047,7 +30114,7 @@ static void PM_WeaponLightsaber(void)
  			else if (PM_SaberInTransition(curmove))
  			{
  				// In a transition, must play sequential attack or exit.
@@ -501,7 +479,7 @@ index ef68241..034e358 100644
  				{
  					// NPCs never stop attacking mid-attack, just follow through.
  					newmove = saberMoveData[curmove].chain_attack;
-@@ -30385,7 +30454,13 @@ static void PM_WeaponLightsaber(void)
+@@ -30385,7 +30452,13 @@ static void PM_WeaponLightsaber(void)
  						// ------------------------------------------------------------------
  						// Prevent repeating blocked attacks when fatigue is low.
  						// ------------------------------------------------------------------
@@ -516,7 +494,7 @@ index ef68241..034e358 100644
  						{
  							if ((PM_SaberInBounce(curmove) || PM_SaberInBrokenParry(curmove)) &&
  								saberMoveData[newmove].startQuad == saberMoveData[curmove].endQuad)
-@@ -30431,9 +30506,12 @@ static void PM_WeaponLightsaber(void)
+@@ -30431,9 +30504,12 @@ static void PM_WeaponLightsaber(void)
  				// ----------------------------------------------------------------------
  				if (newmove != LS_NONE)
  				{
@@ -643,7 +621,7 @@ index 7fc4268..44cfb60 100644
  		&& WP_SaberCanTurnOffSomeBlades(&self->client->ps.saber[0]))
  	{
 diff --git a/code/game/wp_saber.cpp b/code/game/wp_saber.cpp
-index 9d0c690..c7fc1bd 100644
+index 9d0c690..5292c7c 100644
 --- a/code/game/wp_saber.cpp
 +++ b/code/game/wp_saber.cpp
 @@ -283,6 +283,15 @@ qboolean WP_BlockMasterClass(const gentity_t* self);
@@ -731,25 +709,7 @@ index 9d0c690..c7fc1bd 100644
  		}
  	}
  
-@@ -6612,6 +6649,9 @@ qboolean WP_SabersCheckLock2(gentity_t* attacker, gentity_t* defender, sabersLoc
- 	return qtrue;
- }
- 
-+extern int MB2_TakeReboundMove(int ent_num);
-+extern void MB2_NoteRebound(int ent_num, int move);
-+extern qboolean MB2_SkipTouchParry(const gentity_t* other);
- qboolean WP_SabersCheckLock(gentity_t* ent1, gentity_t* ent2)
- {
- 	int lock_quad = 0;
-@@ -9228,6 +9268,7 @@ static void WP_SaberDamageTrace(gentity_t* ent, int saberNum, int bladeNum)
- 							{
- 								//don't deflect/bounce in strong attack or when enemy is dead
- 								WP_GetSaberDeflectionAngle(ent, hit_owner);
-+								MB2_NoteRebound(ent->s.number, ent->client->ps.saberBounceMove); // v42: keep the deflection
- 								ent->client->ps.saberEventFlags |= SEF_BLOCKED;
- 								//since it was blocked/deflected, take away any damage done
- 								//FIXME: what if the damage was done before the parry?
-@@ -10624,6 +10665,7 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
+@@ -10624,6 +10661,7 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
  					|| ent->client->ps.ManualBlockingFlags & 1 << MBF_NPCBLOCKING && ent->NPC && !
  					G_ControlledByPlayer(ent)
  					|| ent->client->ps.saberBlockingTime > level.time
@@ -757,7 +717,7 @@ index 9d0c690..c7fc1bd 100644
  					|| ent->client->ps.saberMove == LS_READY)
  				{
  					ent_defending = qtrue;
-@@ -10684,6 +10726,7 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
+@@ -10684,6 +10722,7 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
  					|| hit_owner->client->ps.ManualBlockingFlags & 1 << MBF_NPCBLOCKING && hit_owner->NPC && !
  					G_ControlledByPlayer(hit_owner)
  					|| hit_owner->client->ps.saberBlockingTime > level.time
@@ -765,7 +725,7 @@ index 9d0c690..c7fc1bd 100644
  					|| hit_owner->client->ps.saberMove == LS_READY)
  				{
  					hit_owner_defending = qtrue;
-@@ -10787,11 +10830,14 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
+@@ -10787,11 +10826,14 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
  					//I'm attacking hit, they're parrying
  					if (saberHitFraction < 1.0f)
  					{
@@ -784,35 +744,16 @@ index 9d0c690..c7fc1bd 100644
  
  						collision_resolved = qtrue;
  					}
-@@ -10836,6 +10882,7 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
- 							{
- 								//don't deflect/bounce in strong attack or when enemy is dead
- 								WP_GetSaberDeflectionAngle(ent, hit_owner);
-+								MB2_NoteRebound(ent->s.number, ent->client->ps.saberBounceMove); // v42: keep the deflection
- 								ent->client->ps.saberEventFlags |= SEF_BLOCKED;
- 								wp_saber_clear_damage_for_ent_num(ent, hit_owner->s.number, saberNum, bladeNum);
- 
-@@ -10850,7 +10897,8 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
- 							if (active_defenseentagain)
- 							{
- 								if (!PM_SaberInTransitionAny(ent->client->ps.saberMove) && !PM_SaberInBounce(
--									ent->client->ps.saberMove))
-+									ent->client->ps.saberMove)
-+									&& !MB2_SkipTouchParry(hit_owner)) // v42b: no parry when the other saber is not swinging
- 								{
- 									WP_SaberParry(ent, hit_owner, saberNum, bladeNum);
- 									wp_saber_clear_damage_for_ent_num(ent, hit_owner->s.number, saberNum, bladeNum);
-@@ -10904,7 +10952,8 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
+@@ -10904,7 +10946,7 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
  					else
  					{
  						//saber collided when not attacking, parry it
 -						if (!PM_SaberInBrokenParry(hit_owner->client->ps.saberMove))
-+						if (!PM_SaberInBrokenParry(hit_owner->client->ps.saberMove) && !MB2_SkipIdleParry(hit_owner)
-+							&& !MB2_SkipTouchParry(ent)) // v42b: no parry when the other saber is not swinging
++						if (!PM_SaberInBrokenParry(hit_owner->client->ps.saberMove) && !MB2_SkipIdleParry(hit_owner))
  						{
  							if (!WP_SaberParry(hit_owner, ent, saberNum, bladeNum))
  							{
-@@ -10941,7 +10990,17 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
+@@ -10941,7 +10983,16 @@ static void wp_saber_damage_trace_amd(gentity_t* ent, int saberNum, int bladeNum
  				if (ent->client->ps.saberBlocked != BLOCKED_PARRY_BROKEN)
  				{
  					ent->client->ps.saberBlocked = BLOCKED_ATK_BOUNCE;
@@ -820,8 +761,7 @@ index 9d0c690..c7fc1bd 100644
 +					if (MB2_PlainRebound())
 +					{
 +						// MB2 (demo 2026-12-01): a blocked swing always plays the 240 ms rebound, nothing else
-+						// v42: on the side MB2 uses (deflection / swing end), not always straight back
-+						ent->client->ps.saberBounceMove = MB2_TakeReboundMove(ent->s.number);
++						ent->client->ps.saberBounceMove = LS_NONE;
 +						ent->client->ps.userInt3 &= ~(1 << FLAG_SLOWBOUNCE | 1 << FLAG_OLDSLOWBOUNCE);
 +					}
 +					else
@@ -831,7 +771,7 @@ index 9d0c690..c7fc1bd 100644
  				}
  			}
  		}
-@@ -12036,6 +12095,7 @@ static void WP_SaberDamageTrace_MD(gentity_t* ent, int saberNum, int bladeNum)
+@@ -12036,6 +12087,7 @@ static void WP_SaberDamageTrace_MD(gentity_t* ent, int saberNum, int bladeNum)
  					|| ent->client->ps.ManualBlockingFlags & 1 << MBF_NPCBLOCKING && ent->NPC && !
  					G_ControlledByPlayer(ent)
  					|| ent->client->ps.saberBlockingTime > level.time
@@ -839,7 +779,7 @@ index 9d0c690..c7fc1bd 100644
  					|| ent->client->ps.saberMove == LS_READY)
  				{
  					ent_defending = qtrue;
-@@ -12096,6 +12156,7 @@ static void WP_SaberDamageTrace_MD(gentity_t* ent, int saberNum, int bladeNum)
+@@ -12096,6 +12148,7 @@ static void WP_SaberDamageTrace_MD(gentity_t* ent, int saberNum, int bladeNum)
  					|| hit_owner->client->ps.ManualBlockingFlags & 1 << MBF_NPCBLOCKING && hit_owner->NPC && !
  					G_ControlledByPlayer(hit_owner)
  					|| hit_owner->client->ps.saberBlockingTime > level.time
@@ -847,7 +787,7 @@ index 9d0c690..c7fc1bd 100644
  					|| hit_owner->client->ps.saberMove == LS_READY)
  				{
  					hit_owner_defending = qtrue;
-@@ -12199,11 +12260,14 @@ static void WP_SaberDamageTrace_MD(gentity_t* ent, int saberNum, int bladeNum)
+@@ -12199,11 +12252,14 @@ static void WP_SaberDamageTrace_MD(gentity_t* ent, int saberNum, int bladeNum)
  					//I'm attacking hit, they're parrying
  					if (saberHitFraction < 1.0f)
  					{
@@ -866,15 +806,7 @@ index 9d0c690..c7fc1bd 100644
  
  						collision_resolved = qtrue;
  					}
-@@ -12248,6 +12312,7 @@ static void WP_SaberDamageTrace_MD(gentity_t* ent, int saberNum, int bladeNum)
- 							{
- 								//don't deflect/bounce in strong attack or when enemy is dead
- 								WP_GetSaberDeflectionAngle(ent, hit_owner);
-+								MB2_NoteRebound(ent->s.number, ent->client->ps.saberBounceMove); // v42: keep the deflection
- 								ent->client->ps.saberEventFlags |= SEF_BLOCKED;
- 								wp_saber_clear_damage_for_ent_num(ent, hit_owner->s.number, saberNum, bladeNum);
- 
-@@ -12353,7 +12418,17 @@ static void WP_SaberDamageTrace_MD(gentity_t* ent, int saberNum, int bladeNum)
+@@ -12353,7 +12409,16 @@ static void WP_SaberDamageTrace_MD(gentity_t* ent, int saberNum, int bladeNum)
  				if (ent->client->ps.saberBlocked != BLOCKED_PARRY_BROKEN)
  				{
  					ent->client->ps.saberBlocked = BLOCKED_ATK_BOUNCE;
@@ -882,8 +814,7 @@ index 9d0c690..c7fc1bd 100644
 +					if (MB2_PlainRebound())
 +					{
 +						// MB2 (demo 2026-12-01): a blocked swing always plays the 240 ms rebound, nothing else
-+						// v42: on the side MB2 uses (deflection / swing end), not always straight back
-+						ent->client->ps.saberBounceMove = MB2_TakeReboundMove(ent->s.number);
++						ent->client->ps.saberBounceMove = LS_NONE;
 +						ent->client->ps.userInt3 &= ~(1 << FLAG_SLOWBOUNCE | 1 << FLAG_OLDSLOWBOUNCE);
 +					}
 +					else
@@ -921,10 +852,10 @@ index 9d13a6b..755ecbb 100644
  		if (ent->client->ps.saber[0].Active()
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
 new file mode 100644
-index 0000000..a6423f7
+index 0000000..bb3d9ab
 --- /dev/null
 +++ b/code/game/wp_saber_mb2.cpp
-@@ -0,0 +1,2915 @@
+@@ -0,0 +1,2612 @@
 +/*
 +===========================================================================
 +MB2-style saber blocking layer for Movie Duels (SP).
@@ -1502,7 +1433,7 @@ index 0000000..a6423f7
 +	static const int d[7] = { BOTH_D1_BR___, BOTH_D2_BR___, BOTH_D3_BR___, BOTH_D4_BR___, BOTH_D5_BR___, BOTH_D6_BR___, BOTH_D7_BR___ };
 +	for (int i = 0; i < 7; i++)
 +	{
-+		if (anim < a[i] || anim > d[i] + 6) // v42: deflections (D1..D7, 7 each: BR R TR TL L BL B) are rebounds too
++		if (anim < a[i] || anim >= d[i])
 +		{
 +			continue;
 +		}
@@ -1722,182 +1653,6 @@ index 0000000..a6423f7
 +	}
 +}
 +
-+// ---------------------------------------------------------------------------
-+// v42 (Joel 10.12.: "Bounce nach Parry nicht sauber, Kombos druecken nur auf die Hitbox, Saber swayed hin und her"):
-+// VERIFIED in code: every blocked swing (v26 plain rebound) and every body hit (g_MB2BodyHit 3) used
-+// PM_SaberBounceForAttack = the rebound pose at the swing's START corner. The blade flew straight back to
-+// where it came from; with the direct chain (v29) the next swing then started from that same corner and hit
-+// again at the same spot: a short back-and-forth sway in front of the enemy.
-+// MB2 (Joel's combo demo 2026-12-01): A_R2L hit -> B1__L (rebound on the swing's END side) -> A_L2R direct ->
-+// D1_TR (deflection near the end side) -> A_R2L ... The blade goes on into the enemy and the next swing comes
-+// back from there. Blocks: MB2 is built on the JKA MP code, whose anim based deflection
-+// (w_saber.c WP_GetSaberDeflectionAngle) only bounces straight back when the parry sits right in the swing's
-+// way, otherwise it deflects between the swing's end and the parry. Both are rebuilt here.
-+// g_MB2ReboundSide 0 = old (always straight back).
-+// ---------------------------------------------------------------------------
-+static qboolean MB2_Active();
-+extern int PM_SaberDeflectionForQuad(int quad);
-+extern saberMoveName_t PM_SaberBounceForAttack(int move);
-+extern qboolean PM_SaberInDeflect(int move);
-+extern saberMoveName_t PM_AttackMoveForQuad(int quad);
-+static cvar_t* mb2_rebound_side;
-+static int mb2_rebound_move[MAX_GENTITIES]; // pending rebound for the attacker (set at the block, used once)
-+static int mb2_rebound_time[MAX_GENTITIES];
-+
-+static qboolean MB2_ReboundSideOn()
-+{
-+	if (!mb2_rebound_side) mb2_rebound_side = gi.cvar("g_MB2ReboundSide", "1", CVAR_ARCHIVE);
-+	return MB2_Active() && mb2_rebound_side->integer ? qtrue : qfalse;
-+}
-+
-+static int MB2_WrapQuad(int q)
-+{
-+	q %= Q_NUM_QUADS;
-+	return q < 0 ? q + Q_NUM_QUADS : q;
-+}
-+
-+// rebound pose at a corner (B1 = back the way it came, D1 = slide off)
-+static int MB2_ReboundForQuad(const int quad, const qboolean deflect)
-+{
-+	if (deflect && quad != Q_B)
-+	{
-+		return PM_SaberDeflectionForQuad(quad);
-+	}
-+	switch (quad)
-+	{
-+	case Q_R: return LS_B1__R;
-+	case Q_TR: return LS_B1_TR;
-+	case Q_T: return LS_B1_T_;
-+	case Q_TL: return LS_B1_TL;
-+	case Q_L: return LS_B1__L;
-+	case Q_BL: return LS_B1_BL;
-+	default: return LS_B1_BR; // Q_BR and Q_B (like PM_SaberBounceForAttack)
-+	}
-+}
-+
-+// end quad of the parry the blocker is about to play (from his saberBlocked), -1 = unknown
-+static int MB2_ParryQuad(const gentity_t* blocker)
-+{
-+	const playerState_t* ps = &blocker->client->ps;
-+	int move = LS_NONE;
-+	switch (ps->saberBlocked)
-+	{
-+	case BLOCKED_UPPER_RIGHT: case BLOCKED_UPPER_RIGHT_PROJ: move = LS_PARRY_UR; break;
-+	case BLOCKED_UPPER_LEFT: case BLOCKED_UPPER_LEFT_PROJ: move = LS_PARRY_UL; break;
-+	case BLOCKED_LOWER_RIGHT: case BLOCKED_LOWER_RIGHT_PROJ: move = LS_PARRY_LR; break;
-+	case BLOCKED_LOWER_LEFT: case BLOCKED_LOWER_LEFT_PROJ: move = LS_PARRY_LL; break;
-+	case BLOCKED_TOP: case BLOCKED_TOP_PROJ: move = LS_PARRY_UP; break;
-+	default:
-+		if (PM_SaberInParry(ps->saberMove)) move = ps->saberMove;
-+		break;
-+	}
-+	return move != LS_NONE ? saberMoveData[move].endQuad : -1;
-+}
-+
-+// The attacker's rebound when his swing is blocked (body = qfalse) or hits the body (body = qtrue).
-+// LS_NONE = keep the old straight-back rebound.
-+static int MB2_ReboundMove(const gentity_t* blocker, const gentity_t* attacker, const qboolean body)
-+{
-+	if (!MB2_ReboundSideOn() || !attacker || !attacker->client)
-+	{
-+		return LS_NONE;
-+	}
-+	const int move = attacker->client->ps.saberMove;
-+	if (!PM_SaberInAttack(move) || PM_SaberInSpecialAttack(attacker->client->ps.torsoAnim))
-+	{
-+		return LS_NONE;
-+	}
-+	const int att_start = saberMoveData[move].startQuad;
-+	const int att_end = saberMoveData[move].endQuad;
-+	if (body)
-+	{
-+		return MB2_ReboundForQuad(att_end, qfalse); // demo: A_R2L -> B1__L
-+	}
-+	int def_quad = blocker && blocker->client ? MB2_ParryQuad(blocker) : -1;
-+	if (def_quad < 0)
-+	{
-+		return MB2_ReboundForQuad(att_end, qtrue); // parry side unknown: slide off toward the swing's end
-+	}
-+	// facing each other: the blocker's right is the attacker's left (MP code)
-+	static const int mirror[Q_NUM_QUADS] = { Q_BL, Q_L, Q_TL, Q_T, Q_TR, Q_R, Q_BR, Q_B };
-+	def_quad = mirror[def_quad];
-+	int diff = abs(def_quad - att_start);
-+	if (diff > 4) diff = 8 - diff;
-+	if (!diff || (diff == 1 && Q_irand(0, 1)))
-+	{
-+		return MB2_ReboundForQuad(att_start, qfalse); // parry right in the swing's way: straight back
-+	}
-+	int d = def_quad - att_end;
-+	if (d > 4) d -= 8;
-+	else if (d < -4) d += 8;
-+	int new_quad = MB2_WrapQuad(att_end + static_cast<int>(ceilf(d / 2.0f)));
-+	if (new_quad == att_start)
-+	{
-+		new_quad = MB2_WrapQuad(new_quad + (Q_irand(0, 1) ? 1 : -1));
-+	}
-+	if (new_quad == def_quad)
-+	{
-+		return MB2_ReboundForQuad(att_start, qfalse);
-+	}
-+	return MB2_ReboundForQuad(new_quad, qtrue);
-+}
-+
-+// wp_saber.cpp: Movie Duels' own deflection when a swing touches a saber outside the MB2 block (e.g. two swings
-+// cross). v26 threw it away (always straight back); v42 keeps it.
-+void MB2_NoteRebound(const int ent_num, const int move)
-+{
-+	if (ent_num < 0 || ent_num >= MAX_GENTITIES || !MB2_ReboundSideOn())
-+	{
-+		return;
-+	}
-+	mb2_rebound_move[ent_num] = move;
-+	mb2_rebound_time[ent_num] = level.time;
-+}
-+
-+// v42b (Joel 11.12.: "wenn sich die Saber durch Bewegung mit WASD beruehren, nicht durch einen Schlag, locked es die
-+// Animationen ganz kurz"; saber locks stay, he likes them). VERIFIED in wp_saber_damage_trace_amd: when two sabers
-+// touch and the moving one is not swinging, Movie Duels calls WP_SaberParry on the side that holds block (player) or
-+// on any NPC: it plays a parry animation (WP_SaberBlockNonRandom_MD) and the fighter cannot act until it ends; if the
-+// parry fails it even costs block points or can disarm. Now a touch by a saber that is not swinging does nothing.
-+// g_MB2TouchParry 1 = old behaviour.
-+qboolean MB2_SkipTouchParry(const gentity_t* other)
-+{
-+	static cvar_t* c = nullptr;
-+	if (!c) c = gi.cvar("g_MB2TouchParry", "0", CVAR_ARCHIVE);
-+	if (c->integer || !MB2_Active() || !other || !other->client)
-+	{
-+		return qfalse;
-+	}
-+	const playerState_t* ps = &other->client->ps;
-+	const qboolean swinging = PM_SaberInAttack(ps->saberMove) || PM_SaberInSpecialAttack(ps->torsoAnim) ? qtrue : qfalse;
-+	return swinging ? qfalse : qtrue;
-+}
-+
-+// wp_saber.cpp, where a blocked swing gets BLOCKED_ATK_BOUNCE: the rebound picked at the block (LS_NONE = straight back)
-+int MB2_TakeReboundMove(const int ent_num)
-+{
-+	if (ent_num < 0 || ent_num >= MAX_GENTITIES)
-+	{
-+		return LS_NONE;
-+	}
-+	const int m = mb2_rebound_move[ent_num];
-+	const int t = mb2_rebound_time[ent_num];
-+	mb2_rebound_move[ent_num] = LS_NONE;
-+	return m != LS_NONE && level.time - t >= 0 && level.time - t < 100 ? m : LS_NONE;
-+}
-+
-+// bg_panimate (PM_SaberAttackForMovement): attack held without a direction right after a rebound.
-+// MB2 demo: the next swing starts right where the rebound ended (A_R2L -> B1__L -> A_L2R).
-+// Movie Duels played the bounce's chain transition instead (over to the other side and back = sway).
-+int MB2_AttackAfterRebound(const int curmove)
-+{
-+	if (!MB2_ReboundSideOn() || !PM_SaberInDeflect(curmove))
-+	{
-+		return LS_NONE; // v42b: only after a deflection; a straight rebound keeps Movie Duels' chain (v41)
-+	}
-+	return PM_AttackMoveForQuad(saberMoveData[curmove].endQuad);
-+}
-+
 +static void MB2_MarkBlocked(gentity_t* blocker, gentity_t* attacker, const int saber_num, const int blade_num)
 +{
 +	if (MB2_IsPlayer(blocker) || MB2_IsPlayer(attacker))
@@ -1906,8 +1661,6 @@ index 0000000..a6423f7
 +	}
 +	blocker->client->ps.saberEventFlags |= SEF_PARRIED;
 +	attacker->client->ps.saberEventFlags |= SEF_BLOCKED;
-+	mb2_rebound_move[attacker->s.number] = MB2_ReboundMove(blocker, attacker, qfalse); // v42: rebound side (MB2)
-+	mb2_rebound_time[attacker->s.number] = level.time;
 +	wp_saber_clear_damage_for_ent_num(attacker, blocker->s.number, saber_num, blade_num);
 +}
 +
@@ -2860,26 +2613,11 @@ index 0000000..a6423f7
 +	// what looked like "resting in the body" in the video is the rebound animation itself (it plays backwards).
 +	if (mb2_body_bounce->integer == 3)
 +	{
-+		// v42b (Joel 11.12. after testing v42: "warum hast du den Koerper-Abprall rausgenommen? wieder rein und das
-+		// Saber tiefer in den Koerper, nicht so auf die Hitbox"): the rebound goes straight back again (v41), but the
-+		// swing keeps cutting into the body for g_MB2BodyDepthMs first (no freeze, the swing just runs on), then
-+		// MB2_BodyLockTick starts the rebound. 0 = rebound at the first touch (v41).
-+		static cvar_t* depth = nullptr;
-+		if (!depth) depth = gi.cvar("g_MB2BodyDepthMs", "80", CVAR_ARCHIVE);
-+		if (depth->integer > 0)
-+		{
-+			mb2_body_lock_at[n] = level.time + (depth->integer > 300 ? 300 : depth->integer);
-+			if (MB2_IsPlayer(attacker) || MB2_IsPlayer(victim))
-+			{
-+				MB2_Log(va("BODYDEPTH %s -> %s, move %d", MB2_Name(attacker), MB2_Name(victim), ps->saberMove));
-+			}
-+			return;
-+		}
 +		playerState_t* aps = &attacker->client->ps;
 +		if (aps->saberBlocked == BLOCKED_NONE)
 +		{
 +			aps->saberBlocked = BLOCKED_ATK_BOUNCE;
-+			aps->saberBounceMove = LS_NONE; // straight back (v41)
++			aps->saberBounceMove = LS_NONE;
 +			aps->userInt3 &= ~(1 << FLAG_SLOWBOUNCE);
 +		}
 +		if (MB2_IsPlayer(attacker) || MB2_IsPlayer(victim))
@@ -2979,52 +2717,9 @@ index 0000000..a6423f7
 +	}
 +	if (mb2_body_bounce && mb2_body_bounce->integer == 3)
 +	{
-+		// v42d (Joel 11.12. after v42c: "die Treffer gehen zu weit hinein, kein Bounce zu sehen, das Lichtschwert
-+		// resettet einfach die Position"). VERIFIED in code: the rebound is PM_SaberBounceForAttack = the B1 pose at
-+		// the swing's START corner; the engine only blends (100 ms) from wherever the blade is to that fixed pose.
-+		// After 80 ms deeper in the body the distance got large: it looks like a jump back, not a bounce.
-+		// Now the swing itself plays BACKWARDS out of the body (same path it came in, like a real recoil) for
-+		// g_MB2BodyBackMs at g_MB2BodyBackSpeed, then the combo goes on from the rebound (attack held) or returns.
-+		// During the recoil the move is already the rebound, so the blade does no second hit.
-+		static cvar_t* back_ms = nullptr;
-+		static cvar_t* back_speed = nullptr;
-+		if (!back_ms) back_ms = gi.cvar("g_MB2BodyBackMs", "160", CVAR_ARCHIVE);
-+		if (!back_speed) back_speed = gi.cvar("g_MB2BodyBackSpeed", "1.5", CVAR_ARCHIVE);
-+		gentity_t* ent = &g_entities[ent_num];
-+		qboolean reversed = qfalse;
-+		if (back_ms->integer > 0 && ent->client && ent->playerModel >= 0 && ent->lowerLumbarBone >= 0)
-+		{
-+			const int g2_time = cg.time ? cg.time : level.time;
-+			CGhoul2Info* g2 = &ent->ghoul2[ent->playerModel];
-+			float cur = 0.0f, speed = 0.0f;
-+			int start = 0, end = 0, flags = 0;
-+			if (gi.G2API_GetBoneAnimIndex(g2, ent->lowerLumbarBone, g2_time, &cur, &start, &end, &flags, &speed, nullptr)
-+				&& speed > 0.0f && end > start)
-+			{
-+				const float k = back_speed->value > 0.2f ? back_speed->value : 1.0f;
-+				const int rflags = (flags & ~(BONE_ANIM_BLEND | BONE_ANIM_OVERRIDE_LOOP)) | BONE_ANIM_OVERRIDE_FREEZE;
-+				gi.G2API_SetBoneAnimIndex(g2, ent->lowerLumbarBone, end, start, rflags, -speed * k, g2_time, cur, 0);
-+				if (ent->motionBone != -1)
-+				{
-+					gi.G2API_SetBoneAnimIndex(g2, ent->motionBone, end, start, rflags, -speed * k, g2_time, cur, 0);
-+				}
-+				reversed = qtrue;
-+			}
-+		}
-+		const int bounce = PM_SaberBounceForAttack(ps->saberMove); // the rebound corner (swing start), for the chain
-+		if (reversed && bounce != LS_NONE)
-+		{
-+			ps->saberMove = bounce;          // no damage while recoiling; next swing chains from the rebound
-+			ps->saberBlocked = BLOCKED_NONE;
-+			ps->saberBounceMove = LS_NONE;
-+			ps->weaponTime = back_ms->integer > 400 ? 400 : back_ms->integer;
-+			ps->torsoAnimTimer = ps->weaponTime;
-+			ps->userInt3 &= ~(1 << FLAG_SLOWBOUNCE);
-+			return;
-+		}
 +		if (ps->saberBlocked == BLOCKED_NONE)
 +		{
-+			ps->saberBlocked = BLOCKED_ATK_BOUNCE; // fallback: rebound like a blocked swing
++			ps->saberBlocked = BLOCKED_ATK_BOUNCE; // rebound like a blocked swing
 +			ps->saberBounceMove = LS_NONE;
 +			ps->userInt3 &= ~(1 << FLAG_SLOWBOUNCE);
 +		}
@@ -3772,71 +3467,4 @@ index 0000000..a6423f7
 +	}
 +	const int m = ps->saberMove;
 +	return PM_SaberInAttack(m) || PM_SaberInTransition(m) || PM_SaberInStart(m) || PM_SaberInReturn(m) ? qtrue : qfalse;
-+}
-+
-+// ---------------------------------------------------------------------------
-+// v42 test log (Joel 10.12.: "der Schlag geht bis jetzt nur, wenn man stillsteht"). The cause is NOT found in the
-+// code yet, so nothing is changed for it. This only writes mb2_angrifflog.txt (next to mb2_schlaglog.txt): one
-+// line each time the player presses attack and no swing starts within 300 ms, with the state that held it back.
-+// g_MB2AttackLog 0 = off.
-+// ---------------------------------------------------------------------------
-+static fileHandle_t mb2_attack_file;
-+static int mb2_attack_lines;
-+static int mb2_attack_press_at;
-+static qboolean mb2_attack_was_down;
-+
-+static qboolean MB2_SwingStarted(const int move)
-+{
-+	return PM_SaberInStart(move) || PM_SaberInAttack(move) || PM_SaberInTransition(move) ? qtrue : qfalse;
-+}
-+
-+void MB2_AttackProbe(const playerState_t* ps, const usercmd_t* cmd)
-+{
-+	static cvar_t* c = nullptr;
-+	if (!c) c = gi.cvar("g_MB2AttackLog", "1", CVAR_ARCHIVE);
-+	if (!c->integer || !ps || !cmd || ps->clientNum != 0 || ps->weapon != WP_SABER || !MB2_Active() || mb2_attack_lines > 400)
-+	{
-+		return;
-+	}
-+	const qboolean down = cmd->buttons & BUTTON_ATTACK ? qtrue : qfalse;
-+	if (down && !mb2_attack_was_down)
-+	{
-+		mb2_attack_press_at = MB2_SwingStarted(ps->saberMove) ? 0 : level.time; // a fresh press while no swing runs
-+	}
-+	mb2_attack_was_down = down;
-+	if (!mb2_attack_press_at)
-+	{
-+		return;
-+	}
-+	if (MB2_SwingStarted(ps->saberMove) || PM_SaberInSpecialAttack(ps->torsoAnim))
-+	{
-+		mb2_attack_press_at = 0; // worked
-+		return;
-+	}
-+	if (level.time - mb2_attack_press_at < 300)
-+	{
-+		return;
-+	}
-+	mb2_attack_press_at = 0;
-+	if (!mb2_attack_file)
-+	{
-+		gi.FS_FOpenFile("mb2_angrifflog.txt", &mb2_attack_file, FS_APPEND);
-+		if (!mb2_attack_file)
-+		{
-+			return;
-+		}
-+		const char* head = "\r\n=== neue Runde: Angriff gedrueckt, aber kein Schlag (Zeit | Saber-Move | Oberkoerper | Beine | weaponTime | torsoTimer | vor | seit | Tasten | Block-Flags | saberBlocked | Boden | Saber fliegt | Waffenstatus | Taste noch gedrueckt) ===\r\n";
-+		gi.FS_Write(head, strlen(head), mb2_attack_file);
-+	}
-+	const char* line = va("%d | %s | %s | %s | %d | %d | %d | %d | %s%s%s | %d | %d | %d | %d | %d | %d\r\n", level.time,
-+		ps->saberMove >= 0 && ps->saberMove < LS_MOVE_MAX ? saberMoveData[ps->saberMove].name : "?",
-+		ps->torsoAnim >= 0 && ps->torsoAnim < MAX_ANIMATIONS && animTable[ps->torsoAnim].name ? animTable[ps->torsoAnim].name : "?",
-+		ps->legsAnim >= 0 && ps->legsAnim < MAX_ANIMATIONS && animTable[ps->legsAnim].name ? animTable[ps->legsAnim].name : "?",
-+		ps->weaponTime, ps->torsoAnimTimer, cmd->forwardmove, cmd->rightmove,
-+		cmd->buttons & BUTTON_WALKING ? "gehen " : "", cmd->buttons & BUTTON_BLOCK ? "block " : "",
-+		cmd->buttons & BUTTON_GRAPPLE ? "sprint" : "",
-+		ps->ManualBlockingFlags, ps->saberBlocked, ps->groundEntityNum != ENTITYNUM_NONE ? 1 : 0,
-+		ps->saberInFlight ? 1 : 0, ps->weaponstate, down ? 1 : 0);
-+	gi.FS_Write(line, strlen(line), mb2_attack_file);
-+	mb2_attack_lines++;
 +}
