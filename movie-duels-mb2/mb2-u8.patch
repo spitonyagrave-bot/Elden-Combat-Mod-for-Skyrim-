@@ -921,10 +921,10 @@ index 9d13a6b..755ecbb 100644
  		if (ent->client->ps.saber[0].Active()
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
 new file mode 100644
-index 0000000..3a452f5
+index 0000000..8fc85b4
 --- /dev/null
 +++ b/code/game/wp_saber_mb2.cpp
-@@ -0,0 +1,2855 @@
+@@ -0,0 +1,2871 @@
 +/*
 +===========================================================================
 +MB2-style saber blocking layer for Movie Duels (SP).
@@ -1737,6 +1737,7 @@ index 0000000..3a452f5
 +// ---------------------------------------------------------------------------
 +static qboolean MB2_Active();
 +extern int PM_SaberDeflectionForQuad(int quad);
++extern qboolean PM_SaberInDeflect(int move);
 +extern saberMoveName_t PM_AttackMoveForQuad(int quad);
 +static cvar_t* mb2_rebound_side;
 +static int mb2_rebound_move[MAX_GENTITIES]; // pending rebound for the attacker (set at the block, used once)
@@ -1889,9 +1890,9 @@ index 0000000..3a452f5
 +// Movie Duels played the bounce's chain transition instead (over to the other side and back = sway).
 +int MB2_AttackAfterRebound(const int curmove)
 +{
-+	if (!MB2_ReboundSideOn() || !PM_SaberInBounce(curmove))
++	if (!MB2_ReboundSideOn() || !PM_SaberInDeflect(curmove))
 +	{
-+		return LS_NONE;
++		return LS_NONE; // v42b: only after a deflection; a straight rebound keeps Movie Duels' chain (v41)
 +	}
 +	return PM_AttackMoveForQuad(saberMoveData[curmove].endQuad);
 +}
@@ -2858,11 +2859,26 @@ index 0000000..3a452f5
 +	// what looked like "resting in the body" in the video is the rebound animation itself (it plays backwards).
 +	if (mb2_body_bounce->integer == 3)
 +	{
++		// v42b (Joel 11.12. after testing v42: "warum hast du den Koerper-Abprall rausgenommen? wieder rein und das
++		// Saber tiefer in den Koerper, nicht so auf die Hitbox"): the rebound goes straight back again (v41), but the
++		// swing keeps cutting into the body for g_MB2BodyDepthMs first (no freeze, the swing just runs on), then
++		// MB2_BodyLockTick starts the rebound. 0 = rebound at the first touch (v41).
++		static cvar_t* depth = nullptr;
++		if (!depth) depth = gi.cvar("g_MB2BodyDepthMs", "80", CVAR_ARCHIVE);
++		if (depth->integer > 0)
++		{
++			mb2_body_lock_at[n] = level.time + (depth->integer > 300 ? 300 : depth->integer);
++			if (MB2_IsPlayer(attacker) || MB2_IsPlayer(victim))
++			{
++				MB2_Log(va("BODYDEPTH %s -> %s, move %d", MB2_Name(attacker), MB2_Name(victim), ps->saberMove));
++			}
++			return;
++		}
 +		playerState_t* aps = &attacker->client->ps;
 +		if (aps->saberBlocked == BLOCKED_NONE)
 +		{
 +			aps->saberBlocked = BLOCKED_ATK_BOUNCE;
-+			aps->saberBounceMove = MB2_ReboundMove(victim, attacker, qtrue); // v42: rebound on the swing's end side (MB2 demo)
++			aps->saberBounceMove = LS_NONE; // straight back (v41)
 +			aps->userInt3 &= ~(1 << FLAG_SLOWBOUNCE);
 +		}
 +		if (MB2_IsPlayer(attacker) || MB2_IsPlayer(victim))
