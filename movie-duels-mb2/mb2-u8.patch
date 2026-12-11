@@ -921,10 +921,10 @@ index 9d13a6b..755ecbb 100644
  		if (ent->client->ps.saber[0].Active()
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
 new file mode 100644
-index 0000000..8fc85b4
+index 0000000..a6423f7
 --- /dev/null
 +++ b/code/game/wp_saber_mb2.cpp
-@@ -0,0 +1,2871 @@
+@@ -0,0 +1,2915 @@
 +/*
 +===========================================================================
 +MB2-style saber blocking layer for Movie Duels (SP).
@@ -1737,6 +1737,7 @@ index 0000000..8fc85b4
 +// ---------------------------------------------------------------------------
 +static qboolean MB2_Active();
 +extern int PM_SaberDeflectionForQuad(int quad);
++extern saberMoveName_t PM_SaberBounceForAttack(int move);
 +extern qboolean PM_SaberInDeflect(int move);
 +extern saberMoveName_t PM_AttackMoveForQuad(int quad);
 +static cvar_t* mb2_rebound_side;
@@ -2978,9 +2979,52 @@ index 0000000..8fc85b4
 +	}
 +	if (mb2_body_bounce && mb2_body_bounce->integer == 3)
 +	{
++		// v42d (Joel 11.12. after v42c: "die Treffer gehen zu weit hinein, kein Bounce zu sehen, das Lichtschwert
++		// resettet einfach die Position"). VERIFIED in code: the rebound is PM_SaberBounceForAttack = the B1 pose at
++		// the swing's START corner; the engine only blends (100 ms) from wherever the blade is to that fixed pose.
++		// After 80 ms deeper in the body the distance got large: it looks like a jump back, not a bounce.
++		// Now the swing itself plays BACKWARDS out of the body (same path it came in, like a real recoil) for
++		// g_MB2BodyBackMs at g_MB2BodyBackSpeed, then the combo goes on from the rebound (attack held) or returns.
++		// During the recoil the move is already the rebound, so the blade does no second hit.
++		static cvar_t* back_ms = nullptr;
++		static cvar_t* back_speed = nullptr;
++		if (!back_ms) back_ms = gi.cvar("g_MB2BodyBackMs", "160", CVAR_ARCHIVE);
++		if (!back_speed) back_speed = gi.cvar("g_MB2BodyBackSpeed", "1.5", CVAR_ARCHIVE);
++		gentity_t* ent = &g_entities[ent_num];
++		qboolean reversed = qfalse;
++		if (back_ms->integer > 0 && ent->client && ent->playerModel >= 0 && ent->lowerLumbarBone >= 0)
++		{
++			const int g2_time = cg.time ? cg.time : level.time;
++			CGhoul2Info* g2 = &ent->ghoul2[ent->playerModel];
++			float cur = 0.0f, speed = 0.0f;
++			int start = 0, end = 0, flags = 0;
++			if (gi.G2API_GetBoneAnimIndex(g2, ent->lowerLumbarBone, g2_time, &cur, &start, &end, &flags, &speed, nullptr)
++				&& speed > 0.0f && end > start)
++			{
++				const float k = back_speed->value > 0.2f ? back_speed->value : 1.0f;
++				const int rflags = (flags & ~(BONE_ANIM_BLEND | BONE_ANIM_OVERRIDE_LOOP)) | BONE_ANIM_OVERRIDE_FREEZE;
++				gi.G2API_SetBoneAnimIndex(g2, ent->lowerLumbarBone, end, start, rflags, -speed * k, g2_time, cur, 0);
++				if (ent->motionBone != -1)
++				{
++					gi.G2API_SetBoneAnimIndex(g2, ent->motionBone, end, start, rflags, -speed * k, g2_time, cur, 0);
++				}
++				reversed = qtrue;
++			}
++		}
++		const int bounce = PM_SaberBounceForAttack(ps->saberMove); // the rebound corner (swing start), for the chain
++		if (reversed && bounce != LS_NONE)
++		{
++			ps->saberMove = bounce;          // no damage while recoiling; next swing chains from the rebound
++			ps->saberBlocked = BLOCKED_NONE;
++			ps->saberBounceMove = LS_NONE;
++			ps->weaponTime = back_ms->integer > 400 ? 400 : back_ms->integer;
++			ps->torsoAnimTimer = ps->weaponTime;
++			ps->userInt3 &= ~(1 << FLAG_SLOWBOUNCE);
++			return;
++		}
 +		if (ps->saberBlocked == BLOCKED_NONE)
 +		{
-+			ps->saberBlocked = BLOCKED_ATK_BOUNCE; // rebound like a blocked swing
++			ps->saberBlocked = BLOCKED_ATK_BOUNCE; // fallback: rebound like a blocked swing
 +			ps->saberBounceMove = LS_NONE;
 +			ps->userInt3 &= ~(1 << FLAG_SLOWBOUNCE);
 +		}
