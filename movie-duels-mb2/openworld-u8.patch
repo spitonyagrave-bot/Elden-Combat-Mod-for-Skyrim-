@@ -12,6 +12,24 @@ index 855d1a4..8c85886 100644
  }
  
  /*
+diff --git a/code/cgame/cg_players.cpp b/code/cgame/cg_players.cpp
+index 8bab9fb..abab134 100644
+--- a/code/cgame/cg_players.cpp
++++ b/code/cgame/cg_players.cpp
+@@ -5859,6 +5859,13 @@ void CG_AddRefEntityWithPowerups(refEntity_t* ent, int powerups, centity_t* cent
+ 		cgi_R_AddRefEntityToScene(ent);
+ 		return;
+ 	}
++	{
++		extern bool OW_HoloRefEntity(refEntity_t * e, const gentity_t * g);
++		if (OW_HoloRefEntity(ent, gent))
++		{
++			return; // open world hologram (drawn with the holo shader)
++		}
++	}
+ 	if (gent->client->ps.powerups[PW_DISRUPTION] < cg.time)
+ 	{
+ 		//disruptor
 diff --git a/code/game/CMakeLists.txt b/code/game/CMakeLists.txt
 index 6b97b4d..4f87cce 100644
 --- a/code/game/CMakeLists.txt
@@ -126,6 +144,19 @@ index 7a7ef9b..65303a3 100644
  
  	qboolean restore_ucmd = qfalse;
  	usercmd_t sav_ucmd = { 0 };
+diff --git a/code/game/g_cmds.cpp b/code/game/g_cmds.cpp
+index 88dfa63..46ee019 100644
+--- a/code/game/g_cmds.cpp
++++ b/code/game/g_cmds.cpp
+@@ -3442,6 +3442,8 @@ void ClientCommand(const int clientNum)
+ 	{
+ 		ent = G_GetSelfForPlayerCmd();
+ 		G_SetTauntAnim(ent, TAUNT_SURRENDER);
++		extern void OW_Ergeben(gentity_t * player);
++		OW_Ergeben(ent); // open world prototype: surrender to the law (N)
+ 	}
+ 	else if (Q_stricmp(cmd, "reload") == 0)
+ 	{
 diff --git a/code/game/g_main.cpp b/code/game/g_main.cpp
 index a9fa1dd..a59b19d 100644
 --- a/code/game/g_main.cpp
@@ -150,10 +181,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..39a05ca
+index 0000000..ecf2aff
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,10470 @@
+@@ -0,0 +1,10583 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -228,6 +259,7 @@ index 0000000..39a05ca
 +int OW_FahndungSterne();
 +void OW_RufWortAdd(const char* seite, int n);
 +void OW_FahndungDialog(int n);
++bool OW_HoloIs(int entnum);
 +
 +static bool OW_NpcExists(const char* name);
 +namespace
@@ -2625,7 +2657,12 @@ index 0000000..39a05ca
 +		team_t want = TEAM_NEUTRAL;
 +		// the player attacked this NPC himself: he keeps fighting while the player is close (no green crosshair again)
 +		const bool hurt = ow_player_hurt[n] && level.time - ow_player_hurt[n] < 60000 && dist < 1800.0f;
-+		if (alarm || hurt || ow_hostile_until[n] > level.time)
++		extern bool OW_ErgebenWaffenruhe();
++		if (OW_ErgebenWaffenruhe())
++		{
++			// Prototyp Runde 10: the player surrendered (N): nobody shoots until the talk is over
++		}
++		else if (alarm || hurt || ow_hostile_until[n] > level.time)
 +		{
 +			want = TEAM_ENEMY;
 +		}
@@ -4195,7 +4232,7 @@ index 0000000..39a05ca
 +		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
 +		{
 +			gentity_t* e = &g_entities[i];
-+			if (!e->inuse || !e->NPC_type || OW_IsOurs(e))
++			if (!e->inuse || !e->NPC_type || OW_IsOurs(e) || OW_HoloIs(i))
 +			{
 +				continue;
 +			}
@@ -6951,7 +6988,7 @@ index 0000000..39a05ca
 +	for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
 +	{
 +		gentity_t* e = &g_entities[i];
-+		if (!e->inuse || !e->client || !e->NPC || e->health <= 0)
++		if (!e->inuse || !e->client || !e->NPC || e->health <= 0 || OW_HoloIs(i))
 +		{
 +			ow_menu_swapped[i] = false;
 +			ow_foreign_key[i] = 0;
@@ -8368,6 +8405,11 @@ index 0000000..39a05ca
 +// ----------------------------------------------------------------------
 +bool OW_ConsoleCommand(const char* cmd)
 +{
++	extern bool OW_HoloKonsole(const char* c);
++	if (OW_HoloKonsole(cmd))
++	{
++		return true; // Prototyp Runde 10: ow_holo
++	}
 +	if (OWL_Konsole(cmd))
 +	{
 +		return true;
@@ -9254,6 +9296,10 @@ index 0000000..39a05ca
 +// short name of a named figure ("" if none), for "dialog figur NAME"
 +const char* OW_FixName(const int entnum)
 +{
++	if (OW_HoloIs(entnum))
++	{
++		return ""; // Prototyp: the hologram is nobody's quest figure
++	}
 +	if (const char* l = OWL_FigName(entnum))
 +	{
 +		return l; // v2.39 a station figure of the mission level (lvl_posten, lvl_zeuge ...)
@@ -10127,6 +10173,104 @@ index 0000000..39a05ca
 +	}
 +}
 +
++// Prototyp Runde 10 (15.12.): a hologram figure in front of the player. Not one of ours (no ow_role/type), so
++// the open world leaves it alone (guards: OW_HoloIs). types = "a|b|c", the first NPC file that exists is used.
++extern bool OW_HoloIs(int entnum);
++// Prototyp (Joel 15.12.): who sends the holonet broadcast here. A syndicate's turf has its own pirate channel,
++// otherwise the ruling power of the era (Republic in the Clone Wars, Empire after Order 66 and in the Empire era).
++const char* OW_HoloSender()
++{
++	if (ow_syn_herr >= 0)
++	{
++		return va("UNTERWELT-SENDER: %s", ow_syn[ow_syn_herr].kurz);
++	}
++	const int a = gi.cvar("ow_aera", "1", CVAR_ARCHIVE)->integer;
++	return a == 1 ? "REPUBLIK - HoloNet News" : a == 2 || a == 3 ? "IMPERIALES HOLONETZ" : a == 5 ? "NEUE REPUBLIK - HoloNet" : "HOLONETZ";
++}
++
++// Prototyp: after a peaceful end of a surrender (bribe, prison): troops forget the fight
++void OW_ErgebenFrieden()
++{
++	for (int i = 0; i < MAX_GENTITIES; i++)
++	{
++		ow_hostile_until[i] = 0;
++		ow_player_hurt[i] = 0;
++	}
++	for (int k = 0; k < 16; k++)
++	{
++		ow_alarm[k] = 0;
++	}
++	ow_law_seen = 0;
++}
++
++gentity_t* OW_HoloSpawnNpc(const char* types, const gentity_t* player)
++{
++	char buf[160];
++	Q_strncpyz(buf, types, sizeof buf);
++	const char* pick = nullptr;
++	for (char* t = strtok(buf, "|"); t; t = strtok(nullptr, "|"))
++	{
++		if (OW_NpcExists(t))
++		{
++			pick = t;
++			break;
++		}
++	}
++	if (!pick)
++	{
++		gi.Printf(S_COLOR_YELLOW "[Holonetz] Keine Figur gefunden fuer '%s'\n", types);
++		return nullptr;
++	}
++	vec3_t fwd, at, fl;
++	const vec3_t yaw_only = { 0, player->client->ps.viewangles[YAW], 0 };
++	AngleVectors(yaw_only, fwd, nullptr, nullptr);
++	bool ok = false;
++	for (int d = 90; d >= 50 && !ok; d -= 20)
++	{
++		VectorMA(player->currentOrigin, static_cast<float>(d), fwd, at);
++		at[2] += 24;
++		ok = OW_DropToFloor(at, fl) && fabs(fl[2] - player->currentOrigin[2]) < 80.0f;
++	}
++	if (!ok)
++	{
++		VectorMA(player->currentOrigin, 70.0f, fwd, fl);
++	}
++	gentity_t* spawner = G_Spawn();
++	if (!spawner)
++	{
++		return nullptr;
++	}
++	G_SetOrigin(spawner, fl);
++	VectorCopy(fl, spawner->s.origin);
++	spawner->s.angles[YAW] = AngleNormalize360(player->client->ps.viewangles[YAW] + 180.0f);
++	spawner->NPC_type = G_NewString(pick);
++	spawner->NPC_targetname = G_NewString("ow_holo");
++	spawner->count = 1;
++	spawner->delay = 0;
++	spawner->wait = 500;
++	spawner->NPC_overrideTeam = TEAM_NEUTRAL;
++	gentity_t* npc = NPC_Spawn_Do(spawner, qtrue);
++	if (!npc)
++	{
++		if (spawner->inuse)
++		{
++			G_FreeEntity(spawner);
++		}
++		return nullptr;
++	}
++	if (!npc->client || !npc->NPC || npc->health <= 0 || npc->e_ThinkFunc == thinkF_NPC_Begin)
++	{
++		if (npc->NPC && npc->NPC->tempGoal)
++		{
++			G_FreeEntity(npc->NPC->tempGoal);
++			npc->NPC->tempGoal = nullptr;
++		}
++		G_FreeEntity(npc);
++		return nullptr;
++	}
++	return npc;
++}
++
 +// called every player frame from OW_DialogInput (g_openworld_dialog.cpp)
 +void OW_FunkrufFrame(gentity_t* player, const int buttons, const bool blocked)
 +{
@@ -10626,10 +10770,10 @@ index 0000000..39a05ca
 +#include "g_openworld_level.inc"
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..662ffaf
+index 0000000..343b79b
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,3237 @@
+@@ -0,0 +1,3259 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -10737,6 +10881,13 @@ index 0000000..662ffaf
 +extern bool OWP_Check(const char* what, const char* arg);
 +extern bool OWO_Befehl(const char* cmd, int npc); // v2.37 (g_openworld_quest.cpp)
 +extern void OWP_Command(const char* what, const char* arg, int npc);
++// Prototyp Runde 10 (g_openworld_holo.inc, end of this file)
++void OW_HoloOnClose();
++void OW_HoloOnNode(int dialog, const char* node, int npc);
++bool OW_HoloKeepOpen(int npc);
++void OW_HoloDrawHead(float box_y);
++void OW_ErgebenCmd(const char* what);
++void OW_HoloFrame(gentity_t* player);
 +
 +namespace
 +{
@@ -11579,6 +11730,10 @@ index 0000000..662ffaf
 +				OW_SetLegion(atoi(w2));
 +				OWD_Feedback(va("Legion: %s", OW_LegionName(atoi(w2))));
 +			}
++			else if (!Q_stricmp(w1, "ergeben"))
++			{
++				OW_ErgebenCmd(w2); // Prototyp: gefangen / frei / taeuschen
++			}
 +			else if (!Q_stricmp(w1, "fahndung"))
 +			{
 +				OW_FahndungDialog(atoi(w2));
@@ -11634,6 +11789,10 @@ index 0000000..662ffaf
 +
 +	void OWD_Close()
 +	{
++		if (owd_active && !owd_journal)
++		{
++			OW_HoloOnClose(); // Prototyp: hologram off / surrender ends (before owd_npc is cleared)
++		}
 +		owd_active = false;
 +		owd_journal = false;
 +		owd_npc = -1;
@@ -11991,6 +12150,7 @@ index 0000000..662ffaf
 +		}
 +		OWD_SplitSpeakers();
 +		OWD_BuildVisible();
++		OW_HoloOnNode(owd_dialog, owd_nodes[node].name, owd_npc); // Prototyp: spoken line, if a sound file exists
 +		// first selectable answer
 +		for (int i = 0; i < owd_nvis; i++)
 +		{
@@ -12134,8 +12294,8 @@ index 0000000..662ffaf
 +				Q_strncpyz(target, jump, sizeof target);
 +			}
 +		}
-+		if (!Q_stricmp(target, "ende") || !OW_NpcRoleName(owd_npc) ||
-+			g_entities[owd_npc].client->playerTeam == TEAM_ENEMY)
++		if (!Q_stricmp(target, "ende") || (!OW_HoloKeepOpen(owd_npc) && (!OW_NpcRoleName(owd_npc) ||
++			g_entities[owd_npc].client->playerTeam == TEAM_ENEMY)))
 +		{
 +			OWD_Close();
 +			return;
@@ -13276,6 +13436,7 @@ index 0000000..662ffaf
 +	{
 +		extern void OW_FunkrufFrame(gentity_t * player, int buttons, bool blocked);
 +		OW_FunkrufFrame(ent, buttons, owd_active); // v2.32 radio call (+button17)
++		OW_HoloFrame(ent); // Prototyp Runde 10: hologram + surrender
 +		extern void OWL_UseFrame(int buttons, bool blocked);
 +		OWL_UseFrame(buttons, owd_active); // v2.39 terminals and charges of the mission level (hold Use)
 +	}
@@ -13356,8 +13517,8 @@ index 0000000..662ffaf
 +	else
 +	{
 +		gentity_t* npc = &g_entities[owd_npc];
-+		if (ent->health <= 0 || !OW_NpcRoleName(owd_npc) || npc->enemy == ent ||
-+			Distance(npc->currentOrigin, ent->currentOrigin) > 260.0f)
++		if (ent->health <= 0 || (!OW_HoloKeepOpen(owd_npc) && (!OW_NpcRoleName(owd_npc) || npc->enemy == ent ||
++			Distance(npc->currentOrigin, ent->currentOrigin) > 260.0f)))
 +		{
 +			OWD_Close();
 +		}
@@ -13488,6 +13649,8 @@ index 0000000..662ffaf
 +// new map: forget the open conversation and per-NPC memory, reload the file (it may have been edited)
 +void OW_DialogInit()
 +{
++	extern void OW_HoloInit();
++	OW_HoloInit(); // Prototyp Runde 10
 +	owd_active = false;
 +	owd_npc = -1;
 +	owd_loaded = false;
@@ -13787,6 +13950,7 @@ index 0000000..662ffaf
 +
 +	CG_FillRect(x, y, w, h, bg);
 +	CG_DrawRect(x, y, w, h, 1.0f, border);
++	OW_HoloDrawHead(y); // Prototyp: the speaker's head in a holo frame left of the box
 +
 +	// header: who talks, credits and moral
 +	const char* who = npc->fullName && npc->fullName[0] ? npc->fullName : npc->NPC_type;
@@ -13866,6 +14030,564 @@ index 0000000..662ffaf
 +const char* OW_KartenTitel()
 +{
 +	return OWM_Here();
++}
++
++#include "g_openworld_holo.inc"
+diff --git a/code/game/g_openworld_holo.inc b/code/game/g_openworld_holo.inc
+new file mode 100644
+index 0000000..ecabfe8
+--- /dev/null
++++ b/code/game/g_openworld_holo.inc
+@@ -0,0 +1,550 @@
++/*
++===========================================================================
++Open-World mod for Movie Duels SP: Prototyp Runde 10 (15.12.2026), included at the end of g_openworld_dialog.cpp
++
++1. Holonetz (key H = console "ow_holo [droide|mentor|offizier]"): a small blue hologram figure stands in front of the
++   player and talks (dialogue "dialog holo_droide" ... in dialoge.txt). Its head is shown big in a holo frame left of
++   the dialogue box. The mouth moves by itself: the engine animates the face of whoever plays a sound on a voice channel.
++2. Spoken lines: for ANY dialogue screen, sound/ow_stimme/<dialog>_<knoten>.mp3 is played on the speaker if it exists.
++3. Surrender (the "surrender" command, Movie Duels' N emote): the law stops shooting, an officer walks up and talks
++   (dialogue "dialog ergeben"). Answers end it with "ergeben gefangen|frei|taeuschen".
++
++Nothing repeats by itself: one hologram, one surrender at a time, all gone on map change.
++===========================================================================
++*/
++
++extern gentity_t* OW_HoloSpawnNpc(const char* types, const gentity_t* player);
++extern void OW_ErgebenFrieden();
++extern void OW_Holonetz(const char* text);
++extern void G_SoundOnEnt(const gentity_t* ent, soundChannel_t channel, const char* sound_path);
++extern void G_Knockdown(gentity_t* self, gentity_t* attacker, const vec3_t push_dir, float strength,
++	qboolean breakSaberLock);
++
++int ow_holo_ent = -1; // the hologram figure (one at a time)
++
++namespace
++{
++	struct ow_holo_sprecher_t
++	{
++		const char* wer;
++		const char* dialog;
++		const char* titel;
++		const char* typen;      // NPC files, first one that exists
++		const char* typen_klon; // in the Clone Wars (ow_aera 1), if different
++	};
++	const ow_holo_sprecher_t ow_holo_sprecher[] = {
++		{ "droide", "holo_droide", "HOLONETZ - Protokolldroide", "protocol|protocol_imp|protocol_gold", nullptr },
++		{ "mentor", "holo_mentor", "HOLONETZ - Luke Skywalker", "luke|Luke|luke_yavin", nullptr },
++		{ "offizier", "holo_offizier", "HOLONETZ - Offizier", "ImpOfficer", "md_clo_cody|ImpOfficer" },
++	};
++
++	int ow_holo_born = 0;     // level.time the hologram came
++	int ow_erg_state = 0;     // surrender: 0 none, 1 officer walks up, 2 talking
++	int ow_erg_ent = -1;      // the officer
++	int ow_erg_start = 0;
++	int ow_erg_ausgang = 0;   // 1 prison, 2 free (bribe), 3 fake
++	bool ow_erg_verboten = false; // after a fake surrender: nobody accepts one again on this map
++	bool ow_erg_notarget = false; // we set FL_NOTARGET on the player
++	int ow_erg_next_clear = 0;
++
++	// head frame (cgame side): copy of the speaker's model as it was drawn this frame
++	refEntity_t ow_head_ref;
++	int ow_head_ref_ent = -1;
++	int ow_head_ref_time = 0;
++	qhandle_t ow_holo_shader = 0;
++
++	void OW_HoloRemove()
++	{
++		if (ow_holo_ent >= MAX_CLIENTS && ow_holo_ent < MAX_GENTITIES && g_entities[ow_holo_ent].inuse)
++		{
++			gentity_t* e = &g_entities[ow_holo_ent];
++			if (e->NPC && e->NPC->tempGoal)
++			{
++				G_FreeEntity(e->NPC->tempGoal);
++				e->NPC->tempGoal = nullptr;
++			}
++			G_FreeEntity(e);
++		}
++		ow_holo_ent = -1;
++	}
++
++	bool OW_HoloFileExists(const char* path)
++	{
++		fileHandle_t f = 0;
++		const int len = gi.FS_FOpenFile(path, &f, FS_READ);
++		if (f)
++		{
++			gi.FS_FCloseFile(f);
++		}
++		return len > 0;
++	}
++
++	void OW_HoloStart(const gentity_t* player, const char* wer)
++	{
++		if (!player || !player->client || player->health <= 0)
++		{
++			return;
++		}
++		if (owd_active)
++		{
++			return; // already talking
++		}
++		if (ow_erg_state)
++		{
++			OW_Holonetz("HOLONETZ: Jetzt nicht. Du ergibst dich gerade.");
++			return;
++		}
++		const ow_holo_sprecher_t* sp = &ow_holo_sprecher[0];
++		for (const auto& s : ow_holo_sprecher)
++		{
++			if (wer && wer[0] && !Q_stricmp(wer, s.wer))
++			{
++				sp = &s;
++			}
++		}
++		if (!owd_loaded)
++		{
++			OWD_Load();
++		}
++		const int dialog = OWD_FindExact(sp->dialog);
++		const int start = dialog >= 0 ? OWD_FindNode(dialog, "start") : -1;
++		if (start < 0)
++		{
++			gi.Printf(S_COLOR_RED "[Holonetz] Dialog '%s' fehlt in dialoge.txt\n", sp->dialog);
++			return;
++		}
++		OW_HoloRemove();
++		const bool klon = gi.cvar("ow_aera", "1", CVAR_ARCHIVE)->integer == 1;
++		gentity_t* e = OW_HoloSpawnNpc(klon && sp->typen_klon ? sp->typen_klon : sp->typen, player);
++		if (!e)
++		{
++			OW_Holonetz("HOLONETZ: Kein Signal. Versuch es an einer freieren Stelle.");
++			return;
++		}
++		ow_holo_ent = e->s.number;
++		ow_holo_born = level.time;
++		// a hologram: no AI, no fights, nobody can hit or walk into it, smaller than life
++		e->svFlags |= SVF_ICARUS_FREEZE;
++		e->flags |= FL_NOTARGET | FL_GODMODE;
++		e->takedamage = qfalse;
++		e->contents = 0;
++		e->s.modelScale[0] = e->s.modelScale[1] = e->s.modelScale[2] = 0.6f;
++		if (e->client->ps.weapon == WP_SABER)
++		{
++			e->client->ps.SaberDeactivate();
++		}
++		e->fullName = G_NewString(sp->titel);
++		gi.Printf("[Holonetz] %s (%s) als Hologramm, Dialog %s\n", sp->titel, e->NPC_type, sp->dialog);
++		G_SoundOnEnt(e, CHAN_AUTO, "sound/movers/camera_on.mp3");
++
++		owd_active = true;
++		owd_journal = false;
++		owd_cursor_fresh = true;
++		owd_npc = e->s.number;
++		owd_cine = false;
++		owd_dialog = dialog;
++		owd_feedback[0] = 0;
++		owd_eff_num = 0;
++		OWD_EnterNode(start);
++	}
++
++	// ---------------- surrender ----------------
++
++	bool OW_ErgOfficerType(const char* t)
++	{
++		return t && (Q_stristr(t, "officer") || Q_stristr(t, "commander") || Q_stristr(t, "cody") ||
++			Q_stristr(t, "rex") || Q_stristr(t, "sergeant") || Q_stristr(t, "captain"));
++	}
++
++	void OW_ErgClearEnemies(const gentity_t* player)
++	{
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			gentity_t* e = &g_entities[i];
++			if (e->inuse && e->client && e->NPC && e->health > 0 && e->enemy == player)
++			{
++				G_ClearEnemy(e);
++			}
++		}
++	}
++
++	void OW_ErgEnde()
++	{
++		gentity_t* player = &g_entities[0];
++		const int aus = ow_erg_ausgang;
++		gentity_t* off = ow_erg_ent >= MAX_CLIENTS && g_entities[ow_erg_ent].inuse ? &g_entities[ow_erg_ent] : nullptr;
++		ow_erg_state = 0;
++		ow_erg_ausgang = 0;
++		if (ow_erg_notarget && player->inuse)
++		{
++			player->flags &= ~FL_NOTARGET;
++		}
++		ow_erg_notarget = false;
++		if (aus == 1)
++		{
++			// prison: comes in build B. For the prototype: the sentence is served at once
++			OW_FahndungDialog(-999);
++			OW_ErgebenFrieden();
++			cvar_t* cr = gi.cvar("ow_credits", "0", CVAR_ARCHIVE);
++			const int strafe = cr->integer / 4;
++			gi.cvar_set("ow_credits", va("%d", cr->integer - strafe));
++			OW_Holonetz(va("GEFAENGNIS (Prototyp, kommt in Build B): Strafe abgesessen. Fahndung geloescht, %d Credits Strafe.",
++				strafe));
++		}
++		else if (aus == 2)
++		{
++			OW_FahndungDialog(-999);
++			OW_ErgebenFrieden();
++			OW_Holonetz("Der Offizier steckt das Geld ein und schaut weg. Die Fahndung ist vorbei.");
++		}
++		else if (aus == 3)
++		{
++			ow_erg_verboten = true;
++			OW_FahndungDialog(100); // one star more
++			if (off && off->client && off->health > 0 && player->inuse)
++			{
++				vec3_t dir;
++				VectorSubtract(off->currentOrigin, player->currentOrigin, dir);
++				dir[2] = 0;
++				VectorNormalize(dir);
++				G_Knockdown(off, player, dir, 300, qtrue); // the first blow is yours
++			}
++			OW_Holonetz("FALLE! Du warst schneller. Ab jetzt nimmt hier niemand mehr eine Kapitulation an: Schiessen auf Sicht.");
++		}
++		else
++		{
++			OW_Holonetz("Du hast das Gespraech abgebrochen. Sie eroeffnen wieder das Feuer.");
++		}
++		ow_erg_ent = -1;
++	}
++
++	void OW_ErgDialog(gentity_t* off)
++	{
++		const int dialog = OWD_FindExact("ergeben");
++		const int start = dialog >= 0 ? OWD_FindNode(dialog, "start") : -1;
++		if (start < 0 || owd_active)
++		{
++			gi.Printf(S_COLOR_RED "[Ergeben] Dialog 'ergeben' fehlt in dialoge.txt\n");
++			ow_erg_ausgang = 0;
++			OW_ErgEnde();
++			return;
++		}
++		ow_erg_state = 2;
++		owd_active = true;
++		owd_journal = false;
++		owd_cursor_fresh = true;
++		owd_npc = off->s.number;
++		owd_cine = false;
++		owd_dialog = dialog;
++		owd_feedback[0] = 0;
++		owd_eff_num = 0;
++		OWD_EnterNode(start);
++	}
++}
++
++bool OW_HoloIs(const int entnum)
++{
++	return entnum >= MAX_CLIENTS && entnum < MAX_GENTITIES && entnum == ow_holo_ent && g_entities[entnum].inuse;
++}
++
++bool OW_ErgebenWaffenruhe()
++{
++	return ow_erg_state > 0;
++}
++
++// g_cmds.cpp: the "surrender" emote (Movie Duels key N)
++void OW_Ergeben(gentity_t* player)
++{
++	if (!player || !player->client || player->health <= 0 || ow_erg_state || owd_active)
++	{
++		return;
++	}
++	const int sterne = OW_FahndungSterne();
++	// who hunts the player? The nearest one that can talk; an officer if there is one
++	int best = -1, best_off = -1;
++	float bd = 2200.0f, bd_off = 2200.0f;
++	for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++	{
++		const gentity_t* e = &g_entities[i];
++		if (!e->inuse || !e->client || !e->NPC || e->health <= 0 || OW_HoloIs(i) || e->client->NPC_class == CLASS_VEHICLE)
++		{
++			continue;
++		}
++		const bool jagt = e->enemy == player || (sterne > 0 && e->client->playerTeam == TEAM_ENEMY);
++		if (!jagt)
++		{
++			continue;
++		}
++		const float d = Distance(e->currentOrigin, player->currentOrigin);
++		if (d < bd)
++		{
++			bd = d;
++			best = i;
++		}
++		if (OW_ErgOfficerType(e->NPC_type) && d < bd_off)
++		{
++			bd_off = d;
++			best_off = i;
++		}
++	}
++	if (best_off >= 0)
++	{
++		best = best_off;
++	}
++	if (best < 0)
++	{
++		if (sterne > 0)
++		{
++			OW_Holonetz("Niemand in der Naehe, der deine Kapitulation annimmt.");
++		}
++		return; // just the emote
++	}
++	if (ow_erg_verboten)
++	{
++		OW_Holonetz("Sie erinnern sich an deine Falle. Keine Kapitulation mehr: Schiessen auf Sicht.");
++		return;
++	}
++	ow_erg_state = 1;
++	ow_erg_ent = best;
++	ow_erg_start = level.time;
++	ow_erg_ausgang = 0;
++	if (!(player->flags & FL_NOTARGET))
++	{
++		player->flags |= FL_NOTARGET;
++		ow_erg_notarget = true;
++	}
++	OW_ErgClearEnemies(player);
++	ow_erg_next_clear = level.time + 250;
++	gi.Printf("[Ergeben] Waffenruhe, %s kommt (%.0f entfernt)\n", g_entities[best].NPC_type, bd);
++	OW_Holonetz("Du hebst die Haende. Feuer eingestellt! Ein Offizier kommt zu dir.");
++}
++
++void OW_ErgebenCmd(const char* what)
++{
++	ow_erg_ausgang = !Q_stricmp(what, "gefangen") ? 1 : !Q_stricmp(what, "frei") ? 2 : !Q_stricmp(what, "taeuschen") ? 3 : 0;
++}
++
++// every player frame (OW_DialogInput)
++void OW_HoloFrame(gentity_t* player)
++{
++	if (ow_holo_ent >= 0 && (!owd_active || owd_npc != ow_holo_ent))
++	{
++		OW_HoloRemove(); // the talk ended some other way
++	}
++	if (!ow_erg_state)
++	{
++		return;
++	}
++	gentity_t* off = ow_erg_ent >= MAX_CLIENTS && g_entities[ow_erg_ent].inuse ? &g_entities[ow_erg_ent] : nullptr;
++	if (!off || !off->client || off->health <= 0 || player->health <= 0)
++	{
++		if (ow_erg_state == 2 && owd_active)
++		{
++			OWD_Close();
++		}
++		else
++		{
++			ow_erg_ausgang = 0;
++			OW_ErgEnde();
++		}
++		return;
++	}
++	if (level.time >= ow_erg_next_clear)
++	{
++		ow_erg_next_clear = level.time + 250;
++		OW_ErgClearEnemies(player);
++	}
++	if (ow_erg_state == 1)
++	{
++		const float d = Distance(off->currentOrigin, player->currentOrigin);
++		if (d < 120.0f || level.time - ow_erg_start > 12000)
++		{
++			OW_ErgDialog(off);
++			return;
++		}
++		// walk up to the player
++		off->NPC->goalEntity = player;
++		off->NPC->goalRadius = 90.0f;
++		off->NPC->scriptFlags &= ~SCF_WALKING;
++		off->NPC->scriptFlags |= SCF_RUNNING;
++		G_ClearEnemy(off);
++	}
++}
++
++// OWD_Close (before owd_npc is cleared)
++void OW_HoloOnClose()
++{
++	if (owd_npc >= 0 && owd_npc == ow_holo_ent)
++	{
++		OW_HoloRemove();
++	}
++	if (ow_erg_state == 2 && owd_npc == ow_erg_ent)
++	{
++		OW_ErgEnde();
++	}
++}
++
++// the dialogue stays open for the hologram and the officer (they are not open world NPCs)
++bool OW_HoloKeepOpen(const int npc)
++{
++	return npc >= 0 && (npc == ow_holo_ent || (ow_erg_state == 2 && npc == ow_erg_ent));
++}
++
++// a new dialogue screen: its spoken line, sound/ow_stimme/<dialog>_<knoten>.mp3
++void OW_HoloOnNode(const int dialog, const char* node, const int npc)
++{
++	if (dialog < 0 || dialog >= owd_num_dialogs || npc < MAX_CLIENTS || npc >= MAX_GENTITIES || !g_entities[npc].inuse)
++	{
++		return;
++	}
++	char name[40];
++	Q_strncpyz(name, owd_dialogs[dialog].roles, sizeof name);
++	for (char* c = name; *c; c++)
++	{
++		if (*c == ',' || *c == ' ')
++		{
++			*c = 0;
++			break;
++		}
++	}
++	const char* path = va("sound/ow_stimme/%s_%s.mp3", name, node);
++	if (!OW_HoloFileExists(path))
++	{
++		return;
++	}
++	char keep[MAX_QPATH];
++	Q_strncpyz(keep, path, sizeof keep);
++	G_SoundOnEnt(&g_entities[npc], npc == ow_holo_ent ? CHAN_VOICE_GLOBAL : CHAN_VOICE, keep);
++}
++
++// ---------------- cgame side ----------------
++
++// cg_players.cpp CG_AddRefEntityWithPowerups: the hologram gets the holo shader; the speaker's model is remembered
++// for the head frame. Returns true when it added the entity itself.
++bool OW_HoloRefEntity(refEntity_t* ent, const gentity_t* gent)
++{
++	if (!gent)
++	{
++		return false;
++	}
++	const int n = gent->s.number;
++	const bool kopf = owd_active && !owd_journal && n == owd_npc && OW_HoloIs(n);
++	if (!kopf && !OW_HoloIs(n))
++	{
++		return false;
++	}
++	if (!ow_holo_shader)
++	{
++		ow_holo_shader = cgi_R_RegisterShader("gfx/ow/holo");
++	}
++	if (kopf)
++	{
++		ow_head_ref = *ent;
++		ow_head_ref_ent = n;
++		ow_head_ref_time = cg.time;
++	}
++	if (OW_HoloIs(n))
++	{
++		ent->customShader = ow_holo_shader;
++		ent->renderfx |= RF_NOSHADOW;
++		cgi_R_AddRefEntityToScene(ent);
++		return true;
++	}
++	return false;
++}
++
++// left of the dialogue box: the speaker's head, big, in blue holo light (mouth moves with the voice)
++void OW_HoloDrawHead(const float box_y)
++{
++	if (!owd_active || owd_journal || owd_npc < 0 || owd_npc != ow_head_ref_ent || cg.time - ow_head_ref_time > 250 ||
++		!OW_HoloIs(owd_npc))
++	{
++		return; // only for the hologram (the surrender officer stands in front of you)
++	}
++	const gentity_t* e = &g_entities[owd_npc];
++	if (!e->inuse || !e->client || cgs.glconfig.vidWidth <= 0)
++	{
++		return;
++	}
++	extern const char* OW_HoloSender();
++	const float fx = 4.0f, fy = box_y, fw = 102.0f, fh = 124.0f, bar = 16.0f; // picture + sender line below
++	const vec4_t back = { 0.01f, 0.05f, 0.1f, 0.85f };
++	const vec4_t rim = { 0.3f, 0.72f, 1.0f, 1.0f };
++	CG_FillRect(fx, fy, fw, fh, back);
++	CG_DrawRect(fx, fy, fw, fh, 1.0f, rim);
++	{
++		// sender line under the head (Joel 15.12.): era power or the syndicate of this turf
++		const vec4_t blue = { 0.55f, 0.85f, 1.0f, 1.0f };
++		const vec4_t bar_bg = { 0.05f, 0.18f, 0.3f, 0.9f };
++		CG_FillRect(fx + 1, fy + fh - bar, fw - 2, bar - 1, bar_bg);
++		const char* snd = OW_HoloSender();
++		float s = 0.36f;
++		int tw = cgi_R_Font_StrLenPixels(snd, cgs.media.qhFontMedium, s);
++		while (tw > fw - 6 && s > 0.22f)
++		{
++			s -= 0.02f;
++			tw = cgi_R_Font_StrLenPixels(snd, cgs.media.qhFontMedium, s);
++		}
++		cgi_R_Font_DrawString(static_cast<int>(fx + (fw - tw) / 2), static_cast<int>(fy + fh - bar + 2), snd, blue,
++			cgs.media.qhFontMedium, -1, s);
++	}
++
++	refEntity_t r = ow_head_ref;
++	r.customShader = ow_holo_shader;
++	r.renderfx |= RF_NOSHADOW;
++	// camera in front of the face, looking back at it
++	vec3_t eye, fwd, cam, look, ang;
++	VectorCopy(e->client->renderInfo.eyePoint, eye);
++	if (Distance(eye, e->currentOrigin) > 150.0f)
++	{
++		VectorCopy(e->currentOrigin, eye);
++		eye[2] += 40.0f;
++	}
++	const float sc = r.modelScale[0] > 0.05f ? r.modelScale[0] : 1.0f;
++	const vec3_t yaw_only = { 0, e->client->ps.viewangles[YAW], 0 };
++	AngleVectors(yaw_only, fwd, nullptr, nullptr);
++	VectorMA(eye, 30.0f * sc, fwd, cam);
++	eye[2] += 1.0f * sc; // eyes are about the middle of the head: centred
++	VectorSubtract(eye, cam, look);
++	vectoangles(look, ang);
++
++	cgi_R_ClearScene();
++	cgi_R_AddRefEntityToScene(&r);
++	refdef_t rd = {};
++	rd.rdflags = RDF_NOWORLDMODEL;
++	AnglesToAxis(ang, rd.viewaxis);
++	VectorCopy(cam, rd.vieworg);
++	const float ph = fh - bar; // picture height
++	rd.fov_x = 40.0f;
++	rd.fov_y = 40.0f * ph / fw;
++	const float xs = static_cast<float>(cgs.glconfig.vidWidth) / 640.0f, ys = static_cast<float>(cgs.glconfig.vidHeight) / 480.0f;
++	rd.x = static_cast<int>((fx + 1) * xs);
++	rd.y = static_cast<int>((fy + 1) * ys);
++	rd.width = static_cast<int>((fw - 2) * xs);
++	rd.height = static_cast<int>((ph - 2) * ys);
++	rd.time = cg.time;
++	cgi_R_RenderScene(&rd);
++}
++
++// console: ow_holo [droide|mentor|offizier]
++bool OW_HoloKonsole(const char* cmd)
++{
++	if (Q_stricmp(cmd, "ow_holo"))
++	{
++		return false;
++	}
++	OW_HoloStart(&g_entities[0], gi.argc() > 1 ? gi.argv(1) : "droide");
++	return true;
++}
++
++// new map: everything gone
++void OW_HoloInit()
++{
++	ow_holo_ent = -1;
++	ow_erg_state = 0;
++	ow_erg_ent = -1;
++	ow_erg_ausgang = 0;
++	ow_erg_verboten = false;
++	ow_erg_notarget = false;
++	ow_head_ref_ent = -1;
 +}
 diff --git a/code/game/g_openworld_journal.h b/code/game/g_openworld_journal.h
 new file mode 100644
