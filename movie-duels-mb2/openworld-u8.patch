@@ -30,6 +30,21 @@ index 8bab9fb..abab134 100644
  	if (gent->client->ps.powerups[PW_DISRUPTION] < cg.time)
  	{
  		//disruptor
+diff --git a/code/cgame/cg_view.cpp b/code/cgame/cg_view.cpp
+index f44cd4e..1c6784f 100644
+--- a/code/cgame/cg_view.cpp
++++ b/code/cgame/cg_view.cpp
+@@ -3295,6 +3295,10 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
+ 	if (cg.hyperspace == qfalse)
+ 	{
+ 		CG_AddLocalEntities();
++		{
++			extern void OW_ZielLeuchtfeuer();
++			OW_ZielLeuchtfeuer(); // v2.41 open world: light at the goal
++		}
+ 	}
+ 
+ 	// Copy areamask from snapshot into refdef.
 diff --git a/code/game/CMakeLists.txt b/code/game/CMakeLists.txt
 index 6b97b4d..4f87cce 100644
 --- a/code/game/CMakeLists.txt
@@ -181,10 +196,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..d0155e0
+index 0000000..74ac42e
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,10583 @@
+@@ -0,0 +1,10599 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -242,6 +257,7 @@ index 0000000..d0155e0
 +bool OWL_Owns(int n);
 +void OWL_Think(gentity_t* player);
 +void OWL_Reset();
++bool OWL_Ruhe(); // v2.41 mission calm
 +const char* OWL_FigName(int n);
 +bool OWL_Konsole(const char* cmd); // v2.40 "Station hier setzen" (star map)
 +extern void OWS_AddDing(const char* name, int n);
@@ -6539,9 +6555,16 @@ index 0000000..d0155e0
 +	{
 +		OW_KadettenThink(const_cast<gentity_t*>(player));
 +		OW_BeglThink(const_cast<gentity_t*>(player));
-+		OW_KopfgeldJaeger(player);
++		const bool ruhe = OWL_Ruhe(); // v2.41 mission calm
++		if (!ruhe)
++		{
++			OW_KopfgeldJaeger(player);
++		}
 +		OW_FahndungThink(player);
-+		OW_NemesisThink(player);
++		if (!ruhe)
++		{
++			OW_NemesisThink(player);
++		}
 +		OW_KaiserThink(player);
 +		OW_SynThink(player);
 +		// reward for an event fight: paid when all attackers / enemies of the event are gone
@@ -6561,6 +6584,11 @@ index 0000000..d0155e0
 +		}
 +		if (!ow_event_time || level.time < ow_event_time)
 +		{
++			return;
++		}
++		if (ruhe)
++		{
++			ow_event_time = level.time + 20000; // v2.41: the random event waits until the mission is over
 +			return;
 +		}
 +		ow_event_time = 0;
@@ -8086,7 +8114,10 @@ index 0000000..d0155e0
 +
 +	OW_RestorePlayer(player);
 +	OW_WegAssign(player);
-+	OW_SzeneArrest(player);
++	if (!OWL_Ruhe())
++	{
++		OW_SzeneArrest(player); // v2.41: no arrest scenes while a mission level runs
++	}
 +	OWL_Think(player); // v2.39 mission level: stations one after the other (builds the way before the figures are placed)
 +	OW_PlaceAutoFixes(player);
 +	OW_FixThink(player);
@@ -10770,10 +10801,10 @@ index 0000000..d0155e0
 +#include "g_openworld_level.inc"
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..343b79b
+index 0000000..43a874a
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,3259 @@
+@@ -0,0 +1,3303 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -10860,6 +10891,7 @@ index 0000000..343b79b
 +extern bool OW_KopfgeldBezahlen();
 +extern bool OW_NemesisHud(char* name, int size, float* frac, int* stufe);
 +extern bool OWQ_Marker(vec3_t pos, bool& here, const char*& text, bool& kopf);
++extern qboolean CG_WorldCoordToScreenCoordFloat(vec3_t world_coord, float* x, float* y); // v2.41
 +extern int OWS_GetWert(const char* name);
 +extern void OWS_PutWert(const char* name, int n);
 +extern const char* OW_NpcSeiteName(int entnum);
@@ -13866,6 +13898,26 @@ index 0000000..343b79b
 +				tw = cgi_R_Font_StrLenPixels(t, fnt, 0.46f);
 +			}
 +			cgi_R_Font_DrawString(320 - tw / 2, 6, t, gold, fnt, -1, 0.46f);
++			// v2.41 (Expertenrunde 11): the goal for the eye, a gold mark above the place with the distance
++			if (here && !kopf && bd > 150.0f)
++			{
++				vec3_t over;
++				VectorCopy(mp, over);
++				over[2] += 72.0f;
++				float sx, sy;
++				if (CG_WorldCoordToScreenCoordFloat(over, &sx, &sy) && sx > 0 && sx < 640 && sy > 20 && sy < 470)
++				{
++					const float puls = 0.65f + 0.35f * sin(cg.time * 0.006f);
++					const vec4_t mk = { 1.0f, 0.8f, 0.25f, puls };
++					const vec4_t rand = { 0.0f, 0.0f, 0.0f, 0.5f * puls };
++					CG_FillRect(sx - 5, sy - 5, 10, 10, rand);
++					CG_FillRect(sx - 3, sy - 3, 6, 6, mk);
++					CG_FillRect(sx - 0.5f, sy + 5, 1, 9, mk);
++					const char* m = va("%d m", static_cast<int>(bd / 40.0f));
++					const int mw = cgi_R_Font_StrLenPixels(m, fnt, 0.35f);
++					cgi_R_Font_DrawString(static_cast<int>(sx) - mw / 2, static_cast<int>(sy) - 20, m, mk, fnt, -1, 0.35f);
++				}
++			}
 +		}
 +	}
 +	if (owd_active && owd_journal)
@@ -14033,6 +14085,29 @@ index 0000000..343b79b
 +}
 +
 +#include "g_openworld_holo.inc"
++
++// v2.41 (Expertenrunde 11): a pulsing gold light at the goal of this map, so the eye finds it in the open world
++// (not for bounty targets: those are hunted with the tracker). Called while the 3D scene is built (cg_view.cpp).
++void OW_ZielLeuchtfeuer()
++{
++	vec3_t mp;
++	bool here = false, kopf = false;
++	const char* mt = nullptr;
++	const gentity_t* pl = &g_entities[0];
++	if (!pl->inuse || !pl->client || !OWQ_Marker(mp, here, mt, kopf) || !here || kopf)
++	{
++		return;
++	}
++	if (Distance(mp, pl->currentOrigin) < 150.0f)
++	{
++		return;
++	}
++	const float puls = 0.6f + 0.4f * sin(cg.time * 0.004f);
++	vec3_t o;
++	VectorCopy(mp, o);
++	o[2] += 48.0f;
++	cgi_R_AddLightToScene(o, 120.0f + 140.0f * puls, 1.0f, 0.75f, 0.25f);
++}
 diff --git a/code/game/g_openworld_holo.inc b/code/game/g_openworld_holo.inc
 new file mode 100644
 index 0000000..ecabfe8
@@ -14693,10 +14768,10 @@ index 0000000..5b35d3d
 +void OWL_Plan(const owl_req_t& r);
 diff --git a/code/game/g_openworld_level.inc b/code/game/g_openworld_level.inc
 new file mode 100644
-index 0000000..0924671
+index 0000000..65f4453
 --- /dev/null
 +++ b/code/game/g_openworld_level.inc
-@@ -0,0 +1,1801 @@
+@@ -0,0 +1,2151 @@
 +// ======================================================================
 +// v2.39 (Joel 10.12.2026, Expertenrunde 9): missions as Raven levels. Included at the end of g_openworld.cpp
 +// (same unit: uses the walk net, the spawner and the arrays of the open world directly).
@@ -14704,10 +14779,17 @@ index 0000000..0924671
 +#include "g_openworld_level.h"
 +
 +extern bool OWQ_FigureWanted(int quest, int ab, int bis);
++extern qboolean PM_HasAnimation(const gentity_t* ent, int animation);
++extern int PM_AnimLength(const int index, const animNumber_t anim);
++extern void CGCam_Enable();
++extern void CGCam_Disable();
++extern void CGCam_SetPosition(vec3_t org);
++extern void CGCam_SetAngles(vec3_t ang);
++extern void CGCam_Move(vec3_t dest, float duration);
 +
 +namespace
 +{
-+	constexpr int OWL_ST = 6;
++	constexpr int OWL_ST = 10; // v2.41 Regisseur: longer levels (was 6)
 +	constexpr int OWL_NPC = 6;
 +	constexpr int OWL_MAXLEBEND = 4; // Joel: never more than 4 level enemies alive at once
 +
@@ -14724,6 +14806,8 @@ index 0000000..0924671
 +		int fig;   // the one who talks (posten, zeuge, gefangener, eskorte) or the courier, -1 = none
 +		int t0, warte, sicht, use_s, sub, wave_at;
 +		bool alarm, gesagt, durch, uebersprungen, ungesehen;
++		bool geweckt; // v2.41: the people of this station saw the player (one shout)
++		bool regie;   // v2.41: added by the director (not in the order's recipe)
 +	};
 +
 +	struct owl_plan_t
@@ -14750,6 +14834,8 @@ index 0000000..0924671
 +		int tote;          // v2.40: people of the level who died (0 at the end = mercy bonus)
 +		int gespawnt;      // v2.40: enemies who came at all
 +		bool benutzt; // candidate: was the level already on this map visit
++		int wendung;  // v2.41 director twist: 0 none, 1 betrayal of a helper, 2 trap at the target
++		bool wendung_da;
 +		int kand;     // which candidate it came from
 +	};
 +	owl_plan_t owl;
@@ -14765,6 +14851,74 @@ index 0000000..0924671
 +	short owl_par[OW_MAX_SPOTS];
 +	bool owl_use = false;
 +	bool owl_tot_gezaehlt[MAX_GENTITIES]; // v2.40: dead of this level already counted
++
++	// ---------------- v2.41 (Joel 15.12., Expertenrunde 11): postures like Raven's levels ----------------
++	// People of a station are already doing something when the player arrives: sitting, crouching, talking,
++	// standing guard, looking around, cowering. When they see him (or get hurt, or the station raises the alarm)
++	// they stand up (sitting: the real stand-up animation) and the posture is over.
++	enum { OWH_KEINE = 0, OWH_SITZEN, OWH_HOCKEN, OWH_REDEN, OWH_WACHE, OWH_UMSCHAUEN, OWH_KAUERN };
++	unsigned char owl_halt[MAX_GENTITIES];
++	short owl_halt_st[MAX_GENTITIES]; // station index (+1), 0 = none
++	int owl_cam_bis = 0;              // v2.41: end time of the camera shot of the target (0 = none)
++
++	int OWH_Anim(const int h, const int n)
++	{
++		switch (h)
++		{
++		case OWH_SITZEN: return BOTH_SIT2;
++		case OWH_HOCKEN: return BOTH_CROUCH1IDLE;
++		case OWH_REDEN:
++		{
++			static const int t[] = { BOTH_TALK1, BOTH_TALK2, BOTH_TALKGESTURE1, BOTH_TALKGESTURE3 };
++			return t[(n + level.time / 3000) % 4];
++		}
++		case OWH_WACHE: return BOTH_STAND4;
++		case OWH_UMSCHAUEN: return BOTH_GUARD_LOOKAROUND1;
++		case OWH_KAUERN: return BOTH_COWER1;
++		default: return -1;
++		}
++	}
++
++	void OWH_Halte(gentity_t* e)
++	{
++		const int n = e->s.number;
++		const int a = OWH_Anim(owl_halt[n], n);
++		if (a < 0 || !PM_HasAnimation(e, a))
++		{
++			owl_halt[n] = OWH_KEINE;
++			return;
++		}
++		NPC_SetAnim(e, SETANIM_BOTH, a, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
++		e->client->ps.legsAnimTimer = e->client->ps.torsoAnimTimer = 1600; // renewed every second
++		VectorClear(e->client->ps.velocity);
++	}
++
++	void OWH_Setze(gentity_t* e, const int h, const int st)
++	{
++		if (!e || !e->client || !e->NPC)
++		{
++			return;
++		}
++		owl_halt[e->s.number] = static_cast<unsigned char>(h);
++		owl_halt_st[e->s.number] = static_cast<short>(st + 1);
++		OWH_Halte(e);
++	}
++
++	// stand up: sitting people use the stand-up animation (Raven: SIT2 -> STAND5), the rest just turn to fight
++	void OWH_Auf(gentity_t* e)
++	{
++		const int n = e->s.number;
++		const int h = owl_halt[n];
++		owl_halt[n] = OWH_KEINE;
++		e->client->ps.legsAnimTimer = e->client->ps.torsoAnimTimer = 0;
++		int a = h == OWH_SITZEN ? BOTH_SIT2TOSTAND5 : -1;
++		if (a >= 0 && PM_HasAnimation(e, a))
++		{
++			NPC_SetAnim(e, SETANIM_BOTH, a, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
++			const int len = PM_AnimLength(e->client->clientInfo.animFileIndex, static_cast<animNumber_t>(a));
++			e->client->ps.legsAnimTimer = e->client->ps.torsoAnimTimer = len > 0 && len < 3000 ? len : 1200;
++		}
++	}
 +
 +	const char* OWL_BlockName(const int b)
 +	{
@@ -15057,6 +15211,7 @@ index 0000000..0924671
 +	}
 +
 +	// ---------------- the route ----------------
++	const char* OWR_Text(int b); // v2.41 (below)
 +	int OWL_Score(const int block, const int si)
 +	{
 +		if (si < 0 || !OW_SpotFits(ow_spots[si]))
@@ -15146,12 +15301,12 @@ index 0000000..0924671
 +			ziel = zs >= 0 && owl_adist[zs] >= 0 ? zs : -1;
 +			if (ziel < 0)
 +			{
-+				ziel = nc ? cand[h % nc] : -1;
++				ziel = nc ? cand[(h + Q_irand(0, 9999)) % nc] : -1;
 +			}
 +		}
 +		else if (nc)
 +		{
-+			ziel = cand[h % nc];
++			ziel = cand[(h + Q_irand(0, 9999)) % nc]; // v2.41: another place every run
 +		}
 +		if (ziel < 0)
 +		{
@@ -15187,7 +15342,8 @@ index 0000000..0924671
 +		int n = 0;
 +		int blocks[OWL_ST];
 +		char texts[OWL_ST][256];
-+		const int maxn = owl_nhand > 0 ? owl_nhand : L / 8 < 1 ? 1 : L / 8;
++		// v2.41: one station every 6 steps (was 8), up to 10: longer levels
++		const int maxn = owl_nhand > 0 ? owl_nhand : L / 6 < 1 ? 1 : L / 6 > OWL_ST ? OWL_ST : L / 6;
 +		int drop = owl.ndef - maxn;
 +		for (int k = 0; k < owl.ndef; k++)
 +		{
@@ -15213,6 +15369,40 @@ index 0000000..0924671
 +			}
 +			n--;
 +		}
++		bool regie[OWL_ST] = {};
++		if (owl_nhand <= 0)
++		{
++			// v2.41 Regisseur (Joel 15.12.: he must not know the mission before): every run adds other stations
++			// between the ones of the order (never after the last one: that leads to the target)
++			static const int pool[] = { OWL_KAMPF, OWL_FUND, OWL_PATROUILLE, OWL_ZEUGE, OWL_KAMPF, OWL_GEFANGENER,
++				OWL_HINTERHALT, OWL_FUND, OWL_KONTROLLE };
++			const int maxextra = ow_hartmax > 0 ? 1 : 4;
++			int extra = 0, tries = 0;
++			while (n < maxn && n < OWL_ST && extra < maxextra && tries++ < 30)
++			{
++				const int b = pool[Q_irand(0, 8)];
++				const int at = n > 0 ? Q_irand(0, n - 1) : 0;
++				if ((at > 0 && blocks[at - 1] == b) || (at < n && blocks[at] == b))
++				{
++					continue; // never twice the same in a row
++				}
++				for (int m = n; m > at; m--)
++				{
++					blocks[m] = blocks[m - 1];
++					Q_strncpyz(texts[m], texts[m - 1], sizeof texts[0]);
++					regie[m] = regie[m - 1];
++				}
++				blocks[at] = b;
++				Q_strncpyz(texts[at], OWR_Text(b), sizeof texts[0]);
++				regie[at] = true;
++				n++;
++				extra++;
++			}
++			if (extra)
++			{
++				gi.Printf("[OpenWorld] Regisseur: %d Abschnitte dazu\n", extra);
++			}
++		}
 +		for (int k = 0; k < n; k++)
 +		{
 +			idx[k] = (k + 1) * L / (n + 1);
@@ -15223,6 +15413,7 @@ index 0000000..0924671
 +			owl_st_t& s = owl.st[k];
 +			memset(&s, 0, sizeof s);
 +			s.block = blocks[k];
++			s.regie = regie[k];
 +			Q_strncpyz(s.text, texts[k], sizeof s.text);
 +			s.fig = -1;
 +			s.ungesehen = true;
@@ -15289,6 +15480,20 @@ index 0000000..0924671
 +		owl.cur = 0;
 +		owl.schleich_alle = owl.patrouillen > 0;
 +		owl.helfer[0] = owl.helfer[1] = owl.eskorte = -1;
++		{
++			// v2.41 twist of this run: a bought helper betrays you (only gangs, Hutts, Sith: never clones or Jedi), or
++			// the target expects you
++			bool hilfe = false;
++			for (int k = 0; k < n; k++)
++			{
++				hilfe |= blocks[k] == OWL_VERBUENDET;
++			}
++			const int fsd = OW_SeiteFromWord(owl.frseite);
++			const bool kaeuflich = fsd == OW_SEITE_KEINE || fsd == OW_SEITE_BANDE || fsd == OW_SEITE_HUTTEN || fsd == OW_SEITE_SITH;
++			const int w = Q_irand(1, 100);
++			owl.wendung = hilfe && kaeuflich && w <= 20 ? 1 : w > 75 ? 2 : 0;
++			owl.wendung_da = false;
++		}
 +		gi.Printf("[OpenWorld] Einsatz-Level '%s': %d Abschnitte%s, Weg %d Schritte (%d Einheiten), Ziel bei %.0f %.0f %.0f\n",
 +			owl.titel, n, hand ? " (von Hand gesetzt)" : "", L, L * 128, owl.final_pos[0], owl.final_pos[1], owl.final_pos[2]);
 +	}
@@ -15473,6 +15678,178 @@ index 0000000..0924671
 +		return true;
 +	}
 +
++	// v2.41: postures are renewed once per second; whoever notices the player stands up (one shout per station)
++	void OWH_Think(const gentity_t* player)
++	{
++		static const char* rufe[] = { "Da! Eindringling!", "Hey! Wer bist du?", "Alarm! Er ist hier!",
++			"Waffen hoch, wir haben Besuch!", "Halt! Keinen Schritt weiter!" };
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			if (!owl_halt[i])
++			{
++				continue;
++			}
++			gentity_t* e = &g_entities[i];
++			if (!e->inuse || !e->client || !e->NPC || e->health <= 0 || !owl_mine[i])
++			{
++				owl_halt[i] = OWH_KEINE;
++				continue;
++			}
++			const int st = owl_halt_st[i] - 1;
++			owl_st_t* s = st >= 0 && st < owl.num ? &owl.st[st] : nullptr;
++			const float d = Distance(e->currentOrigin, player->currentOrigin);
++			const bool buerger = ow_role_of[i] == OW_BUERGER;
++			bool auf;
++			if (owl_halt[i] == OWH_KAUERN)
++			{
++				auf = s && s->durch; // a prisoner gets up when he is freed
++			}
++			else if (buerger)
++			{
++				auf = d < 220.0f; // a witness stands up when you come to him
++			}
++			else
++			{
++				auf = (e->enemy && e->enemy->health > 0) || e->health < e->max_health || (s && s->alarm) ||
++					(d < 320.0f && OW_PlayerCanSee(player, e->currentOrigin));
++			}
++			if (!auf)
++			{
++				OWH_Halte(e);
++				continue;
++			}
++			OWH_Auf(e);
++			if (!buerger && ow_role_of[i] == OW_GEGNER && s && !s->geweckt)
++			{
++				s->geweckt = true;
++				OW_Holonetz(va("^1%s:^7 \"%s\"", e->fullName && e->fullName[0] ? e->fullName : "Wache", rufe[Q_irand(0, 4)]));
++			}
++		}
++	}
++
++	// v2.41 Regisseur: texts for the stations the director adds (they fit every faction and place)
++	const char* OWR_Text(const int b)
++	{
++		static const char* fund[] = { "Ein zerschossener Droide. Sein Speicher zeigt: Sie wissen, dass jemand kommt.",
++			"Frische Blasterspuren an der Wand. Hier wurde vor kurzem gekaempft.",
++			"Ein verlorenes Datapad: Wachwechsel alle zwei Stunden. Der naechste ist jetzt.",
++			"Ein Toter mit leerem Holster. Wer das war, ist noch in der Naehe." };
++		static const char* kampf[] = { "Ein Trupp macht Pause. Noch haben sie dich nicht bemerkt.",
++			"Sie sitzen da und warten. Fragt sich nur, auf wen.", "Ein Lager der Gegner. Sie reden, sie sind unvorsichtig." };
++		static const char* zeuge[] = { "Ich hab nichts gesehen... na gut. Sie sind weiter hinten. Viele.",
++			"Sie haben mich hier sitzen lassen. Pass auf, vorne stehen noch mehr." };
++		static const char* gef[] = { "Sie haben jemanden gefesselt zurueckgelassen.", "Ein Gefangener. Er sieht aus, als wuerde er reden." };
++		switch (b)
++		{
++		case OWL_FUND: return fund[Q_irand(0, 3)];
++		case OWL_KAMPF: return kampf[Q_irand(0, 2)];
++		case OWL_ZEUGE: return zeuge[Q_irand(0, 1)];
++		case OWL_GEFANGENER: return gef[Q_irand(0, 1)];
++		case OWL_PATROUILLE: return "Eine Streife kreuzt deinen Weg. Bleib ausser Sicht.";
++		case OWL_HINTERHALT: return "Zu ruhig hier... Das ist eine Falle!";
++		case OWL_KONTROLLE: return "\"Halt! Wohin des Weges?\"";
++		default: return "";
++		}
++	}
++
++	// v2.41: the twist of this run, when the last part (the target) begins
++	void OWR_Wendung(gentity_t* player)
++	{
++		if (owl.wendung_da || !owl.wendung)
++		{
++			return;
++		}
++		owl.wendung_da = true;
++		owl_st_t& last = owl.st[owl.num > 0 ? owl.num - 1 : 0];
++		if (owl.wendung == 1)
++		{
++			for (const int h : owl.helfer)
++			{
++				if (h < MAX_CLIENTS || h >= MAX_GENTITIES || !g_entities[h].inuse || !g_entities[h].client || !g_entities[h].NPC ||
++					g_entities[h].health <= 0)
++				{
++					continue;
++				}
++				gentity_t* e = &g_entities[h];
++				ow_kadett[h] = false;
++				e->client->leader = nullptr;
++				e->NPC->behaviorState = e->NPC->defaultBehavior = BS_DEFAULT;
++				owl_mine[h] = true;
++				OWL_Add(last, e);
++				OWL_Hostile(e, player);
++				OW_Holonetz(va("^1VERRAT!^7 %s: \"Nichts Persoenliches. Auf deinen Kopf ist mehr ausgesetzt als mein Sold.\"",
++					e->fullName && e->fullName[0] ? e->fullName : "Dein Helfer"));
++				return; // one traitor is enough
++			}
++			return;
++		}
++		OW_Holonetz("^1FALLE!^7 Das Ziel hat dich erwartet. Sie kommen von hinten!");
++		last.t0 = level.time;
++		OWL_Jaeger(last, player, 2);
++	}
++
++	// v2.41: a short camera shot of the target place when the level begins (like Raven's mission starts).
++	// Never in a fight; Use or 4.5 s end it.
++	void OWR_Kamera(const gentity_t* player)
++	{
++		if (!gi.cvar("ow_kamera", "1", CVAR_ARCHIVE)->integer || owl_cam_bis)
++		{
++			return;
++		}
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			const gentity_t* e = &g_entities[i];
++			if (e->inuse && e->client && e->health > 0 && e->enemy == player &&
++				Distance(e->currentOrigin, player->currentOrigin) < 2500.0f)
++			{
++				return;
++			}
++		}
++		vec3_t ziel, cam;
++		VectorCopy(owl.final_pos, ziel);
++		ziel[2] += 40.0f;
++		const float yaws[4] = { owl.final_yaw, owl.final_yaw + 45.0f, owl.final_yaw - 45.0f, owl.final_yaw + 180.0f };
++		const float dists[2] = { 320.0f, 200.0f };
++		bool ok = false;
++		for (int a = 0; a < 4 && !ok; a++)
++		{
++			for (int b = 0; b < 2 && !ok; b++)
++			{
++				vec3_t fwd;
++				const vec3_t ang = { 0, yaws[a], 0 };
++				AngleVectors(ang, fwd, nullptr, nullptr);
++				VectorMA(ziel, dists[b], fwd, cam);
++				cam[2] += 90.0f;
++				trace_t tr;
++				gi.trace(&tr, ziel, nullptr, nullptr, cam, ENTITYNUM_NONE, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
++				ok = tr.fraction >= 1.0f && !tr.startsolid;
++			}
++		}
++		if (!ok)
++		{
++			return;
++		}
++		vec3_t dir, ang, nah;
++		VectorSubtract(ziel, cam, dir);
++		vectoangles(dir, ang);
++		VectorMA(cam, 0.35f, dir, nah);
++		CGCam_Enable();
++		CGCam_SetPosition(cam);
++		CGCam_SetAngles(ang);
++		CGCam_Move(nah, 4000.0f);
++		owl_cam_bis = level.time + 4500;
++		OW_Holonetz(va("^3EINSATZ:^7 %s. Dort wartet %s. (Benutzen ueberspringt)", owl.titel, owl.ziel_show));
++	}
++
++	void OWR_KameraAus(const bool sofort)
++	{
++		if (owl_cam_bis && (sofort || level.time >= owl_cam_bis))
++		{
++			owl_cam_bis = 0;
++			CGCam_Disable();
++		}
++	}
++
 +	// ---------------- one station ----------------
 +	void OWL_Start(owl_st_t& s, const int k, gentity_t* player)
 +	{
@@ -15519,6 +15896,27 @@ index 0000000..0924671
 +					if (s.block == OWL_PATROUILLE)
 +					{
 +						e->NPC->scriptFlags |= SCF_WALKING;
++					}
++					else
++					{
++						// v2.41: a camp, a chat or a guard post: they are doing something when you arrive
++						static const int muster[3][3] = { { OWH_SITZEN, OWH_REDEN, OWH_REDEN },
++							{ OWH_HOCKEN, OWH_WACHE, OWH_UMSCHAUEN }, { OWH_REDEN, OWH_REDEN, OWH_SITZEN } };
++						if (!i)
++						{
++							s.sub = Q_irand(0, 2);
++						}
++						const int h = muster[s.sub % 3][i % 3];
++						if (h == OWH_REDEN || h == OWH_SITZEN)
++						{
++							vec3_t to;
++							VectorSubtract(s.pos, e->currentOrigin, to);
++							if (VectorLength(to) > 20.0f)
++							{
++								e->NPC->desiredYaw = vectoyaw(to); // they face each other around the middle
++							}
++						}
++						OWH_Setze(e, h, k);
 +					}
 +				}
 +			}
@@ -15568,10 +15966,18 @@ index 0000000..0924671
 +			}
 +			OWL_Add(s, lead);
 +			s.fig = lead->s.number;
++			if (s.block == OWL_KONTROLLE)
++			{
++				OWH_Setze(lead, OWH_WACHE, k); // v2.41
++			}
 +			if (gentity_t* e = OWL_SpawnOne(owl.feind, 1, s.block == OWL_KURIER ? OW_GEGNER : OW_WACHE, fs, s.pos, s.yaw,
 +				true))
 +			{
 +				OWL_Add(s, e);
++				if (s.block == OWL_KONTROLLE)
++				{
++					OWH_Setze(e, Q_irand(0, 1) ? OWH_SITZEN : OWH_UMSCHAUEN, k);
++				}
 +			}
 +			if (s.block == OWL_KURIER)
 +			{
@@ -15595,12 +16001,14 @@ index 0000000..0924671
 +			s.fig = z->s.number;
 +			owl_mine[z->s.number] = true;
 +			z->fullName = G_NewString(s.block == OWL_GEFANGENER ? "Gefangener" : s.block == OWL_ESKORTE ? "Schuetzling" : "Zeuge");
++			OWH_Setze(z, s.block == OWL_GEFANGENER ? OWH_KAUERN : OWH_SITZEN, k); // v2.41
 +			if (s.block == OWL_GEFANGENER && room >= 1)
 +			{
 +				// one guard stands with the prisoner
 +				if (gentity_t* e = OWL_SpawnOne(owl.feind, 0, OW_GEGNER, fs, s.pos, s.yaw, true))
 +				{
 +					OWL_Add(s, e);
++					OWH_Setze(e, OWH_UMSCHAUEN, k);
 +				}
 +			}
 +			break;
@@ -16041,6 +16449,8 @@ index 0000000..0924671
 +	owl.quest = -1;
 +	owl_nkand = 0;
 +	owl_nhand = -1; // v2.40: read the hand-set stations of the new map again
++	memset(owl_halt, 0, sizeof owl_halt);
++	OWR_KameraAus(true);
 +	OWL_SelectReset();
 +}
 +
@@ -16271,12 +16681,17 @@ index 0000000..0924671
 +
 +void OWL_UseFrame(const int buttons, const bool blocked)
 +{
++	if (owl_cam_bis && (buttons & BUTTON_USE) && level.time > owl_cam_bis - 4000)
++	{
++		OWR_KameraAus(true); // v2.41: Use skips the camera shot
++	}
 +	owl_use = (buttons & BUTTON_USE) && !blocked;
 +}
 +
 +// once per second, before the quest figures are placed
 +void OWL_Think(gentity_t* player)
 +{
++	OWR_KameraAus(false); // v2.41
 +	if (!owl.req)
 +	{
 +		OWL_Select(player);
@@ -16306,6 +16721,7 @@ index 0000000..0924671
 +			owl.tote++;
 +		}
 +	}
++	OWH_Think(player); // v2.41 postures
 +	if (!OWQ_FigureWanted(owl.quest, owl.ab, owl.bis))
 +	{
 +		if (owl.final_on)
@@ -16317,8 +16733,10 @@ index 0000000..0924671
 +	if (owl.cur == 0 && !owl.st[0].state && !owl.st[0].t0)
 +	{
 +		owl.st[0].t0 = level.time;
-+		OW_Holonetz(va("^3EINSATZ:^7 %s. Der Weg zum Ziel fuehrt durch %d Abschnitte. Folge der Markierung.", owl.titel,
++		OW_Holonetz(va("^3EINSATZ:^7 %s. Der Weg zum Ziel fuehrt durch %d Abschnitte. Folge dem Leuchtfeuer.", owl.titel,
 +			owl.num + 1));
++		OW_Holonetz("^3MISSIONS-RUHE:^7 Solange der Einsatz laeuft, kommen keine Zufalls-Ereignisse dazwischen.");
++		OWR_Kamera(player); // v2.41
 +	}
 +	OWL_Aufraeumen(player);
 +	if (owl.cur < owl.num)
@@ -16338,6 +16756,7 @@ index 0000000..0924671
 +	{
 +		owl.final_on = true;
 +		OW_Holonetz(va("^3EINSATZ:^7 Letzter Abschnitt: %s ist hier, ganz hinten.", owl.ziel_show));
++		OWR_Wendung(player); // v2.41
 +	}
 +}
 +
@@ -16497,6 +16916,12 @@ index 0000000..0924671
 +		return va("Abschnitt %d von %d: das Ziel.", owl.num + 1, owl.num + 1);
 +	}
 +	return va("Abschnitt %d von %d: %s.", owl.cur + 1, owl.num + 1, OWL_BlockName(owl.st[owl.cur < owl.num ? owl.cur : 0].block));
++}
++
++// v2.41 mission calm: while a level runs, no random events, bounty hunters, nemesis or arrests come in between
++bool OWL_Ruhe()
++{
++	return OWL_Laeuft() && !owl.ende;
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
