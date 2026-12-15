@@ -26,6 +26,7 @@ if exist "%GAME%\MovieDuels-gamex86_64.dll" (
   mkdir "%DEST%\Spielordner" >nul 2>&1
   copy /y "%GAME%\MovieDuels-gamex86_64.dll" "%DEST%\Spielordner\" >nul
   if exist "%GAME%\zzz_OpenWorld.pk3" copy /y "%GAME%\zzz_OpenWorld.pk3" "%DEST%\Spielordner\" >nul
+  if exist "%GAME%\autoexec_sp.cfg" copy /y "%GAME%\autoexec_sp.cfg" "%DEST%\Spielordner\" >nul
   if exist "%GAME%\openworld\" robocopy "%GAME%\openworld" "%DEST%\Spielordner\openworld" /E /R:1 /W:1 /NFL /NDL /NJH /NJS >nul
 )
 echo %SRC%> "%DEST%\Herkunft.txt"
@@ -42,6 +43,19 @@ echo  FERTIG. Sicherung liegt hier:
 echo  %DEST%
 if exist "%DEST%\MD\openworld\" (echo  - Spielstand openworld: gesichert) else (echo  - Spielstand openworld: kein Ordner gefunden)
 if exist "%DEST%\Spielordner\MovieDuels-gamex86_64.dll" (echo  - Alte DLL und Dialoge: gesichert) else (echo  - Spielordner nicht gefunden, alte DLL NICHT gesichert)
+echo.
+rem v2.41b: Taste H = Holonetz (nur wenn noch nicht da, nur eine Zeile dazu, nichts wird ueberschrieben)
+if exist "%GAME%\autoexec_sp.cfg" (
+  findstr /i /c:"ow_holo" "%GAME%\autoexec_sp.cfg" >nul
+  if errorlevel 1 (
+    (echo.& echo bind h "ow_holo")>> "%GAME%\autoexec_sp.cfg"
+    echo  - Taste H = Holonetz: eingerichtet
+  ) else (
+    echo  - Taste H = Holonetz: war schon eingerichtet
+  )
+) else (
+  echo  - autoexec_sp.cfg nicht gefunden: Taste H bitte im Spiel per Konsole setzen lassen
+)
 echo.
 echo  Jetzt darfst du installieren (siehe LIESMICH.txt).
 pause

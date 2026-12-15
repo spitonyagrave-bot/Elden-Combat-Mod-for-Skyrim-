@@ -33,6 +33,7 @@ if exist "%B%\MD\openworld\" robocopy "%B%\MD\openworld" "%DST%\openworld" /MIR 
 if exist "%B%\Spielordner\MovieDuels-gamex86_64.dll" (
   copy /y "%B%\Spielordner\MovieDuels-gamex86_64.dll" "%GAME%\" >nul
   if exist "%B%\Spielordner\zzz_OpenWorld.pk3" copy /y "%B%\Spielordner\zzz_OpenWorld.pk3" "%GAME%\" >nul
+  if exist "%B%\Spielordner\autoexec_sp.cfg" copy /y "%B%\Spielordner\autoexec_sp.cfg" "%GAME%\" >nul
   if exist "%B%\Spielordner\openworld\" robocopy "%B%\Spielordner\openworld" "%GAME%\openworld" /E /R:1 /W:1 /NFL /NDL /NJH /NJS >nul
 )
 echo.
