@@ -60,3 +60,43 @@ Mission 3 Nar Shaddaa ffa_ns_streets "Die Auktion" (Trandoshaner versteigert Jed
 JKA Mission 1 Yavin (YouTube pTSuI9K89AI, Playlist PLoxV-no_tlqz-MKeUArH-YViyMdINbr7F); Gemini gemini-3.8-flash kann YouTube per file_uri.
 Raven-Muster: Intro-Film, Schnitt zum Boesewicht, gefuehrte Zonen + sprechender Begleiter, Erkundungs-Szene mitten drin,
 Duell als Hoehepunkt, Abblende, Epilog beim Gegenspieler.
+
+## NEU 16.12. 09:50: Weltszenen (kurze Zwischensequenzen in der Open World, NICHT in Missionen)
+Nur angehaengt, nichts oben geaendert. Plan, noch nicht gebaut.
+- Prompt: plan/prompt-weltereignisse.md
+- Katalog (12 Vorlagen, Expertenrunde Game-Devs): plan/expertenrunde-weltszenen.md
+- Bilder: plan/Mindmap-Weltszenen-Gesamt.png, plan/Konzept-Festnahme-Ablauf.png, plan/Konzept-Taktgeber-Zeitleiste.png (Kopien auch in movie-duels-openworld/)
+- Joels Leitszene: Raum betreten, Autoritaeten (je Aera) nehmen Zivilisten fest, wechselnd eingeblendet; manchmal Gegenwehr = Schiesserei.
+- Oberste Regel: darf nie nerven (Taktgeber, Spieler loest aus, max. 8 s, ueberspringbar).
+- Reihenfolge: NACH Korriban. Baustein A = Taktgeber + Festnahme + Raub + Ruhige Momente; Baustein B = restliche 9 Vorlagen.
+
+## STAND 16.12. 10:05 (Thread "Korriban-Mission wie Raven bauen"), Branch claude/project-thread-qqxqu2
+- v2.42d Holonetz (DLL 89c9916): Droide nur auf Holo-Pad mittig ueber der Chatbox + Kopf im Rahmen, keine Dialogkamera
+  fuer Holonetz, "\n" in Dialogtext, 3 Berichte je Aera mit Stimme. Shader lag in scripts/ statt shaders/ (bewiesen).
+- v2.42e Korriban (Code 896a406, DLL fcaaf50, raven/OpenWorld-v2.42e-Korriban.zip, UNGETESTET):
+  rm_NAME_stationen.txt kennt "start X Y Z YAW" (Teleport beim Level-Start); autorisierte Mission = keine Zufallsfiguren
+  (OWL_AutorHier) und Hand-Stationen nie "vorbei"; Dialog-Knoten "zielN" vor "start" (OWQ_FigurZiel).
+  Daten: wip/raven/mission1/ (quests_raven.txt, rm_sith1_stationen.txt, szenen_korriban.txt, dialog_k.txt, gen_k.py).
+- Stimmen: Gemini-TTS Free-Tier = 10 Anfragen pro Tag und Modell. Fehlen noch: sz_sz_k_grau_4, sz_sz_k_epilog_1/3/4.
+  Nachholen: TTS=1 python3 gen_k.py (erzeugt nur fehlende, setzt "dauer"). NIE Stil-Anweisung in den TTS-Text (wird vorgelesen).
+- Warteschlange: Weltszenen Baustein A, dann 5 Kampagnen x 5 Missionen (Recherche + Expertenrunde, ein Paket).
+
+## STAND 16.12. ~10:20 Zurich: v2.43 Weltszenen Baustein A + Spieler-in-Szene-Fix (UNGETESTET)
+- Paket: raven/OpenWorld-v2.43-Weltszenen.zip (DLL 1862ad2, Code bdd72f6, Branch claude/project-thread-qqxqu2).
+- Joel-Test Korriban: Intro zeigt Sidious gut, aber Spieler fehlte in der Szene. URSACHE IM CODE GEFUNDEN: cg_players.cpp
+  CG_Player returnt fuer Client 0 solange in_camera. Fix: OWZ_SpielerZeigen() (owz_kamera) -> Spieler wird gezeichnet,
+  cg.renderingThirdPerson erzwungen. Im Spiel ungetestet.
+- Weltszenen: code/game/g_openworld_welt.inc (Kopie wip/g_openworld_welt.inc), Daten wip/welt/gen_welt.py
+  (szenen_welt.txt 24 Szenen, dialog_welt.txt: welt_fest, welt_fest_zivil, welt_raub). Befehl im Dialog "welt WORT".
+  Darsteller w1..w4 (ow_welt_ent in szene.inc). Altes OW_SzeneArrest abgeschaltet. Konsole ow_ereignisse 0-3, ow_ereignis fest|raub|ruhig|aus.
+- Noch offen: Stimmen fuer Weltszenen + 4 Korriban-Saetze (Gemini-Limit), Sternkarte-Knopf ow_mission, Missionen 2/3,
+  dann 5 Kampagnen x 5 Missionen (Recherche -> Expertenrunde -> ein Paket).
+
+## STAND 16.12. ~11:45 Zurich: v2.43c (UNGETESTET), ersetzt v2.43
+- Paket raven/OpenWorld-v2.43c-Schauplaetze.zip, DLL 05ae094, Code 2af1db6. mb2-u8.patch = MB2 v43 aus Branch oc3iic (c210757).
+- Joel: Weltszenen NUR an festen Orten (Zufallsorte killen Immersion). Neu: openworld/schauplaetze.txt (20 Plaetze, 7 Karten,
+  gemessene "ort"-Punkte), _eigene.txt per Konsole ow_schauplatz ART [radius]. Leute werden bei 900-2600 Abstand ausser Sicht gesetzt,
+  Szene beim Betreten (Radius) + Sicht; 1-3 Plaetze scharf pro Besuch, Ruhe 2 Reisen (OWS sp_NAME). Plan: plan/expertenrunde-weltszenen-schauplaetze.md.
+- Joel: Fuenfter Bruder lag tot bei "entscheide ueber sein Schicksal". Fix: duellmit -> OW_DuellKnien (FL_UNDYING im Duell,
+  danach kniet BOTH_KNEES1, Godmode, eingefroren bis stirbt/abgang). Rettung: ow_mission sith1.
+- Joel: NICHT mehr Threads wechseln (frisst Tokens), in diesem Thread weiterbauen.
