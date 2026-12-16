@@ -104,7 +104,7 @@ index e0c7a90..6b97b4d 100644
  	"${SPDir}/game/wp_stun_baton.cpp"
  	"${SPDir}/game/wp_thermal.cpp"
 diff --git a/code/game/bg_panimate.cpp b/code/game/bg_panimate.cpp
-index 97f7dfc..20a38d0 100644
+index 97f7dfc..f99fd20 100644
 --- a/code/game/bg_panimate.cpp
 +++ b/code/game/bg_panimate.cpp
 @@ -720,6 +720,8 @@ qboolean PM_VelocityForBlockedMove(const playerState_t* ps, vec3_t throw_dir)
@@ -116,7 +116,29 @@ index 97f7dfc..20a38d0 100644
  
  static int PM_AnimLevelForSaberAnim(const int anim_in)
  {
-@@ -3502,8 +3504,21 @@ saberMoveName_t PM_AttackForEnemyPos(const qboolean allow_fb, const qboolean all
+@@ -2962,6 +2964,7 @@ static int PM_SaberAttackChainAngle(const int move1, const int move2)
+ 	return saberMoveTransitionAngle[saberMoveData[move1].endQuad][saberMoveData[move2].startQuad];
+ }
+ 
++extern int MB2_KataDone(int style, int chain_count);
+ qboolean PM_SaberKataDone(const int curmove = LS_NONE, const int newmove = LS_NONE)
+ {
+ 	if (pm->ps->forceRageRecoveryTime > level.time)
+@@ -2993,6 +2996,13 @@ qboolean PM_SaberKataDone(const int curmove = LS_NONE, const int newmove = LS_NO
+ 		return qfalse;
+ 	}
+ 
++	{
++		const int mb2_done = MB2_KataDone(pm->ps->saberAnimLevel, pm->ps->saberAttackChainCount); // v43 MB2 combo length
++		if (mb2_done >= 0)
++		{
++			return mb2_done ? qtrue : qfalse;
++		}
++	}
+ 	if (pm->ps->saberAnimLevel == SS_DESANN || pm->ps->saberAnimLevel == SS_TAVION)
+ 	{
+ 		//desann and tavion can link up as many attacks as they want
+@@ -3502,8 +3512,21 @@ saberMoveName_t PM_AttackForEnemyPos(const qboolean allow_fb, const qboolean all
  	return auto_move;
  }
  
@@ -138,7 +160,7 @@ index 97f7dfc..20a38d0 100644
  	if (pm->ps->saber[0].numBlades > 1
  		&& pm->ps->saber[0].singleBladeStyle
  		&& pm->ps->saber[0].stylesForbidden & 1 << pm->ps->saber[0].singleBladeStyle
-@@ -4326,7 +4341,9 @@ static qboolean PM_CheckJumpForwardAttackMove()
+@@ -4326,7 +4349,9 @@ static qboolean PM_CheckJumpForwardAttackMove()
  		else if (pm->ps->saberAnimLevel == SS_STRONG //strong style
  			|| pm->ps->saberAnimLevel == SS_DESANN) //desann
  		{
@@ -149,22 +171,25 @@ index 97f7dfc..20a38d0 100644
  			{
  				//strong attack: jump-hack
  				if (pm->ps->clientNum >= MAX_CLIENTS && !PM_ControlledByPlayer())
-@@ -6355,6 +6372,9 @@ extern qboolean PM_InSaberAnim(int anim);
+@@ -6355,6 +6380,10 @@ extern qboolean PM_InSaberAnim(int anim);
  // 1) The invalid bitwise-OR anim exclusion check
  // 2) Parentheses around fatigue flag tests
  //======================================================================
 +extern float MB2_SwingSpeedFactor(const gentity_t* gent, int saber_anim_level, int anim);
 +extern qboolean MB2_OwnsSwingSpeed(const gentity_t* gent, int anim);
++extern void MB2_SetPlayedAnim(int anim);
 +
  void PM_SaberStartTransAnim(const int saberAnimLevel,
  	const int anim_in,
  	float* animSpeed,
-@@ -6381,6 +6401,18 @@ void PM_SaberStartTransAnim(const int saberAnimLevel,
+@@ -6381,6 +6410,20 @@ void PM_SaberStartTransAnim(const int saberAnimLevel,
  		return;
  	}
  
 +	// MB2 combat: swing tempo per style
++	MB2_SetPlayedAnim(anim_in); // v43: length of the anim that really plays (Galen/Yoda overrides), MB2 time of the base anim
 +	*animSpeed *= MB2_SwingSpeedFactor(gent, saberAnimLevel, anim);
++	MB2_SetPlayedAnim(-1);
 +	if (MB2_OwnsSwingSpeed(gent, anim))
 +	{
 +		// v21: MB2 tempo replaces all Movie Duels speed rules below (only Force Speed still counts)
@@ -178,7 +203,7 @@ index 97f7dfc..20a38d0 100644
  	//======================================================================
  	// 1. Base JKA speeds for all modes
  	//======================================================================
-@@ -6820,6 +6852,11 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+@@ -6820,6 +6863,11 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
  	const int anim_hold_m_sec = anim_holdless && time_scale_mod == 1.0f
  		? (anim_dur_m_sec > 1 ? anim_dur_m_sec - 1 : anim_fps)
  		: anim_dur_m_sec;
@@ -191,7 +216,7 @@ index 97f7dfc..20a38d0 100644
  	int anim_start = cur_anim.firstFrame;
  	int anim_end = cur_anim.firstFrame + animations[anim].numFrames;
 diff --git a/code/game/bg_pmove.cpp b/code/game/bg_pmove.cpp
-index ef68241..0182f60 100644
+index ef68241..fb347cd 100644
 --- a/code/game/bg_pmove.cpp
 +++ b/code/game/bg_pmove.cpp
 @@ -108,6 +108,9 @@ extern saberMoveName_t PM_SaberBackflipAttackMove();
@@ -363,17 +388,19 @@ index ef68241..0182f60 100644
  					{
  						//already in the bounce, go into an attack or transition to ready.. should never get here since can't be blocked in a bounce!
  						int next_move = 0;
-@@ -28238,6 +28255,9 @@ While this is a little different than the Quake 3 code, there is no clean way of
+@@ -28238,6 +28255,11 @@ While this is a little different than the Quake 3 code, there is no clean way of
  // Ultimate goal is to set the sabermove to the proper next location
  // Note that if the resultant animation is NONE, then the animation is essentially "idle", and is set in WP_TorsoAnim
  
 +extern qboolean MB2_TapFeint();
 +extern qboolean MB2_DirectAfterBounce(int bounce_end_quad, int attack_start_quad);
++extern qboolean MB2_ExactChain();
++extern qboolean MB2_BounceRestricted(int bounce_end_quad, int attack_start_quad);
 +
  int PM_ReturnforQuad(const int quad)
  {
  	switch (quad)
-@@ -29127,8 +29147,10 @@ static void PM_KataAnimationStyle(void)
+@@ -29127,8 +29149,10 @@ static void PM_KataAnimationStyle(void)
  	}
  }
  
@@ -384,7 +411,7 @@ index ef68241..0182f60 100644
  	// ----------------------------------------------------------------------
  	// Local state and precomputed flags
  	// ----------------------------------------------------------------------
-@@ -29175,6 +29197,20 @@ static void PM_WeaponLightsaber(void)
+@@ -29175,6 +29199,20 @@ static void PM_WeaponLightsaber(void)
  		return;
  	}
  
@@ -405,7 +432,7 @@ index ef68241..0182f60 100644
  	// ----------------------------------------------------------------------
  	// Camera / preblock interruption logic
  	// ----------------------------------------------------------------------
-@@ -29266,6 +29302,10 @@ static void PM_WeaponLightsaber(void)
+@@ -29266,6 +29304,10 @@ static void PM_WeaponLightsaber(void)
  	// ----------------------------------------------------------------------
  	// Saber style overrides based on weapons and saber configuration.
  	// ----------------------------------------------------------------------
@@ -416,7 +443,7 @@ index ef68241..0182f60 100644
  	if ((pm->ps->weapon == WP_SCEPTER) &&
  		!pm->ps->dualSabers &&
  		pm->gent &&
-@@ -29281,8 +29321,24 @@ static void PM_WeaponLightsaber(void)
+@@ -29281,8 +29323,24 @@ static void PM_WeaponLightsaber(void)
  		!pm->ps->saber[0].blade[1].active)
  	{
  		// Single-blade staff: force specified single-blade style.
@@ -443,7 +470,7 @@ index ef68241..0182f60 100644
  	}
  	else if (pm->gent
  		&& (pm->ps->clientNum < MAX_CLIENTS || PM_ControlledByPlayer()) // bug fix 2026-11-10: cg.saberAnimLevelPending is the player's style; for NPCs it skipped the checks below, so a dual / staff NPC kept a single-saber style (e.g. fast) whenever the player used dual or staff
-@@ -29570,6 +29626,17 @@ static void PM_WeaponLightsaber(void)
+@@ -29570,6 +29628,17 @@ static void PM_WeaponLightsaber(void)
  	// ----------------------------------------------------------------------
  	if (pm->ps->weaponTime > 0)
  	{
@@ -461,7 +488,7 @@ index ef68241..0182f60 100644
  		if ((pm->ps->clientNum < MAX_CLIENTS || PM_ControlledByPlayer()) &&
  			PM_SaberInReturn(pm->ps->saberMove) &&
  			pm->ps->saberBlocked == BLOCKED_NONE &&
-@@ -30026,7 +30093,7 @@ static void PM_WeaponLightsaber(void)
+@@ -30026,7 +30095,7 @@ static void PM_WeaponLightsaber(void)
  			if (curmove >= LS_S_TL2BR && curmove <= LS_S_T2B)
  			{
  				// NPCs never do attack fakes, they always follow through.
@@ -470,7 +497,7 @@ index ef68241..0182f60 100644
  				{
  					// NPC: convert start-swing to actual attack swing.
  					newmove = LS_A_TL2BR + (curmove - LS_S_TL2BR);
-@@ -30047,7 +30114,7 @@ static void PM_WeaponLightsaber(void)
+@@ -30047,7 +30116,7 @@ static void PM_WeaponLightsaber(void)
  			else if (PM_SaberInTransition(curmove))
  			{
  				// In a transition, must play sequential attack or exit.
@@ -479,14 +506,37 @@ index ef68241..0182f60 100644
  				{
  					// NPCs never stop attacking mid-attack, just follow through.
  					newmove = saberMoveData[curmove].chain_attack;
-@@ -30385,7 +30452,13 @@ static void PM_WeaponLightsaber(void)
+@@ -30358,8 +30427,9 @@ static void PM_WeaponLightsaber(void)
+ 					// Broken parries must always return to ready.
+ 					newmove = LS_READY;
+ 				}
+-				else if (PM_SaberInBounce(curmove) && (pm->ps->userInt3 & (1 << FLAG_PARRIED)))
++				else if (PM_SaberInBounce(curmove) && (pm->ps->userInt3 & (1 << FLAG_PARRIED)) && !MB2_ExactChain())
+ 				{
++					// (v43: MB2 has no such rule, its PM_WeaponLightsaber lets every rebound chain on)
+ 					// Can't combo if we were parried; return to ready.
+ 					newmove = LS_READY;
+ 				}
+@@ -30385,7 +30455,25 @@ static void PM_WeaponLightsaber(void)
  						// ------------------------------------------------------------------
  						// Prevent repeating blocked attacks when fatigue is low.
  						// ------------------------------------------------------------------
 -						if (pm->ps->saberFatigueChainCount < MISHAPLEVEL_TEN)
 +						const qboolean mb2_direct = PM_SaberInBounce(curmove) && newmove >= LS_A_TL2BR && newmove <= LS_A_T2B
 +							&& MB2_DirectAfterBounce(saberMoveData[curmove].endQuad, saberMoveData[newmove].startQuad) ? qtrue : qfalse;
-+						if (mb2_direct)
++						if (MB2_ExactChain())
++						{
++							// v43 MB2 exact (MB2 PM_WeaponLightsaber + PM_SaberChainingDirectionRestriction): after a
++							// rebound or parry, an attack that starts next to the rebound side (+-1 quad) is turned into
++							// the rebound's own follow-up (chain_attack: swing over to the other side, then strike).
++							// Every other direction is free (see below: from a rebound it starts directly).
++							if ((PM_SaberInBounce(curmove) || PM_SaberInParry(curmove)) && newmove >= LS_A_TL2BR && newmove <= LS_A_T2B
++								&& MB2_BounceRestricted(saberMoveData[curmove].endQuad, saberMoveData[newmove].startQuad))
++							{
++								newmove = saberMoveData[curmove].chain_attack;
++							}
++						}
++						else if (mb2_direct)
 +						{
 +							// v29 MB2: after a rebound the next swing starts right away, even in the same direction
 +						}
@@ -494,13 +544,32 @@ index ef68241..0182f60 100644
  						{
  							if ((PM_SaberInBounce(curmove) || PM_SaberInBrokenParry(curmove)) &&
  								saberMoveData[newmove].startQuad == saberMoveData[curmove].endQuad)
-@@ -30431,9 +30504,12 @@ static void PM_WeaponLightsaber(void)
+@@ -30431,9 +30519,31 @@ static void PM_WeaponLightsaber(void)
  				// ----------------------------------------------------------------------
  				if (newmove != LS_NONE)
  				{
 -					if (!PM_InCartwheel(pm->ps->legsAnim))
-+					if (!PM_InCartwheel(pm->ps->legsAnim)
-+						&& !(PM_SaberInBounce(curmove) && newmove >= LS_A_TL2BR && newmove <= LS_A_T2B
++					if (MB2_ExactChain() && newmove >= LS_A_TL2BR && newmove <= LS_A_T2B
++						&& curmove >= LS_B1_BR && curmove <= LS_B1_BL)
++					{
++						// v43 MB2 exact (MB2 PM_SaberAnimTransitionAnim): from a rebound (B anim) the new swing starts
++						// directly, no transition, whatever side it comes from
++						if (pm->gent && PM_HasAnimation(pm->gent, saberMoveData[newmove].animToUse))
++						{
++							anim = saberMoveData[newmove].animToUse;
++						}
++					}
++					else if (MB2_ExactChain() && newmove >= LS_A_TL2BR && newmove <= LS_A_T2B && PM_SaberInParry(curmove))
++					{
++						// v43 MB2 exact: from a parry the new swing begins with its start anim (MB2 picks the start move)
++						newmove = LS_S_TL2BR + (newmove - LS_A_TL2BR);
++						if (pm->gent && PM_HasAnimation(pm->gent, saberMoveData[newmove].animToUse))
++						{
++							anim = saberMoveData[newmove].animToUse;
++						}
++					}
++					else if (!PM_InCartwheel(pm->ps->legsAnim)
++						&& !(!MB2_ExactChain() && PM_SaberInBounce(curmove) && newmove >= LS_A_TL2BR && newmove <= LS_A_T2B
 +							&& MB2_DirectAfterBounce(saberMoveData[curmove].endQuad, saberMoveData[newmove].startQuad)))
  					{
  						// Don't do transitions when cartwheeling - could make you spin!
@@ -852,10 +921,10 @@ index 9d13a6b..755ecbb 100644
  		if (ent->client->ps.saber[0].Active()
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
 new file mode 100644
-index 0000000..bb3d9ab
+index 0000000..5ce79bf
 --- /dev/null
 +++ b/code/game/wp_saber_mb2.cpp
-@@ -0,0 +1,2612 @@
+@@ -0,0 +1,3278 @@
 +/*
 +===========================================================================
 +MB2-style saber blocking layer for Movie Duels (SP).
@@ -1469,6 +1538,599 @@ index 0000000..bb3d9ab
 +	return full > lerp ? full - lerp : full;
 +}
 +
++// ---------------------------------------------------------------------------
++// v43 "MB2 exakt" (2026-12-16): MB2's own swing timing, read from MB2 itself.
++// MB2's BG_SaberStartTransAnim (jampgamei386.so) scales every saber anim with its own tables
++// (sabA attack, sabS start, sabT transition, sabR return, sabB rebound, sabD deflect), one value
++// per anim and style. Play time = MB2 animation.cfg length / that value. Checked against Joel's
++// MB2 demo: yellow attack 371 vs 373 ms measured, start 293/305, rebound 250/240; staff attack
++// 375/365, return 336/341. So every direction and every style (blue, red, purple, cyan, duals
++// too, which v25 only guessed) now gets MB2's exact time. g_MB2Exakt 0 = old v25 timing.
++// ---------------------------------------------------------------------------
++struct mb2ExactAnim_t
++{
++	const char* name;
++	int ms;
++};
++static const mb2ExactAnim_t mb2_exact_anims[] = {
++	{ "BOTH_A1_T__B_", 311 }, // sabA x0.75
++	{ "BOTH_A1__L__R", 333 }, // sabA x0.75
++	{ "BOTH_A1__R__L", 400 }, // sabA x0.75
++	{ "BOTH_A1_TL_BR", 222 }, // sabA x0.75
++	{ "BOTH_A1_BR_TL", 222 }, // sabA x0.75
++	{ "BOTH_A1_BL_TR", 222 }, // sabA x0.75
++	{ "BOTH_A1_TR_BL", 333 }, // sabA x0.75
++	{ "BOTH_T1_BR__R", 117 }, // sabT x1.28
++	{ "BOTH_T1_BR_TL", 429 }, // sabT x1.4
++	{ "BOTH_T1_BR__L", 429 }, // sabT x1.4
++	{ "BOTH_T1_BR_BL", 429 }, // sabT x1.4
++	{ "BOTH_T1__R_TR", 117 }, // sabT x1.28
++	{ "BOTH_T1__R_TL", 352 }, // sabT x1.28
++	{ "BOTH_T1__R__L", 429 }, // sabT x1.4
++	{ "BOTH_T1__R_BL", 429 }, // sabT x1.4
++	{ "BOTH_T1_TR_BR", 234 }, // sabT x1.28
++	{ "BOTH_T1_TR_TL", 234 }, // sabT x1.28
++	{ "BOTH_T1_TR__L", 352 }, // sabT x1.28
++	{ "BOTH_T1_TR_BL", 393 }, // sabT x1.4
++	{ "BOTH_T1_T__BR", 128 }, // sabT x3.51
++	{ "BOTH_T1_T___R", 122 }, // sabT x2.46
++	{ "BOTH_T1_T__TR", 117 }, // sabT x1.28
++	{ "BOTH_T1_T__TL", 117 }, // sabT x1.28
++	{ "BOTH_T1_T___L", 234 }, // sabT x1.28
++	{ "BOTH_T1_T__BL", 352 }, // sabT x1.28
++	{ "BOTH_T1_TL_BR", 429 }, // sabT x1.4
++	{ "BOTH_T1_TL_BL", 234 }, // sabT x1.28
++	{ "BOTH_T1__L_BR", 429 }, // sabT x1.4
++	{ "BOTH_T1__L__R", 429 }, // sabT x1.4
++	{ "BOTH_T1__L_TL", 150 }, // sabT x1.0
++	{ "BOTH_T1_BL_BR", 429 }, // sabT x1.4
++	{ "BOTH_T1_BL__R", 429 }, // sabT x1.4
++	{ "BOTH_T1_BL_TR", 469 }, // sabT x1.28
++	{ "BOTH_T1_BL__L", 117 }, // sabT x1.28
++	{ "BOTH_T1_BR_TR", 214 }, // sabT x1.4
++	{ "BOTH_T1_BR_T_", 352 }, // sabT x1.28
++	{ "BOTH_T1__R_BR", 188 }, // sabT x0.8
++	{ "BOTH_T1__R_T_", 234 }, // sabT x1.28
++	{ "BOTH_T1_TR__R", 117 }, // sabT x1.28
++	{ "BOTH_T1_TR_T_", 117 }, // sabT x1.28
++	{ "BOTH_T1_TL__R", 352 }, // sabT x1.28
++	{ "BOTH_T1_TL_TR", 234 }, // sabT x1.28
++	{ "BOTH_T1_TL_T_", 117 }, // sabT x1.28
++	{ "BOTH_T1_TL__L", 203 }, // sabT x0.74
++	{ "BOTH_T1__L_TR", 352 }, // sabT x1.28
++	{ "BOTH_T1__L_T_", 122 }, // sabT x2.46
++	{ "BOTH_T1__L_BL", 117 }, // sabT x1.28
++	{ "BOTH_T1_BL_T_", 352 }, // sabT x1.28
++	{ "BOTH_T1_BL_TL", 234 }, // sabT x1.28
++	{ "BOTH_S1_S1_T_", 312 }, // sabS x0.8
++	{ "BOTH_S1_S1__L", 188 }, // sabS x0.8
++	{ "BOTH_S1_S1__R", 312 }, // sabS x0.8
++	{ "BOTH_S1_S1_TL", 438 }, // sabS x0.8
++	{ "BOTH_S1_S1_BR", 312 }, // sabS x0.8
++	{ "BOTH_S1_S1_BL", 250 }, // sabS x0.8
++	{ "BOTH_S1_S1_TR", 375 }, // sabS x0.8
++	{ "BOTH_R1_B__S1", 190 }, // sabR x0.7
++	{ "BOTH_R1__L_S1", 357 }, // sabR x0.7
++	{ "BOTH_R1__R_S1", 500 }, // sabR x0.8
++	{ "BOTH_R1_TL_S1", 333 }, // sabR x0.6
++	{ "BOTH_R1_BR_S1", 303 }, // sabR x0.55
++	{ "BOTH_R1_BL_S1", 357 }, // sabR x0.7
++	{ "BOTH_R1_TR_S1", 333 }, // sabR x0.7
++	{ "BOTH_B1_BR___", 167 }, // sabB x0.6
++	{ "BOTH_B1__R___", 167 }, // sabB x0.6
++	{ "BOTH_B1_TR___", 167 }, // sabB x0.6
++	{ "BOTH_B1_T____", 167 }, // sabB x0.6
++	{ "BOTH_B1_TL___", 167 }, // sabB x0.6
++	{ "BOTH_B1__L___", 167 }, // sabB x0.6
++	{ "BOTH_B1_BL___", 167 }, // sabB x0.6
++	{ "BOTH_D1_BR___", 0 }, // sabD x1.0
++	{ "BOTH_D1__R___", 50 }, // sabD x1.0
++	{ "BOTH_D1_TR___", 0 }, // sabD x1.0
++	{ "BOTH_D1_TL___", 0 }, // sabD x1.0
++	{ "BOTH_D1__L___", 50 }, // sabD x1.0
++	{ "BOTH_D1_BL___", 0 }, // sabD x1.0
++	{ "BOTH_D1_B____", 33 }, // sabD x1.0
++	{ "BOTH_A2_T__B_", 250 }, // sabA x0.8
++	{ "BOTH_A2__L__R", 400 }, // sabA x0.8
++	{ "BOTH_A2__R__L", 375 }, // sabA x0.8
++	{ "BOTH_A2_TL_BR", 450 }, // sabA x0.8
++	{ "BOTH_A2_BR_TL", 300 }, // sabA x0.8
++	{ "BOTH_A2_BL_TR", 375 }, // sabA x0.8
++	{ "BOTH_A2_TR_BL", 450 }, // sabA x0.8
++	{ "BOTH_T2_BR__R", 208 }, // sabT x0.8
++	{ "BOTH_T2_BR_TL", 500 }, // sabT x0.8
++	{ "BOTH_T2_BR__L", 603 }, // sabT x1.05
++	{ "BOTH_T2_BR_BL", 603 }, // sabT x1.05
++	{ "BOTH_T2__R_TR", 208 }, // sabT x0.8
++	{ "BOTH_T2__R_TL", 333 }, // sabT x0.8
++	{ "BOTH_T2__R__L", 458 }, // sabT x0.8
++	{ "BOTH_T2__R_BL", 603 }, // sabT x1.05
++	{ "BOTH_T2_TR_BR", 250 }, // sabT x0.8
++	{ "BOTH_T2_TR_TL", 250 }, // sabT x0.8
++	{ "BOTH_T2_TR__L", 333 }, // sabT x0.8
++	{ "BOTH_T2_TR_BL", 458 }, // sabT x0.8
++	{ "BOTH_T2_T__BR", 333 }, // sabT x0.8
++	{ "BOTH_T2_T___R", 250 }, // sabT x0.8
++	{ "BOTH_T2_T__TR", 208 }, // sabT x0.8
++	{ "BOTH_T2_T__TL", 208 }, // sabT x0.8
++	{ "BOTH_T2_T___L", 250 }, // sabT x0.8
++	{ "BOTH_T2_T__BL", 333 }, // sabT x0.8
++	{ "BOTH_T2_TL_BR", 417 }, // sabT x0.8
++	{ "BOTH_T2_TL_BL", 167 }, // sabT x0.8
++	{ "BOTH_T2__L_BR", 603 }, // sabT x1.05
++	{ "BOTH_T2__L__R", 458 }, // sabT x0.8
++	{ "BOTH_T2__L_TL", 167 }, // sabT x0.8
++	{ "BOTH_T2_BL_BR", 635 }, // sabT x1.05
++	{ "BOTH_T2_BL__R", 603 }, // sabT x1.05
++	{ "BOTH_T2_BL_TR", 417 }, // sabT x0.8
++	{ "BOTH_T2_BL__L", 167 }, // sabT x0.8
++	{ "BOTH_T2_BR_TR", 250 }, // sabT x0.8
++	{ "BOTH_T2_BR_T_", 333 }, // sabT x0.8
++	{ "BOTH_T2__R_BR", 208 }, // sabT x0.8
++	{ "BOTH_T2__R_T_", 250 }, // sabT x0.8
++	{ "BOTH_T2_TR__R", 208 }, // sabT x0.8
++	{ "BOTH_T2_TR_T_", 208 }, // sabT x0.8
++	{ "BOTH_T2_TL__R", 333 }, // sabT x0.8
++	{ "BOTH_T2_TL_TR", 250 }, // sabT x0.8
++	{ "BOTH_T2_TL_T_", 208 }, // sabT x0.8
++	{ "BOTH_T2_TL__L", 167 }, // sabT x0.8
++	{ "BOTH_T2__L_TR", 333 }, // sabT x0.8
++	{ "BOTH_T2__L_T_", 250 }, // sabT x0.8
++	{ "BOTH_T2__L_BL", 167 }, // sabT x0.8
++	{ "BOTH_T2_BL_T_", 333 }, // sabT x0.8
++	{ "BOTH_T2_BL_TL", 127 }, // sabT x1.05
++	{ "BOTH_S2_S1_T_", 288 }, // sabS x0.8
++	{ "BOTH_S2_S1__L", 298 }, // sabS x0.8
++	{ "BOTH_S2_S1__R", 300 }, // sabS x0.8
++	{ "BOTH_S2_S1_TL", 303 }, // sabS x0.8
++	{ "BOTH_S2_S1_BR", 284 }, // sabS x0.8
++	{ "BOTH_S2_S1_BL", 298 }, // sabS x0.8
++	{ "BOTH_S2_S1_TR", 278 }, // sabS x0.8
++	{ "BOTH_R2_B__S1", 762 }, // sabR x1.0
++	{ "BOTH_R2__L_S1", 300 }, // sabR x1.0
++	{ "BOTH_R2__R_S1", 350 }, // sabR x1.0
++	{ "BOTH_R2_TL_S1", 475 }, // sabR x1.0
++	{ "BOTH_R2_BR_S1", 650 }, // sabR x1.0
++	{ "BOTH_R2_BL_S1", 450 }, // sabR x1.0
++	{ "BOTH_R2_TR_S1", 550 }, // sabR x1.0
++	{ "BOTH_B2_BR___", 250 }, // sabB x0.8
++	{ "BOTH_B2__R___", 250 }, // sabB x0.8
++	{ "BOTH_B2_TR___", 250 }, // sabB x0.8
++	{ "BOTH_B2_T____", 250 }, // sabB x0.8
++	{ "BOTH_B2_TL___", 250 }, // sabB x0.8
++	{ "BOTH_B2__L___", 250 }, // sabB x0.8
++	{ "BOTH_B2_BL___", 250 }, // sabB x0.8
++	{ "BOTH_D2_BR___", 100 }, // sabD x1.0
++	{ "BOTH_D2__R___", 100 }, // sabD x1.0
++	{ "BOTH_D2_TR___", 100 }, // sabD x1.0
++	{ "BOTH_D2_TL___", 100 }, // sabD x1.0
++	{ "BOTH_D2__L___", 100 }, // sabD x1.0
++	{ "BOTH_D2_BL___", 100 }, // sabD x1.0
++	{ "BOTH_D2_B____", 100 }, // sabD x1.0
++	{ "BOTH_A3_T__B_", 591 }, // sabA x1.1
++	{ "BOTH_A3__L__R", 364 }, // sabA x1.1
++	{ "BOTH_A3__R__L", 242 }, // sabA x1.1
++	{ "BOTH_A3_TL_BR", 394 }, // sabA x1.1
++	{ "BOTH_A3_BR_TL", 333 }, // sabA x1.1
++	{ "BOTH_A3_BL_TR", 333 }, // sabA x1.1
++	{ "BOTH_A3_TR_BL", 242 }, // sabA x1.1
++	{ "BOTH_T3_BR__R", 139 }, // sabT x1.2
++	{ "BOTH_T3_BR_TL", 333 }, // sabT x1.2
++	{ "BOTH_T3_BR__L", 528 }, // sabT x1.2
++	{ "BOTH_T3_BR_BL", 528 }, // sabT x1.2
++	{ "BOTH_T3__R_TR", 139 }, // sabT x1.2
++	{ "BOTH_T3__R_TL", 222 }, // sabT x1.2
++	{ "BOTH_T3__R__L", 306 }, // sabT x1.2
++	{ "BOTH_T3__R_BL", 528 }, // sabT x1.2
++	{ "BOTH_T3_TR_BR", 167 }, // sabT x1.2
++	{ "BOTH_T3_TR_TL", 167 }, // sabT x1.2
++	{ "BOTH_T3_TR__L", 222 }, // sabT x1.2
++	{ "BOTH_T3_TR_BL", 306 }, // sabT x1.2
++	{ "BOTH_T3_T__BR", 222 }, // sabT x1.2
++	{ "BOTH_T3_T___R", 167 }, // sabT x1.2
++	{ "BOTH_T3_T__TR", 139 }, // sabT x1.2
++	{ "BOTH_T3_T__TL", 139 }, // sabT x1.2
++	{ "BOTH_T3_T___L", 167 }, // sabT x1.2
++	{ "BOTH_T3_T__BL", 222 }, // sabT x1.2
++	{ "BOTH_T3_TL_BR", 278 }, // sabT x1.2
++	{ "BOTH_T3_TL_BL", 111 }, // sabT x1.2
++	{ "BOTH_T3__L_BR", 528 }, // sabT x1.2
++	{ "BOTH_T3__L__R", 306 }, // sabT x1.2
++	{ "BOTH_T3__L_TL", 111 }, // sabT x1.2
++	{ "BOTH_T3_BL_BR", 556 }, // sabT x1.2
++	{ "BOTH_T3_BL__R", 528 }, // sabT x1.2
++	{ "BOTH_T3_BL_TR", 278 }, // sabT x1.2
++	{ "BOTH_T3_BL__L", 111 }, // sabT x1.2
++	{ "BOTH_T3_BR_TR", 167 }, // sabT x1.2
++	{ "BOTH_T3_BR_T_", 222 }, // sabT x1.2
++	{ "BOTH_T3__R_BR", 139 }, // sabT x1.2
++	{ "BOTH_T3__R_T_", 167 }, // sabT x1.2
++	{ "BOTH_T3_TR__R", 139 }, // sabT x1.2
++	{ "BOTH_T3_TR_T_", 139 }, // sabT x1.2
++	{ "BOTH_T3_TL__R", 222 }, // sabT x1.2
++	{ "BOTH_T3_TL_TR", 167 }, // sabT x1.2
++	{ "BOTH_T3_TL_T_", 139 }, // sabT x1.2
++	{ "BOTH_T3_TL__L", 111 }, // sabT x1.2
++	{ "BOTH_T3__L_TR", 222 }, // sabT x1.2
++	{ "BOTH_T3__L_T_", 167 }, // sabT x1.2
++	{ "BOTH_T3__L_BL", 111 }, // sabT x1.2
++	{ "BOTH_T3_BL_T_", 222 }, // sabT x1.2
++	{ "BOTH_T3_BL_TL", 111 }, // sabT x1.2
++	{ "BOTH_S3_S1_T_", 453 }, // sabS x1.62
++	{ "BOTH_S3_S1__L", 479 }, // sabS x1.74
++	{ "BOTH_S3_S1__R", 453 }, // sabS x1.62
++	{ "BOTH_S3_S1_TL", 453 }, // sabS x1.62
++	{ "BOTH_S3_S1_BR", 350 }, // sabS x1.62
++	{ "BOTH_S3_S1_BL", 432 }, // sabS x1.62
++	{ "BOTH_S3_S1_TR", 311 }, // sabS x1.5
++	{ "BOTH_R3_B__S1", 533 }, // sabR x1.5
++	{ "BOTH_R3__L_S1", 844 }, // sabR x1.5
++	{ "BOTH_R3__R_S1", 622 }, // sabR x1.5
++	{ "BOTH_R3_TL_S1", 956 }, // sabR x1.5
++	{ "BOTH_R3_BR_S1", 711 }, // sabR x1.5
++	{ "BOTH_R3_BL_S1", 800 }, // sabR x1.5
++	{ "BOTH_R3_TR_S1", 800 }, // sabR x1.5
++	{ "BOTH_B3_BR___", 215 }, // sabB x0.93
++	{ "BOTH_B3__R___", 215 }, // sabB x0.93
++	{ "BOTH_B3_TR___", 215 }, // sabB x0.93
++	{ "BOTH_B3_T____", 215 }, // sabB x0.93
++	{ "BOTH_B3_TL___", 215 }, // sabB x0.93
++	{ "BOTH_B3__L___", 215 }, // sabB x0.93
++	{ "BOTH_B3_BL___", 215 }, // sabB x0.93
++	{ "BOTH_D3_BR___", 100 }, // sabD x1.0
++	{ "BOTH_D3__R___", 100 }, // sabD x1.0
++	{ "BOTH_D3_TR___", 100 }, // sabD x1.0
++	{ "BOTH_D3_TL___", 100 }, // sabD x1.0
++	{ "BOTH_D3__L___", 100 }, // sabD x1.0
++	{ "BOTH_D3_BL___", 100 }, // sabD x1.0
++	{ "BOTH_D3_B____", 75 }, // sabD x1.0
++	{ "BOTH_A4_T__B_", 238 }, // sabA x0.84
++	{ "BOTH_A4__L__R", 417 }, // sabA x0.84
++	{ "BOTH_A4__R__L", 476 }, // sabA x0.84
++	{ "BOTH_A4_TL_BR", 476 }, // sabA x0.84
++	{ "BOTH_A4_BR_TL", 476 }, // sabA x0.84
++	{ "BOTH_A4_BL_TR", 476 }, // sabA x0.84
++	{ "BOTH_A4_TR_BL", 476 }, // sabA x0.84
++	{ "BOTH_T4_BR__R", 189 }, // sabT x0.88
++	{ "BOTH_T4_BR_TL", 455 }, // sabT x0.88
++	{ "BOTH_T4_BR__L", 400 }, // sabT x1.5
++	{ "BOTH_T4_BR_BL", 400 }, // sabT x1.5
++	{ "BOTH_T4__R_TR", 189 }, // sabT x0.88
++	{ "BOTH_T4__R_TL", 303 }, // sabT x0.88
++	{ "BOTH_T4__R__L", 417 }, // sabT x0.88
++	{ "BOTH_T4__R_BL", 400 }, // sabT x1.5
++	{ "BOTH_T4_TR_BR", 227 }, // sabT x0.88
++	{ "BOTH_T4_TR_TL", 227 }, // sabT x0.88
++	{ "BOTH_T4_TR__L", 303 }, // sabT x0.88
++	{ "BOTH_T4_TR_BL", 417 }, // sabT x0.88
++	{ "BOTH_T4_T__BR", 303 }, // sabT x0.88
++	{ "BOTH_T4_T___R", 227 }, // sabT x0.88
++	{ "BOTH_T4_T__TR", 189 }, // sabT x0.88
++	{ "BOTH_T4_T__TL", 189 }, // sabT x0.88
++	{ "BOTH_T4_T___L", 758 }, // sabT x0.88
++	{ "BOTH_T4_T__BL", 303 }, // sabT x0.88
++	{ "BOTH_T4_TL_BR", 379 }, // sabT x0.88
++	{ "BOTH_T4_TL_BL", 152 }, // sabT x0.88
++	{ "BOTH_T4__L_BR", 508 }, // sabT x1.18
++	{ "BOTH_T4__L__R", 417 }, // sabT x0.88
++	{ "BOTH_T4__L_TL", 152 }, // sabT x0.88
++	{ "BOTH_T4_BL_BR", 545 }, // sabT x1.1
++	{ "BOTH_T4_BL__R", 600 }, // sabT x1.0
++	{ "BOTH_T4_BL_TR", 379 }, // sabT x0.88
++	{ "BOTH_T4_BL__L", 152 }, // sabT x0.88
++	{ "BOTH_T4_BR_TR", 227 }, // sabT x0.88
++	{ "BOTH_T4_BR_T_", 303 }, // sabT x0.88
++	{ "BOTH_T4__R_BR", 201 }, // sabT x0.83
++	{ "BOTH_T4__R_T_", 227 }, // sabT x0.88
++	{ "BOTH_T4_TR__R", 189 }, // sabT x0.88
++	{ "BOTH_T4_TR_T_", 189 }, // sabT x0.88
++	{ "BOTH_T4_TL__R", 303 }, // sabT x0.88
++	{ "BOTH_T4_TL_TR", 227 }, // sabT x0.88
++	{ "BOTH_T4_TL_T_", 189 }, // sabT x0.88
++	{ "BOTH_T4_TL__L", 152 }, // sabT x0.88
++	{ "BOTH_T4__L_TR", 303 }, // sabT x0.88
++	{ "BOTH_T4__L_T_", 513 }, // sabT x1.3
++	{ "BOTH_T4__L_BL", 152 }, // sabT x0.88
++	{ "BOTH_T4_BL_T_", 303 }, // sabT x0.88
++	{ "BOTH_T4_BL_TL", 152 }, // sabT x0.88
++	{ "BOTH_S4_S1_T_", 346 }, // sabS x1.06
++	{ "BOTH_S4_S1__L", 368 }, // sabS x1.36
++	{ "BOTH_S4_S1__R", 404 }, // sabS x1.36
++	{ "BOTH_S4_S1_TL", 303 }, // sabS x1.32
++	{ "BOTH_S4_S1_BR", 227 }, // sabS x1.1
++	{ "BOTH_S4_S1_BL", 325 }, // sabS x1.23
++	{ "BOTH_S4_S1_TR", 331 }, // sabS x1.36
++	{ "BOTH_R4_B__S1", 364 }, // sabR x1.1
++	{ "BOTH_R4__L_S1", 455 }, // sabR x1.1
++	{ "BOTH_R4__R_S1", 500 }, // sabR x1.1
++	{ "BOTH_R4_TL_S1", 636 }, // sabR x1.1
++	{ "BOTH_R4_BR_S1", 409 }, // sabR x1.1
++	{ "BOTH_R4_BL_S1", 591 }, // sabR x1.1
++	{ "BOTH_R4_TR_S1", 455 }, // sabR x1.1
++	{ "BOTH_B4_BR___", 244 }, // sabB x0.82
++	{ "BOTH_B4__R___", 244 }, // sabB x0.82
++	{ "BOTH_B4_TR___", 244 }, // sabB x0.82
++	{ "BOTH_B4_T____", 244 }, // sabB x0.82
++	{ "BOTH_B4_TL___", 244 }, // sabB x0.82
++	{ "BOTH_B4__L___", 244 }, // sabB x0.82
++	{ "BOTH_B4_BL___", 244 }, // sabB x0.82
++	{ "BOTH_D4_BR___", 150 }, // sabD x1.0
++	{ "BOTH_D4__R___", 150 }, // sabD x1.0
++	{ "BOTH_D4_TR___", 150 }, // sabD x1.0
++	{ "BOTH_D4_TL___", 150 }, // sabD x1.0
++	{ "BOTH_D4__L___", 150 }, // sabD x1.0
++	{ "BOTH_D4_BL___", 150 }, // sabD x1.0
++	{ "BOTH_D4_B____", 100 }, // sabD x1.0
++	{ "BOTH_A5_T__B_", 417 }, // sabA x0.8
++	{ "BOTH_A5__L__R", 250 }, // sabA x0.8
++	{ "BOTH_A5__R__L", 250 }, // sabA x0.8
++	{ "BOTH_A5_TL_BR", 181 }, // sabA x0.92
++	{ "BOTH_A5_BR_TL", 458 }, // sabA x0.8
++	{ "BOTH_A5_BL_TR", 333 }, // sabA x0.8
++	{ "BOTH_A5_TR_BL", 254 }, // sabA x0.92
++	{ "BOTH_T5_BR__R", 188 }, // sabT x0.8
++	{ "BOTH_T5_BR_TL", 625 }, // sabT x0.96
++	{ "BOTH_T5_BR__L", 625 }, // sabT x0.96
++	{ "BOTH_T5_BR_BL", 625 }, // sabT x0.96
++	{ "BOTH_T5__R_TR", 188 }, // sabT x0.8
++	{ "BOTH_T5__R_TL", 562 }, // sabT x0.8
++	{ "BOTH_T5__R__L", 625 }, // sabT x0.96
++	{ "BOTH_T5__R_BL", 625 }, // sabT x0.96
++	{ "BOTH_T5_TR_BR", 316 }, // sabT x0.95
++	{ "BOTH_T5_TR_TL", 375 }, // sabT x0.8
++	{ "BOTH_T5_TR__L", 562 }, // sabT x0.8
++	{ "BOTH_T5_TR_BL", 573 }, // sabT x0.96
++	{ "BOTH_T5_T__BR", 562 }, // sabT x0.8
++	{ "BOTH_T5_T___R", 375 }, // sabT x0.8
++	{ "BOTH_T5_T__TR", 188 }, // sabT x0.8
++	{ "BOTH_T5_T__TL", 188 }, // sabT x0.8
++	{ "BOTH_T5_T___L", 375 }, // sabT x0.8
++	{ "BOTH_T5_T__BL", 562 }, // sabT x0.8
++	{ "BOTH_T5_TL_BR", 625 }, // sabT x0.96
++	{ "BOTH_T5_TL_BL", 375 }, // sabT x0.8
++	{ "BOTH_T5__L_BR", 625 }, // sabT x0.96
++	{ "BOTH_T5__L__R", 625 }, // sabT x0.96
++	{ "BOTH_T5__L_TL", 188 }, // sabT x0.8
++	{ "BOTH_T5_BL_BR", 625 }, // sabT x0.96
++	{ "BOTH_T5_BL__R", 625 }, // sabT x0.96
++	{ "BOTH_T5_BL_TR", 750 }, // sabT x0.8
++	{ "BOTH_T5_BL__L", 188 }, // sabT x0.8
++	{ "BOTH_T5_BR_TR", 312 }, // sabT x0.96
++	{ "BOTH_T5_BR_T_", 562 }, // sabT x0.8
++	{ "BOTH_T5__R_BR", 188 }, // sabT x0.8
++	{ "BOTH_T5__R_T_", 375 }, // sabT x0.8
++	{ "BOTH_T5_TR__R", 188 }, // sabT x0.8
++	{ "BOTH_T5_TR_T_", 188 }, // sabT x0.8
++	{ "BOTH_T5_TL__R", 562 }, // sabT x0.8
++	{ "BOTH_T5_TL_TR", 375 }, // sabT x0.8
++	{ "BOTH_T5_TL_T_", 188 }, // sabT x0.8
++	{ "BOTH_T5_TL__L", 188 }, // sabT x0.8
++	{ "BOTH_T5__L_TR", 562 }, // sabT x0.8
++	{ "BOTH_T5__L_T_", 375 }, // sabT x0.8
++	{ "BOTH_T5__L_BL", 188 }, // sabT x0.8
++	{ "BOTH_T5_BL_T_", 562 }, // sabT x0.8
++	{ "BOTH_T5_BL_TL", 375 }, // sabT x0.8
++	{ "BOTH_S5_S1_T_", 143 }, // sabS x0.6
++	{ "BOTH_S5_S1__L", 109 }, // sabS x0.8
++	{ "BOTH_S5_S1__R", 114 }, // sabS x0.8
++	{ "BOTH_S5_S1_TL", 111 }, // sabS x0.8
++	{ "BOTH_S5_S1_BR", 167 }, // sabS x0.45
++	{ "BOTH_S5_S1_BL", 107 }, // sabS x0.8
++	{ "BOTH_S5_S1_TR", 111 }, // sabS x0.8
++	{ "BOTH_R5_B__S1", 267 }, // sabR x1.0
++	{ "BOTH_R5__L_S1", 333 }, // sabR x1.0
++	{ "BOTH_R5__R_S1", 433 }, // sabR x1.0
++	{ "BOTH_R5_TL_S1", 400 }, // sabR x1.0
++	{ "BOTH_R5_BR_S1", 400 }, // sabR x1.0
++	{ "BOTH_R5_BL_S1", 433 }, // sabR x1.0
++	{ "BOTH_R5_TR_S1", 400 }, // sabR x1.0
++	{ "BOTH_B5_BR___", 250 }, // sabB x0.8
++	{ "BOTH_B5__R___", 250 }, // sabB x0.8
++	{ "BOTH_B5_TR___", 250 }, // sabB x0.8
++	{ "BOTH_B5_T____", 250 }, // sabB x0.8
++	{ "BOTH_B5_TL___", 250 }, // sabB x0.8
++	{ "BOTH_B5__L___", 250 }, // sabB x0.8
++	{ "BOTH_B5_BL___", 250 }, // sabB x0.8
++	{ "BOTH_D5_BR___", 100 }, // sabD x1.0
++	{ "BOTH_D5__R___", 100 }, // sabD x1.0
++	{ "BOTH_D5_TR___", 100 }, // sabD x1.0
++	{ "BOTH_D5_TL___", 100 }, // sabD x1.0
++	{ "BOTH_D5__L___", 100 }, // sabD x1.0
++	{ "BOTH_D5_BL___", 100 }, // sabD x1.0
++	{ "BOTH_D5_B____", 100 }, // sabD x1.0
++	{ "BOTH_A6_T__B_", 316 }, // sabA x0.95
++	{ "BOTH_A6__L__R", 316 }, // sabA x0.95
++	{ "BOTH_A6__R__L", 316 }, // sabA x0.95
++	{ "BOTH_A6_TL_BR", 368 }, // sabA x0.95
++	{ "BOTH_A6_BR_TL", 316 }, // sabA x0.95
++	{ "BOTH_A6_BL_TR", 353 }, // sabA x0.85
++	{ "BOTH_A6_TR_BL", 353 }, // sabA x0.85
++	{ "BOTH_T6_BR__R", 214 }, // sabT x0.7
++	{ "BOTH_T6_BR_TL", 462 }, // sabT x1.3
++	{ "BOTH_T6_BR__L", 429 }, // sabT x1.4
++	{ "BOTH_T6_BR_BL", 462 }, // sabT x1.3
++	{ "BOTH_T6__R_TR", 158 }, // sabT x0.95
++	{ "BOTH_T6__R_TL", 500 }, // sabT x1.2
++	{ "BOTH_T6__R__L", 429 }, // sabT x1.4
++	{ "BOTH_T6__R_BL", 462 }, // sabT x1.3
++	{ "BOTH_T6_TR_BR", 158 }, // sabT x0.95
++	{ "BOTH_T6_TR_TL", 353 }, // sabT x1.7
++	{ "BOTH_T6_TR__L", 353 }, // sabT x1.7
++	{ "BOTH_T6_TR_BL", 367 }, // sabT x1.5
++	{ "BOTH_T6_T__BR", 316 }, // sabT x0.95
++	{ "BOTH_T6_T___R", 316 }, // sabT x0.95
++	{ "BOTH_T6_T__TR", 158 }, // sabT x0.95
++	{ "BOTH_T6_T__TL", 545 }, // sabT x1.1
++	{ "BOTH_T6_T___L", 421 }, // sabT x0.95
++	{ "BOTH_T6_T__BL", 545 }, // sabT x1.1
++	{ "BOTH_T6_TL_BR", 423 }, // sabT x1.42
++	{ "BOTH_T6_TL_BL", 211 }, // sabT x0.95
++	{ "BOTH_T6__L_BR", 414 }, // sabT x1.45
++	{ "BOTH_T6__L__R", 462 }, // sabT x1.3
++	{ "BOTH_T6__L_TL", 179 }, // sabT x0.84
++	{ "BOTH_T6_BL_BR", 414 }, // sabT x1.45
++	{ "BOTH_T6_BL__R", 417 }, // sabT x1.44
++	{ "BOTH_T6_BL_TR", 462 }, // sabT x1.3
++	{ "BOTH_T6_BL__L", 158 }, // sabT x0.95
++	{ "BOTH_T6_BR_TR", 263 }, // sabT x0.95
++	{ "BOTH_T6_BR_T_", 368 }, // sabT x0.95
++	{ "BOTH_T6__R_BR", 292 }, // sabT x1.2
++	{ "BOTH_T6__R_T_", 368 }, // sabT x0.95
++	{ "BOTH_T6_TR__R", 316 }, // sabT x0.95
++	{ "BOTH_T6_TR_T_", 179 }, // sabT x1.95
++	{ "BOTH_T6_TL__R", 480 }, // sabT x1.25
++	{ "BOTH_T6_TL_TR", 375 }, // sabT x1.6
++	{ "BOTH_T6_TL_T_", 421 }, // sabT x0.95
++	{ "BOTH_T6_TL__L", 208 }, // sabT x1.2
++	{ "BOTH_T6__L_TR", 395 }, // sabT x1.52
++	{ "BOTH_T6__L_T_", 429 }, // sabT x1.4
++	{ "BOTH_T6__L_BL", 158 }, // sabT x0.95
++	{ "BOTH_T6_BL_T_", 400 }, // sabT x1.5
++	{ "BOTH_T6_BL_TL", 316 }, // sabT x0.95
++	{ "BOTH_S6_S6_T_", 294 }, // sabS x0.85
++	{ "BOTH_S6_S6__L", 294 }, // sabS x0.85
++	{ "BOTH_S6_S6__R", 294 }, // sabS x0.85
++	{ "BOTH_S6_S6_TL", 294 }, // sabS x0.85
++	{ "BOTH_S6_S6_BR", 353 }, // sabS x0.85
++	{ "BOTH_S6_S6_BL", 294 }, // sabS x0.85
++	{ "BOTH_S6_S6_TR", 294 }, // sabS x0.85
++	{ "BOTH_R6_B__S6", 292 }, // sabR x1.2
++	{ "BOTH_R6__L_S6", 292 }, // sabR x1.2
++	{ "BOTH_R6__R_S6", 250 }, // sabR x1.0
++	{ "BOTH_R6_TL_S6", 350 }, // sabR x1.0
++	{ "BOTH_R6_BR_S6", 250 }, // sabR x1.2
++	{ "BOTH_R6_BL_S6", 292 }, // sabR x1.2
++	{ "BOTH_R6_TR_S6", 318 }, // sabR x1.1
++	{ "BOTH_B6_BR___", 241 }, // sabB x0.83
++	{ "BOTH_B6__R___", 241 }, // sabB x0.83
++	{ "BOTH_B6_TR___", 247 }, // sabB x0.81
++	{ "BOTH_B6_T____", 241 }, // sabB x0.83
++	{ "BOTH_B6_TL___", 241 }, // sabB x0.83
++	{ "BOTH_B6__L___", 241 }, // sabB x0.83
++	{ "BOTH_B6_BL___", 241 }, // sabB x0.83
++	{ "BOTH_D6_BR___", 67 }, // sabD x1.0
++	{ "BOTH_D6__R___", 67 }, // sabD x1.0
++	{ "BOTH_D6_TR___", 67 }, // sabD x1.0
++	{ "BOTH_D6_TL___", 67 }, // sabD x1.0
++	{ "BOTH_D6__L___", 67 }, // sabD x1.0
++	{ "BOTH_D6_BL___", 67 }, // sabD x1.0
++	{ "BOTH_D6_B____", 67 }, // sabD x1.0
++	{ "BOTH_A7_T__B_", 375 }, // sabA x0.8
++	{ "BOTH_A7__L__R", 375 }, // sabA x0.8
++	{ "BOTH_A7__R__L", 375 }, // sabA x0.8
++	{ "BOTH_A7_TL_BR", 375 }, // sabA x0.8
++	{ "BOTH_A7_BR_TL", 375 }, // sabA x0.8
++	{ "BOTH_A7_BL_TR", 375 }, // sabA x0.8
++	{ "BOTH_A7_TR_BL", 375 }, // sabA x0.8
++	{ "BOTH_T7_BR__R", 125 }, // sabT x0.8
++	{ "BOTH_T7_BR_TL", 387 }, // sabT x1.55
++	{ "BOTH_T7_BR__L", 480 }, // sabT x1.25
++	{ "BOTH_T7_BR_BL", 387 }, // sabT x1.55
++	{ "BOTH_T7__R_TR", 167 }, // sabT x0.6
++	{ "BOTH_T7__R_TL", 500 }, // sabT x0.8
++	{ "BOTH_T7__R__L", 441 }, // sabT x1.36
++	{ "BOTH_T7__R_BL", 480 }, // sabT x1.25
++	{ "BOTH_T7_TR_BR", 188 }, // sabT x0.8
++	{ "BOTH_T7_TR_TL", 375 }, // sabT x0.8
++	{ "BOTH_T7_TR__L", 462 }, // sabT x1.3
++	{ "BOTH_T7_TR_BL", 430 }, // sabT x0.93
++	{ "BOTH_T7_T__BR", 480 }, // sabT x1.25
++	{ "BOTH_T7_T___R", 560 }, // sabT x1.25
++	{ "BOTH_T7_T__TR", 500 }, // sabT x0.8
++	{ "BOTH_T7_T__TL", 188 }, // sabT x0.8
++	{ "BOTH_T7_T___L", 250 }, // sabT x0.8
++	{ "BOTH_T7_T__BL", 250 }, // sabT x0.8
++	{ "BOTH_T7_TL_BR", 500 }, // sabT x1.4
++	{ "BOTH_T7_TL_BL", 188 }, // sabT x0.8
++	{ "BOTH_T7__L_BR", 480 }, // sabT x1.25
++	{ "BOTH_T7__L__R", 429 }, // sabT x1.4
++	{ "BOTH_T7__L_TL", 200 }, // sabT x0.5
++	{ "BOTH_T7_BL_BR", 480 }, // sabT x1.25
++	{ "BOTH_T7_BL__R", 462 }, // sabT x1.3
++	{ "BOTH_T7_BL_TR", 444 }, // sabT x1.35
++	{ "BOTH_T7_BL__L", 188 }, // sabT x0.8
++	{ "BOTH_T7_BR_TR", 182 }, // sabT x0.55
++	{ "BOTH_T7_BR_T_", 438 }, // sabT x0.8
++	{ "BOTH_T7__R_BR", 188 }, // sabT x0.8
++	{ "BOTH_T7__R_T_", 438 }, // sabT x0.8
++	{ "BOTH_T7_TR__R", 125 }, // sabT x0.8
++	{ "BOTH_T7_TR_T_", 500 }, // sabT x0.8
++	{ "BOTH_T7_TL__R", 588 }, // sabT x1.02
++	{ "BOTH_T7_TL_TR", 429 }, // sabT x1.4
++	{ "BOTH_T7_TL_T_", 125 }, // sabT x0.8
++	{ "BOTH_T7_TL__L", 188 }, // sabT x0.8
++	{ "BOTH_T7__L_TR", 480 }, // sabT x1.25
++	{ "BOTH_T7__L_T_", 188 }, // sabT x0.8
++	{ "BOTH_T7__L_BL", 188 }, // sabT x0.8
++	{ "BOTH_T7_BL_T_", 250 }, // sabT x0.8
++	{ "BOTH_T7_BL_TL", 125 }, // sabT x1.2
++	{ "BOTH_S7_S7_T_", 500 }, // sabS x0.8
++	{ "BOTH_S7_S7__L", 312 }, // sabS x0.8
++	{ "BOTH_S7_S7__R", 312 }, // sabS x0.8
++	{ "BOTH_S7_S7_TL", 312 }, // sabS x0.8
++	{ "BOTH_S7_S7_BR", 312 }, // sabS x0.8
++	{ "BOTH_S7_S7_BL", 312 }, // sabS x0.8
++	{ "BOTH_S7_S7_TR", 312 }, // sabS x0.8
++	{ "BOTH_R7_B__S7", 250 }, // sabR x1.0
++	{ "BOTH_R7__L_S7", 350 }, // sabR x1.0
++	{ "BOTH_R7__R_S7", 350 }, // sabR x1.0
++	{ "BOTH_R7_TL_S7", 350 }, // sabR x1.0
++	{ "BOTH_R7_BR_S7", 350 }, // sabR x1.0
++	{ "BOTH_R7_BL_S7", 350 }, // sabR x1.0
++	{ "BOTH_R7_TR_S7", 350 }, // sabR x1.0
++	{ "BOTH_B7_BR___", 250 }, // sabB x0.8
++	{ "BOTH_B7__R___", 250 }, // sabB x0.8
++	{ "BOTH_B7_TR___", 250 }, // sabB x0.8
++	{ "BOTH_B7_T____", 250 }, // sabB x0.8
++	{ "BOTH_B7_TL___", 250 }, // sabB x0.8
++	{ "BOTH_B7__L___", 250 }, // sabB x0.8
++	{ "BOTH_B7_BL___", 250 }, // sabB x0.8
++	{ "BOTH_D7_BR___", 100 }, // sabD x1.0
++	{ "BOTH_D7__R___", 100 }, // sabD x1.0
++	{ "BOTH_D7_TR___", 100 }, // sabD x1.0
++	{ "BOTH_D7_TL___", 100 }, // sabD x1.0
++	{ "BOTH_D7__L___", 100 }, // sabD x1.0
++	{ "BOTH_D7_BL___", 100 }, // sabD x1.0
++	{ "BOTH_D7_B____", 100 }, // sabD x1.0
++};
++static short mb2_exact_ms[MAX_ANIMATIONS];
++static qboolean mb2_exact_ready = qfalse;
++static cvar_t* mb2_exact = nullptr;
++
++static int mb2_played_anim = -1;
++void MB2_SetPlayedAnim(const int anim)
++{
++	mb2_played_anim = anim;
++}
++
++static qboolean MB2_ExactOn()
++{
++	if (!mb2_exact)
++	{
++		mb2_exact = gi.cvar("g_MB2Exakt", "1", CVAR_ARCHIVE);
++	}
++	return mb2_exact->integer ? qtrue : qfalse;
++}
++
++// MB2 play time of this anim in ms, 0 = MB2 does not scale it (keep Movie Duels' speed)
++static int MB2_ExactMs(const int anim)
++{
++	if (!mb2_exact_ready)
++	{
++		mb2_exact_ready = qtrue;
++		memset(mb2_exact_ms, 0, sizeof mb2_exact_ms);
++		for (const auto& e : mb2_exact_anims)
++		{
++			const int id = GetIDForString(animTable, e.name);
++			if (id >= 0 && id < MAX_ANIMATIONS)
++			{
++				mb2_exact_ms[id] = static_cast<short>(e.ms);
++			}
++		}
++	}
++	return anim >= 0 && anim < MAX_ANIMATIONS ? mb2_exact_ms[anim] : 0;
++}
++
 +// qtrue: the MB2 tempo replaces the Movie Duels speed rules for this anim
 +qboolean MB2_OwnsSwingSpeed(const gentity_t* gent, const int anim)
 +{
@@ -1483,6 +2145,10 @@ index 0000000..bb3d9ab
 +		return qfalse;
 +	}
 +	int level = 0;
++	if (MB2_ExactOn() && MB2_ExactMs(anim) > 0)
++	{
++		return qtrue; // v43: also the deflect anims (D1..D7), MB2 times them too
++	}
 +	return MB2_SaberAnimPhase(anim, &level) ? qtrue : qfalse;
 +}
 +
@@ -1499,6 +2165,24 @@ index 0000000..bb3d9ab
 +	}
 +	int level = 0;
 +	const int phase = MB2_SaberAnimPhase(anim, &level);
++	if (MB2_ExactOn())
++	{
++		const int want = MB2_ExactMs(anim);
++		const int len = MB2_PlayLength(gent, mb2_played_anim >= 0 ? mb2_played_anim : anim);
++		if (want > 0 && len > 0)
++		{
++			float fx = static_cast<float>(len) / static_cast<float>(want);
++			if (phase >= 1 && phase <= 4)
++			{
++				fx *= mb2_swing_speed->value > 0.2f ? mb2_swing_speed->value : 1.0f; // Joel's menu slider, default 100 %
++			}
++			return fx;
++		}
++		if (!phase)
++		{
++			return 1.0f;
++		}
++	}
 +	if (mb2_tempo->integer == 2)
 +	{
 +		// v25: real MB2 timings, read from Joel's MB2 demo (2026-12-01, duel vs bots, server snapshots every
@@ -2926,6 +3610,57 @@ index 0000000..bb3d9ab
 +	int d = (attack_start_quad - bounce_end_quad + Q_NUM_QUADS) % Q_NUM_QUADS;
 +	if (d > Q_NUM_QUADS / 2) d -= Q_NUM_QUADS;
 +	return d >= -1 && d <= 1 ? qtrue : qfalse;
++}
++
++// v43: MB2 exact chaining after a rebound / parry (g_MB2Exakt). Verified in MB2's jampgamei386.so:
++// - PM_SaberBounceForAttack: the rebound is the B anim of the swing's START side (same as JKA, so
++//   v41 was right and v42's "end side" came from wrongly named demo moves: our demo reader used
++//   OpenJK's move numbers, MB2 has its own list, e.g. OpenJK B1__L = MB2 "Bounce R").
++// - PM_SaberChainingDirectionRestriction: a new attack that starts within +-1 quad of the rebound
++//   side is replaced by the rebound's chain_attack (default MB2 player, no skill flags set).
++// - PM_SaberAnimTransitionAnim: from a B rebound any other attack starts directly (no transition),
++//   from a D deflection it uses the normal transition, from a parry it starts with the start anim.
++qboolean MB2_ExactChain()
++{
++	if (!MB2_Active()) return qfalse;
++	static cvar_t* chain = nullptr;
++	if (!chain) chain = gi.cvar("g_MB2ExaktKette", "1", CVAR_ARCHIVE);
++	return MB2_ExactOn() && chain->integer ? qtrue : qfalse;
++}
++
++qboolean MB2_BounceRestricted(const int bounce_end_quad, const int attack_start_quad)
++{
++	static cvar_t* tol = nullptr;
++	if (!tol) tol = gi.cvar("g_MB2BounceRestrict", "1", CVAR_ARCHIVE); // quads; MB2 default 1, -1 = never
++	if (tol->integer < 0 || bounce_end_quad < 0 || attack_start_quad < 0) return qfalse;
++	const int d = abs(attack_start_quad - bounce_end_quad); // MB2 compares the quad numbers directly, no wrap-around
++	return d <= tol->integer ? qtrue : qfalse;
++}
++
++// v43: MB2's combo length (PM_SaberKataDone in jampgamei386.so): how many swings chain before the
++// saber has to return. -1 = not handled here (Movie Duels rule stays: red, other styles).
++// MB2: blue, purple, cyan: after 3 chained swings; yellow and duals: after 4; staff: after 4 or 5.
++// Movie Duels lets purple, cyan, duals and staff chain forever.
++int MB2_KataDone(const int style, const int chain_count)
++{
++	if (!MB2_Active() || !MB2_ExactOn()) return -1;
++	static cvar_t* lim = nullptr;
++	if (!lim) lim = gi.cvar("g_MB2ComboLimit", "1", CVAR_ARCHIVE);
++	if (!lim->integer) return -1;
++	switch (style)
++	{
++	case SS_FAST:
++	case SS_DESANN:
++	case SS_TAVION:
++		return chain_count > 2 ? 1 : 0;
++	case SS_MEDIUM:
++	case SS_DUAL:
++		return chain_count > 3 ? 1 : 0;
++	case SS_STAFF:
++		return chain_count > Q_irand(3, 4) ? 1 : 0;
++	default:
++		return -1;
++	}
 +}
 +
 +// v30: MB2 movement. Values read from MB2's jampgamei386.so: pm_accelerate 10, pm_airaccelerate 1
