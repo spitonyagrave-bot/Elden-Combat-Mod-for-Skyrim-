@@ -28,7 +28,7 @@ Neuer Thread baut weiter: Mission 1 Korriban, dann 2 Coruscant, 3 Nar Shaddaa.
     Augenhoehe+2, Blick Auge-12, 14 nach rechts versetzt (Figur leicht links), fov_y 42, Spielerfigur ausgeblendet
     (CG_Player). Joel 16.12. 08:09: "Das passt so", nur hoeher, Chatbox ab Taille, keine Beine -> diese Werte (v2.42c).
   - Szenen-Einstellung "nah" hat dieselbe Bildwirkung.
-- Commits: 43c7ce9/fab9870 Baustein 1 (DLL 4b42422), 11e239b v2.42b Kamera (DLL 716e735), v2.42c Kamera hoeher (dieser Commit, CI angestossen).
+- Commits: 43c7ce9/fab9870 Baustein 1 (DLL 4b42422), 11e239b v2.42b Kamera (DLL 716e735), v2.42c Kamera hoeher c23ea28 (DLL 08dd483, CI 49750652909 erfolgreich).
 - Ausgeliefert (alle ungetestet ausser Baustein 1 Szene "nicht schlecht"): raven/OpenWorld-v2.42-Baustein1.zip (DLL+pk3 mit szenen.txt+dialoge),
   raven/OpenWorld-v2.42b-Kamera.zip, raven/OpenWorld-v2.42c-Kamera.zip (nur DLL). Alle in /mnt/project-files/movie-duels-openworld/raven/.
 
