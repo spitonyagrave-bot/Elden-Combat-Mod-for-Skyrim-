@@ -248,10 +248,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..3e56fc6
+index 0000000..b3ef623
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,10616 @@
+@@ -0,0 +1,10621 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -330,6 +330,7 @@ index 0000000..3e56fc6
 +int OW_FahndungSterne();
 +void OW_RufWortAdd(const char* seite, int n);
 +void OW_FahndungDialog(int n);
++bool OWL_AutorHier(); // g_openworld_level.inc (v2.42e)
 +bool OW_HoloIs(int entnum);
 +bool OW_ErgebenWaffenruhe();
 +
@@ -8449,6 +8450,10 @@ index 0000000..3e56fc6
 +		}
 +	}
 +
++	if (OWL_AutorHier())
++	{
++		return; // v2.42e: an authored mission plays here: only its own people
++	}
 +	// busy places first: one NPC per place and think
 +	for (int o = 0; o < ow_num_orte; o++)
 +	{
@@ -10870,10 +10875,10 @@ index 0000000..3e56fc6
 +#include "g_openworld_szene.inc"
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..bcc28ad
+index 0000000..ac65d4a
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,3484 @@
+@@ -0,0 +1,3498 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -12324,7 +12329,21 @@ index 0000000..bcc28ad
 +		{
 +			return false;
 +		}
-+		const int start = OWD_FindNode(dialog, "start");
++		int start = -1;
++		if (fig && fig[0])
++		{
++			// v2.42e: a quest figure may greet you per goal of its quest ("knoten ziel3" before "start")
++			extern int OWQ_FigurZiel(const char* fig);
++			const int z = OWQ_FigurZiel(fig);
++			if (z > 0)
++			{
++				start = OWD_FindNode(dialog, va("ziel%d", z));
++			}
++		}
++		if (start < 0)
++		{
++			start = OWD_FindNode(dialog, "start");
++		}
 +		if (start < 0)
 +		{
 +			return false;
@@ -15141,10 +15160,10 @@ index 0000000..5b35d3d
 +void OWL_Plan(const owl_req_t& r);
 diff --git a/code/game/g_openworld_level.inc b/code/game/g_openworld_level.inc
 new file mode 100644
-index 0000000..7ba0436
+index 0000000..b9c27b3
 --- /dev/null
 +++ b/code/game/g_openworld_level.inc
-@@ -0,0 +1,2270 @@
+@@ -0,0 +1,2321 @@
 +// ======================================================================
 +// v2.39 (Joel 10.12.2026, Expertenrunde 9): missions as Raven levels. Included at the end of g_openworld.cpp
 +// (same unit: uses the walk net, the spawner and the arrays of the open world directly).
@@ -15538,6 +15557,9 @@ index 0000000..7ba0436
 +	int owl_nhand = -1; // -1 = not read yet on this map
 +	vec3_t owl_hand_ziel;
 +	bool owl_hand_hat_ziel = false;
++	vec3_t owl_start;
++	float owl_start_yaw = 0;
++	bool owl_hat_start = false;
 +
 +	const char* OWL_HandFile()
 +	{
@@ -15552,6 +15574,7 @@ index 0000000..7ba0436
 +		}
 +		owl_nhand = 0;
 +		owl_hand_hat_ziel = false;
++		owl_hat_start = false;
 +		char* buf = nullptr;
 +		long len = -1;
 +		if (owl.autor)
@@ -15597,6 +15620,15 @@ index 0000000..7ba0436
 +			{
 +				VectorSet(owl_hand_ziel, x, y, z);
 +				owl_hand_hat_ziel = true;
++			}
++			else if (!Q_stricmp(w, "start") && owl.autor)
++			{
++				// v2.42e: "start X Y Z YAW": an authored mission begins here (the shuttle platform), once per run
++				float yaw = 0;
++				sscanf(line, "%*s %*f %*f %*f %f", &yaw);
++				VectorSet(owl_start, x, y, z);
++				owl_start_yaw = yaw;
++				owl_hat_start = true;
 +			}
 +		}
 +		gi.FS_FreeFile(buf);
@@ -15870,6 +15902,10 @@ index 0000000..7ba0436
 +				const int hs = OW_NearestSpot(s.pos);
 +				s.spot = hs;
 +				s.adist = hs >= 0 && owl_adist[hs] >= 0 ? owl_adist[hs] : 30000; // unknown: "passed it" never fires
++				if (owl.autor)
++				{
++					s.adist = 30000; // v2.42e: an authored mission goes back and forth (west, then east): never "passed"
++				}
 +				vec3_t next, mid;
 +				VectorCopy(k + 1 < owl_nhand ? owl_hand[k + 1] : owl_hand_hat_ziel ? owl_hand_ziel : ow_spots[ziel], next);
 +				VectorAdd(s.pos, next, mid);
@@ -16923,6 +16959,7 @@ index 0000000..7ba0436
 +		}
 +		owl_nhand = 0;
 +		owl_hand_hat_ziel = false;
++		owl_hat_start = false;
 +		OW_Holonetz("^3STATIONEN:^7 Alle Stationen dieser Karte geloescht. Der Weg wird wieder automatisch gewaehlt.");
 +		return true;
 +	}
@@ -16955,6 +16992,20 @@ index 0000000..7ba0436
 +			owl = owl_kand[k];
 +			owl.req = true;
 +			owl.kand = k;
++			if (owl.autor)
++			{
++				// v2.42e: an authored mission reads its own places and may begin at its own start (shuttle platform)
++				owl_nhand = -1;
++				OWL_HandLaden();
++				if (owl_hat_start && player->client)
++				{
++					extern void TeleportPlayer(gentity_t * player, vec3_t origin, vec3_t angles);
++					vec3_t ang = { 0, owl_start_yaw, 0 };
++					TeleportPlayer(const_cast<gentity_t*>(player), owl_start, ang);
++					ow_fdist_time = 0; // walk distances from the new place
++					gi.Printf("[OpenWorld] Mission beginnt am Startpunkt %.0f %.0f %.0f\n", owl_start[0], owl_start[1], owl_start[2]);
++				}
++			}
 +			OWL_Build(player);
 +			if (owl.failed)
 +			{
@@ -17415,12 +17466,31 @@ index 0000000..7ba0436
 +{
 +	return OWL_Laeuft() && !owl.ende;
 +}
++
++// v2.42e: an authored mission (rm_...) is due on this map: the map's own random people stay away (Korriban: hartmax 4
++// is for the mission's people only)
++bool OWL_AutorHier()
++{
++	if (owl.req && owl.autor && OWQ_FigureWanted(owl.quest, owl.ab, owl.bis))
++	{
++		return true;
++	}
++	for (int k = 0; k < owl_nkand; k++)
++	{
++		if (!Q_stricmpn(owl_kand[k].qname, "rm_", 3) &&
++			OWQ_FigureWanted(owl_kand[k].quest, owl_kand[k].ab, owl_kand[k].bis))
++		{
++			return true;
++		}
++	}
++	return false;
++}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..7042d8c
+index 0000000..72fc4c5
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,7508 @@
+@@ -0,0 +1,7529 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -24928,6 +24998,27 @@ index 0000000..7042d8c
 +	{
 +		OWO_Reise(m->karte, 2500);
 +	}
++}
++
++// v2.42e: the goal the quest of this named figure is at (0 = none or not running), for "knoten zielN" in dialogs
++int OWQ_FigurZiel(const char* fig)
++{
++	if (!fig || !fig[0])
++	{
++		return 0;
++	}
++	for (int i = 0; i < owq_num; i++)
++	{
++		for (int f = 0; f < owq[i].num_figs; f++)
++		{
++			if (!Q_stricmp(owq[i].figs[f].name, fig))
++			{
++				const int v = OWQ_Val(owq[i].name);
++				return v > 0 && v < 100 ? v : 0;
++			}
++		}
++	}
++	return 0;
 +}
 diff --git a/code/game/g_openworld_szene.inc b/code/game/g_openworld_szene.inc
 new file mode 100644
