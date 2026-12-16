@@ -80,3 +80,14 @@ Nur angehaengt, nichts oben geaendert. Plan, noch nicht gebaut.
 - Stimmen: Gemini-TTS Free-Tier = 10 Anfragen pro Tag und Modell. Fehlen noch: sz_sz_k_grau_4, sz_sz_k_epilog_1/3/4.
   Nachholen: TTS=1 python3 gen_k.py (erzeugt nur fehlende, setzt "dauer"). NIE Stil-Anweisung in den TTS-Text (wird vorgelesen).
 - Warteschlange: Weltszenen Baustein A, dann 5 Kampagnen x 5 Missionen (Recherche + Expertenrunde, ein Paket).
+
+## STAND 16.12. ~10:20 Zurich: v2.43 Weltszenen Baustein A + Spieler-in-Szene-Fix (UNGETESTET)
+- Paket: raven/OpenWorld-v2.43-Weltszenen.zip (DLL 1862ad2, Code bdd72f6, Branch claude/project-thread-qqxqu2).
+- Joel-Test Korriban: Intro zeigt Sidious gut, aber Spieler fehlte in der Szene. URSACHE IM CODE GEFUNDEN: cg_players.cpp
+  CG_Player returnt fuer Client 0 solange in_camera. Fix: OWZ_SpielerZeigen() (owz_kamera) -> Spieler wird gezeichnet,
+  cg.renderingThirdPerson erzwungen. Im Spiel ungetestet.
+- Weltszenen: code/game/g_openworld_welt.inc (Kopie wip/g_openworld_welt.inc), Daten wip/welt/gen_welt.py
+  (szenen_welt.txt 24 Szenen, dialog_welt.txt: welt_fest, welt_fest_zivil, welt_raub). Befehl im Dialog "welt WORT".
+  Darsteller w1..w4 (ow_welt_ent in szene.inc). Altes OW_SzeneArrest abgeschaltet. Konsole ow_ereignisse 0-3, ow_ereignis fest|raub|ruhig|aus.
+- Noch offen: Stimmen fuer Weltszenen + 4 Korriban-Saetze (Gemini-Limit), Sternkarte-Knopf ow_mission, Missionen 2/3,
+  dann 5 Kampagnen x 5 Missionen (Recherche -> Expertenrunde -> ein Paket).
