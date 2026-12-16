@@ -1,0 +1,62 @@
+# Uebergabe v2.42: Drei Sith-Missionen wie Raven (16.12.2026)
+
+Alter Thread: "Drei Sith-Missionen wie Raven bauen". Branch claude/project-thread-y9ek3e.
+Neuer Thread baut weiter: Mission 1 Korriban, dann 2 Coruscant, 3 Nar Shaddaa.
+
+## Standing rules (Joel, sehr streng)
+- Vision-First: Referenzen zuerst, Vision spiegeln, max 3-5 Fragen, ein Baustein nach dem anderen, 10/10-Check, Randnotizen.
+- Jedes Paket: alle Texturen Zweierpotenz (tools/pow2check.py), Sicherungs-Bat + Notfall-Bat dabei (sicherung-vorlage/ bzw. tools/).
+- Keine harten Resets (kein cvar_restart, nie cfg ueberschreiben). ow_mission darf ow_aera/ow_fraktion NICHT aendern.
+- Ursachen nur als bewiesen melden, sonst "Vermutung". Nie in Joels Spielordner installieren. Keine Remote-Control-Karten.
+- Antworten kurz, Deutsch, kein Code. Vor jeder Aufgabe: "was wuerde ein Star-Wars-Fan-Dev ohne Grenzen tun?"
+
+## Stand Code
+- Quelle neu aufbauen: MovieDuels-SJE-SP-Rend2 @2ee6492, mb2-u8.patch committen + tag mb2base, dann openworld-u8.patch.
+  Patch neu erzeugen: git add -A && git diff --cached mb2base -- code > patch; auf frischem mb2base-Worktree git apply --check.
+- CI: workflow md-mb2.yml per dispatch mit ref=Branch; DLL landet in movie-duels-mb2/build-u8/ (eigener Commit).
+- Lokale Pruefung: g++ -std=c++17 -fsyntax-only -w -DARCH_STRING=\"x86_64\" -DSP_GAME -D_GAME -I. -Igame -I../shared -I../shared/qcommon -I../lib [-I../lib/gsl-lite/include] DATEI (aus code/).
+  Achtung: extern-Deklarationen NIE im anonymen namespace (Linkfehler nur in MSVC-CI sichtbar). Mit g++ -c + nm pruefen.
+- Neu in v2.42:
+  - code/game/g_openworld_szene.inc: Szenen-Motor (Format im Dateikopf; openworld/szenen.txt; ow_szene NAME testet).
+  - Quest-Zeile "szene N NAME [KARTE]"; Station-Text "Text @SZENE"; "station N ziel | @SZENE" = Szene beim Ziel.
+  - Quests mit Name rm_* = autorisierte Mission: keine Regisseur-Extras, keine Wendung, keine Vorschau-Kamera.
+  - Stationsorte von Hand: openworld/rm_NAME_stationen.txt (zuerst), sonst openworld/KARTE_stationen.txt.
+    Zeilen "station X Y Z" (Reihenfolge = Stationen) und "ziel X Y Z". Z = Boden + ~24.
+  - ow_mission sith1|sith2|sith3 -> rm_sith1 duel_korriban_sith_academy, rm_sith2 2010_16, rm_sith3 ffa_ns_streets.
+    Laedt openworld/quests_raven.txt (NOCH NICHT GESCHRIEBEN). Sternkarte-Knoepfe dafuer fehlen noch (Sternkarte v24 -> v25, nur Menue-Text).
+  - Dialog-Kamera (OW_DialogKamera in g_openworld_dialog.cpp): ESO-Stil, gerade vor der Figur, 80 Einheiten, Kamera
+    Augenhoehe+2, Blick Auge-12, 14 nach rechts versetzt (Figur leicht links), fov_y 42, Spielerfigur ausgeblendet
+    (CG_Player). Joel 16.12. 08:09: "Das passt so", nur hoeher, Chatbox ab Taille, keine Beine -> diese Werte (v2.42c).
+  - Szenen-Einstellung "nah" hat dieselbe Bildwirkung.
+- Commits: 43c7ce9/fab9870 Baustein 1 (DLL 4b42422), 11e239b v2.42b Kamera (DLL 716e735), v2.42c Kamera hoeher (dieser Commit, CI angestossen).
+- Ausgeliefert (alle ungetestet ausser Baustein 1 Szene "nicht schlecht"): raven/OpenWorld-v2.42-Baustein1.zip (DLL+pk3 mit szenen.txt+dialoge),
+  raven/OpenWorld-v2.42b-Kamera.zip, raven/OpenWorld-v2.42c-Kamera.zip (nur DLL). Alle in /mnt/project-files/movie-duels-openworld/raven/.
+
+## Karten (echt, von Joel 16.12.)
+- BSPs: /mnt/project-files/movie-duels-openworld/raven/karten/*.zip (9 Karten).
+- Werkzeuge: movie-duels-mb2/tools/bsp/ (bsp.py Entities, render.py Draufsicht, slice.py Hoehenscheibe mit Waenden:
+  python3 slice.py KARTE.bsp out.png ZMIN ZMAX x0,x1,y0,y1). Vertex-Normale z>0.7 = Boden; immer nach Hoehe schneiden, sonst verdecken Daecher.
+- duel_korriban_sith_academy (geprueft): Achteck-Halle Mitte (0,300) Boden z208, alle Spawns dort z296;
+  Suedgang zur Plattform (0,-2050) z344; Nordgang mit Tuer ~y2300 zum Raum (0,3800) z200;
+  Westgang zur langen Halle -5300..-2100 (Kreuz-Steg z~216, Gruben seitlich z136); Ostgang zur Plattform (2150,250) z344.
+  Plan-Bild: wip/raven/Korriban-Akademie-Plan.png. Laufnetz auf dieser Duellkarte im Spiel ungeprueft.
+
+## Mission 1 Korriban "Das Fluestern im Tal" (Annahmen, Joel sagte "was brauchst du noch?" -> mit Annahmen bauen)
+- Weg: S Shuttle-Plattform Sued (Intro) -> 1 Tor-Kontrolle (Purge Trooper + ISB-Offizier) -> 2 Grosse Halle (der Graue spricht von oben)
+  -> 3 Gruft-Steg West (Falle: Purge Trooper, vom Grauen geschickt) -> 4 Ostkammer (Holocron-Splitter) -> 5 versiegelte Tuer (Szene)
+  -> Z Holocron-Kammer Nord (Duell + Wahl; Pruefung von Sidious).
+- Der Graue = Fuenfter Bruder (Annahme). Spieler startet in der Achteck-Halle (Spawns) -> Startpunkt Sued braucht evtl.
+  "start X Y Z YAW" in rm_sith1_stationen.txt (noch nicht gebaut).
+- NPCs: Purge Trooper, Inquisitoren, ISB-Offizier, imperiale Sturmtruppen; auf einem Level Phase-2 Imperial Elite + Phase-2 Klone.
+  KEINE Soeldner-Horden. Hartmax Korriban 4 Figuren (Joel) beachten / fuer rm_ Missionen pruefen.
+- Szenen lang mit Dialog + Kamerafahrten durch Gaenge, ~15 min Mission.
+- Stimmen: KI (Gemini TTS, Header x-goog-api-key: dummy, ffmpeg 22050 mono 64k mp3) fuer Menschen,
+  Spiel-Alien-Laute als Platzhalter fuer Aliens (meine Lesart, unbestaetigt). Datei: sound/ow_stimme/sz_SZENE_N.mp3.
+- Wahlen als wert speichern.
+Mission 2 Coruscant-Unterwelt 2010_16 "Der Pass-Schmied" (ISB-Kontrolle, nervoeser Informant, chiploser Klon-Faelscher, ISB-Agent verraet).
+Mission 3 Nar Shaddaa ffa_ns_streets "Die Auktion" (Trandoshaner versteigert Jedi, Maul/Crimson-Dawn-Hologramm).
+
+## Referenz
+JKA Mission 1 Yavin (YouTube pTSuI9K89AI, Playlist PLoxV-no_tlqz-MKeUArH-YViyMdINbr7F); Gemini gemini-3.8-flash kann YouTube per file_uri.
+Raven-Muster: Intro-Film, Schnitt zum Boesewicht, gefuehrte Zonen + sprechender Begleiter, Erkundungs-Szene mitten drin,
+Duell als Hoehepunkt, Abblende, Epilog beim Gegenspieler.
