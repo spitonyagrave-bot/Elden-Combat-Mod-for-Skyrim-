@@ -13,6 +13,7 @@
 // - At most 4 event people, all gone when the event ends. No retry loops: one failed spot = wait a minute.
 // Templates of Baustein A: Festnahme (arrest, every era), Raub um die Ecke (robbery), Ruhiger Moment (quiet moment).
 // Console: ow_ereignisse 0 off | 1 rare | 2 normal | 3 often,  ow_ereignis fest|raub|ruhig (test now, ignores the clock)
+// v2.43c: events only at FIXED places (Schauplaetze, openworld/schauplaetze.txt), ow_schauplatz ART [radius] adds one.
 // Scenes in openworld/szenen.txt: welt_fest_SEITE_N, welt_raub_N, welt_ruhig_SEITE_N (SEITE klon imp droide unter),
 // actors w1..w4. Dialogues in dialoge.txt: welt_fest, welt_raub.
 // ======================================================================
@@ -50,6 +51,29 @@ namespace
 	// robbery: the stolen credits come back later if the player does not get them himself
 	int oww_raub_offen = 0;
 	int oww_raub_at = 0;
+
+	// v2.43c (Joel 16.12.: "Weltszenen muessen fest auf Maps getriggert werden"): SCHAUPLAETZE. Every event has a fixed,
+	// authored place on the map (openworld/schauplaetze.txt, own ones in openworld/schauplaetze_eigene.txt). The people
+	// are there BEFORE the player comes (placed while he is far away and does not see the place), and the scene starts
+	// when he walks into the place (radius) and sees it. Nothing pops up around him any more.
+	struct owsp_t
+	{
+		char name[32];
+		int art;
+		vec3_t pos;
+		float yaw;
+		float r;      // trigger radius
+		int aera;     // 0 every era, 1 Clone Wars, 2 Empire (order66 + imperium)
+		bool scharf;  // armed on this visit
+		bool gespielt;
+	};
+	enum { OWSP_MAX = 24 };
+	owsp_t owsp[OWSP_MAX];
+	int owsp_num = 0;
+	int owsp_aktiv = -1;       // the place whose people stand now
+	bool oww_fix_an = false;   // OWW_Platz gives the fixed place
+	vec3_t oww_fix_pos;
+	float oww_fix_yaw = 0.0f;
 
 	cvar_t* OWW_Cvar(const char* name, const char* def, const int flags)
 	{
@@ -126,7 +150,12 @@ namespace
 		{
 			gi.Printf("[Weltszene] Ende (%d)\n", oww.art);
 		}
+		if (oww.art && owsp_aktiv >= 0 && owsp[owsp_aktiv].gespielt)
+		{
+			oww_fail_bis = level.time + 120000; // two minutes of rest after a played place
+		}
 		memset(&oww, 0, sizeof oww);
+		owsp_aktiv = -1;
 		for (int& k : oww.ent)
 		{
 			k = -1;
@@ -159,6 +188,11 @@ namespace
 	// a place ahead of the player, around a corner (he does not see it yet), 5-9 steps of walking away
 	bool OWW_Platz(const gentity_t* player, vec3_t out, const int dmin, const int dmax)
 	{
+		if (oww_fix_an)
+		{
+			VectorCopy(oww_fix_pos, out);
+			return true;
+		}
 		if (ow_player_spot < 0 || ow_num_spots <= 0)
 		{
 			return false;
@@ -297,7 +331,7 @@ namespace
 		const int law = lt >= 0 ? OW_LawSeite() : -1;
 		const char* wache = lt >= 0 ? ow_types[lt].name : "Weequay|Trandoshan";
 		const char* seite = lt >= 0 ? OWW_RufWort(law) : "bande";
-		const float yaw = Q_flrand(0, 360);
+		const float yaw = oww_fix_an ? oww_fix_yaw : Q_flrand(0, 360);
 		gentity_t* c = OWW_Spawn(OWW_Buerger(), OW_BUERGER, "keine", at, yaw, 0, 0);
 		if (!c)
 		{
@@ -343,7 +377,8 @@ namespace
 		}
 		vec3_t d;
 		VectorSubtract(player->currentOrigin, at, d);
-		gentity_t* t = OWW_Spawn("human_merc|Rodian|Weequay|human_merc_key", OW_BUERGER, "keine", at, vectoyaw(d), 0, 0);
+		gentity_t* t = OWW_Spawn("human_merc|Rodian|Weequay|human_merc_key", OW_BUERGER, "keine", at,
+			oww_fix_an ? oww_fix_yaw : vectoyaw(d), 0, 0);
 		if (!t)
 		{
 			return false;
@@ -367,7 +402,7 @@ namespace
 		const bool truppe = lt >= 0 && Q_irand(0, 1);
 		const char* typ = truppe ? ow_types[lt].name : OWW_Buerger();
 		const char* seite = truppe ? OWW_RufWort(OW_LawSeite()) : "keine";
-		const float yaw = Q_flrand(0, 360);
+		const float yaw = oww_fix_an ? oww_fix_yaw : Q_flrand(0, 360);
 		gentity_t* a = OWW_Spawn(typ, truppe ? OW_WACHE : OW_BUERGER, seite, at, yaw, 0, 0);
 		gentity_t* b = OWW_Spawn(typ, truppe ? OW_WACHE : OW_BUERGER, seite, at, yaw + 180.0f, 70.0f, 0);
 		if (!a || !b)
@@ -560,6 +595,141 @@ namespace
 		}
 	}
 
+	// the fixed place was used on this visit: it rests for the next 2 journeys
+	void OWW_SpotGespielt()
+	{
+		if (owsp_aktiv >= 0 && !owsp[owsp_aktiv].gespielt)
+		{
+			owsp[owsp_aktiv].gespielt = true;
+			OWS_PutWert(va("sp_%s", owsp[owsp_aktiv].name), OWS_GetWert("reisen") + 1);
+		}
+	}
+
+	// openworld/schauplaetze.txt (+ _eigene): "schauplatz KARTE fest|raub|ruhig X Y Z BLICK [radius R] [aera klonkriege|imperium|alle] [name NAME]"
+	void OWSP_Laden()
+	{
+		owsp_num = 0;
+		owsp_aktiv = -1;
+		const int aera = gi.cvar("ow_aera", "1", CVAR_ARCHIVE)->integer; // 1 Clone Wars, 2 Empire (3 = Order 66 counts as Empire)
+		const int reisen = OWS_GetWert("reisen");
+		for (const char* datei : { "openworld/schauplaetze.txt", "openworld/schauplaetze_eigene.txt" })
+		{
+			char* buf = nullptr;
+			const long len = gi.FS_ReadFile(datei, reinterpret_cast<void**>(&buf));
+			if (len <= 0 || !buf)
+			{
+				continue;
+			}
+			const char* p = buf;
+			while (*p && owsp_num < OWSP_MAX)
+			{
+				char line[256];
+				int n = 0;
+				while (*p && *p != '\n' && *p != '\r' && n < 255)
+				{
+					line[n++] = *p++;
+				}
+				line[n] = 0;
+				while (*p == '\n' || *p == '\r')
+				{
+					p++;
+				}
+				char w[12][40] = {};
+				const int nw = sscanf(line, "%39s %39s %39s %39s %39s %39s %39s %39s %39s %39s %39s %39s", w[0], w[1], w[2], w[3],
+					w[4], w[5], w[6], w[7], w[8], w[9], w[10], w[11]);
+				if (nw < 7 || Q_stricmp(w[0], "schauplatz") || Q_stricmp(w[1], level.mapname))
+				{
+					continue;
+				}
+				owsp_t& sp = owsp[owsp_num];
+				memset(&sp, 0, sizeof sp);
+				sp.art = !Q_stricmp(w[2], "raub") ? OWW_RAUB : !Q_stricmp(w[2], "ruhig") ? OWW_RUHIG : OWW_FEST;
+				sp.pos[0] = static_cast<float>(atof(w[3]));
+				sp.pos[1] = static_cast<float>(atof(w[4]));
+				sp.pos[2] = static_cast<float>(atof(w[5]));
+				sp.yaw = static_cast<float>(atof(w[6]));
+				sp.r = sp.art == OWW_RAUB ? 300.0f : 450.0f;
+				Q_strncpyz(sp.name, va("%s_%d", level.mapname, owsp_num), sizeof sp.name);
+				for (int k = 7; k + 1 < nw; k += 2)
+				{
+					if (!Q_stricmp(w[k], "radius"))
+					{
+						sp.r = static_cast<float>(atof(w[k + 1]));
+					}
+					else if (!Q_stricmp(w[k], "aera"))
+					{
+						sp.aera = !Q_stricmp(w[k + 1], "klonkriege") ? 1 : !Q_stricmp(w[k + 1], "imperium") ? 2 : 0;
+					}
+					else if (!Q_stricmp(w[k], "name"))
+					{
+						Q_strncpyz(sp.name, w[k + 1], sizeof sp.name);
+					}
+				}
+				if (sp.aera == 1 && aera != 1)
+				{
+					continue;
+				}
+				if (sp.aera == 2 && aera == 1)
+				{
+					continue;
+				}
+				const int zuletzt = OWS_GetWert(va("sp_%s", sp.name));
+				sp.gespielt = zuletzt > 0 && reisen - zuletzt < 2; // rests 2 journeys after it was played
+				owsp_num++;
+			}
+			gi.FS_FreeFile(buf);
+		}
+		// arm a few places on this visit (rare 1, normal 2, often 3), never all: the map stays a surprise
+		const int stufe = OWW_Cvar("ow_ereignisse", "2", CVAR_ARCHIVE)->integer;
+		int frei[OWSP_MAX], nf = 0;
+		for (int i = 0; i < owsp_num; i++)
+		{
+			if (!owsp[i].gespielt)
+			{
+				frei[nf++] = i;
+			}
+		}
+		for (int k = 0; k < stufe && nf > 0; k++)
+		{
+			const int j = Q_irand(0, nf - 1);
+			owsp[frei[j]].scharf = true;
+			frei[j] = frei[--nf];
+		}
+		if (owsp_num)
+		{
+			gi.Printf("[Weltszene] %d Schauplaetze auf dieser Karte\n", owsp_num);
+		}
+	}
+
+	// the people of an armed place take their places while the player is far and does not see it
+	void OWSP_Frame(const gentity_t* player)
+	{
+		for (int i = 0; i < owsp_num; i++)
+		{
+			owsp_t& sp = owsp[i];
+			if (!sp.scharf || sp.gespielt)
+			{
+				continue;
+			}
+			const float d = Distance(player->currentOrigin, sp.pos);
+			if (d < 900.0f || d > 2600.0f || OW_PlayerCanSee(player, sp.pos))
+			{
+				continue;
+			}
+			oww_fix_an = true;
+			VectorCopy(sp.pos, oww_fix_pos);
+			oww_fix_yaw = sp.yaw;
+			const bool ok = OWW_Start(sp.art, player);
+			oww_fix_an = false;
+			if (ok)
+			{
+				owsp_aktiv = i;
+				return;
+			}
+			sp.scharf = false; // no room there now: not on this visit, never a retry loop
+		}
+	}
+
 	void OWW_Lauf(gentity_t* player)
 	{
 		const int ttl = level.time - oww.t0;
@@ -568,7 +738,9 @@ namespace
 		{
 			alle_weg &= !OWW_Lebt(n);
 		}
-		if (alle_weg || ttl > 240000 || (oww.phase == 1 && Distance(player->currentOrigin, oww.pos) > 2600.0f))
+		const float weg_d = owsp_aktiv >= 0 ? 3400.0f : 2600.0f;
+		if (alle_weg || (ttl > 240000 && owsp_aktiv < 0) || (oww.phase > 1 && ttl > 240000) ||
+			(oww.phase == 1 && Distance(player->currentOrigin, oww.pos) > weg_d && !OW_PlayerCanSee(player, oww.pos)))
 		{
 			if (oww.art == OWW_RAUB && oww.beute > 0 && !oww.beute_zurueck && !OWW_Lebt(oww.ent[0]))
 			{
@@ -590,8 +762,10 @@ namespace
 				// people are talking (stage 0): when he is close and sees them, they say something (subtitles only)
 				OWW_Halte(oww.ent[0], Q_irand(0, 1) ? BOTH_TALK1 : BOTH_TALKGESTURE1, 2200);
 				OWW_Halte(oww.ent[1], BOTH_STAND4, 2200);
-				if (Distance(player->currentOrigin, oww.pos) < 520.0f && OW_PlayerCanSee(player, oww.pos))
+				if (Distance(player->currentOrigin, oww.pos) < (owsp_aktiv >= 0 ? owsp[owsp_aktiv].r : 520.0f) &&
+					OW_PlayerCanSee(player, oww.pos))
 				{
+					OWW_SpotGespielt();
 					char nm[48];
 					if (OWW_SzeneWahl(va("welt_ruhig_%s", OWW_SeiteWort(oww.seite)), nm, sizeof nm))
 					{
@@ -615,8 +789,22 @@ namespace
 				{
 					oww.blick -= 50;
 				}
+				if (owsp_aktiv >= 0)
+				{
+					// a fixed place: he walks into it and sees it = the scene. While he is far, the clock waits.
+					const float dd = Distance(player->currentOrigin, oww.pos);
+					if (dd < owsp[owsp_aktiv].r && OW_PlayerCanSee(player, oww.pos))
+					{
+						oww.blick = 1500;
+					}
+					else if (dd > 1400.0f)
+					{
+						oww.phase_t = level.time;
+					}
+				}
 				if (oww.blick >= 1500)
 				{
+					OWW_SpotGespielt();
 					char nm[48];
 					const bool ok = OWW_SzeneWahl(va("welt_fest_%s", OWW_SeiteWort(oww.seite)), nm, sizeof nm) && OWZ_Play(nm, -1);
 					oww.phase = ok ? 2 : 3;
@@ -626,6 +814,7 @@ namespace
 				else if (level.time - oww.phase_t > 90000)
 				{
 					// he never looked: it ends by itself, no scene
+					OWW_SpotGespielt();
 					OWW_FestWuerfel();
 					oww.phase = 3;
 					oww.phase_t = level.time;
@@ -641,6 +830,20 @@ namespace
 			}
 			gentity_t* te = &g_entities[t];
 			const float d = Distance(te->currentOrigin, player->currentOrigin);
+			if (owsp_aktiv >= 0 && !owsp[owsp_aktiv].gespielt)
+			{
+				// the thief leans at his corner until the player walks past (fixed place)
+				if (Distance(player->currentOrigin, oww.pos) < owsp[owsp_aktiv].r && OW_PlayerCanSee(player, te->currentOrigin))
+				{
+					OWW_SpotGespielt();
+					oww.phase_t = level.time;
+				}
+				else
+				{
+					oww.phase_t = level.time;
+					return;
+				}
+			}
 			if (d > 140.0f)
 			{
 				if (level.time - oww.phase_t > 45000)
@@ -716,6 +919,16 @@ void OWW_Frame(gentity_t* player)
 		oww_folge_at = 0;
 	}
 	oww_last_time = level.time;
+	{
+		static char karte[MAX_QPATH] = "";
+		static int geladen_um = -1;
+		if (Q_stricmp(karte, level.mapname) || level.time < geladen_um)
+		{
+			Q_strncpyz(karte, level.mapname, sizeof karte);
+			OWSP_Laden(); // v2.43c: the fixed places of this map
+		}
+		geladen_um = level.time;
+	}
 	if (!player || !player->client || player->health <= 0)
 	{
 		return;
@@ -760,15 +973,13 @@ void OWW_Frame(gentity_t* player)
 		return;
 	}
 	const int stufe = OWW_Cvar("ow_ereignisse", "2", CVAR_ARCHIVE)->integer;
-	if (stufe <= 0 || level.time < 180000 || level.time < oww_kampf_bis || level.time < oww_fail_bis ||
-		OWW_Uhr() < OWW_Cvar("ow_welt_naechst", "0", 0)->integer || OWW_Gesperrt(player))
+	// v2.43c: no more events around the player at random places. Only the fixed places of the map (Schauplaetze), whose
+	// people stand there before he comes. The clock only keeps them apart (no two right after each other).
+	if (stufe <= 0 || level.time < 20000 || level.time < oww_kampf_bis || level.time < oww_fail_bis || OWW_Gesperrt(player))
 	{
 		return;
 	}
-	if (!OWW_Start(OWW_Wahl(), player))
-	{
-		oww_fail_bis = level.time + 60000; // no place now: one minute later, never a loop
-	}
+	OWSP_Frame(player);
 }
 
 // v2.43: the dialogue of an event person (dialog chooser in g_openworld_dialog.cpp), nullptr = none
@@ -921,6 +1132,32 @@ void OWW_Befehl(const char* w)
 // console: ow_ereignis fest|raub|ruhig (test now), ow_ereignis aus (end the running one)
 bool OWW_Konsole(const char* cmd)
 {
+	if (!Q_stricmp(cmd, "ow_schauplatz"))
+	{
+		// ow_schauplatz fest|raub|ruhig [RADIUS]: a new fixed place where you stand, the people look where you look
+		gentity_t* pl = &g_entities[0];
+		if (!pl->inuse || !pl->client || gi.argc() < 2)
+		{
+			gi.Printf("[Weltszene] ow_schauplatz fest|raub|ruhig [radius]  (stell dich dorthin, wo die Leute stehen sollen)\n");
+			return true;
+		}
+		const char* art = !Q_stricmp(gi.argv(1), "raub") ? "raub" : !Q_stricmp(gi.argv(1), "ruhig") ? "ruhig" : "fest";
+		const char* line = va("schauplatz %s %s %.0f %.0f %.0f %.0f%s\r\n", level.mapname, art, pl->currentOrigin[0],
+			pl->currentOrigin[1], pl->currentOrigin[2], pl->client->ps.viewangles[YAW],
+			gi.argc() > 2 ? va(" radius %d", atoi(gi.argv(2))) : "");
+		fileHandle_t f = 0;
+		gi.FS_FOpenFile("openworld/schauplaetze_eigene.txt", &f, FS_APPEND);
+		if (!f)
+		{
+			gi.Printf(S_COLOR_RED "[Weltszene] Konnte openworld/schauplaetze_eigene.txt nicht schreiben\n");
+			return true;
+		}
+		gi.FS_Write(line, strlen(line), f);
+		gi.FS_FCloseFile(f);
+		gi.Printf("[Weltszene] Schauplatz gespeichert: %s", line);
+		OWSP_Laden();
+		return true;
+	}
 	if (Q_stricmp(cmd, "ow_ereignis"))
 	{
 		return false;
