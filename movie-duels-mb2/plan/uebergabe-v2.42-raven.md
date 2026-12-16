@@ -91,3 +91,12 @@ Nur angehaengt, nichts oben geaendert. Plan, noch nicht gebaut.
   Darsteller w1..w4 (ow_welt_ent in szene.inc). Altes OW_SzeneArrest abgeschaltet. Konsole ow_ereignisse 0-3, ow_ereignis fest|raub|ruhig|aus.
 - Noch offen: Stimmen fuer Weltszenen + 4 Korriban-Saetze (Gemini-Limit), Sternkarte-Knopf ow_mission, Missionen 2/3,
   dann 5 Kampagnen x 5 Missionen (Recherche -> Expertenrunde -> ein Paket).
+
+## STAND 16.12. ~11:45 Zurich: v2.43c (UNGETESTET), ersetzt v2.43
+- Paket raven/OpenWorld-v2.43c-Schauplaetze.zip, DLL 05ae094, Code 2af1db6. mb2-u8.patch = MB2 v43 aus Branch oc3iic (c210757).
+- Joel: Weltszenen NUR an festen Orten (Zufallsorte killen Immersion). Neu: openworld/schauplaetze.txt (20 Plaetze, 7 Karten,
+  gemessene "ort"-Punkte), _eigene.txt per Konsole ow_schauplatz ART [radius]. Leute werden bei 900-2600 Abstand ausser Sicht gesetzt,
+  Szene beim Betreten (Radius) + Sicht; 1-3 Plaetze scharf pro Besuch, Ruhe 2 Reisen (OWS sp_NAME). Plan: plan/expertenrunde-weltszenen-schauplaetze.md.
+- Joel: Fuenfter Bruder lag tot bei "entscheide ueber sein Schicksal". Fix: duellmit -> OW_DuellKnien (FL_UNDYING im Duell,
+  danach kniet BOTH_KNEES1, Godmode, eingefroren bis stirbt/abgang). Rettung: ow_mission sith1.
+- Joel: NICHT mehr Threads wechseln (frisst Tokens), in diesem Thread weiterbauen.
