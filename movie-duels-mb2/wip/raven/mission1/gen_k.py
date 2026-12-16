@@ -22,11 +22,11 @@ for name,seq in S.items():
         d=0
         if wer!="spieler" or als!="Du":
             out=f"/tmp/k1/snd/sz_{name}_{n}.mp3"
-            if not os.path.exists(out):
+            if not os.path.exists(out) and os.environ.get("TTS"):
                 pcm=tts(tt,voice); raw=out+".pcm"; open(raw,"wb").write(pcm)
                 subprocess.run(["ffmpeg","-y","-loglevel","error","-f","s16le","-ar","24000","-ac","1","-i",raw,"-af",F[flt]+",silenceremove=start_periods=1:start_threshold=-45dB,areverse,silenceremove=start_periods=1:start_threshold=-45dB,areverse,loudnorm=I=-16:TP=-1.5","-ar","22050","-ac","1","-b:a","64k",out],check=True)
                 os.remove(raw)
-            d=float(subprocess.run(["ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0",out],capture_output=True,text=True).stdout)
+            if os.path.exists(out): d=float(subprocess.run(["ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0",out],capture_output=True,text=True).stdout)
             print(name,n,round(d,1),flush=True)
         lines.append(f"sag {wer} als {als}"+(f" dauer {d:.1f}" if d else "")+f" | {disp}")
     lines.append("ende"); lines.append("")

@@ -60,3 +60,23 @@ Mission 3 Nar Shaddaa ffa_ns_streets "Die Auktion" (Trandoshaner versteigert Jed
 JKA Mission 1 Yavin (YouTube pTSuI9K89AI, Playlist PLoxV-no_tlqz-MKeUArH-YViyMdINbr7F); Gemini gemini-3.8-flash kann YouTube per file_uri.
 Raven-Muster: Intro-Film, Schnitt zum Boesewicht, gefuehrte Zonen + sprechender Begleiter, Erkundungs-Szene mitten drin,
 Duell als Hoehepunkt, Abblende, Epilog beim Gegenspieler.
+
+## NEU 16.12. 09:50: Weltszenen (kurze Zwischensequenzen in der Open World, NICHT in Missionen)
+Nur angehaengt, nichts oben geaendert. Plan, noch nicht gebaut.
+- Prompt: plan/prompt-weltereignisse.md
+- Katalog (12 Vorlagen, Expertenrunde Game-Devs): plan/expertenrunde-weltszenen.md
+- Bilder: plan/Mindmap-Weltszenen-Gesamt.png, plan/Konzept-Festnahme-Ablauf.png, plan/Konzept-Taktgeber-Zeitleiste.png (Kopien auch in movie-duels-openworld/)
+- Joels Leitszene: Raum betreten, Autoritaeten (je Aera) nehmen Zivilisten fest, wechselnd eingeblendet; manchmal Gegenwehr = Schiesserei.
+- Oberste Regel: darf nie nerven (Taktgeber, Spieler loest aus, max. 8 s, ueberspringbar).
+- Reihenfolge: NACH Korriban. Baustein A = Taktgeber + Festnahme + Raub + Ruhige Momente; Baustein B = restliche 9 Vorlagen.
+
+## STAND 16.12. 10:05 (Thread "Korriban-Mission wie Raven bauen"), Branch claude/project-thread-qqxqu2
+- v2.42d Holonetz (DLL 89c9916): Droide nur auf Holo-Pad mittig ueber der Chatbox + Kopf im Rahmen, keine Dialogkamera
+  fuer Holonetz, "\n" in Dialogtext, 3 Berichte je Aera mit Stimme. Shader lag in scripts/ statt shaders/ (bewiesen).
+- v2.42e Korriban (Code 896a406, DLL fcaaf50, raven/OpenWorld-v2.42e-Korriban.zip, UNGETESTET):
+  rm_NAME_stationen.txt kennt "start X Y Z YAW" (Teleport beim Level-Start); autorisierte Mission = keine Zufallsfiguren
+  (OWL_AutorHier) und Hand-Stationen nie "vorbei"; Dialog-Knoten "zielN" vor "start" (OWQ_FigurZiel).
+  Daten: wip/raven/mission1/ (quests_raven.txt, rm_sith1_stationen.txt, szenen_korriban.txt, dialog_k.txt, gen_k.py).
+- Stimmen: Gemini-TTS Free-Tier = 10 Anfragen pro Tag und Modell. Fehlen noch: sz_sz_k_grau_4, sz_sz_k_epilog_1/3/4.
+  Nachholen: TTS=1 python3 gen_k.py (erzeugt nur fehlende, setzt "dauer"). NIE Stil-Anweisung in den TTS-Text (wird vorgelesen).
+- Warteschlange: Weltszenen Baustein A, dann 5 Kampagnen x 5 Missionen (Recherche + Expertenrunde, ein Paket).
