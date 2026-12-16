@@ -24,7 +24,7 @@ index 855d1a4..27c3475 100644
  
  /*
 diff --git a/code/cgame/cg_players.cpp b/code/cgame/cg_players.cpp
-index 8bab9fb..abab134 100644
+index 8bab9fb..2bf3731 100644
 --- a/code/cgame/cg_players.cpp
 +++ b/code/cgame/cg_players.cpp
 @@ -5859,6 +5859,13 @@ void CG_AddRefEntityWithPowerups(refEntity_t* ent, int powerups, centity_t* cent
@@ -41,11 +41,26 @@ index 8bab9fb..abab134 100644
  	if (gent->client->ps.powerups[PW_DISRUPTION] < cg.time)
  	{
  		//disruptor
+@@ -15835,6 +15842,14 @@ void CG_Player(centity_t* cent)
+ 	{
+ 		return;
+ 	}
++	{
++		// v2.42 open world: the dialogue camera stands in front of the one you talk to: your own figure is hidden
++		extern float OW_DialogKameraBlend();
++		if (cent->currentState.number == 0 && OW_DialogKameraBlend() > 0.5f)
++		{
++			return;
++		}
++	}
+ 
+ 	//make sure this thing has a gent and client
+ 	if (!cent->gent)
 diff --git a/code/cgame/cg_view.cpp b/code/cgame/cg_view.cpp
-index f44cd4e..cb7a370 100644
+index f44cd4e..97a8239 100644
 --- a/code/cgame/cg_view.cpp
 +++ b/code/cgame/cg_view.cpp
-@@ -3192,6 +3192,14 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
+@@ -3192,6 +3192,25 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
  
  		// Build cg.refdef (view origin, angles, FOV, etc.).
  		inwater = CG_CalcViewValues();
@@ -55,12 +70,23 @@ index f44cd4e..cb7a370 100644
 +			if (OW_DialogKamera(cg.refdef.vieworg, cg.refdefViewAngles))
 +			{
 +				AnglesToAxis(cg.refdefViewAngles, cg.refdef.viewaxis);
++				// a narrow lens like a film close-up (42 degrees high), whatever the screen width
++				extern float OW_DialogKameraBlend();
++				const float ks = OW_DialogKameraBlend();
++				if (cg.refdef.height > 0)
++				{
++					const float fy = 42.0f;
++					const float fx = atan(tan(fy * M_PI / 360.0f) * static_cast<float>(cg.refdef.width) /
++						static_cast<float>(cg.refdef.height)) * 360.0f / M_PI;
++					cg.refdef.fov_x += (fx - cg.refdef.fov_x) * ks;
++					cg.refdef.fov_y += (fy - cg.refdef.fov_y) * ks;
++				}
 +			}
 +		}
  	}
  
  	// Zoom‑based fog handling.
-@@ -3295,6 +3303,10 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
+@@ -3295,6 +3314,10 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
  	if (cg.hyperspace == qfalse)
  	{
  		CG_AddLocalEntities();
@@ -10844,10 +10870,10 @@ index 0000000..3e56fc6
 +#include "g_openworld_szene.inc"
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..bdc0d9f
+index 0000000..0fd2161
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,3460 @@
+@@ -0,0 +1,3467 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -14228,8 +14254,15 @@ index 0000000..bdc0d9f
 +	}
 +}
 +
-+// the dialogue camera like Elder Scrolls Online: while you talk, the view moves close over your shoulder onto the
-+// upper body of the one you talk to, and back when the talk ends. ow_dialogkamera 0 = off.
++// the dialogue camera like Elder Scrolls Online (Joel 16.12.: straight in front, from the waist up, not over the
++// shoulder): while you talk, the view moves in front of the one you talk to, at chest height, a narrow lens, the
++// figure a bit left of the middle, your own figure hidden. Back when the talk ends. ow_dialogkamera 0 = off.
++static float ow_dk_s = 0.0f; // 0..1 how far the dialogue camera is in (smoothed)
++float OW_DialogKameraBlend()
++{
++	return ow_dk_s;
++}
++
 +bool OW_DialogKamera(vec3_t org, vec3_t ang)
 +{
 +	static float blend = 0.0f;
@@ -14250,27 +14283,24 @@ index 0000000..bdc0d9f
 +	{
 +		const gentity_t* npc = &g_entities[owd_npc];
 +		const gentity_t* pl = &g_entities[0];
-+		vec3_t eye, peye, dir, right, cam;
++		vec3_t eye, dir, right, cam;
 +		VectorCopy(npc->currentOrigin, eye);
 +		const float skala = npc->s.modelScale[2] > 0.05f ? npc->s.modelScale[2] : 1.0f; // the small hologram
 +		eye[2] += (npc->client->ps.viewheight > 0 ? static_cast<float>(npc->client->ps.viewheight) - 4.0f : 52.0f) * skala;
-+		VectorCopy(pl->currentOrigin, peye);
-+		peye[2] = eye[2];
-+		VectorSubtract(eye, peye, dir);
++		// from the figure towards the player: the camera stands on that line, in front of its face
++		VectorSubtract(pl->currentOrigin, npc->currentOrigin, dir);
 +		dir[2] = 0;
 +		const float dist = VectorNormalize(dir);
-+		if (dist < 16.0f || dist > 500.0f)
++		if (dist < 8.0f || dist > 500.0f)
 +		{
 +			want = false;
 +		}
 +		else
 +		{
 +			const vec3_t up = { 0, 0, 1 };
-+			CrossProduct(dir, up, right);
-+			const float back = dist * 0.65f < 90.0f ? dist * 0.65f : 90.0f;
-+			VectorMA(eye, -back, dir, cam);
-+			VectorMA(cam, 18.0f, right, cam);
-+			cam[2] += 6.0f;
++			CrossProduct(dir, up, right); // seen from the camera this points to the left of the screen
++			VectorMA(eye, 92.0f * skala, dir, cam);
++			cam[2] -= 10.0f * skala; // chest height: straight, not from above
 +			trace_t tr;
 +			const vec3_t mins = { -4, -4, -4 };
 +			const vec3_t maxs = { 4, 4, 4 };
@@ -14279,11 +14309,12 @@ index 0000000..bdc0d9f
 +			{
 +				vec3_t d;
 +				VectorSubtract(cam, eye, d);
-+				VectorMA(eye, tr.fraction > 0.15f ? tr.fraction - 0.1f : 0.05f, d, cam);
++				VectorMA(eye, tr.fraction > 0.3f ? tr.fraction - 0.05f : 0.25f, d, cam);
 +			}
 +			vec3_t look, d2;
 +			VectorCopy(eye, look);
-+			look[2] -= 8.0f; // the upper body and the face
++			look[2] -= 17.0f * skala; // the face sits in the upper third, the dialogue box below the waist
++			VectorMA(look, 14.0f * skala, right, look); // the figure a bit left of the middle
 +			VectorSubtract(look, cam, d2);
 +			VectorCopy(cam, ziel_o);
 +			vectoangles(d2, ziel_a);
@@ -14298,9 +14329,11 @@ index 0000000..bdc0d9f
 +		{
 +			hat = false;
 +		}
++		ow_dk_s = 0.0f;
 +		return false;
 +	}
 +	const float s = blend * blend * (3.0f - 2.0f * blend);
++	ow_dk_s = s;
 +	for (int i = 0; i < 3; i++)
 +	{
 +		org[i] += (ziel_o[i] - org[i]) * s;
@@ -24817,10 +24850,10 @@ index 0000000..7042d8c
 +}
 diff --git a/code/game/g_openworld_szene.inc b/code/game/g_openworld_szene.inc
 new file mode 100644
-index 0000000..0d01759
+index 0000000..326cc06
 --- /dev/null
 +++ b/code/game/g_openworld_szene.inc
-@@ -0,0 +1,872 @@
+@@ -0,0 +1,874 @@
 +// ======================================================================
 +// v2.42 (Joel 16.12.2026): SZENEN-MOTOR. Cutscenes like Raven's levels, written as text (openworld/szenen.txt).
 +// Included at the end of g_openworld.cpp after g_openworld_level.inc (same unit: walk net, level, fixed figures).
@@ -25139,7 +25172,8 @@ index 0000000..0d01759
 +		};
 +		static const versuch_t totale[] = { { 0, 300, 110 }, { 40, 300, 110 }, { -40, 300, 110 }, { 80, 260, 90 },
 +			{ -80, 260, 90 }, { 0, 200, 80 }, { 180, 260, 110 } };
-+		static const versuch_t nah[] = { { 15, 95, 4 }, { -15, 95, 4 }, { 30, 80, 6 }, { -30, 80, 6 }, { 0, 70, 2 } };
++		// Joel 16.12.: close shots straight in front of the face, chest height, from the waist up (like ESO)
++		static const versuch_t nah[] = { { 0, 92, -10 }, { 12, 92, -10 }, { -12, 92, -10 }, { 0, 72, -8 }, { 25, 72, -8 } };
 +		static const versuch_t seite[] = { { 90, 150, 0 }, { -90, 150, 0 }, { 60, 130, 10 }, { -60, 130, 10 } };
 +		static const versuch_t hoch[] = { { 0, 140, 230 }, { 90, 140, 230 }, { -90, 140, 230 }, { 180, 140, 230 },
 +			{ 0, 100, 160 } };
@@ -25147,6 +25181,7 @@ index 0000000..0d01759
 +		int nv = static_cast<int>(sizeof totale / sizeof totale[0]);
 +		if (!Q_stricmp(einst, "nah"))
 +		{
++			look[2] -= 17.0f; // the face in the upper third, the subtitles below the waist
 +			v = nah;
 +			nv = static_cast<int>(sizeof nah / sizeof nah[0]);
 +		}
