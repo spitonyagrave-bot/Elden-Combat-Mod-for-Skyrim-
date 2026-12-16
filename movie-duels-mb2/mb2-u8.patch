@@ -104,7 +104,7 @@ index e0c7a90..6b97b4d 100644
  	"${SPDir}/game/wp_stun_baton.cpp"
  	"${SPDir}/game/wp_thermal.cpp"
 diff --git a/code/game/bg_panimate.cpp b/code/game/bg_panimate.cpp
-index 97f7dfc..f99fd20 100644
+index 97f7dfc..b2ea4ee 100644
 --- a/code/game/bg_panimate.cpp
 +++ b/code/game/bg_panimate.cpp
 @@ -720,6 +720,8 @@ qboolean PM_VelocityForBlockedMove(const playerState_t* ps, vec3_t throw_dir)
@@ -171,18 +171,19 @@ index 97f7dfc..f99fd20 100644
  			{
  				//strong attack: jump-hack
  				if (pm->ps->clientNum >= MAX_CLIENTS && !PM_ControlledByPlayer())
-@@ -6355,6 +6380,10 @@ extern qboolean PM_InSaberAnim(int anim);
+@@ -6355,6 +6380,11 @@ extern qboolean PM_InSaberAnim(int anim);
  // 1) The invalid bitwise-OR anim exclusion check
  // 2) Parentheses around fatigue flag tests
  //======================================================================
 +extern float MB2_SwingSpeedFactor(const gentity_t* gent, int saber_anim_level, int anim);
++extern int MB2_BackwardBlend(const gentity_t* gent, int blend_time);
 +extern qboolean MB2_OwnsSwingSpeed(const gentity_t* gent, int anim);
 +extern void MB2_SetPlayedAnim(int anim);
 +
  void PM_SaberStartTransAnim(const int saberAnimLevel,
  	const int anim_in,
  	float* animSpeed,
-@@ -6381,6 +6410,20 @@ void PM_SaberStartTransAnim(const int saberAnimLevel,
+@@ -6381,6 +6411,20 @@ void PM_SaberStartTransAnim(const int saberAnimLevel,
  		return;
  	}
  
@@ -203,7 +204,7 @@ index 97f7dfc..f99fd20 100644
  	//======================================================================
  	// 1. Base JKA speeds for all modes
  	//======================================================================
-@@ -6820,6 +6863,11 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+@@ -6820,6 +6864,11 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
  	const int anim_hold_m_sec = anim_holdless && time_scale_mod == 1.0f
  		? (anim_dur_m_sec > 1 ? anim_dur_m_sec - 1 : anim_fps)
  		: anim_dur_m_sec;
@@ -215,6 +216,15 @@ index 97f7dfc..f99fd20 100644
  	int anim_flags = cur_anim.loopFrames != -1 ? BONE_ANIM_OVERRIDE_LOOP : BONE_ANIM_OVERRIDE_FREEZE;
  	int anim_start = cur_anim.firstFrame;
  	int anim_end = cur_anim.firstFrame + animations[anim].numFrames;
+@@ -6848,7 +6897,7 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+ 		const int temp = anim_end;
+ 		anim_end = anim_start;
+ 		anim_start = temp;
+-		blend_time = 0;
++		blend_time = MB2_BackwardBlend(gent, blend_time); // v44: MB2/MP blends backwards anims too (0 = MD)
+ 	}
+ 
+ 	// If The Animation Is Walking Or Running, Attempt To Scale The Playback Speed To Match
 diff --git a/code/game/bg_pmove.cpp b/code/game/bg_pmove.cpp
 index ef68241..fb347cd 100644
 --- a/code/game/bg_pmove.cpp
@@ -921,10 +931,10 @@ index 9d13a6b..755ecbb 100644
  		if (ent->client->ps.saber[0].Active()
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
 new file mode 100644
-index 0000000..5ce79bf
+index 0000000..0fdb45a
 --- /dev/null
 +++ b/code/game/wp_saber_mb2.cpp
-@@ -0,0 +1,3278 @@
+@@ -0,0 +1,3395 @@
 +/*
 +===========================================================================
 +MB2-style saber blocking layer for Movie Duels (SP).
@@ -1345,6 +1355,11 @@ index 0000000..5ce79bf
 +
 +// BP drain of a blocked swing: 100 * attacker AP / defender DP (MB2 R21),
 +// half for follow-up swings of a combo, plus the R21 state multipliers.
++static cvar_t* mb2_momentum;
++static float mb2_acc[MAX_GENTITIES];
++static int mb2_acc_target[MAX_GENTITIES];
++static int mb2_acc_time[MAX_GENTITIES];
++
 +static int MB2_BlockCost(const gentity_t* blocker, const gentity_t* attacker)
 +{
 +	float ap, dp, unused;
@@ -1371,6 +1386,32 @@ index 0000000..5ce79bf
 +	if (blocker->client->ps.groundEntityNum == ENTITYNUM_NONE)
 +	{
 +		cost *= 1.3f; // defender in the air (MB2)
++	}
++
++	// v44: MB2 momentum (G_SaberGetBPsRequired). Every block an attacker lands
++	// on the same target raises his ACC by a per-style step (MB2 saberStyleInfo):
++	// ACC <= 5: x(1 + 0.05 ACC), above: x(1.25 + 0.1 (ACC - 5)), ACC cap 16.
++	// Read from MB2's binary. Vermutung (not in the binary as found): the ACC
++	// resets when the attacker has to block himself, and after 4 s without a block.
++	if (!mb2_momentum) mb2_momentum = gi.cvar("g_MB2Momentum", "1", CVAR_ARCHIVE);
++	const int an = attacker->s.number;
++	const int bn = blocker->s.number;
++	mb2_acc[bn] = 0.0f; // the blocker's own pressure is gone
++	if (mb2_momentum->integer)
++	{
++		if (mb2_acc_target[an] != bn || level.time - mb2_acc_time[an] > 4000)
++		{
++			mb2_acc[an] = 0.0f;
++			mb2_acc_target[an] = bn;
++		}
++		const float acc = mb2_acc[an];
++		const float mult = acc <= 5.0f ? 1.0f + 0.05f * acc : 1.25f + 0.1f * (acc - 5.0f);
++		cost *= mult;
++		static const float step[8] = { 1.0f, 0.75f, 1.0f, 1.0f, 1.0f, 0.75f, 1.0f, 1.0f };
++		const int st = attacker->client->ps.saberAnimLevel;
++		mb2_acc[an] += step[st >= 0 && st < 8 ? st : 2];
++		if (mb2_acc[an] > 16.0f) mb2_acc[an] = 16.0f;
++		mb2_acc_time[an] = level.time;
 +	}
 +
 +	const int result = static_cast<int>(cost + 0.5f);
@@ -2549,6 +2590,11 @@ index 0000000..5ce79bf
 +static void MB2_KnockSaberAway(gentity_t* ent)
 +{
 +	mb2_guard_open_until[ent->s.number] = level.time + 3000;
++	if (mb2_guard_break && mb2_guard_break->integer == 2 && ent->client->ps.saberAnimLevel != SS_DUAL)
++	{
++		G_Stagger(ent); // v44 MB2: at 0 BP a stagger (only duals lose a saber)
++		return;
++	}
 +	if (!ent->client->ps.saberInFlight
 +		&& !(ent->client->ps.saber[0].saberFlags & SFL_NOT_DISARMABLE)
 +		&& !in_camera)
@@ -3175,9 +3221,17 @@ index 0000000..5ce79bf
 +// MB2 feel: a real saber swing that reaches the body kills in one hit.
 +// Only for actual attacks (not transitions or idle touches).
 +// ---------------------------------------------------------------------------
++static cvar_t* mb2_guard_rule;
++static cvar_t* mb2_block_chip;
++void MB2_BodyHitBounce(gentity_t* attacker, const gentity_t* victim);
 +int MB2_BodyHitDamage(const gentity_t* attacker, const gentity_t* victim, const int damage, int* d_flags)
 +{
-+	if (!MB2_Active() || !mb2_one_hit->integer)
++	if (!mb2_guard_rule)
++	{
++		mb2_guard_rule = gi.cvar("g_MB2GuardRule", "1", CVAR_ARCHIVE);  // v44: MB2 guard also without one-hit kill
++		mb2_block_chip = gi.cvar("g_MB2BlockChip", "4", CVAR_ARCHIVE);  // v44 (Joel): % of max HP a blocked hit still costs
++	}
++	if (!MB2_Active() || (!mb2_one_hit->integer && !mb2_guard_rule->integer))
 +	{
 +		return damage;
 +	}
@@ -3213,7 +3267,61 @@ index 0000000..5ce79bf
 +			vps->saberInFlight ? 0 : 1,
 +			vps->saberMove, vps->blockPoints, victim->health));
 +	}
-+	if (victim->client->ps.ManualBlockingFlags & (1 << MBF_HOLDINGBLOCK | 1 << MBF_NPCBLOCKING)
++	if (mb2_guard_rule->integer)
++	{
++		// v44 MB2 guard (verified in MB2's binary): a swing from the front at someone
++		// holding guard is a block while block points are left. It costs only BP
++		// (with momentum); at 0 BP the guard breaks (stagger / saber away), the
++		// swing is still stopped, and only hits while the guard is open land.
++		// MB2 has no HP loss on a block; g_MB2BlockChip adds Joel's chip damage.
++		const qboolean guarding = (victim->client->ps.ManualBlockingFlags & (1 << MBF_HOLDINGBLOCK | 1 << MBF_NPCBLOCKING)
++			&& victim->client->ps.weapon == WP_SABER && victim->client->ps.SaberActive()
++			&& !victim->client->ps.saberInFlight) || MB2_NPCGuarding(victim);
++		if (guarding && victim->client->ps.blockPoints > 0 && !MB2_GuardOpen(victim) && MB2_InBlockArc(victim, attacker))
++		{
++			gentity_t* v = const_cast<gentity_t*>(victim);
++			gentity_t* a = const_cast<gentity_t*>(attacker);
++			const int cost = MB2_BlockCost(victim, attacker);
++			if (victim->client->ps.blockPoints > cost)
++			{
++				PM_AddBlockFatigue(&v->client->ps, cost);
++				if (!PM_SaberInAttack(v->client->ps.saberMove))
++				{
++					WP_SaberParry(v, a, 0, 0); // guard anim (not when it is swinging itself)
++				}
++				MB2_Debug(v, a, va("body hit guarded (MB2), cost %d", cost));
++			}
++			else
++			{
++				v->client->ps.blockPoints = 0;
++				if (!mb2_guard_break) mb2_guard_break = gi.cvar("g_MB2GuardBreak", "1", CVAR_ARCHIVE);
++				MB2_KnockSaberAway(v);
++				MB2_Debug(v, a, "body hit guarded, 0 BP - guard broken");
++			}
++			if (MB2_IsPlayer(a) || MB2_IsPlayer(v))
++			{
++				mb2_hud_clash_time = level.time;
++			}
++			v->client->ps.saberEventFlags |= SEF_PARRIED;
++			a->client->ps.saberEventFlags |= SEF_BLOCKED;
++			MB2_BodyHitBounce(a, v); // attacker rebounds like on a saber block
++			*d_flags |= DAMAGE_NO_KILL | DAMAGE_NO_KNOCKBACK;
++			*d_flags &= ~DAMAGE_DISMEMBER;
++			const int max_hp = victim->client->ps.stats[STAT_MAX_HEALTH] > 0 ? victim->client->ps.stats[STAT_MAX_HEALTH] : 100;
++			const int chip = mb2_block_chip->integer > 0 ? (max_hp * mb2_block_chip->integer + 50) / 100 : 0;
++			if (chip <= 0)
++			{
++				*d_flags |= DAMAGE_NO_DAMAGE;
++				return 0;
++			}
++			return chip < victim->health ? chip : (victim->health > 1 ? victim->health - 1 : 0);
++		}
++		if (!mb2_one_hit->integer)
++		{
++			return damage; // guard open or not guarding: normal damage
++		}
++	}
++	else if (victim->client->ps.ManualBlockingFlags & (1 << MBF_HOLDINGBLOCK | 1 << MBF_NPCBLOCKING)
 +		&& victim->client->ps.blockPoints > 0
 +		&& !MB2_GuardOpen(victim)
 +		&& MB2_InBlockArc(victim, attacker))
@@ -4202,4 +4310,23 @@ index 0000000..5ce79bf
 +	}
 +	const int m = ps->saberMove;
 +	return PM_SaberInAttack(m) || PM_SaberInTransition(m) || PM_SaberInStart(m) || PM_SaberInReturn(m) ? qtrue : qfalse;
++}
++
++// v44: MD plays backwards anims (saber bounces/rebounds) with no blend, so the
++// saber snaps into the rebound. The MP cgame (also MB2's, cg_animBlend) blends
++// every anim change over 100 ms (CG_SetLerpFrameAnimation, verified in OpenJK).
++// g_MB2AnimBlend = blend ms for backwards anims of saber users, 0 = MD.
++int MB2_BackwardBlend(const gentity_t* gent, const int blend_time)
++{
++	static cvar_t* anim_blend = nullptr;
++	if (!anim_blend)
++	{
++		anim_blend = gi.cvar("g_MB2AnimBlend", "100", CVAR_ARCHIVE);
++	}
++	if (blend_time <= 0 || anim_blend->integer <= 0 || !MB2_Active() || !gent || !gent->client
++		|| gent->client->ps.weapon != WP_SABER)
++	{
++		return 0;
++	}
++	return anim_blend->integer;
 +}
