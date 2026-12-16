@@ -273,10 +273,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..f6638a2
+index 0000000..82cba43
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,10626 @@
+@@ -0,0 +1,10713 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -335,6 +335,12 @@ index 0000000..f6638a2
 +void OWL_Think(gentity_t* player);
 +void OWL_Reset();
 +bool OWL_Ruhe(); // v2.41 mission calm
++// v2.43 (Joel 16.12.: the Fifth Brother lay dead when "decide his fate" came): a scene duel ends with the enemy beaten
++// on his knees, alive, until the dialogue decides (stirbt / abgang). He cannot die during the duel (FL_UNDYING).
++static bool ow_duell_knien = false;
++static int ow_besiegt_ent = -1;
++static int ow_besiegt_bis = 0;
++static void OW_BesiegtLos();
 +void OWW_Frame(gentity_t* player); // v2.43 Weltszenen (g_openworld_welt.inc)
 +bool OWW_Konsole(const char* cmd);
 +void OWZ_Frame(); // v2.42 scenes (g_openworld_szene.inc, included at the end of this file)
@@ -9514,6 +9520,10 @@ index 0000000..f6638a2
 +// "abgang": the NPC walks away and disappears. A named or known figure does not come back.
 +void OW_SendAway(const int entnum)
 +{
++	if (entnum == ow_besiegt_ent)
++	{
++		OW_BesiegtLos(); // v2.43: the beaten enemy gets up and goes
++	}
 +	if (entnum < MAX_CLIENTS || entnum >= MAX_GENTITIES)
 +	{
 +		return;
@@ -10538,6 +10548,7 @@ index 0000000..f6638a2
 +void OW_DuellReset()
 +{
 +	ow_duell_ent = -1;
++	ow_besiegt_ent = -1;
 +	OW_DuellSchutz(false);
 +}
 +
@@ -10604,13 +10615,66 @@ index 0000000..f6638a2
 +	ow_duell_ent = n;
 +	ow_duell_bruch = bruch;
 +	ow_duell_flieht = flieht;
++	ow_duell_knien = false;
 +	OW_DuellSchutz(true);
 +	return n;
 +}
 +
 +// every frame: 0 = no duel or still running, 1 = the enemy broke off (or died), 2 = the player is down
++static void OW_BesiegtLos()
++{
++	if (ow_besiegt_ent >= 0)
++	{
++		gentity_t* e = &g_entities[ow_besiegt_ent];
++		if (e->inuse && e->client)
++		{
++			e->svFlags &= ~SVF_ICARUS_FREEZE;
++			e->flags &= ~(FL_UNDYING | FL_GODMODE);
++			e->client->ps.legsAnimTimer = e->client->ps.torsoAnimTimer = 0;
++		}
++	}
++	ow_besiegt_ent = -1;
++}
++
++// the beaten enemy stays on his knees (every half second, from OW_DuellFrame)
++static void OW_BesiegtFrame()
++{
++	if (ow_besiegt_ent < 0)
++	{
++		return;
++	}
++	gentity_t* e = &g_entities[ow_besiegt_ent];
++	if (!e->inuse || !e->client || e->health <= 0 || level.time > ow_besiegt_bis)
++	{
++		OW_BesiegtLos();
++		return;
++	}
++	if (e->client->ps.weapon == WP_SABER)
++	{
++		e->client->ps.SaberDeactivate();
++	}
++	VectorClear(e->client->ps.velocity);
++	if (e->NPC)
++	{
++		e->NPC->goalEntity = nullptr;
++	}
++	NPC_SetAnim(e, SETANIM_BOTH, BOTH_KNEES1, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
++	e->client->ps.legsAnimTimer = e->client->ps.torsoAnimTimer = 1500;
++}
++
++// v2.43: the scene duel (duellmit) ends with the enemy on his knees
++void OW_DuellKnien()
++{
++	if (ow_duell_ent >= 0 && !ow_duell_flieht)
++	{
++		ow_duell_knien = true;
++		g_entities[ow_duell_ent].flags |= FL_UNDYING; // a big hit must not kill him before he breaks
++	}
++}
++
 +int OW_DuellFrame()
 +{
++	OW_BesiegtFrame();
 +	if (ow_duell_ent < 0)
 +	{
 +		return 0;
@@ -10636,6 +10700,10 @@ index 0000000..f6638a2
 +	}
 +	const int n = ow_duell_ent;
 +	ow_duell_ent = -1;
++	if (!ow_duell_knien && e->inuse && e->client)
++	{
++		e->flags &= ~FL_UNDYING;
++	}
 +	if (e->inuse && e->client && e->health > 0)
 +	{
 +		ow_hostile_until[n] = 0;
@@ -10643,7 +10711,21 @@ index 0000000..f6638a2
 +		ow_event_npc[n] = 0;
 +		OW_SetTeam(e, TEAM_NEUTRAL, false);
 +		G_ClearEnemy(e);
-+		if (ow_duell_flieht)
++		if (ow_duell_knien)
++		{
++			// beaten, alive, on his knees: nobody hits him any more, he does not walk away
++			OW_BesiegtLos();
++			ow_besiegt_ent = n;
++			ow_besiegt_bis = level.time + 300000;
++			e->flags |= FL_GODMODE | FL_NOTARGET | FL_UNDYING;
++			e->svFlags |= SVF_ICARUS_FREEZE;
++			if (e->health < 1)
++			{
++				e->health = 1;
++			}
++			OW_BesiegtFrame();
++		}
++		else if (ow_duell_flieht)
 +		{
 +			if (ow_fix_of[n] >= 0)
 +			{
@@ -10809,6 +10891,11 @@ index 0000000..f6638a2
 +			return false;
 +		}
 +		ow_fix_tot[i] = true;
++		if (f.ent == ow_besiegt_ent)
++		{
++			OW_BesiegtLos(); // v2.43: the beaten enemy is released from his knees and his protection
++		}
++		e->flags &= ~(FL_GODMODE | FL_UNDYING);
 +		G_Damage(e, nullptr, nullptr, nullptr, e->currentOrigin, e->health + 1000, DAMAGE_NO_PROTECTION, MOD_UNKNOWN);
 +		return true;
 +	}
@@ -17562,10 +17649,10 @@ index 0000000..5adf40d
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..72fc4c5
+index 0000000..915ed39
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,7529 @@
+@@ -0,0 +1,7531 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -17626,6 +17713,7 @@ index 0000000..72fc4c5
 +extern int OW_FixEntPub(const char* name);
 +// v2.35 (g_openworld.cpp): story duels, fleeing Jedi, rival inquisitor
 +int OW_DuellStart(const char* fix, const char* typ, int hp, int bruch, bool flieht);
++void OW_DuellKnien(); // v2.43
 +int OW_DuellFrame();
 +void OW_DuellReset();
 +bool OW_TodDurchSpieler();
@@ -24968,6 +25056,7 @@ index 0000000..72fc4c5
 +		if (OW_DuellStart(fe >= 0 ? wer : nullptr, fe >= 0 ? nullptr : wer, hp > 0 ? hp : 1000, bruch, flieht) >= 0 && q)
 +		{
 +			owe_duell_art = 10;
++			OW_DuellKnien(); // v2.43: he ends on his knees, alive, until the dialogue decides
 +			Q_strncpyz(owo_duell_q, q->name, sizeof owo_duell_q);
 +			owo_duell_sieg = atoi(w[3 + o]);
 +			owo_duell_nieder = atoi(w[4 + o]);
