@@ -37,7 +37,7 @@ extern bool OW_KuerzlichGezeichnet(int n); // g_openworld_dialog.cpp // v2.43 We
 
 namespace
 {
-	constexpr int OWZ_MAX_SZ = 256; // v2.44: 25 missions (was 96)
+	constexpr int OWZ_MAX_SZ = 768; // v2.46: + 110 cartel missions (was 256)
 	constexpr int OWZ_MAX_Z = 12288; // v2.44 (was 2048)
 	constexpr int OWZ_ZLEN = 320;
 	constexpr int OWZ_MAX_DAUER = 90000;
@@ -299,7 +299,9 @@ namespace
 			VectorCopy(e->currentOrigin, pos);
 			yaw = e->client ? e->client->ps.viewangles[YAW] : e->currentAngles[YAW];
 			VectorCopy(pos, eye);
-			eye[2] += e->client && e->client->ps.viewheight > 0 ? static_cast<float>(e->client->ps.viewheight) - 4.0f : 50.0f;
+			// v2.45b: a hologram is drawn at 0.6 size: its face is lower
+			const float sk = e->s.modelScale[2] > 0.05f ? e->s.modelScale[2] : 1.0f;
+			eye[2] += (e->client && e->client->ps.viewheight > 0 ? static_cast<float>(e->client->ps.viewheight) - 4.0f : 50.0f) * sk;
 			return true;
 		}
 		VectorCopy(pos, eye);
@@ -331,6 +333,53 @@ namespace
 		VectorSubtract(to, from, d);
 		VectorMA(from, tr.fraction - 0.08f, d, out);
 		return true;
+	}
+
+	// v2.45b (Joel 16.12.: Malachor-Epilog, Sidious spricht, aber die Siebte Schwester steht vor der Kamera): the camera
+	// place was only tested against walls, never against bodies. A figure between camera and anchor (one that walks off
+	// after "abgang", a guard, a companion) filled the shot. Now a place with a living body in the line is skipped.
+	int owz_platz_ohne = -1; // the anchor of the shot (it may stand there)
+	bool OWZ_KoerperImWeg(const vec3_t cam, const vec3_t look, const bool spieler_erlaubt)
+	{
+		vec3_t d;
+		VectorSubtract(look, cam, d);
+		const float len = VectorNormalize(d);
+		if (len < 1.0f)
+		{
+			return false;
+		}
+		for (int i = 0; i < globals.num_entities; i++)
+		{
+			const gentity_t* e = &g_entities[i];
+			if (!e->inuse || !e->client || e->health <= 0 || i == owz_platz_ohne || (i == 0 && spieler_erlaubt))
+			{
+				continue;
+			}
+			if (e->s.eFlags & EF_NODRAW)
+			{
+				continue;
+			}
+			// the body as a vertical stick from the feet to the head: nearest point to the camera line
+			for (int h = 0; h <= 4; h++)
+			{
+				vec3_t p, rel;
+				VectorCopy(e->currentOrigin, p);
+				p[2] += -20.0f + 18.0f * static_cast<float>(h);
+				VectorSubtract(p, cam, rel);
+				const float t = DotProduct(rel, d);
+				if (t < 6.0f || t > len - 10.0f)
+				{
+					continue;
+				}
+				vec3_t nah;
+				VectorMA(cam, t, d, nah);
+				if (Distance(nah, p) < 20.0f)
+				{
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	// a camera place for a shot of the anchor; looks at its eyes
@@ -385,7 +434,7 @@ namespace
 			VectorMA(peye, -70.0f, dir, want);
 			VectorMA(want, 22.0f, right, want);
 			want[2] += 8.0f;
-			return OWZ_Frei(peye, want, cam);
+			return OWZ_Frei(peye, want, cam) && !OWZ_KoerperImWeg(cam, eye, true);
 		}
 		for (int i = 0; i < nv; i++)
 		{
@@ -395,7 +444,7 @@ namespace
 			vec3_t want;
 			VectorMA(eye, v[i].dist, fwd, want);
 			want[2] += v[i].hoch;
-			if (OWZ_Frei(eye, want, cam) && Distance(cam, eye) > 40.0f)
+			if (OWZ_Frei(eye, want, cam) && Distance(cam, eye) > 40.0f && !OWZ_KoerperImWeg(cam, look, false))
 			{
 				return true;
 			}
@@ -420,11 +469,27 @@ namespace
 		OWR_KameraAus(true); // the director's preview shot, if one runs
 		CGCam_Enable();
 		owz_kamera = true;
+		// v2.45b: who walks off ("abgang") is gone when a cutscene starts (before: up to 9 s in the shot)
+		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
+		{
+			gentity_t* e = &g_entities[i];
+			if (e->inuse && e->client && ow_leaving[i] && i != OW_HoloEntPub())
+			{
+				OWZ_Protokoll(va("Abgang %d (%s) verschwindet vor der Szene", i, e->NPC_type ? e->NPC_type : "?"));
+				if (e->NPC && e->NPC->tempGoal)
+				{
+					G_FreeEntity(e->NPC->tempGoal);
+					e->NPC->tempGoal = nullptr;
+				}
+				G_FreeEntity(e);
+			}
+		}
 		{
 			// v2.45: a scene that begins with "blende" switched the camera on without a place: it showed the old place
 			// of the last cutscene. Start on a shot of the player.
 			vec3_t p0, e0, c0, l0;
 			float y0 = 0;
+			owz_platz_ohne = 0;
 			if (OWZ_Ort("spieler", p0, e0, y0) && (OWZ_KameraPlatz("totale", e0, y0, c0, l0) || OWZ_KameraPlatz("hoch", e0, y0, c0, l0)))
 			{
 				CGCam_SetPosition(c0);
@@ -566,6 +631,7 @@ namespace
 			// used to fall out, and the camera stayed where it was (a shot of an empty room). Now it falls back:
 			// the same figure from the other angles, then the player.
 			const char* anker = w[1];
+			owz_platz_ohne = OWZ_Ent(anker);
 			bool platz = OWZ_Ort(anker, pos, eye, yaw) && OWZ_KameraPlatz(fahrt ? "totale" : w[2], eye, yaw, cam, look);
 			if (!platz && OWZ_Ort(anker, pos, eye, yaw))
 			{
@@ -576,6 +642,7 @@ namespace
 			{
 				OWZ_Protokoll(va("kamera %s %s: Figur fehlt oder kein Platz -> Ersatz-Schnitt auf den Spieler", w[1], w[2]));
 				anker = "spieler";
+				owz_platz_ohne = 0;
 				platz = OWZ_Ort(anker, pos, eye, yaw) && (OWZ_KameraPlatz(fahrt ? "totale" : w[2], eye, yaw, cam, look) ||
 					OWZ_KameraPlatz("totale", eye, yaw, cam, look) || OWZ_KameraPlatz("seite", eye, yaw, cam, look) ||
 					OWZ_KameraPlatz("hoch", eye, yaw, cam, look));
