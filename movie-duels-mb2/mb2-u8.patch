@@ -104,7 +104,7 @@ index e0c7a90..6b97b4d 100644
  	"${SPDir}/game/wp_stun_baton.cpp"
  	"${SPDir}/game/wp_thermal.cpp"
 diff --git a/code/game/bg_panimate.cpp b/code/game/bg_panimate.cpp
-index 97f7dfc..b2ea4ee 100644
+index 97f7dfc..0eb25ca 100644
 --- a/code/game/bg_panimate.cpp
 +++ b/code/game/bg_panimate.cpp
 @@ -720,6 +720,8 @@ qboolean PM_VelocityForBlockedMove(const playerState_t* ps, vec3_t throw_dir)
@@ -171,19 +171,20 @@ index 97f7dfc..b2ea4ee 100644
  			{
  				//strong attack: jump-hack
  				if (pm->ps->clientNum >= MAX_CLIENTS && !PM_ControlledByPlayer())
-@@ -6355,6 +6380,11 @@ extern qboolean PM_InSaberAnim(int anim);
+@@ -6355,6 +6380,12 @@ extern qboolean PM_InSaberAnim(int anim);
  // 1) The invalid bitwise-OR anim exclusion check
  // 2) Parentheses around fatigue flag tests
  //======================================================================
 +extern float MB2_SwingSpeedFactor(const gentity_t* gent, int saber_anim_level, int anim);
 +extern int MB2_BackwardBlend(const gentity_t* gent, int blend_time);
++extern int MB2_SaberBlend(const gentity_t* gent, int anim, int blend_time);
 +extern qboolean MB2_OwnsSwingSpeed(const gentity_t* gent, int anim);
 +extern void MB2_SetPlayedAnim(int anim);
 +
  void PM_SaberStartTransAnim(const int saberAnimLevel,
  	const int anim_in,
  	float* animSpeed,
-@@ -6381,6 +6411,20 @@ void PM_SaberStartTransAnim(const int saberAnimLevel,
+@@ -6381,6 +6412,20 @@ void PM_SaberStartTransAnim(const int saberAnimLevel,
  		return;
  	}
  
@@ -204,7 +205,7 @@ index 97f7dfc..b2ea4ee 100644
  	//======================================================================
  	// 1. Base JKA speeds for all modes
  	//======================================================================
-@@ -6820,6 +6864,11 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+@@ -6820,10 +6865,16 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
  	const int anim_hold_m_sec = anim_holdless && time_scale_mod == 1.0f
  		? (anim_dur_m_sec > 1 ? anim_dur_m_sec - 1 : anim_fps)
  		: anim_dur_m_sec;
@@ -216,7 +217,12 @@ index 97f7dfc..b2ea4ee 100644
  	int anim_flags = cur_anim.loopFrames != -1 ? BONE_ANIM_OVERRIDE_LOOP : BONE_ANIM_OVERRIDE_FREEZE;
  	int anim_start = cur_anim.firstFrame;
  	int anim_end = cur_anim.firstFrame + animations[anim].numFrames;
-@@ -6848,7 +6897,7 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+ 
++	blend_time = MB2_SaberBlend(gent, anim, blend_time); // v45: menu "MB2 Combo Smoothing" (100/200/300 ms)
+ 	// If We Have A Blend Timer, Add The Blend Flag
+ 	//----------------------------------------------
+ 	if (blend_time > 0)
+@@ -6848,7 +6899,7 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
  		const int temp = anim_end;
  		anim_end = anim_start;
  		anim_start = temp;
@@ -931,10 +937,10 @@ index 9d13a6b..755ecbb 100644
  		if (ent->client->ps.saber[0].Active()
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
 new file mode 100644
-index 0000000..d4fcbc4
+index 0000000..8543a9b
 --- /dev/null
 +++ b/code/game/wp_saber_mb2.cpp
-@@ -0,0 +1,3395 @@
+@@ -0,0 +1,3411 @@
 +/*
 +===========================================================================
 +MB2-style saber blocking layer for Movie Duels (SP).
@@ -4329,4 +4335,20 @@ index 0000000..d4fcbc4
 +		return 0;
 +	}
 +	return anim_blend->integer;
++}
++
++// v45 (Joel): menu row "MB2 Combo Smoothing" 100/200/300 ms. Every saber anim
++// change of a saber user in MB2 mode blends at least this long (forward anims
++// keep a longer Movie Duels blend; backwards anims use exactly this value, see
++// MB2_BackwardBlend). Special moves with very long blends are left alone.
++extern qboolean PM_InSaberAnim(int anim_in);
++int MB2_SaberBlend(const gentity_t* gent, const int anim, const int blend_time)
++{
++	if (blend_time <= 0 || blend_time >= 1000 || !MB2_Active() || !gent || !gent->client
++		|| gent->client->ps.weapon != WP_SABER || !PM_InSaberAnim(anim))
++	{
++		return blend_time;
++	}
++	const int want = MB2_BackwardBlend(gent, blend_time);
++	return want > blend_time ? want : blend_time;
 +}
