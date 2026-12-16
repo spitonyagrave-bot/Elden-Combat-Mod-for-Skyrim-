@@ -273,10 +273,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..82cba43
+index 0000000..cd4b3f7
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,10713 @@
+@@ -0,0 +1,10733 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -364,6 +364,11 @@ index 0000000..82cba43
 +void OW_RufWortAdd(const char* seite, int n);
 +void OW_FahndungDialog(int n);
 +bool OWL_AutorHier(); // g_openworld_level.inc (v2.42e)
++int OWL_AutorAera(); // g_openworld_level.inc (v2.44): era of the authored mission here (0 = none)
++// v2.44 (Joel 16.12.: "Era bedingte NPCs um die Welt zu unterscheiden"): while an authored mission plays on this
++// map, the map's people come from the MISSION's era (ow_aera itself is never changed), civilians only, few of them.
++int ow_mission_aera = 0;
++bool ow_mission_nur_buerger = false;
 +bool OW_HoloIs(int entnum);
 +bool OW_ErgebenWaffenruhe();
 +
@@ -686,7 +691,7 @@ index 0000000..82cba43
 +		{
 +			return true;
 +		}
-+		const int a = ow_aera ? ow_aera->integer : 1;
++		const int a = ow_mission_aera > 0 ? ow_mission_aera : ow_aera ? ow_aera->integer : 1; // v2.44
 +		if (era == OW_ERA_KK)
 +		{
 +			return a != 2 && a != 3;
@@ -1702,6 +1707,10 @@ index 0000000..82cba43
 +	{
 +		const ow_type_t& t = ow_types[idx];
 +		if (t.weight <= 0)
++		{
++			return false;
++		}
++		if (ow_mission_nur_buerger && (t.role != OW_BUERGER || t.unique || t.syn1)) // v2.44: authored mission
 +		{
 +			return false;
 +		}
@@ -8481,9 +8490,20 @@ index 0000000..82cba43
 +		}
 +	}
 +
-+	if (OWL_AutorHier())
++	// v2.42e: an authored mission plays here: its own people. v2.44: plus at most 5 civilians of the MISSION's era
++	// (no guards, troops, known faces or random fights), so the world still looks like its time.
++	const bool ow_autor = OWL_AutorHier();
++	ow_mission_aera = ow_autor ? OWL_AutorAera() : 0;
++	ow_mission_nur_buerger = ow_autor;
++	if (ow_autor)
 +	{
-+		return; // v2.42e: an authored mission plays here: only its own people
++		const int want = OW_WantedCount() < 5 ? OW_WantedCount() : 5;
++		if (ow_mission_aera > 0 && alive + waiting_dead < want && level.time >= ow_next_spawn)
++		{
++			OW_SpawnOne(player, 1);
++			ow_next_spawn = level.time + 900;
++		}
++		return;
 +	}
 +	// busy places first: one NPC per place and think
 +	for (int o = 0; o < ow_num_orte; o++)
@@ -15322,10 +15342,10 @@ index 0000000..5b35d3d
 +void OWL_Plan(const owl_req_t& r);
 diff --git a/code/game/g_openworld_level.inc b/code/game/g_openworld_level.inc
 new file mode 100644
-index 0000000..5adf40d
+index 0000000..f660cc4
 --- /dev/null
 +++ b/code/game/g_openworld_level.inc
-@@ -0,0 +1,2321 @@
+@@ -0,0 +1,2339 @@
 +// ======================================================================
 +// v2.39 (Joel 10.12.2026, Expertenrunde 9): missions as Raven levels. Included at the end of g_openworld.cpp
 +// (same unit: uses the walk net, the spawner and the arrays of the open world directly).
@@ -15408,7 +15428,7 @@ index 0000000..5adf40d
 +		bool autor;   // v2.42: an authored mission (quest name rm_...): no director extras, no random twist
 +	};
 +	owl_plan_t owl;
-+	constexpr int OWL_KAND = 4;
++	constexpr int OWL_KAND = 16; // v2.44: several missions share a map (was 4)
 +	owl_plan_t owl_kand[OWL_KAND]; // orders whose target is on this map; the first one that is due becomes the level
 +	int owl_nkand = 0;
 +	int owl_sel_next = 0;
@@ -17631,6 +17651,24 @@ index 0000000..5adf40d
 +
 +// v2.42e: an authored mission (rm_...) is due on this map: the map's own random people stay away (Korriban: hartmax 4
 +// is for the mission's people only)
++extern int OWQ_MissionAera(int quest); // g_openworld_quest.cpp (v2.44)
++int OWL_AutorAera()
++{
++	if (owl.req && owl.autor && OWQ_FigureWanted(owl.quest, owl.ab, owl.bis))
++	{
++		return OWQ_MissionAera(owl.quest);
++	}
++	for (int k = 0; k < owl_nkand; k++)
++	{
++		if (!Q_stricmpn(owl_kand[k].qname, "rm_", 3) &&
++			OWQ_FigureWanted(owl_kand[k].quest, owl_kand[k].ab, owl_kand[k].bis))
++		{
++			return OWQ_MissionAera(owl_kand[k].quest);
++		}
++	}
++	return 0;
++}
++
 +bool OWL_AutorHier()
 +{
 +	if (owl.req && owl.autor && OWQ_FigureWanted(owl.quest, owl.ab, owl.bis))
@@ -17649,10 +17687,10 @@ index 0000000..5adf40d
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..915ed39
+index 0000000..6be1306
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,7531 @@
+@@ -0,0 +1,7593 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -17684,6 +17722,7 @@ index 0000000..915ed39
 +extern void OW_AddFixed(const char* types, const char* name, const char* show, const vec3_t pos, float yaw, bool autopos,
 +	const char* role, const char* seite, bool einzig, int quest, int ab, int bis);
 +extern void OW_RunCommandString(const char* cmds, int npc);
++void OWM_Anmelden(const char* wort, const char* quest, const char* karte); // v2.44, defined further down
 +extern void OW_AddFixedQ(const char* types, const char* name, const char* show, const vec3_t pos, float yaw, bool autopos,
 +	const char* role, const char* seite, bool einzig, int quest, int ab, int bis, const char* near);
 +extern void OW_AddFixedNear(const char* types, const char* name, const char* show, const char* role, const char* seite,
@@ -17988,7 +18027,7 @@ index 0000000..915ed39
 +		char map[48];
 +	};
 +
-+	constexpr int OWQ_MAX = 96;
++	constexpr int OWQ_MAX = 192; // v2.44: 25 authored missions (was 96)
 +	constexpr int OWQ_GOALS = 12;
 +	constexpr int OWQ_FIGS = 16; // v2.42: was 8 (authored missions have more people)
 +
@@ -18007,6 +18046,7 @@ index 0000000..915ed39
 +		char end_text[3][200];
 +		char end_cmds[3][400];
 +		bool has_end[3];
++		int maera;     // v2.44 "missionsaera klonkriege|imperium|order66": the era its map's people come from (ow_aera 1|2|3)
 +		bool contract; // generated bounty board contract
 +		int frist;     // contract: travels left when accepted (0 = no deadline)
 +		int start;
@@ -18385,7 +18425,7 @@ index 0000000..915ed39
 +		owl_def_t st[10]; // v2.42: was 6
 +		char text[10][256];
 +	};
-+	owq_lvl_t owq_lvl[32]; // v2.42: was 16
++	owq_lvl_t owq_lvl[96]; // v2.44: was 32
 +
 +	// v2.42 "szene N NAME [KARTE]": the scene plays once when the quest reaches goal N (on KARTE)
 +	struct owq_sz_t
@@ -18393,7 +18433,7 @@ index 0000000..915ed39
 +		int quest, ziel;
 +		char name[40], karte[48];
 +	};
-+	owq_sz_t owq_sz[96];
++	owq_sz_t owq_sz[256]; // v2.44: was 96
 +	int owq_num_sz = 0;
 +	int owq_num_lvl = 0;
 +
@@ -18518,7 +18558,19 @@ index 0000000..915ed39
 +			{
 +				Q_strncpyz(q->title, rest, sizeof q->title);
 +			}
-+			else if (!Q_stricmp(word, "szene") && owq_num_sz < 96)
++			else if (!Q_stricmp(word, "missionsaera")) // v2.44
++			{
++				q->maera = !Q_stricmp(rest, "imperium") ? 2 : !Q_stricmp(rest, "order66") ? 3 : !Q_stricmp(rest, "klonkriege") ? 1 : 0;
++			}
++			else if (!Q_stricmp(word, "mission")) // v2.44: "mission WORT KARTE" = ow_mission WORT starts this quest on KARTE
++			{
++				char mw[32] = { 0 }, mk[48] = { 0 };
++				if (sscanf(rest, "%31s %47s", mw, mk) == 2)
++				{
++					OWM_Anmelden(mw, q->name, mk);
++				}
++			}
++			else if (!Q_stricmp(word, "szene") && owq_num_sz < 256)
 +			{
 +				owq_sz_t& z = owq_sz[owq_num_sz];
 +				memset(&z, 0, sizeof z);
@@ -18528,7 +18580,7 @@ index 0000000..915ed39
 +					owq_num_sz++;
 +				}
 +			}
-+			else if (!Q_stricmp(word, "einsatz") && owq_num_lvl < 32)
++			else if (!Q_stricmp(word, "einsatz") && owq_num_lvl < 96)
 +			{
 +				owq_lvl_t& l = owq_lvl[owq_num_lvl];
 +				memset(&l, 0, sizeof l);
@@ -25081,9 +25133,41 @@ index 0000000..915ed39
 +	};
 +	const owm_t owm_liste[] = {
 +		{ "sith1", "rm_sith1", "duel_korriban_sith_academy" },
-+		{ "sith2", "rm_sith2", "2010_16" },
-+		{ "sith3", "rm_sith3", "ffa_ns_streets" },
 +	};
++	// v2.44: missions announced by the quest files ("mission WORT KARTE")
++	struct owm_dyn_t
++	{
++		char wort[32], quest[32], karte[48];
++	};
++	constexpr int OWM_DYN = 48;
++	owm_dyn_t owm_dyn[OWM_DYN];
++	int owm_ndyn = 0;
++}
++
++int OWQ_MissionAera(const int quest)
++{
++	return quest >= 0 && quest < owq_num ? owq[quest].maera : 0;
++}
++
++void OWM_Anmelden(const char* wort, const char* quest, const char* karte)
++{
++	for (int i = 0; i < owm_ndyn; i++)
++	{
++		if (!Q_stricmp(owm_dyn[i].wort, wort))
++		{
++			Q_strncpyz(owm_dyn[i].quest, quest, sizeof owm_dyn[i].quest);
++			Q_strncpyz(owm_dyn[i].karte, karte, sizeof owm_dyn[i].karte);
++			return;
++		}
++	}
++	if (owm_ndyn >= OWM_DYN)
++	{
++		return;
++	}
++	owm_dyn_t& d = owm_dyn[owm_ndyn++];
++	Q_strncpyz(d.wort, wort, sizeof d.wort);
++	Q_strncpyz(d.quest, quest, sizeof d.quest);
++	Q_strncpyz(d.karte, karte, sizeof d.karte);
 +}
 +
 +// a quest goal's scene that is due now (OWZ_Frame asks twice a second)
@@ -25122,6 +25206,7 @@ index 0000000..915ed39
 +// ow_mission WORT: start an authored mission from its beginning
 +void OWM_Start(const char* wort)
 +{
++	owm_t dyn_m = { nullptr, nullptr, nullptr };
 +	const owm_t* m = nullptr;
 +	for (const auto& e : owm_liste)
 +	{
@@ -25130,9 +25215,24 @@ index 0000000..915ed39
 +			m = &e;
 +		}
 +	}
++	for (int i = 0; i < owm_ndyn; i++) // v2.44: the quest files win
++	{
++		if (!Q_stricmp(owm_dyn[i].wort, wort) || !Q_stricmp(owm_dyn[i].quest, wort))
++		{
++			dyn_m.wort = owm_dyn[i].wort;
++			dyn_m.quest = owm_dyn[i].quest;
++			dyn_m.karte = owm_dyn[i].karte;
++			m = &dyn_m;
++		}
++	}
 +	if (!m)
 +	{
-+		gi.Printf("[OpenWorld] ow_mission sith1|sith2|sith3\n");
++		gi.Printf("[OpenWorld] ow_mission WORT. Missionen:");
++		for (int i = 0; i < owm_ndyn; i++)
++		{
++			gi.Printf(" %s", owm_dyn[i].wort);
++		}
++		gi.Printf("\n");
 +		return;
 +	}
 +	owq_quest_t* q = OWQ_Find(m->quest);
@@ -25186,10 +25286,10 @@ index 0000000..915ed39
 +}
 diff --git a/code/game/g_openworld_szene.inc b/code/game/g_openworld_szene.inc
 new file mode 100644
-index 0000000..669c978
+index 0000000..b058f3c
 --- /dev/null
 +++ b/code/game/g_openworld_szene.inc
-@@ -0,0 +1,889 @@
+@@ -0,0 +1,918 @@
 +// ======================================================================
 +// v2.42 (Joel 16.12.2026): SZENEN-MOTOR. Cutscenes like Raven's levels, written as text (openworld/szenen.txt).
 +// Included at the end of g_openworld.cpp after g_openworld_level.inc (same unit: walk net, level, fixed figures).
@@ -25227,8 +25327,8 @@ index 0000000..669c978
 +
 +namespace
 +{
-+	constexpr int OWZ_MAX_SZ = 96;
-+	constexpr int OWZ_MAX_Z = 2048;
++	constexpr int OWZ_MAX_SZ = 256; // v2.44: 25 missions (was 96)
++	constexpr int OWZ_MAX_Z = 12288; // v2.44 (was 2048)
 +	constexpr int OWZ_ZLEN = 320;
 +	constexpr int OWZ_MAX_DAUER = 90000;
 +
@@ -25683,6 +25783,35 @@ index 0000000..669c978
 +		while (*rest == ' ' || *rest == '\t')
 +		{
 +			rest++;
++		}
++		// v2.44 (Expertenrunde 12): "nur wert NAME N | ZEILE" / "nur nicht wert NAME N | ZEILE": the line runs only when
++		// the saved value NAME is (not) exactly N. Consequences of earlier choices in later missions.
++		if (!Q_stricmp(w[0], "nur"))
++		{
++			const bool nicht = !Q_stricmp(w[1], "nicht");
++			const int o = nicht ? 1 : 0;
++			const char* bar = strchr(z, '|');
++			if (Q_stricmp(w[1 + o], "wert") || !bar)
++			{
++				return 0;
++			}
++			const bool gleich = OWS_GetWert(w[2 + o]) == atoi(w[3 + o]);
++			const char* zeile = bar + 1;
++			while (*zeile == ' ')
++			{
++				zeile++;
++			}
++			if (gleich == nicht)
++			{
++				if (!Q_stricmpn(zeile, "sag ", 4))
++				{
++					owz_sag_n++; // keep the voice file numbers in step
++				}
++				return 0;
++			}
++			char kopie[OWZ_ZLEN];
++			Q_strncpyz(kopie, zeile, sizeof kopie);
++			return OWZ_Zeile(kopie);
 +		}
 +		gentity_t* pl = &g_entities[0];
 +		const bool skip = OWZ_Skip();
