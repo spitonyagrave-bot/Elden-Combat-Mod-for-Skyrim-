@@ -12,7 +12,8 @@ def scene(name, lines):
     S.append("")
 
 def mission(w, karte, titel, ziel_kurz, ziel_typen, ziel_name, feind, seite, stationen, intro, zielszene,
-            konfront, entscheidung, epilog, ende, freund="", fseite="", duell=True, hp=1500, kapitel=""):
+            konfront, entscheidung, epilog, ende, freund="", fseite="", duell=True, hp=1500, kapitel="",
+            extra_quest=None, entsch_fig="", extra_dialog=None):
     """stationen: list of (typ, text, scene_name_or_None, scene_lines_or_None)
     konfront: (text, [answer texts]) ; entscheidung: (text, [(answer text, cmds)])"""
     qn = f"rm_{w}"
@@ -24,6 +25,8 @@ def mission(w, karte, titel, ziel_kurz, ziel_typen, ziel_name, feind, seite, sta
     era = "order66" if w.startswith("exil") else "imperium" if w.startswith("sith") and not w.startswith("sithk") else "klonkriege"
     Q.append(f"missionsaera {era}")
     Q.append(f"figur {ziel_kurz} {ziel_typen} {karte} wache keine ab 1 bis 4 einzig heisst {ziel_name}")
+    for l in (extra_quest or []):
+        Q.append(l)
     Q.append(f"szene 1 sz_{w}_intro {karte}")
     Q.append(f"ziel 1 rede {ziel_kurz} | {intro[0]}")
     Q.append(f"einsatz 1 {ziel_kurz} {feind} {seite}" + (f" {freund} {fseite}" if freund else ""))
@@ -35,7 +38,7 @@ def mission(w, karte, titel, ziel_kurz, ziel_typen, ziel_name, feind, seite, sta
     Q.append(f"station 1 ziel | @sz_{w}_ziel")
     if duell:
         Q.append(f"ziel 2 kampf {ziel_kurz} | Besiege {ziel_name}.")
-        Q.append(f"ziel 3 rede {ziel_kurz} | {entscheidung[2]}")
+        Q.append(f"ziel 3 rede {entsch_fig or ziel_kurz} | {entscheidung[2]}")
     Q.append(f"szene 4 sz_{w}_epilog {karte}")
     Q.append(f"ziel 4 text | {epilog[0]}")
     for art, txt in ende:
@@ -65,11 +68,17 @@ def mission(w, karte, titel, ziel_kurz, ziel_typen, ziel_name, feind, seite, sta
         D.append("text (Greift an!)")
         D.append(f"antwort ende | (Kaempfen.) | {duel_cmd}")
         D.append("")
-        D.append("knoten ziel3")
-        D.append(f"text {entscheidung[0]}")
-    for a, cmds in entscheidung[1]:
-        D.append(f"antwort ende | {a} | {cmds}; quest {qn} 4")
+        if not entsch_fig:
+            D.append("knoten ziel3")
+            D.append(f"text {entscheidung[0]}")
+    if not entsch_fig:
+        for a, cmds in entscheidung[1]:
+            D.append(f"antwort ende | {a} | {cmds}; quest {qn} 4")
     D.append("")
+    for l in (extra_dialog or []):
+        D.append(l)
+    if extra_dialog:
+        D.append("")
 
 def epi(w, art, lines):
     return lines + ["blende schwarz 2", f"befehl quest rm_{w} ende {art}", "blende auf 1"]
@@ -963,68 +972,150 @@ mission("sith2", "2010_16", "Der Pass-Schmied", "e_vell", "ImpOfficer|ImpCommand
             "holoweg", "kamera spieler fahrt 4"])),
         ende=[("dunkel", "Der Pass-Schmied ist gefunden. Naechster Auftrag: Nar Shaddaa (ow_mission sith3).")])
 
-mission("sith3", "ffa_ns_streets", "Die Auktion", "e_trand", "Trandoshan",
-        "Auktionator Garsk", "Trandoshan|Weequay|dev_merc", "bande", kapitel=K, hp=1200,
-        intro=("Nar Shaddaa: Ein Trandoshaner versteigert eine Jedi. Sorg dafuer, dass sie dem Imperium gehoert.", [
+# v2.47 (Joel 16.12.): Nar Shaddaa was too narrow (cliffs, NPCs fell). New map: the arena of Mos Eisley (flat pit).
+# The Jedi can be turned to the dark side in a dialogue: then she is your apprentice (wert schueler 1, Sith Eradicator).
+ILA_JEDI = "~kotor+jedi|~jedi+kotor|~oldrep+jedi|md_jed5|md_jed3|JediF|Jedi"
+GEFALLENE = "md_jed4|md_jed9|md_jed1|Jedi|JediF"
+GEFALLENE2 = "md_jed6|md_jed2|Jedi2|JediF"
+mission("sith3", "JKG_Mos_Eisley_Arena", "Die Grube von Mos Eisley", "e_trand", "Trandoshan",
+        "Sklavenhaendler Garsk", "Trandoshan|Weequay", "bande", kapitel=K, hp=1200,
+        extra_quest=[f"figur j_ila {ILA_JEDI} JKG_Mos_Eisley_Arena wache keine ab 1 bis 3 einzig bei 1250 0 24 180 heisst Ila Shen"],
+        entsch_fig="j_ila",
+        intro=("Tatooine: In der Arena von Mos Eisley versteigert ein Trandoshaner eine Jedi. Sie darf nicht an Crimson Dawn gehen.", [
             "blende schwarz 0.5", "kamera spieler hoch", "blende auf 1.5",
-            "kamera spieler nah",
-            "sag spieler als Du | Nar Shaddaa. Der Mond der Schmuggler. Irgendwo hier verkauft ein Trandoshaner eine Jedi wie Vieh.",
+            f"holo {SIDIOUS}", "kamera holo nah",
+            "sag holo als Darth Sidious | Eine Jedi. Ein Kind des Tempels, zehn Jahre auf der Flucht. Ein Trandoshaner hat sie gefangen und verkauft sie heute in Mos Eisley.",
+            "kamera spieler nah", "sag spieler als Du | Soll ich sie toeten, Meister?",
+            "kamera holo nah", "sag holo als Darth Sidious | Was du mit ihr tust, zeigt mir, was du bist. Nur eines nicht: Crimson Dawn darf sie nicht bekommen.",
+            "holoweg",
             "nur wert sith2_wahl 2 | sag spieler als Kaddo | (Funk) Ich hab dir einen Bieterpass gemacht. Du heisst heute Dorran Vex. Waffenhaendler.",
             "kamera spieler fahrt 4",
-            titelz("DIE AUKTION", "Finde den Auktionsort.")]),
+            titelz("DIE GRUBE VON MOS EISLEY", "Komm an den Leuten von Garsk vorbei.")]),
         stationen=[
-            ("kontrolle", "Ein Tuersteher. Nur Bieter. @", "sz_sith3_tuer", [
+            ("kontrolle", "Garsks Leute am Eingang der Grube. Nur Bieter. #Trandoshan|Weequay @", "sz_sith3_tuer", [
                 "wann sicht", "kamera fig nah",
-                "sag fig als Tuersteher | Bieterpass? Ohne Pass bist du Ware, nicht Kaeufer.",
+                "sag fig als Tuersteher | Bieterpass? Ohne Pass bist du heute Ware, nicht Kaeufer.",
+                "nur wert sith2_wahl 2 | sag fig als Tuersteher | Dorran Vex. Waffenhaendler. Gut. Rein mit dir.",
                 titelz("EINSATZ", "Rein, so oder so.")]),
-            ("spur", "Ein Hologramm-Projektor. Crimson Dawn. @", "sz_sith3_maul", [
+            ("spur", "Ein Hologramm-Projektor am Rand der Grube. Crimson Dawn. @", "sz_sith3_maul", [
                 "wann sicht", "holo md_mando_maul3|md_mando_maul2", "kamera holo nah",
-                "sag holo als Ein Bieter von Crimson Dawn | Hunderttausend. Und jeder, der hoeher bietet, wird nicht alt.",
-                "kamera spieler nah", "sag spieler als Du | Maul. Er lebt. Der Imperator wird das wissen wollen.",
-                "holoweg", titelz("EINSATZ", "Zur Buehne.")]),
-            ("gefangener", "Die Jedi in Ketten. Meisterin Ila Shen. #md_jed5|md_jed3", "sz_sith3_jedi", [
+                "sag holo als Ein Bieter von Crimson Dawn | Hunderttausend fuer die Jedi. Und jeder, der hoeher bietet, wird nicht alt.",
+                "kamera spieler nah", "sag spieler als Du | Diese Stimme. Maul. Er lebt. Der Imperator wird das wissen wollen.",
+                "holoweg", titelz("EINSATZ", "Weiter zur Buehne.")]),
+            ("zeuge", "Ein Bieter, der seinen Platz nicht verlassen will. #Rodian|Gran @", "sz_sith3_bieter", [
                 "wann sicht", "kamera fig nah",
-                "sag fig als Ila Shen | Ein Sith. Natuerlich. Bist du Kaeufer oder Henker?",
-                "kamera spieler nah", "sag spieler als Du | Das entscheidest du gleich.",
-                titelz("EINSATZ", "Garsk, der Auktionator.")]),
-            ("hinterhalt", "Crimson-Dawn-Agenten! Sie wollen die Ware vor Ende der Auktion.", None, None),
+                "sag fig als Ein Bieter | Die Jedi? Sie hat sich nicht gewehrt, als sie sie reingebracht haben. Nur geschaut. Als ob sie auf etwas wartet.",
+                "kamera spieler nah", "sag spieler als Du | Auf jemanden, der sie holt. Oder auf jemanden, der sie bricht.",
+                titelz("EINSATZ", "Crimson Dawn will die Ware vor dem Ende der Auktion.")]),
+            ("hinterhalt", "Crimson-Dawn-Agenten! Sie wollen die Jedi, bevor der Hammer faellt. #human_merc|dev_merc|Weequay", None, None),
+            ("kampf", "Garsks Jaeger bewachen den Kaefig. #Trandoshan|Weequay", None, None),
+            ("halten", "Die Menge tobt. Garsk laesst seine Leute los. #Weequay|Trandoshan|human_merc", None, None),
         ],
         zielszene=["blende schwarz 0.4", "kamera e_trand totale", "blende auf 0.8",
                    "sag e_trand als Garsk | Hssss. Das Imperium bietet nicht. Das Imperium nimmt. Garsk mag das nicht.",
+                   "kamera j_ila nah",
+                   "sag j_ila als Ila Shen | (In Ketten, leise) Noch ein Kaeufer. Diesmal in Schwarz.",
                    titelz("EINSATZ", "Besiege Garsk.")],
         konfront=("Die Jedi bringt Garsk mehr als dein Kopf. Aber dein Kopf ist auch was wert.", ["(Klinge zuenden.)", "Die Auktion ist beendet."]),
-        entscheidung=("(Garsk liegt am Boden. Ila Shen ist frei von den Ketten, aber geschwaecht.) Was geschieht mit der Jedi?", [
-            ("(Ila Shen dem Imperium uebergeben.)", "wert sith3_wahl =1; moral -3"),
-            ("(Ila Shen selbst verhoeren. Sie weiss vom Holocron.)", "wert sith3_wahl =2; moral -2"),
-        ], "Garsk ist besiegt. Entscheide ueber die Jedi."),
+        entscheidung=("", [], "Garsk ist besiegt. Sprich mit der Jedi."),
+        extra_dialog=[
+            "dialog figur j_ila",
+            "knoten start",
+            "text (Die Jedi sieht dich an und schweigt.)",
+            "antwort ende | (Gehen.)",
+            "",
+            "knoten ziel3",
+            "text (Ila Shen kniet in Ketten. Ihre Augen brennen.) Tu es, Sith. Mach es kurz. Oder bist du gekommen, um mich zu verkaufen wie er?",
+            "antwort v1 | Ich bin gekommen, um dir etwas zu zeigen. Deinen Zorn.",
+            "antwort ende | (Dem Imperium uebergeben.) Du gehoerst dem Imperator. | wert sith3_wahl =1; moral -3; abgang; quest rm_sith3 4",
+            "antwort ende | (Gehen lassen.) Lauf. Bevor ich es mir anders ueberlege. | wert sith3_wahl =4; moral 3; abgang; quest rm_sith3 4",
+            "",
+            "knoten v1",
+            "text Zorn? Ein Jedi kennt keinen Zorn. Es gibt... es gibt Frieden. (Ihre Stimme zittert.)",
+            "antwort v2 | Frieden? Dein Meister ist im Tempel gestorben. Wo war dein Frieden in dieser Nacht?",
+            "antwort v2 | Der Kodex hat dich in diese Ketten gebracht. Nicht ich.",
+            "antwort fehl | (Zoegern.) Vielleicht hast du recht.",
+            "",
+            "knoten v2",
+            "text (Ihre Stimme bricht.) Meister Toran hat gesagt, ich soll laufen. Ich bin gelaufen. Zehn Jahre lang. Und keiner ist gekommen. Keiner.",
+            "antwort v3 | Und wohin hat dich das Laufen gebracht? Auf einen Auktionsblock.",
+            "antwort v3 | Die Jedi haben dich verlassen. Ich bin gekommen.",
+            "antwort fehl | (Mitleid.) Es war nicht deine Schuld. | moral 1",
+            "",
+            "knoten v3",
+            "text (Hinter ihr stoehnt Garsk am Boden.) Was willst du von mir?",
+            "antwort v4 | (Ihr dein Lichtschwert reichen.) Er hat dich verkauft wie Vieh. Nimm dir, was dir zusteht. | stirbt e_trand",
+            "antwort fehl | Nichts. Komm einfach mit mir.",
+            "",
+            "knoten v4",
+            "text (Sie nimmt die Klinge. Sie zittert. Dann ein Hieb, und Garsk ist still. Als sie aufsieht, ist kein Frieden mehr in ihren Augen.) ... Was bin ich jetzt?",
+            "antwort ende | Meine Schuelerin. | wert sith3_wahl =3; moral -4; schueler weihe; quest rm_sith3 4",
+            "antwort ende | Eine Waffe. Meine. | wert sith3_wahl =3; moral -5; schueler weihe; quest rm_sith3 4",
+            "",
+            "knoten fehl",
+            "text (Etwas in ihr schliesst sich wieder.) Nein. Ich bin eine Jedi. Und du wirst mich nicht brechen.",
+            "antwort ende | (Dem Imperium uebergeben.) Dann bricht dich das Imperium. | wert sith3_wahl =1; moral -3; abgang; quest rm_sith3 4",
+            "antwort ende | (Gehen lassen.) Dann lauf weiter, Jedi. | wert sith3_wahl =4; moral 3; abgang; quest rm_sith3 4",
+            "antwort ende | Dann stirbst du als Jedi. | wert sith3_wahl =5; moral -4; stirbt j_ila; quest rm_sith3 4",
+        ],
         epilog=("Epilog.", epi("sith3", "dunkel", [
             "blende schwarz 0.6", "kamera spieler hoch", "blende auf 1",
             "nur wert sith3_wahl 1 | sag spieler als Du | Die Jedi gehoert dem Imperium. Maul hat nichts bekommen.",
-            "nur wert sith3_wahl 2 | sag spieler als Ila Shen | Der Holocron von Korriban... er ist nur ein Schluessel. Das Schloss liegt auf Malachor.",
+            "nur wert sith3_wahl 3 | sag spieler als Ila Shen | (Sie traegt jetzt schwarze Ruestung. Die Klinge brennt rot.) Meister. Wohin gehen wir?",
+            "nur wert sith3_wahl 3 | kamera spieler nah",
+            "nur wert sith3_wahl 3 | sag spieler als Du | Dahin, wo der Imperator nicht hinsieht.",
+            "nur wert sith3_wahl 4 | sag spieler als Du | Sie ist fort. Niemand wird je erfahren, dass ich sie laufen liess. Hoffentlich.",
+            "nur wert sith3_wahl 5 | sag spieler als Du | Eine Jedi weniger. Und Maul geht leer aus.",
             f"holo {VADER}", "kamera holo nah",
-            "sag holo als Darth Vader | Du wirst auf Mustafar erwartet. Sofort.",
+            "nur wert sith3_wahl 4 | sag holo als Darth Vader | Die Jedi ist entkommen. Erklaer mir das. Persoenlich.",
+            "sag holo als Darth Vader | Melde dich an Bord der Devastator. Ich werde dich pruefen. Sofort.",
             "holoweg", "kamera spieler fahrt 4"])),
-        ende=[("dunkel", "Die Auktion ist vorbei. Vader ruft dich nach Mustafar (ow_mission sith4).")])
+        ende=[("dunkel", "Die Auktion ist vorbei. Vader ruft dich auf die Devastator (ow_mission sith4).")])
 
-mission("sith4", "duel_vad_castle", "Vaders Pruefung", "e_vader", VADER,
+# v2.47 (Joel 16.12.): Vader tests you longer, wave after wave (security droids, purge troopers, stormtroopers,
+# inquisitors, fallen Jedi), then himself. Not on Mustafar: aboard his Star Destroyer (map mp_Imp_Exec: hangar,
+# long corridors, bridge). Lore: the Devastator was Vader's flagship in the age of the Empire.
+mission("sith4", "mp_Imp_Exec", "Vaders Pruefung", "e_vader", VADER,
         "Darth Vader", PURGE, "imperium", kapitel=K, hp=3000,
-        intro=("Mustafar: Vader prueft dich persoenlich.", [
+        intro=("Die Devastator: Vader prueft dich persoenlich. Vom Hangar bis zur Bruecke.", [
             "blende schwarz 0.5", "kamera spieler hoch", "blende auf 1.5",
+            "nur wert schueler 1 | befehl schueler nah",
             "kamera spieler nah",
-            "sag spieler als Du | Vaders Festung. Hier kommen Inquisitoren her, um zu dienen. Oder um zu sterben.",
+            "sag spieler als Du | Die Devastator. Vaders Schiff. Wer hier ankommt, um zu dienen, geht selten wieder.",
+            "nur wert schueler 1 | sag spieler als Ila Shen | Er wird mich spueren, Meister. Er wird wissen, was ich war.",
+            "nur wert schueler 1 | sag spieler als Du | Dann soll er sehen, was du jetzt bist.",
+            "sag spieler als Darth Vader | (Ueber Lautsprecher, ein schwerer Atem) Komm zur Bruecke. Wenn du kannst.",
             "kamera spieler fahrt 4",
-            titelz("VADERS PRUEFUNG", "Geh hinauf zu Lord Vader.")]),
+            titelz("VADERS PRUEFUNG", "Der Weg zur Bruecke. Vader schickt dir alles entgegen, was er hat.")]),
         stationen=[
-            ("kontrolle", "Royal Guard? Nein. Purge Trooper. Sie mustern dich.", None, None),
-            ("kampf", "Ein Uebungskampf. Vader sieht zu. Irgendwo.", "sz_sith4_uebung", [
+            ("kontrolle", "Sicherheitsdroiden am Hangartor. Sie scannen dich. #NRSD|NRSD_RED|stofficer|stormtrooper @", "sz_sith4_droide", [
+                "wann sicht", "kamera fig nah",
+                "sag fig als Sicherheitsdroide | Identitaet unbekannt. Lord Vader hat angeordnet: kein Durchgang. Mit Gewalt, wenn noetig. Ich hoffe, es ist noetig.",
+                titelz("EINSATZ", "Die erste Pruefung.")]),
+            ("kampf", "Purge Trooper. Vader sieht zu. Irgendwo. #purge_trooper|purge_trooper_hammer @", "sz_sith4_uebung", [
                 "wann start", "kamera spieler nah",
                 "sag spieler als Darth Vader | (Ueber Lautsprecher) Zeig mir, warum der Imperator dich bevorzugt.",
                 titelz("EINSATZ", "Besiege die Purge Trooper.")]),
-            ("spur", "Ein Bacta-Tank. Leer. Die Luft riecht nach Ozon und Schmerz.", None, None),
-            ("halten", "Eine zweite Welle. Ohne Pause.", None, None),
+            ("halten", "Sturmtruppen stuermen den Hangar. #stormtrooper|ST_shock|ST_Officer", None, None),
+            ("hinterhalt", "Inquisitoren im Gang. Sie wollen sehen, ob du es wert bist. #md_9thsister|md_8thbrother|Reborn @", "sz_sith4_inq", [
+                "wann start", "kamera spieler nah",
+                "sag spieler als Eine Inquisitorin | Vader schickt uns, um dich zu messen. Mach es uns nicht zu leicht.",
+                titelz("EINSATZ", "Die Inquisitoren.")]),
+            ("kampf", "Gebrochene Jedi. Vader hat sie zu Dienern gemacht. Ihre Klingen brennen rot. #!" + GEFALLENE + " @", "sz_sith4_gefallen", [
+                "wann sicht", "kamera spieler nah",
+                "sag spieler als Du | Jedi. Oder was von ihnen uebrig ist. Er hat sie gebrochen. Wie er mich brechen will.",
+                "nur wert schueler 1 | sag spieler als Ila Shen | So waere ich geworden. Ohne Euch.",
+                titelz("EINSATZ", "Die Gefallenen.")]),
+            ("halten", "Verstaerkung im Hauptgang. Sie kommen von beiden Seiten. #stormtrooper|ST_shock|purge_trooper", None, None),
+            ("hinterhalt", "Noch mehr Gefallene. Sie warten im Dunkeln. #!" + GEFALLENE2, None, None),
+            ("kampf", "Der Grossinquisitor vor der Bruecke. #md_inquisitor_rebels|purge_trooper @", "sz_sith4_gi", [
+                "wann sicht", "kamera spieler nah",
+                "sag spieler als Der Grossinquisitor | Lord Vader hat mir aufgetragen, dich aufzuhalten. Ich gestehe, ich hoffe, dass ich es kann.",
+                titelz("EINSATZ", "Der letzte Waechter vor der Bruecke.")]),
         ],
         zielszene=["blende schwarz 0.4", "kamera e_vader totale", "blende auf 0.8",
-                   "sag e_vader als Darth Vader | Du hast Korriban ueberlebt. Nar Shaddaa ueberlebt. Ueberlebe mich.",
+                   "sag e_vader als Darth Vader | Du hast Korriban ueberlebt. Tatooine ueberlebt. Mein Schiff ueberlebt. Ueberlebe mich.",
+                   "nur wert schueler 1 | sag e_vader als Darth Vader | Und die Jedi an deiner Seite. Ich spuere ihren Fall. Frisch. Wie eine offene Wunde.",
                    titelz("EINSATZ", "Vader.")],
         konfront=("Zeig mir deine Wut.", ["(Klinge zuenden.)", "Wie Ihr wuenscht, Lord Vader."]),
         entscheidung=("(Vader senkt die Klinge, unberuehrt. Du kniest.) Genug. Der Fuenfte Bruder. Was ist mit ihm geschehen?", [
@@ -1036,6 +1127,7 @@ mission("sith4", "duel_vad_castle", "Vaders Pruefung", "e_vader", VADER,
             "nur wert sith1_grau 2 | nur wert sith4_wahl 1 | sag e_vader als Darth Vader | Er dient dir. Hinter dem Ruecken des Imperators. Mutig. Oder dumm.",
             "nur wert sith1_grau 2 | nur wert sith4_wahl 2 | sag e_vader als Darth Vader | Du luegst. Ich spuere ihn in deiner Naehe. Wir werden sehen, wem er dient.",
             "nur nicht wert sith1_grau 2 | sag e_vader als Darth Vader | Gut. Ein Verraeter weniger.",
+            "nur wert schueler 1 | sag e_vader als Darth Vader | Deine Schuelerin. Der Imperator duldet nur zwei. Merk dir das, bevor du ihr zu viel beibringst.",
             "sag e_vader als Darth Vader | Der Holocron fluestert dir. Ich hoere es. Er will nach Malachor. Geh. Und bring dem Imperator, was dort liegt.",
             "kamera spieler fahrt 4"])),
         ende=[("dunkel", "Vader hat dich geprueft. Naechster Auftrag: Malachor (ow_mission sith5).")])
@@ -1046,7 +1138,9 @@ mission("sith5", "duel_malachor_trayus_academy", "Das Fluestern von Malachor", "
             "blende schwarz 0.5", "kamera spieler hoch", "blende auf 1.5",
             "kamera spieler nah",
             "sag spieler als Ein Fluestern | Endlich. Du hast mich bis hierher getragen. Das Schloss ist nah.",
+            "nur wert schueler 1 | befehl schueler nah",
             "sag spieler als Du | Malachor. Ein Friedhof von Jedi und Sith.",
+            "nur wert schueler 1 | sag spieler als Ila Shen | Hier riecht die Macht nach Asche, Meister.",
             "nur wert sith1_grau 2 | sag spieler als Der Fuenfte Bruder | (Funk) Ich bin hier. Die Siebte Schwester auch. Sie hat Befehl, dich zu ueberwachen. Oder Schlimmeres.",
             "kamera spieler fahrt 4",
             titelz("DAS FLUESTERN VON MALACHOR", "Steig in den Tempel hinab.")]),
