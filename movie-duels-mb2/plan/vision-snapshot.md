@@ -1,0 +1,49 @@
+# Vision-Snapshot Movie Duels Open World (Stand 15.12.2026, 23:59 Zuerich)
+Pflege: bei jeder Entscheidung von Joel aktualisieren. Kurz halten.
+
+## Vision (Joel)
+- Eine Welt, die sich wie ein Raven-Spiel anfuehlt: jede Mission ein kleiner Film (Ankunft mit Kamera, Leute tun etwas,
+  klarer Weg fuers Auge, Hoehepunkt, Abgang). Kein Chaos, kein Ruckeln.
+- Holonetz (Protokolldroide, Holo-Kopf mit Stimme, Taste H) als Missionsbrett + galaktisches Radio (News, Legenden).
+- Unterwelt: 10 Kartell-Bosse (Legenden, kein Vader), je 10 Raenge darunter; Gang-System; Ergeben (N) + Gefaengnis.
+- Macht: machtsensitiv als Status, Pruefungsgraeber, Holocron gibt neue Kraft.
+- Kampagnen-Modus (JKA-Story + Open World als eine Welt) GETRENNT vom Sternkarte-Modus.
+- Neue Sternkarte M: Holonetz-Look, echte Galaxis (lore), Planeten-Kugeln, Klick -> Karten, Missions-Icon, Kartell-Sektoren.
+- Senatoren muessen wie Senatoren aussehen. Alles lore accurate (Legends ok).
+
+## Regeln
+Vision-First (Referenzen zuerst, Vision spiegeln, 3-5 Fragen, ein Baustein nach dem anderen, 10/10-Check).
+Sicherheit: Bilder Zweierpotenz (tools/pow2check.py), Sicherungs-Bat in jedem Paket, keine harten Resets.
+Vor jeder Aufgabe: Was wuerde ein Star-Wars-Fan-Dev ohne Limits machen?
+
+## Stand
+- Geliefert, UNGETESTET: OpenWorld-v2.41b (Missions-Regisseur + Holonetz H + Ergeben N). Sternkarte bleibt v24.
+- Raven-Bauplan (plan/experten-runde-11-leveldesign-wie-raven.md):
+  L1 Missionsruhe JA, Leuchtfeuer JA, Ziel-Einblendung Mitte NEIN (nur Textzeile), Vorladen gegen Ruckeln NEIN, Messung NEIN.
+  L2 Haltungen JA (nur Missionsfiguren; kein Salutieren/Fliehen/Konsole, nicht fuer normale Open-World-Figuren).
+  L3 Kamera beim Start JA; Stimmen/Musik pro Abschnitt NEIN.
+  L4 Formular (Missionen als Textdatei) NEIN.  L5 40 Befehle auf 6-12 Abschnitte: teilweise (Regisseur bis 10).
+- Offen aus Runde 10: Senatoren-Fix, Sternkarte v25 Holo-Galaxis (Test), Holo-News-Generator, Legenden-Sichtungen,
+  Kartelle (Build B), Gefaengnis, Macht/Graeber + Kampagne (Build C), 12 Loop-Ideen (plan/gameplay-loop-verbessert-runde10.md).
+
+## Offene Fragen an Joel (15.12.)
+1. Naechster Build: Raven-Missionen fertig (L1-L3 Rest) oder Build A (Holonetz-Ausbau + Sternkarte + Senatoren)?
+2. Kartell-Liste (10 Bosse) ok?  3. Klon mit Macht (Lore: Jango-Klone nicht machtsensitiv)?
+4. Name und Aussehen des Droiden (Referenzbild).  5. Referenzen: Lieblings-Raven-Moment (Video) + Holonetz-Look.
+
+## NEU 16.12. 09:50: Weltszenen (kurze Zwischensequenzen in der Open World, NICHT in Missionen)
+Nur angehaengt, nichts oben geaendert. Plan, noch nicht gebaut.
+- Prompt: plan/prompt-weltereignisse.md
+- Katalog (12 Vorlagen, Expertenrunde Game-Devs): plan/expertenrunde-weltszenen.md
+- Bilder: plan/Mindmap-Weltszenen-Gesamt.png, plan/Konzept-Festnahme-Ablauf.png, plan/Konzept-Taktgeber-Zeitleiste.png (Kopien auch in movie-duels-openworld/)
+- Joels Leitszene: Raum betreten, Autoritaeten (je Aera) nehmen Zivilisten fest, wechselnd eingeblendet; manchmal Gegenwehr = Schiesserei.
+- Oberste Regel: darf nie nerven (Taktgeber, Spieler loest aus, max. 8 s, ueberspringbar).
+- Reihenfolge: NACH Korriban. Baustein A = Taktgeber + Festnahme + Raub + Ruhige Momente; Baustein B = restliche 9 Vorlagen.
+
+## STAND 16.12. ~12:45 (Whiteboard, nach jeder Arbeit aktualisieren)
+- Aktuelles Paket: raven/OpenWorld-v2.43c-Schauplaetze.zip (UNGETESTET). Übergabe: plan/uebergabe-v2.43c.md.
+- Korriban (Mission 1): von Joel gespielt, "sehr geil". Fixes in v2.43c: Spieler in Szenen sichtbar, Fünfter Bruder kniet besiegt statt tot.
+- Holonetz H: Pad mittig über der Box, Kopf im Rahmen, Berichte mit Stimme (v2.42d).
+- Weltszenen: Entscheidung Joel = NUR feste Schauplätze auf den Karten, Leute schon vor Ort, Szene beim Betreten. 20 Plätze, 7 Karten; eigene per ow_schauplatz.
+- Offen: Stimmen (Tageslimit), Sternkarte-Knopf Missionen, Missionen 2/3.
+- NÄCHSTES (neuer Thread): 5 Kampagnen x 5 Missionen (Klonkriege Jedi, Klonkriege Sith, Jedi im Exil, Klon, Sith im Imperium) -> Recherche -> Expertenrunde -> ein Paket.
