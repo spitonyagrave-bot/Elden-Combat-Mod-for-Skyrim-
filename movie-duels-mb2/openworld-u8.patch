@@ -24,14 +24,16 @@ index 855d1a4..27c3475 100644
  
  /*
 diff --git a/code/cgame/cg_players.cpp b/code/cgame/cg_players.cpp
-index 8bab9fb..b8eef31 100644
+index 8bab9fb..dd2be5b 100644
 --- a/code/cgame/cg_players.cpp
 +++ b/code/cgame/cg_players.cpp
-@@ -5859,6 +5859,13 @@ void CG_AddRefEntityWithPowerups(refEntity_t* ent, int powerups, centity_t* cent
+@@ -5859,6 +5859,15 @@ void CG_AddRefEntityWithPowerups(refEntity_t* ent, int powerups, centity_t* cent
  		cgi_R_AddRefEntityToScene(ent);
  		return;
  	}
 +	{
++		extern int ow_gezeichnet_zeit[];
++		ow_gezeichnet_zeit[gent->s.number] = cg.time; // v2.45 cutscene record: this figure was drawn
 +		extern bool OW_HoloRefEntity(refEntity_t * e, const gentity_t * g);
 +		if (OW_HoloRefEntity(ent, gent))
 +		{
@@ -41,14 +43,17 @@ index 8bab9fb..b8eef31 100644
  	if (gent->client->ps.powerups[PW_DISRUPTION] < cg.time)
  	{
  		//disruptor
-@@ -15835,6 +15842,14 @@ void CG_Player(centity_t* cent)
+@@ -15835,6 +15844,17 @@ void CG_Player(centity_t* cent)
  	{
  		return;
  	}
 +	{
 +		// v2.42 open world: the dialogue camera stands in front of the one you talk to: your own figure is hidden
 +		extern float OW_DialogKameraBlend();
-+		if (cent->currentState.number == 0 && OW_DialogKameraBlend() > 0.5f)
++		// v2.45 (Joel 16.12.: Spieler fehlte in der Zwischensequenz nach dem Dialog): while a scripted camera runs the
++		// dialogue camera is not updated (cg_view.cpp calls it only outside in_camera), so its blend stayed frozen at the
++		// value of the last dialogue frame and hid the player through the whole cutscene. Never hide him in a camera.
++		if (cent->currentState.number == 0 && !in_camera && OW_DialogKameraBlend() > 0.5f)
 +		{
 +			return;
 +		}
@@ -56,7 +61,7 @@ index 8bab9fb..b8eef31 100644
  
  	//make sure this thing has a gent and client
  	if (!cent->gent)
-@@ -15858,7 +15873,8 @@ void CG_Player(centity_t* cent)
+@@ -15858,7 +15878,8 @@ void CG_Player(centity_t* cent)
  	//Get the player's light level for stealth calculations
  	CG_GetPlayerLightLevel(cent);
  
@@ -67,7 +72,7 @@ index 8bab9fb..b8eef31 100644
  		return;
  	}
 diff --git a/code/cgame/cg_view.cpp b/code/cgame/cg_view.cpp
-index f44cd4e..acc0a73 100644
+index f44cd4e..9fae24d 100644
 --- a/code/cgame/cg_view.cpp
 +++ b/code/cgame/cg_view.cpp
 @@ -3175,6 +3175,14 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
@@ -85,7 +90,19 @@ index f44cd4e..acc0a73 100644
  
  	// -------------------------------------------------------------------------
  	// Camera / view calculation.
-@@ -3192,6 +3200,25 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
+@@ -3184,6 +3192,11 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
+ 	{
+ 		// The scripted camera takes over the view.
+ 		CGCam_RenderScene();
++		{
++			// v2.45 open world: the dialogue camera is out while any cutscene runs (else its last value hid the player)
++			extern void OW_DialogKameraReset();
++			OW_DialogKameraReset();
++		}
+ 	}
+ 	else
+ 	{
+@@ -3192,6 +3205,25 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
  
  		// Build cg.refdef (view origin, angles, FOV, etc.).
  		inwater = CG_CalcViewValues();
@@ -111,7 +128,7 @@ index f44cd4e..acc0a73 100644
  	}
  
  	// Zoom‑based fog handling.
-@@ -3295,6 +3322,10 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
+@@ -3295,6 +3327,10 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
  	if (cg.hyperspace == qfalse)
  	{
  		CG_AddLocalEntities();
@@ -273,10 +290,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..cd4b3f7
+index 0000000..ca18dba
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,10733 @@
+@@ -0,0 +1,10790 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -10385,18 +10402,67 @@ index 0000000..cd4b3f7
 +		return nullptr;
 +	}
 +	vec3_t fwd, at, fl;
-+	const vec3_t yaw_only = { 0, player->client->ps.viewangles[YAW], 0 };
-+	AngleVectors(yaw_only, fwd, nullptr, nullptr);
++	// v2.45 (Joel 16.12.: der Imperator fehlte in der Zwischensequenz): the spot straight ahead can hold a living
++	// figure (the beaten Fifth Brother still kneels there after "abgang"). The engine then does not finish the spawn
++	// (NPC_Begin waits for a free spot) and this function gave up: no hologram, every "kamera holo" shot fell out.
++	// Now: try spots ahead, then to the sides, and take the first one with floor, free of living bodies and seen from
++	// the player's eyes. The spawn is non-solid (spawnflag 64: no telefrag wait, no kill box).
 +	bool ok = false;
-+	for (int d = 90; d >= 50 && !ok; d -= 20)
++	static const float winkel[] = { 0, 35, -35, 70, -70, 110, -110, 180 };
++	static const float abstand[] = { 90, 70, 110, 55 };
++	vec3_t peye;
++	VectorCopy(player->currentOrigin, peye);
++	peye[2] += 40.0f;
++	for (const float w : winkel)
 +	{
-+		VectorMA(player->currentOrigin, static_cast<float>(d), fwd, at);
-+		at[2] += 24;
-+		ok = OW_DropToFloor(at, fl) && fabs(fl[2] - player->currentOrigin[2]) < 80.0f;
++		const vec3_t ya = { 0, player->client->ps.viewangles[YAW] + w, 0 };
++		AngleVectors(ya, fwd, nullptr, nullptr);
++		for (const float d : abstand)
++		{
++			if (ok)
++			{
++				break;
++			}
++			VectorMA(player->currentOrigin, d, fwd, at);
++			at[2] += 24;
++			if (!OW_DropToFloor(at, fl) || fabs(fl[2] - player->currentOrigin[2]) >= 80.0f)
++			{
++				continue;
++			}
++			// nobody alive stands there
++			gentity_t* touch[64];
++			vec3_t mins, maxs;
++			VectorSet(mins, fl[0] - 24, fl[1] - 24, fl[2] - 24);
++			VectorSet(maxs, fl[0] + 24, fl[1] + 24, fl[2] + 64);
++			const int num = gi.EntitiesInBox(mins, maxs, touch, 64);
++			bool besetzt = false;
++			for (int k = 0; k < num && !besetzt; k++)
++			{
++				besetzt = touch[k] != player && touch[k]->client && touch[k]->health > 0;
++			}
++			if (besetzt)
++			{
++				continue;
++			}
++			// the player can see it (no wall between)
++			trace_t tr;
++			vec3_t top;
++			VectorCopy(fl, top);
++			top[2] += 40.0f;
++			gi.trace(&tr, peye, nullptr, nullptr, top, player->s.number, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
++			ok = tr.fraction >= 0.95f && !tr.startsolid;
++		}
++		if (ok)
++		{
++			break;
++		}
 +	}
 +	if (!ok)
 +	{
++		const vec3_t ya = { 0, player->client->ps.viewangles[YAW], 0 };
++		AngleVectors(ya, fwd, nullptr, nullptr);
 +		VectorMA(player->currentOrigin, 70.0f, fwd, fl);
++		gi.Printf(S_COLOR_YELLOW "[Holonetz] kein freier Platz fuer '%s', nehme 70 vor dem Spieler\n", pick);
 +	}
 +	gentity_t* spawner = G_Spawn();
 +	if (!spawner)
@@ -10412,6 +10478,7 @@ index 0000000..cd4b3f7
 +	spawner->delay = 0;
 +	spawner->wait = 500;
 +	spawner->NPC_overrideTeam = TEAM_NEUTRAL;
++	spawner->spawnflags |= 64; // SFB_NOTSOLID: a hologram, no telefrag wait, no kill box (v2.45)
 +	gentity_t* npc = NPC_Spawn_Do(spawner, qtrue);
 +	if (!npc)
 +	{
@@ -10419,6 +10486,7 @@ index 0000000..cd4b3f7
 +		{
 +			G_FreeEntity(spawner);
 +		}
++		gi.Printf(S_COLOR_RED "[Holonetz] '%s' konnte nicht erscheinen\n", pick);
 +		return nullptr;
 +	}
 +	if (!npc->client || !npc->NPC || npc->health <= 0 || npc->e_ThinkFunc == thinkF_NPC_Begin)
@@ -10680,6 +10748,12 @@ index 0000000..cd4b3f7
 +	}
 +	NPC_SetAnim(e, SETANIM_BOTH, BOTH_KNEES1, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
 +	e->client->ps.legsAnimTimer = e->client->ps.torsoAnimTimer = 1500;
++}
++
++// v2.45: the beaten duel enemy (on his knees, alive), or -1
++int OW_BesiegtEnt()
++{
++	return ow_besiegt_ent >= MAX_CLIENTS && g_entities[ow_besiegt_ent].inuse ? ow_besiegt_ent : -1;
 +}
 +
 +// v2.43: the scene duel (duellmit) ends with the enemy on his knees
@@ -11012,10 +11086,10 @@ index 0000000..cd4b3f7
 +#include "g_openworld_welt.inc" // v2.43 Weltszenen (Festnahme, Raub, ruhige Momente)
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..21b56bf
+index 0000000..3a92f3a
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,3513 @@
+@@ -0,0 +1,3573 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -11061,6 +11135,8 @@ index 0000000..21b56bf
 +#include "b_local.h"
 +#include "g_functions.h"
 +#include "g_openworld_journal.h"
++extern int OW_BesiegtEnt(); // v2.45 (g_openworld.cpp)
++extern bool OW_HoloIs(int entnum);
 +
 +extern void G_SetWeapon(gentity_t* self, int wp);
 +extern const char* OW_NpcRoleName(int entnum);
@@ -12437,9 +12513,51 @@ index 0000000..21b56bf
 +		VectorMA(eye, 170.0f, fwd, end); // v2.32: a bit further, so a running (panicking) citizen can be reached
 +		trace_t tr;
 +		gi.trace(&tr, eye, nullptr, nullptr, end, player->s.number, MASK_SHOT, static_cast<EG2_Collision>(0), 0);
-+		if (tr.entityNum <= 0 || tr.entityNum >= ENTITYNUM_WORLD)
++		if (tr.entityNum <= 0 || tr.entityNum >= ENTITYNUM_WORLD || !g_entities[tr.entityNum].client)
 +		{
-+			return false;
++			// v2.45 (Joel 16.12.: Vell lag besiegt am Boden und liess sich nicht ansprechen): a figure that lies or
++			// kneels has a low box (knockdown = crouch height); the line at eye height goes over it. Then: the nearest
++			// living figure close in front of the player (a beaten duel enemy first), at most 140 away.
++			int best = -1;
++			float bestd = 140.0f;
++			vec3_t flat;
++			VectorSet(flat, fwd[0], fwd[1], 0);
++			VectorNormalize(flat);
++			for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++			{
++				const gentity_t* e = &g_entities[i];
++				if (!e->inuse || !e->client || !e->NPC || e->health <= 0 || OW_HoloIs(i))
++				{
++					continue;
++				}
++				vec3_t d;
++				VectorSubtract(e->currentOrigin, player->currentOrigin, d);
++				d[2] = 0;
++				float dist = VectorNormalize(d);
++				if (DotProduct(d, flat) < 0.6f || fabs(e->currentOrigin[2] - player->currentOrigin[2]) > 64.0f)
++				{
++					continue;
++				}
++				if (i == OW_BesiegtEnt())
++				{
++					dist -= 60.0f; // the beaten enemy wins
++				}
++				if (dist < bestd)
++				{
++					trace_t t2;
++					gi.trace(&t2, eye, nullptr, nullptr, e->currentOrigin, player->s.number, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
++					if (t2.fraction >= 0.97f)
++					{
++						bestd = dist;
++						best = i;
++					}
++				}
++			}
++			if (best < 0)
++			{
++				return false;
++			}
++			tr.entityNum = best;
 +		}
 +		const gentity_t* npc = &g_entities[tr.entityNum];
 +		{
@@ -14439,14 +14557,30 @@ index 0000000..21b56bf
 +// shoulder): while you talk, the view moves in front of the one you talk to, at chest height, a narrow lens, the
 +// figure a bit left of the middle, your own figure hidden. Back when the talk ends. ow_dialogkamera 0 = off.
 +static float ow_dk_s = 0.0f; // 0..1 how far the dialogue camera is in (smoothed)
++static float ow_dk_blend = 0.0f;
 +float OW_DialogKameraBlend()
 +{
 +	return ow_dk_s;
 +}
 +
++// v2.45 cutscene record: was this figure's body drawn in the last 0.4 s?
++bool OW_KuerzlichGezeichnet(const int n)
++{
++	extern int ow_gezeichnet_zeit[];
++	return n >= 0 && n < MAX_GENTITIES && ow_gezeichnet_zeit[n] > 0 && cg.time - ow_gezeichnet_zeit[n] < 400;
++}
++
++// v2.45: a cutscene camera takes over: the dialogue camera is out at once (it is not updated during a cutscene, and a
++// value left over from the last dialogue frame hid the player for the whole scene)
++void OW_DialogKameraReset()
++{
++	ow_dk_s = 0.0f;
++	ow_dk_blend = 0.0f;
++}
++
 +bool OW_DialogKamera(vec3_t org, vec3_t ang)
 +{
-+	static float blend = 0.0f;
++	float& blend = ow_dk_blend;
 +	static int last = 0;
 +	static vec3_t ziel_o, ziel_a;
 +	static bool hat = false;
@@ -25297,10 +25431,10 @@ index 0000000..6be1306
 +}
 diff --git a/code/game/g_openworld_szene.inc b/code/game/g_openworld_szene.inc
 new file mode 100644
-index 0000000..b058f3c
+index 0000000..7992c23
 --- /dev/null
 +++ b/code/game/g_openworld_szene.inc
-@@ -0,0 +1,918 @@
+@@ -0,0 +1,990 @@
 +// ======================================================================
 +// v2.42 (Joel 16.12.2026): SZENEN-MOTOR. Cutscenes like Raven's levels, written as text (openworld/szenen.txt).
 +// Included at the end of g_openworld.cpp after g_openworld_level.inc (same unit: walk net, level, fixed figures).
@@ -25334,7 +25468,9 @@ index 0000000..b058f3c
 +extern bool OWQ_SzeneFaellig(char* name, int size); // g_openworld_quest.cpp: a quest goal's scene is due
 +extern void OWQ_SzeneGespielt(const char* name);
 +
-+int ow_welt_ent[4] = { -1, -1, -1, -1 }; // v2.43 Weltszenen actors w1..w4 (g_openworld_welt.inc)
++int ow_welt_ent[4] = { -1, -1, -1, -1 };
++int ow_gezeichnet_zeit[MAX_GENTITIES]; // v2.45: cg.time an entity's body was last drawn (cg_players.cpp)
++extern bool OW_KuerzlichGezeichnet(int n); // g_openworld_dialog.cpp // v2.43 Weltszenen actors w1..w4 (g_openworld_welt.inc)
 +
 +namespace
 +{
@@ -25490,6 +25626,24 @@ index 0000000..b058f3c
 +			}
 +		}
 +		return -1;
++	}
++
++	// v2.45: a short record of every cutscene shot in openworld/szenen_protokoll.txt (Dokumente\My Games\MovieDuels\MD),
++	// so a missing figure can be proven from one play: which shot, which figure, was it drawn
++	bool owz_prot_neu = true;
++	int owz_prot_pruef = 0;
++	void OWZ_Protokoll(const char* text)
++	{
++		fileHandle_t f = 0;
++		gi.FS_FOpenFile("openworld/szenen_protokoll.txt", &f, owz_prot_neu ? FS_WRITE : FS_APPEND);
++		if (!f)
++		{
++			return;
++		}
++		owz_prot_neu = false;
++		const char* zeile = va("%s %6.1fs %s\r\n", level.mapname, static_cast<float>(level.time) / 1000.0f, text);
++		gi.FS_Write(zeile, static_cast<int>(strlen(zeile)), f);
++		gi.FS_FCloseFile(f);
 +	}
 +
 +	// an actor: an entity number, or -1
@@ -25703,6 +25857,20 @@ index 0000000..b058f3c
 +		OWR_KameraAus(true); // the director's preview shot, if one runs
 +		CGCam_Enable();
 +		owz_kamera = true;
++		{
++			// v2.45: a scene that begins with "blende" switched the camera on without a place: it showed the old place
++			// of the last cutscene. Start on a shot of the player.
++			vec3_t p0, e0, c0, l0;
++			float y0 = 0;
++			if (OWZ_Ort("spieler", p0, e0, y0) && (OWZ_KameraPlatz("totale", e0, y0, c0, l0) || OWZ_KameraPlatz("hoch", e0, y0, c0, l0)))
++			{
++				CGCam_SetPosition(c0);
++				OWZ_Blick(c0, l0);
++				VectorCopy(c0, owz_cam_a);
++				VectorCopy(c0, owz_cam_b);
++				owz_cam_dauer = 0;
++			}
++		}
 +		gentity_t* pl = &g_entities[0];
 +		if (pl->inuse && !(pl->flags & FL_NOTARGET))
 +		{
@@ -25830,25 +25998,42 @@ index 0000000..b058f3c
 +		{
 +			vec3_t pos, eye, cam, look;
 +			float yaw = 0;
-+			if (!OWZ_Ort(w[1], pos, eye, yaw))
-+			{
-+				gi.Printf(S_COLOR_YELLOW "[Szenen] kamera: '%s' gibt es hier nicht\n", w[1]);
-+				return 0;
-+			}
 +			const bool fahrt = !Q_stricmp(w[2], "fahrt");
-+			if (!OWZ_KameraPlatz(fahrt ? "totale" : w[2], eye, yaw, cam, look))
++			// v2.45 (Joel 16.12.: leere Zwischensequenz): a shot whose figure is missing or has no free camera place
++			// used to fall out, and the camera stayed where it was (a shot of an empty room). Now it falls back:
++			// the same figure from the other angles, then the player.
++			const char* anker = w[1];
++			bool platz = OWZ_Ort(anker, pos, eye, yaw) && OWZ_KameraPlatz(fahrt ? "totale" : w[2], eye, yaw, cam, look);
++			if (!platz && OWZ_Ort(anker, pos, eye, yaw))
++			{
++				platz = OWZ_KameraPlatz("totale", eye, yaw, cam, look) || OWZ_KameraPlatz("seite", eye, yaw, cam, look) ||
++					OWZ_KameraPlatz("hoch", eye, yaw, cam, look);
++			}
++			if (!platz && Q_stricmp(anker, "spieler"))
++			{
++				OWZ_Protokoll(va("kamera %s %s: Figur fehlt oder kein Platz -> Ersatz-Schnitt auf den Spieler", w[1], w[2]));
++				anker = "spieler";
++				platz = OWZ_Ort(anker, pos, eye, yaw) && (OWZ_KameraPlatz(fahrt ? "totale" : w[2], eye, yaw, cam, look) ||
++					OWZ_KameraPlatz("totale", eye, yaw, cam, look) || OWZ_KameraPlatz("seite", eye, yaw, cam, look) ||
++					OWZ_KameraPlatz("hoch", eye, yaw, cam, look));
++			}
++			if (!platz)
 +			{
 +				gi.Printf(S_COLOR_YELLOW "[Szenen] kamera %s %s: kein freier Platz, Schnitt faellt aus\n", w[1], w[2]);
++				OWZ_Protokoll(va("kamera %s %s: kein Platz, Schnitt faellt aus", w[1], w[2]));
 +				return 0;
 +			}
 +			OWZ_KameraAn();
++			OWZ_Protokoll(va("kamera %s %s -> %s, Figur %d, Kamera %.0f %.0f %.0f", w[1], w[2], anker, OWZ_Ent(anker),
++				cam[0], cam[1], cam[2]));
++			owz_prot_pruef = level.time + 700;
 +			CGCam_SetPosition(cam);
 +			OWZ_Blick(cam, look);
 +			VectorCopy(cam, owz_cam_a);
 +			VectorCopy(cam, owz_cam_b);
 +			owz_cam_t0 = level.time;
 +			owz_cam_dauer = 0;
-+			const int n = OWZ_Ent(w[1]);
++			const int n = OWZ_Ent(anker);
 +			owz_blick = n;
 +			VectorCopy(look, owz_blick_pos);
 +			if (fahrt)
@@ -26028,7 +26213,9 @@ index 0000000..b058f3c
 +		}
 +		if (!Q_stricmp(w[0], "holo"))
 +		{
-+			OW_HoloSzeneSpawn(rest, pl);
++			const gentity_t* h = OW_HoloSzeneSpawn(rest, pl);
++			OWZ_Protokoll(h ? va("holo %s -> Figur %d (%s)", rest, h->s.number, h->NPC_type ? h->NPC_type : "?")
++				: va("holo %s -> FEHLT (keine Figur oder kein Platz)", rest));
 +			return 0;
 +		}
 +		if (!Q_stricmp(w[0], "holoweg"))
@@ -26091,6 +26278,7 @@ index 0000000..b058f3c
 +	owz_titel[0] = 0;
 +	owz_blick = -1;
 +	gi.Printf("[Szenen] '%s' beginnt\n", name);
++	OWZ_Protokoll(va("Szene '%s' beginnt (Holo %d)", name, OW_HoloEntPub()));
 +	return true;
 +}
 +
@@ -26180,6 +26368,24 @@ index 0000000..b058f3c
 +			}
 +			OWZ_Blick(cam, look);
 +			VectorCopy(look, owz_blick_pos);
++		}
++	}
++	if (owz_prot_pruef && level.time >= owz_prot_pruef)
++	{
++		// v2.45: 0.7 s after a cut: were the player and the figure of the shot really drawn?
++		owz_prot_pruef = 0;
++		const int n = owz_blick;
++		const bool sp = OW_KuerzlichGezeichnet(0);
++		if (n > 0 && n < MAX_GENTITIES && g_entities[n].inuse)
++		{
++			const bool fz = OW_KuerzlichGezeichnet(n);
++			OWZ_Protokoll(va("  gezeichnet: Spieler %s, Figur %d (%s) %s%s", sp ? "ja" : "NEIN", n,
++				g_entities[n].NPC_type ? g_entities[n].NPC_type : "?", fz ? "ja" : "NEIN",
++				g_entities[n].s.eFlags & EF_NODRAW ? " EF_NODRAW" : ""));
++		}
++		else
++		{
++			OWZ_Protokoll(va("  gezeichnet: Spieler %s", sp ? "ja" : "NEIN"));
 +		}
 +	}
 +	int guard = 0;
