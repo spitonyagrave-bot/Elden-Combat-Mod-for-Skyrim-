@@ -266,6 +266,28 @@ index 88dfa63..46ee019 100644
  	}
  	else if (Q_stricmp(cmd, "reload") == 0)
  	{
+diff --git a/code/game/g_combat.cpp b/code/game/g_combat.cpp
+index 2c2d5e2..40f1c90 100644
+--- a/code/game/g_combat.cpp
++++ b/code/game/g_combat.cpp
+@@ -9336,6 +9336,17 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const
+ 		G_SetOnFire(targ, attacker);
+ 	}
+ 
++	// v2.46 open world: wanted and beaten by the law = overpowered and taken to prison, not dead
++	if (take > 0 && targ->s.number == 0 && targ->client && targ->health > 0 && take >= targ->health && attacker &&
++		!(dflags & DAMAGE_NO_PROTECTION))
++	{
++		extern bool OWG_Ueberwaeltigt(gentity_t* targ, gentity_t* attacker);
++		if (OWG_Ueberwaeltigt(targ, attacker))
++		{
++			take = targ->health - 1;
++		}
++	}
++
+ 	if (take || dflags & DAMAGE_NO_DAMAGE)
+ 	{
+ 		if (!targ->client || !attacker->client)
 diff --git a/code/game/g_main.cpp b/code/game/g_main.cpp
 index a9fa1dd..a59b19d 100644
 --- a/code/game/g_main.cpp
@@ -290,10 +312,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..ca18dba
+index 0000000..8b47d6d
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,10790 @@
+@@ -0,0 +1,10809 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -359,6 +381,9 @@ index 0000000..ca18dba
 +static int ow_besiegt_bis = 0;
 +static void OW_BesiegtLos();
 +void OWW_Frame(gentity_t* player); // v2.43 Weltszenen (g_openworld_welt.inc)
++void OWG_Frame(gentity_t* player); // v2.46 Gefaengnis (g_openworld_gefaengnis.inc)
++void OWG_MapInit();
++bool OWG_Haft();
 +bool OWW_Konsole(const char* cmd);
 +void OWZ_Frame(); // v2.42 scenes (g_openworld_szene.inc, included at the end of this file)
 +void OWZ_Reset();
@@ -6934,6 +6959,7 @@ index 0000000..ca18dba
 +	ow_total_weight = 0;
 +	OWH_InfoAlle(); // v2.36 star map hero places
 +	OWQ_Init(); // saved progress + quests.txt; the quest figures of this map become fixed NPCs
++	OWG_MapInit(); // v2.46: the holding block (only on its map, only while in custody)
 +	for (int& st : ow_syn_start_early)
 +	{
 +		st = -1;
@@ -7951,7 +7977,8 @@ index 0000000..ca18dba
 +			ow_gear_next = level.time + 2000;
 +			return;
 +		}
-+		if (!ow_gear_bereit || ow_gear_ersatz || level.time < ow_gear_next || !pl->inuse || !pl->client || pl->health <= 0)
++		if (!ow_gear_bereit || ow_gear_ersatz || level.time < ow_gear_next || !pl->inuse || !pl->client || pl->health <= 0
++			|| OWG_Haft()) // v2.46: in custody the gear is taken, never note that
 +		{
 +			return;
 +		}
@@ -8104,6 +8131,7 @@ index 0000000..ca18dba
 +	{
 +		OWQ_Frame(); // quest goals "ort" (works on every map)
 +		OWW_Frame(&g_entities[0]); // v2.43 Weltszenen director (self-throttled)
++		OWG_Frame(&g_entities[0]); // v2.46 Gefaengnis (self-throttled)
 +		// v2.30 (Joel: Trilla loads the ship and is Kyle): the character used to come back only further down, after
 +		// the check for walk spots and NPC types. On a map without either it never came back. Now it always does.
 +		if (g_entities[0].inuse && g_entities[0].client)
@@ -8863,6 +8891,18 @@ index 0000000..ca18dba
 +	if (!Q_stricmp(cmd, "ow_mission"))
 +	{
 +		OWM_Start(gi.argc() > 1 ? gi.argv(1) : ""); // v2.42 authored missions (star map)
++		return true;
++	}
++	if (!Q_stricmp(cmd, "ow_kartell"))
++	{
++		extern void OWK_Start(const char* key, const char* arg);
++		OWK_Start(gi.argc() > 1 ? gi.argv(1) : "", gi.argc() > 2 ? gi.argv(2) : ""); // v2.46 Unterwelt
++		return true;
++	}
++	if (!Q_stricmp(cmd, "ow_gefaengnis"))
++	{
++		extern void OWG_Befehl(const char* what);
++		OWG_Befehl(gi.argc() > 1 ? gi.argv(1) : ""); // v2.46 Gefaengnis (test / dialogue)
 +		return true;
 +	}
 +	if (!Q_stricmp(cmd, "ow_szene") && gi.argc() > 1)
@@ -11084,12 +11124,13 @@ index 0000000..ca18dba
 +#include "g_openworld_level.inc"
 +#include "g_openworld_szene.inc"
 +#include "g_openworld_welt.inc" // v2.43 Weltszenen (Festnahme, Raub, ruhige Momente)
++#include "g_openworld_gefaengnis.inc" // v2.46 Gefaengnis (Build B Unterwelt)
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..3a92f3a
+index 0000000..ec33430
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,3573 @@
+@@ -0,0 +1,3578 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -11216,9 +11257,9 @@ index 0000000..3a92f3a
 +
 +namespace
 +{
-+	constexpr int OWD_MAX_DIALOGS = 256; // v2.40: was 96, dialoge.txt has 109 (all after the 96th were lost)
-+	constexpr int OWD_MAX_NODES = 1536;
-+	constexpr int OWD_MAX_ANSWERS = 4096;
++	constexpr int OWD_MAX_DIALOGS = 512; // v2.46 // v2.40: was 96, dialoge.txt has 109 (all after the 96th were lost)
++	constexpr int OWD_MAX_NODES = 4096; // v2.46
++	constexpr int OWD_MAX_ANSWERS = 8192; // v2.46
 +	constexpr int OWD_MAX_RAND = 6;
 +	constexpr int OWD_SHOW = 8; // answers on screen
 +
@@ -12058,6 +12099,11 @@ index 0000000..3a92f3a
 +			{
 +				OW_SetLegion(atoi(w2));
 +				OWD_Feedback(va("Legion: %s", OW_LegionName(atoi(w2))));
++			}
++			else if (!Q_stricmp(w1, "gefaengnis"))
++			{
++				extern void OWG_Befehl(const char* what);
++				OWG_Befehl(w2); // v2.46: absitzen / bestechen / flucht / leise / alarm / crew
 +			}
 +			else if (!Q_stricmp(w1, "ergeben"))
 +			{
@@ -14663,12 +14709,549 @@ index 0000000..3a92f3a
 +	}
 +	return true;
 +}
+diff --git a/code/game/g_openworld_gefaengnis.inc b/code/game/g_openworld_gefaengnis.inc
+new file mode 100644
+index 0000000..bd7c774
+--- /dev/null
++++ b/code/game/g_openworld_gefaengnis.inc
+@@ -0,0 +1,531 @@
++// ======================================================================
++// v2.46 (Joel 16.12.2026, Build B Unterwelt): DAS GEFAENGNIS.
++// Included at the end of g_openworld.cpp (same unit: fixed figures, spawner, gear, level).
++//
++// Who surrenders (N, "Ich ergebe mich") or is overpowered by the law while wanted, is taken to the holding
++// block of Joel's map "naev-security-storage" (Umbara moon, red bars, underground). Era guards: clones in the
++// Clone Wars and after Order 66 (ow_aera 1/3), Imperials in the Empire era (ow_aera 2).
++// In the cell: the gear is gone (noted, never lost: openworld/ausruestung.txt is not written while in custody),
++// the warden talks (dialog figur gef_waerter): serve the time, bribe, break out (luck: the guards look away
++// for 25 s, or the alarm goes), the crew comes (costs credits). Two inmates tell rumours (dialog figur gef_insasse*).
++// Breakout = a small level: gear back in the evidence niche, through the east gate, out of the tunnel.
++// Rules (Joel): at most 4 fighting guards, nothing repeats by itself, all gone on map change, no hard resets.
++// State that must survive the journey: cvars ow_gef (1 = in custody), ow_gef_von (map to return to).
++// ======================================================================
++
++bool OWG_Haft();
++void OWG_Festnehmen(const char* grund);
++extern void WP_DeactivateSaber(const gentity_t* self, qboolean clear_length);
++extern void G_Knockdown(gentity_t* self, gentity_t* attacker, const vec3_t push_dir, float strength, const qboolean breakSaberLock);
++
++namespace
++{
++	const char* OWG_KARTE = "naev-security-storage";
++	// measured in the map's bsp (floor of the holding block z -624, cell gate func_door19 at y -311..-305)
++	const vec3_t owg_zelle = { -1900, -395, -610 };
++	const vec3_t owg_waerter_pos = { -1900, -240, -610 };
++	const vec3_t owg_insasse_pos[2] = { { -1945, -445, -610 }, { -1855, -445, -610 } };
++	const vec3_t owg_wache_pos[3] = { { -2060, -215, -610 }, { -2040, -260, -610 }, { -1735, -215, -610 } };
++	const vec3_t owg_asservat = { -1800, -168, -610 };   // evidence niche in the corridor (north wall)
++	const vec3_t owg_verst_pos = { -2250, -215, -640 };  // reinforcement: behind the west gate
++	constexpr float OWG_AUSGANG_X = -1300.0f;           // east of the east gate in the tunnel = out
++
++	void OWO_TitelPub(const char* text)
++	{
++		gi.SendServerCommand(0, va("cp \"%s\"", text));
++	}
++
++	enum { OWG_AUS = 0, OWG_ZELLE, OWG_LEISE, OWG_ALARM, OWG_DRAUSSEN };
++	int owg_phase = OWG_AUS;
++	bool owg_hier = false;       // this map is the prison and the player is in custody
++	bool owg_platziert = false;  // the player stands in the cell
++	bool owg_gear_weg = false;   // the weapons are taken
++	bool owg_gear_zurueck = false;
++	bool owg_verstaerkung = false;
++	bool owg_crew = false;
++	int owg_next = 0;
++	int owg_leise_bis = 0;
++	int owg_abreise = 0;         // travel back at (0 = not planned)
++	int owg_ueberw_reise = 0;    // overpowered: journey to the prison at
++	int owg_verst_ent = -1;
++
++	bool OWG_KarteDa()
++	{
++		fileHandle_t f = 0;
++		const int len = gi.FS_FOpenFile(va("maps/%s.bsp", OWG_KARTE), &f, FS_READ);
++		if (f)
++		{
++			gi.FS_FCloseFile(f);
++		}
++		return len > 0;
++	}
++
++	int OWG_CvarInt(const char* name)
++	{
++		const cvar_t* c = gi.cvar(name, "0", CVAR_ARCHIVE);
++		return c ? c->integer : 0;
++	}
++
++	bool OWG_KlonAera()
++	{
++		const int a = ow_aera ? ow_aera->integer : 1;
++		return a != 2; // Clone Wars (1) and after Order 66 (3): clones guard the block
++	}
++
++	gentity_t* OWG_Ent(const char* fix)
++	{
++		const int n = OW_FixEnt(fix);
++		return n >= MAX_CLIENTS && n < MAX_GENTITIES && g_entities[n].inuse && g_entities[n].client ? &g_entities[n] : nullptr;
++	}
++
++	// the map's own movers, found by their name in the bsp
++	gentity_t* OWG_Mover(const char* targetname, const char* classname)
++	{
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			gentity_t* e = &g_entities[i];
++			if (e->inuse && e->classname && !Q_stricmp(e->classname, classname) &&
++				((targetname[0] == '>' && e->target && !Q_stricmp(e->target, targetname + 1)) ||
++				 (targetname[0] != '>' && e->targetname && !Q_stricmp(e->targetname, targetname))))
++			{
++				return e;
++			}
++		}
++		return nullptr;
++	}
++
++	void OWG_ZellenSchalter(const bool an)
++	{
++		// the cell's switch field (trigger_multiple "use" -> func_door19): off while you sit inside
++		if (gentity_t* t = OWG_Mover(">func_door19", "trigger_multiple"))
++		{
++			if (an)
++			{
++				t->svFlags &= ~SVF_INACTIVE;
++			}
++			else
++			{
++				t->svFlags |= SVF_INACTIVE;
++			}
++		}
++	}
++
++	void OWG_Tor(const char* name)
++	{
++		gentity_t* d = OWG_Mover(name, "func_door");
++		if (d && d->e_UseFunc)
++		{
++			GEntity_UseFunc(d, &g_entities[0], &g_entities[0]);
++		}
++	}
++
++	void OWG_Waffenweg(gentity_t* pl)
++	{
++		if (!pl || !pl->client || owg_gear_weg)
++		{
++			return;
++		}
++		playerState_t& ps = pl->client->ps;
++		if (ps.weapon == WP_SABER)
++		{
++			WP_DeactivateSaber(pl, qfalse);
++		}
++		for (int w = 0; w < MAX_WEAPONS; w++)
++		{
++			ps.weapons[w] = 0;
++		}
++		ps.weapons[WP_MELEE] = 1;
++		G_SetWeapon(pl, WP_MELEE);
++		owg_gear_weg = true;
++		gi.Printf("[Gefaengnis] Ausruestung abgenommen (bleibt in openworld/ausruestung.txt gemerkt)\n");
++	}
++
++	void OWG_GearZurueck()
++	{
++		if (owg_gear_zurueck)
++		{
++			return;
++		}
++		owg_gear_zurueck = true;
++		owg_gear_weg = false;
++		OW_GearPlan(100); // the noted equipment (weapons, sabers, forces, ammo) is laid on again
++	}
++
++	void OWG_Freund(gentity_t* e)
++	{
++		if (e && e->client && e->NPC)
++		{
++			ow_hostile_until[e->s.number] = 0;
++			if (e->enemy == &g_entities[0])
++			{
++				G_ClearEnemy(e);
++			}
++		}
++	}
++
++	void OWG_Feind(gentity_t* e)
++	{
++		if (e && e->client && e->NPC && e->health > 0)
++		{
++			OW_MakeHostile(e->s.number);
++			G_SetEnemy(e, &g_entities[0]);
++		}
++	}
++
++	void OWG_Alarm(const char* warum)
++	{
++		if (owg_phase == OWG_ALARM || owg_phase == OWG_DRAUSSEN)
++		{
++			return;
++		}
++		owg_phase = OWG_ALARM;
++		gentity_t* pl = &g_entities[0];
++		pl->flags &= ~FL_NOTARGET;
++		for (int k = 0; k < 3; k++)
++		{
++			OWG_Feind(OWG_Ent(va("gef_wache%d", k + 1)));
++		}
++		if (gentity_t* w = OWG_Ent("gef_waerter"))
++		{
++			OW_SendAway(w->s.number); // the warden runs for help, he does not fight
++		}
++		OWO_TitelPub(va("^1ALARM!^7 %s", warum));
++		gi.Printf("[Gefaengnis] Alarm: %s\n", warum);
++	}
++
++	void OWG_Verstaerkung()
++	{
++		// once: one more guard through the west gate (never more than 4 fighting)
++		if (owg_verstaerkung)
++		{
++			return;
++		}
++		owg_verstaerkung = true;
++		int leben = 0;
++		for (int k = 0; k < 3; k++)
++		{
++			const gentity_t* e = OWG_Ent(va("gef_wache%d", k + 1));
++			leben += e && e->health > 0 ? 1 : 0;
++		}
++		if (leben >= 4)
++		{
++			return;
++		}
++		OWG_Tor("func_door18");
++		gentity_t* e = OWW_Spawn(OWG_KlonAera() ? "md_clo_red_player|md_clo4_rt|md_clo1_jt" : "ST_shock|stormtrooper",
++			OW_WACHE, OWG_KlonAera() ? "republik" : "imperium", owg_verst_pos, 0, 0, 0);
++		if (e)
++		{
++			owg_verst_ent = e->s.number;
++			OWG_Feind(e);
++			OW_Holonetz("Das Westtor faehrt hoch: Verstaerkung!");
++		}
++	}
++
++	void OWG_Freilassen(const char* text, const int sterne_plus)
++	{
++		gentity_t* pl = &g_entities[0];
++		pl->flags &= ~FL_NOTARGET;
++		gi.cvar_set("ow_gef", "0");
++		OWG_GearZurueck();
++		if (sterne_plus > 0)
++		{
++			OW_FahndungDialog(sterne_plus * 100);
++		}
++		OW_Holonetz(text);
++		owg_phase = OWG_DRAUSSEN;
++		owg_abreise = level.time + 4000;
++	}
++
++	// the prison people of this map (fixed figures: the dialogues find them by their name)
++	void OWG_Figuren()
++	{
++		const bool klon = OWG_KlonAera();
++		const char* waerter = klon ? "md_clo_fox|md_clo_red_player|md_clo4_rt" : "ST_Officer|ImpOfficer|ImpCommander";
++		const char* wache = klon ? "md_clo_red_player|md_clo4_rt|md_clo1_jt" : "stormtrooper|ST_shock";
++		const char* seite = klon ? "republik" : "imperium";
++		OW_AddFixedImpl(waerter, "gef_waerter", klon ? "Waerter (Coruscant-Garde)" : "Gefaengnisoffizier",
++			owg_waerter_pos, 270, false, "wache", seite, false, -1, -1, -1);
++		// era inmates: Clone Wars smugglers and a Separatist sympathiser; Empire: smugglers and a rebel
++		OW_AddFixedImpl(klon ? "Weequay|Weequay2|human_merc" : "rebel2|rebel|human_merc", "gef_insasse1",
++			klon ? "Mitgefangener (Schmuggler)" : "Mitgefangener (Rebell)", owg_insasse_pos[0], 45, false, "buerger",
++			"keine", false, -1, -1, -1);
++		OW_AddFixedImpl(klon ? "Rodian|Rodian2|Gran" : "Trandoshan|Rodian|Gran", "gef_insasse2",
++			klon ? "Mitgefangener (Kopfgeldjaeger)" : "Mitgefangener (Schieber)", owg_insasse_pos[1], 135, false,
++			"buerger", "keine", false, -1, -1, -1);
++		for (int k = 0; k < 3; k++)
++		{
++			OW_AddFixedImpl(wache, va("gef_wache%d", k + 1), klon ? "Klon der Wache" : "Sturmtruppler der Wache",
++				owg_wache_pos[k], k == 2 ? 180 : 0, false, "wache", seite, false, -1, -1, -1);
++		}
++	}
++}
++
++bool OWG_Haft()
++{
++	return OWG_CvarInt("ow_gef") == 1;
++}
++
++// OW_Init: after the map's lists (fixed figures may be added)
++void OWG_MapInit()
++{
++	owg_hier = false;
++	owg_platziert = owg_gear_weg = owg_gear_zurueck = owg_verstaerkung = owg_crew = false;
++	owg_phase = OWG_AUS;
++	owg_next = owg_leise_bis = owg_abreise = owg_ueberw_reise = 0;
++	owg_verst_ent = -1;
++	gi.cvar("ow_gef", "0", CVAR_ARCHIVE);
++	gi.cvar("ow_gef_von", "", CVAR_ARCHIVE);
++	gi.cvar("ow_gefaengnis", "1", CVAR_ARCHIVE); // 0 = never overpowered into prison (surrender still works)
++	if (Q_stricmp(level.mapname, OWG_KARTE))
++	{
++		return;
++	}
++	if (!OWG_Haft())
++	{
++		return; // a normal visit: the base lives from its list (era guards), no prisoner
++	}
++	owg_hier = true;
++	owg_phase = OWG_ZELLE;
++	OWG_Figuren();
++	gi.Printf("[Gefaengnis] Haftblock bereit (%s)\n", OWG_KlonAera() ? "Klon-Wache" : "imperiale Wache");
++}
++
++// surrender ("ergeben gefangen") or overpowered: off to the holding block
++void OWG_Festnehmen(const char* grund)
++{
++	if (!OWG_KarteDa())
++	{
++		// without Joel's map: the old way (sentence served at once)
++		OW_FahndungDialog(-999);
++		OW_ErgebenFrieden();
++		OW_Holonetz("GEFAENGNIS: Die Karte naev-security-storage fehlt (ihre pk3 in GameData\\MD legen). "
++			"Strafe sofort abgesessen, Fahndung geloescht.");
++		return;
++	}
++	char von[64];
++	Q_strncpyz(von, level.mapname, sizeof von);
++	if (!Q_stricmp(von, OWG_KARTE))
++	{
++		char alt[64] = { 0 };
++		gi.Cvar_VariableStringBuffer("ow_gef_von", alt, sizeof alt);
++		Q_strncpyz(von, alt[0] ? alt : "ffa_ns_streets", sizeof von);
++	}
++	gi.cvar("ow_gef_von", "", CVAR_ARCHIVE);
++	gi.cvar_set("ow_gef_von", von);
++	gi.cvar("ow_gef", "0", CVAR_ARCHIVE);
++	gi.cvar_set("ow_gef", "1");
++	OW_FahndungDialog(-999);
++	OW_ErgebenFrieden();
++	OW_Holonetz(va("%s Du wirst abgefuehrt: Haftblock der Naev-Sicherheitsanlage, Mond von Umbara.", grund));
++	gi.Printf("[Gefaengnis] Festnahme auf %s, Reise zum Haftblock\n", von);
++	{
++		vec4_t von_c = { 0, 0, 0, 0 }, zu_c = { 0, 0, 0, 1 };
++		CGCam_Fade(von_c, zu_c, 1500);
++	}
++	gi.SendConsoleCommand(va("wait 90; maptransition %s\n", OWG_KARTE));
++}
++
++// G_Damage: the player would die. Wanted and hit by the law: overpowered instead (only outside missions).
++bool OWG_Ueberwaeltigt(gentity_t* targ, gentity_t* attacker)
++{
++	if (!targ || targ->s.number != 0 || !attacker || !attacker->client || attacker->s.number < MAX_CLIENTS)
++	{
++		return false;
++	}
++	if (!ow_aktiv || !ow_aktiv->integer || OWG_CvarInt("ow_gefaengnis") == 0 || OWG_Haft() || owg_ueberw_reise)
++	{
++		return false;
++	}
++	if (OW_FahndungSterne() <= 0 || OWL_AutorHier() || owl.req)
++	{
++		return false;
++	}
++	const char* s = OW_NpcSeiteName(attacker->s.number);
++	if (Q_stricmp(s, "imperium") && Q_stricmp(s, "republik"))
++	{
++		return false;
++	}
++	if (!OWG_KarteDa())
++	{
++		return false;
++	}
++	owg_ueberw_reise = level.time + 1200;
++	targ->flags |= FL_GODMODE | FL_NOTARGET;
++	for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++	{
++		gentity_t* e = &g_entities[i];
++		if (e->inuse && e->client && e->NPC && e->health > 0 && e->enemy == targ)
++		{
++			G_ClearEnemy(e);
++		}
++	}
++	vec3_t dir;
++	VectorSubtract(targ->currentOrigin, attacker->currentOrigin, dir);
++	dir[2] = 0;
++	VectorNormalize(dir);
++	G_Knockdown(targ, attacker, dir, 200, qtrue);
++	OW_Holonetz("Du gehst zu Boden. Betaeubt, gefesselt, abgefuehrt.");
++	return true;
++}
++
++// dialogue command "gefaengnis absitzen|bestechen|leise|alarm|crew" and console "ow_gefaengnis test"
++void OWG_Befehl(const char* what)
++{
++	if (!Q_stricmp(what, "test"))
++	{
++		OWG_Festnehmen("(Test)");
++		return;
++	}
++	if (!owg_hier || owg_phase == OWG_DRAUSSEN)
++	{
++		return;
++	}
++	if (!Q_stricmp(what, "absitzen"))
++	{
++		OWG_Freilassen("Die Wochen vergehen. Dann oeffnet sich das rote Gitter: Strafe abgesessen. Deine Ausruestung "
++			"bekommst du zurueck, die Fahndung ist geloescht.", 0);
++		vec4_t von_c = { 0, 0, 0, 0 }, zu_c = { 0, 0, 0, 1 };
++		CGCam_Fade(von_c, zu_c, 1500);
++	}
++	else if (!Q_stricmp(what, "bestechen"))
++	{
++		OWG_Freilassen("Ein Datenstab wechselt den Besitzer. Ein Formular verschwindet. Du bist frei, mit deiner "
++			"Ausruestung. Offiziell warst du nie hier.", 0);
++		vec4_t von_c = { 0, 0, 0, 0 }, zu_c = { 0, 0, 0, 1 };
++		CGCam_Fade(von_c, zu_c, 1500);
++	}
++	else if (!Q_stricmp(what, "flucht") || !Q_stricmp(what, "leise"))
++	{
++		// "flucht" = luck (60 %), "leise" = sure (mind trick, bribed guard)
++		const bool glueck = !Q_stricmp(what, "leise") || Q_irand(1, 100) <= 60;
++		OWG_ZellenSchalter(true);
++		OWG_Tor("func_door19");
++		if (glueck)
++		{
++			owg_phase = OWG_LEISE;
++			owg_leise_bis = level.time + 25000;
++			OWO_TitelPub("^3AUSBRUCH:^7 Die Wachen schauen weg. 25 Sekunden. Ausruestung in der Nische, dann durchs Osttor.");
++		}
++		else
++		{
++			OWG_Alarm("Die Ablenkung fliegt auf. Hol deine Ausruestung aus der Nische und raus durchs Osttor!");
++		}
++	}
++	else if (!Q_stricmp(what, "alarm"))
++	{
++		OWG_ZellenSchalter(true);
++		OWG_Tor("func_door19");
++		OWG_Alarm("Ausbruch! Hol deine Ausruestung aus der Nische und raus durchs Osttor!");
++	}
++	else if (!Q_stricmp(what, "crew"))
++	{
++		// your people come through the west gate and keep the guards busy
++		owg_crew = true;
++		OWG_ZellenSchalter(true);
++		OWG_Tor("func_door19");
++		OWG_Tor("func_door18");
++		OW_TruppRuf("human_merc|Weequay|Rodian", 2, "bande");
++		OWG_Alarm("Deine Crew sprengt das Westtor! Ausruestung aus der Nische, dann raus durchs Osttor!");
++	}
++}
++
++// every frame (OW_RunFrame), self-throttled
++void OWG_Frame(gentity_t* player)
++{
++	if (owg_ueberw_reise && level.time >= owg_ueberw_reise)
++	{
++		owg_ueberw_reise = 0;
++		player->flags &= ~FL_GODMODE;
++		OWG_Festnehmen("Ueberwaeltigt.");
++		return;
++	}
++	if (owg_abreise && level.time >= owg_abreise)
++	{
++		owg_abreise = 0;
++		char von[64] = { 0 };
++		gi.Cvar_VariableStringBuffer("ow_gef_von", von, sizeof von);
++		gi.SendConsoleCommand(va("maptransition %s\n", von[0] ? von : "ffa_ns_streets"));
++		return;
++	}
++	if (!owg_hier || !player->inuse || !player->client || level.time < owg_next)
++	{
++		return;
++	}
++	owg_next = level.time + 250;
++	if (!owg_platziert)
++	{
++		if (level.time - ow_level_start < 2500 || (!ow_gear_bereit && level.time - ow_level_start < 7000))
++		{
++			return; // first the map's own start (and the noted gear) must be done
++		}
++		vec3_t ang = { 0, 90, 0 };
++		vec3_t at;
++		VectorCopy(owg_zelle, at);
++		TeleportPlayer(player, at, ang);
++		player->flags |= FL_NOTARGET;
++		OWG_Waffenweg(player);
++		OWG_ZellenSchalter(false);
++		owg_platziert = true;
++		OWO_TitelPub("^3HAFTBLOCK:^7 Sprich mit dem Waerter am Gitter. Oder mit deinen Mitgefangenen.");
++		return;
++	}
++	if (owg_phase == OWG_ZELLE)
++	{
++		if (!owg_gear_weg && !owg_gear_zurueck)
++		{
++			OWG_Waffenweg(player); // the gear system may have laid it on again late
++		}
++		// nobody shoots into the cell
++		for (int k = 0; k < 3; k++)
++		{
++			OWG_Freund(OWG_Ent(va("gef_wache%d", k + 1)));
++		}
++		OWG_Freund(OWG_Ent("gef_waerter"));
++		return;
++	}
++	if (owg_phase == OWG_DRAUSSEN)
++	{
++		return;
++	}
++	// breakout: the evidence niche
++	if (!owg_gear_zurueck && Distance(player->currentOrigin, owg_asservat) < 80.0f)
++	{
++		OWG_GearZurueck();
++		OW_Holonetz("Asservatenkammer: deine Ausruestung. Jetzt raus durchs Osttor!");
++	}
++	if (owg_phase == OWG_LEISE)
++	{
++		bool verletzt = false;
++		for (int k = 0; k < 3; k++)
++		{
++			const gentity_t* e = OWG_Ent(va("gef_wache%d", k + 1));
++			if (e && e->client && (e->health < e->max_health || e->enemy == player))
++			{
++				verletzt = true;
++			}
++			OWG_Freund(const_cast<gentity_t*>(e));
++		}
++		if (verletzt)
++		{
++			OWG_Alarm("Du hast eine Wache angegriffen!");
++		}
++		else if (level.time >= owg_leise_bis && player->currentOrigin[0] < OWG_AUSGANG_X - 300.0f)
++		{
++			OWG_Alarm("Die Wachen haben dich entdeckt!");
++		}
++	}
++	if (owg_phase == OWG_ALARM && !owg_verstaerkung && !owg_crew && level.time >= owg_leise_bis + 8000)
++	{
++		OWG_Verstaerkung();
++	}
++	// out: east of the east gate in the tunnel
++	if (player->currentOrigin[0] > OWG_AUSGANG_X && player->currentOrigin[1] > -340.0f &&
++		player->currentOrigin[1] < -100.0f && player->currentOrigin[2] < -500.0f)
++	{
++		const bool alarm = owg_phase == OWG_ALARM;
++		OWG_Freilassen(alarm ? "AUSGEBROCHEN! Du bist durch den Tunnel entkommen. Die Fahndung nach dir laeuft (2 Sterne)."
++			: "LEISE ENTKOMMEN. Bis sie die leere Zelle finden, bist du laengst weg (1 Stern).", alarm ? 2 : 1);
++		OWO_TitelPub(alarm ? "^3AUSGEBROCHEN^7" : "^3ENTKOMMEN^7");
++	}
++}
 diff --git a/code/game/g_openworld_holo.inc b/code/game/g_openworld_holo.inc
 new file mode 100644
-index 0000000..ce92291
+index 0000000..e5e212e
 --- /dev/null
 +++ b/code/game/g_openworld_holo.inc
-@@ -0,0 +1,703 @@
+@@ -0,0 +1,697 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: Prototyp Runde 10 (15.12.2026), included at the end of g_openworld_dialog.cpp
@@ -14686,6 +15269,7 @@ index 0000000..ce92291
 +
 +extern gentity_t* OW_HoloSpawnNpc(const char* types, const gentity_t* player);
 +extern void OW_ErgebenFrieden();
++extern void OWG_Festnehmen(const char* grund); // v2.46
 +extern void OW_Holonetz(const char* text);
 +extern void G_SoundOnEnt(const gentity_t* ent, soundChannel_t channel, const char* sound_path);
 +extern void G_Knockdown(gentity_t* self, gentity_t* attacker, const vec3_t push_dir, float strength,
@@ -14855,14 +15439,7 @@ index 0000000..ce92291
 +		ow_erg_notarget = false;
 +		if (aus == 1)
 +		{
-+			// prison: comes in build B. For the prototype: the sentence is served at once
-+			OW_FahndungDialog(-999);
-+			OW_ErgebenFrieden();
-+			cvar_t* cr = gi.cvar("ow_credits", "0", CVAR_ARCHIVE);
-+			const int strafe = cr->integer / 4;
-+			gi.cvar_set("ow_credits", va("%d", cr->integer - strafe));
-+			OW_Holonetz(va("GEFAENGNIS (Prototyp, kommt in Build B): Strafe abgesessen. Fahndung geloescht, %d Credits Strafe.",
-+				strafe));
++			OWG_Festnehmen("Verhaftet."); // v2.46 Build B: the holding block (g_openworld_gefaengnis.inc)
 +		}
 +		else if (aus == 2)
 +		{
@@ -17832,10 +18409,10 @@ index 0000000..6af11a4
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..6be1306
+index 0000000..318f6c3
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,7593 @@
+@@ -0,0 +1,7728 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -17905,12 +18482,14 @@ index 0000000..6be1306
 +void OW_FixJagt(const char* jaeger, const char* ziel);
 +void OW_FahndungDialog(int n);
 +
++void OWK_Status(); // v2.46 cartels (below)
++
 +namespace
 +{
 +	constexpr const char* OWS_FILE = "openworld/spielstand.txt";
 +
 +	// ---------------- saved progress ----------------
-+	constexpr int OWS_MAX_Q = 128;
++	constexpr int OWS_MAX_Q = 512; // v2.46: 110 cartel missions (was 128)
 +	constexpr int OWS_MAX_DING = 64;
 +	constexpr int OWS_MAX_TOT = 256;
 +
@@ -17934,7 +18513,7 @@ index 0000000..6be1306
 +	int ows_num_tot = 0;
 +
 +	// plain numbers: reisen (travels), gilde (finished contracts), naechster (next contract id) ...
-+	constexpr int OWS_MAX_WERT = 256; // v2.27: syndicate influence per map needs many
++	constexpr int OWS_MAX_WERT = 2048; // v2.46: scene flags of 110 cartel missions (was 256)
 +	struct ows_wert_t
 +	{
 +		char name[48];
@@ -18172,7 +18751,7 @@ index 0000000..6be1306
 +		char map[48];
 +	};
 +
-+	constexpr int OWQ_MAX = 192; // v2.44: 25 authored missions (was 96)
++	constexpr int OWQ_MAX = 384; // v2.46: + 110 cartel missions (was 192)
 +	constexpr int OWQ_GOALS = 12;
 +	constexpr int OWQ_FIGS = 16; // v2.42: was 8 (authored missions have more people)
 +
@@ -18523,6 +19102,7 @@ index 0000000..6be1306
 +		{
 +			OWB_Done(q, true);
 +		}
++		OWK_Status(); // v2.46
 +	}
 +
 +	// the current goal is done: go to the next one, or finish the quest
@@ -18570,7 +19150,7 @@ index 0000000..6be1306
 +		owl_def_t st[10]; // v2.42: was 6
 +		char text[10][256];
 +	};
-+	owq_lvl_t owq_lvl[96]; // v2.44: was 32
++	owq_lvl_t owq_lvl[256]; // v2.46: was 96
 +
 +	// v2.42 "szene N NAME [KARTE]": the scene plays once when the quest reaches goal N (on KARTE)
 +	struct owq_sz_t
@@ -18578,7 +19158,7 @@ index 0000000..6be1306
 +		int quest, ziel;
 +		char name[40], karte[48];
 +	};
-+	owq_sz_t owq_sz[256]; // v2.44: was 96
++	owq_sz_t owq_sz[768]; // v2.46: was 256
 +	int owq_num_sz = 0;
 +	int owq_num_lvl = 0;
 +
@@ -18715,7 +19295,7 @@ index 0000000..6be1306
 +					OWM_Anmelden(mw, q->name, mk);
 +				}
 +			}
-+			else if (!Q_stricmp(word, "szene") && owq_num_sz < 256)
++			else if (!Q_stricmp(word, "szene") && owq_num_sz < 768)
 +			{
 +				owq_sz_t& z = owq_sz[owq_num_sz];
 +				memset(&z, 0, sizeof z);
@@ -18725,7 +19305,7 @@ index 0000000..6be1306
 +					owq_num_sz++;
 +				}
 +			}
-+			else if (!Q_stricmp(word, "einsatz") && owq_num_lvl < 96)
++			else if (!Q_stricmp(word, "einsatz") && owq_num_lvl < 256)
 +			{
 +				owq_lvl_t& l = owq_lvl[owq_num_lvl];
 +				memset(&l, 0, sizeof l);
@@ -18739,7 +19319,18 @@ index 0000000..6be1306
 +			{
 +				int zn = 0;
 +				char bw[32] = { 0 };
-+				if (sscanf(rest, "%d %31s", &zn, bw) == 2)
++				char bed[3][48] = { { 0 }, { 0 }, { 0 } };
++				const int nbed = sscanf(rest, "%d %31s %47s %47s %47s", &zn, bw, bed[0], bed[1], bed[2]);
++				if (nbed == 5 && (!Q_stricmp(bed[0], "nurwert") || !Q_stricmp(bed[0], "ohnewert")))
++				{
++					// v2.46: "station N WORT nurwert|ohnewert NAME N | text" (a fallen cartel rank changes the finale)
++					const bool hat = OWS_Wert(bed[1]) >= atoi(bed[2]);
++					if (!Q_stricmp(bed[0], "nurwert") ? !hat : hat)
++					{
++						continue;
++					}
++				}
++				if (nbed >= 2)
 +				{
 +					for (int k = owq_num_lvl - 1; k >= 0; k--)
 +					{
@@ -18805,6 +19396,7 @@ index 0000000..6be1306
 +				int ab = -1, bis = -1;
 +				const char* nahe = nullptr;
 +				bool einzig = false, autopos = true;
++				bool wert_ok = true; // v2.46: "nurwert NAME N" / "ohnewert NAME N" (cartel bodyguards: a fallen rank takes his man away)
 +				vec3_t pos = { 0, 0, 0 };
 +				float yaw = 0;
 +				for (int i = 5; i < nt; i++)
@@ -18825,6 +19417,15 @@ index 0000000..6be1306
 +					{
 +						nahe = tok[++i]; // v2.37: stands with this figure (same group)
 +					}
++					else if ((!Q_stricmp(tok[i], "nurwert") || !Q_stricmp(tok[i], "ohnewert")) && i + 2 < nt)
++					{
++						const bool hat = OWS_Wert(tok[i + 1]) >= atoi(tok[i + 2]);
++						if (!Q_stricmp(tok[i], "nurwert") ? !hat : hat)
++						{
++							wert_ok = false;
++						}
++						i += 2;
++					}
 +					else if (!Q_stricmp(tok[i], "bei") && i + 4 < nt)
 +					{
 +						VectorSet(pos, static_cast<float>(atof(tok[i + 1])), static_cast<float>(atof(tok[i + 2])),
@@ -18834,7 +19435,7 @@ index 0000000..6be1306
 +						i += 4;
 +					}
 +				}
-+				if (!Q_stricmp(f.map, level.mapname))
++				if (!Q_stricmp(f.map, level.mapname) && wert_ok)
 +				{
 +					// figures of quests from another era never show up
 +					if (OWQ_EraOk(*q))
@@ -18959,8 +19560,10 @@ index 0000000..6be1306
 +		OWQ_LoadFile("openworld/quests.txt");
 +		OWQ_LoadFile("openworld/quests_o66.txt"); // v2.37 Order 66 (in the pk3)
 +		OWQ_LoadFile("openworld/quests_raven.txt"); // v2.42 authored missions (in the pk3)
++		OWQ_LoadFile("openworld/quests_kartelle.txt"); // v2.46 Unterwelt: 10 cartels x (10 ranks + boss)
 +		OWQ_LevelAnmelden(); // v2.39
-+		gi.Printf("[OpenWorld] Quests: %d geladen\n", owq_num);
++		gi.Printf("[OpenWorld] Quests: %d geladen, %d Einsaetze, %d Szenen\n", owq_num, owq_num_lvl, owq_num_sz);
++		OWK_Status();
 +	}
 +
 +	// ---------------- bounty board (Jabbas Vermittler) ----------------
@@ -25284,7 +25887,7 @@ index 0000000..6be1306
 +	{
 +		char wort[32], quest[32], karte[48];
 +	};
-+	constexpr int OWM_DYN = 48;
++	constexpr int OWM_DYN = 192; // v2.46: + 110 cartel missions (was 48)
 +	owm_dyn_t owm_dyn[OWM_DYN];
 +	int owm_ndyn = 0;
 +}
@@ -25409,6 +26012,115 @@ index 0000000..6be1306
 +	}
 +}
 +
++// ---------------------------------------------------------------------------------------------
++// v2.46 (Joel 16.12.2026, Build B Unterwelt): 10 cartels, each 10 ranks + the boss. Every rank is an authored
++// mission (quest rm_<key><N>, "ow_mission <key><N>"), the boss "ow_mission <key>boss". A beaten rank sets
++// wert <key>_r<N> = 1 (2 = turned into an informant); the finale reads these (fewer guards, weaker boss).
++// "ow_kartell KEY" starts the next open rank, "ow_kartell KEY boss" the finale (from 5 fallen ranks on),
++// "ow_kartell KEY N" a rank again. The star map (page 13) shows the cvars ow_kst_<key>.
++// ---------------------------------------------------------------------------------------------
++namespace
++{
++	struct owk_t
++	{
++		const char* key;
++		const char* name;
++	};
++	const owk_t owk_liste[] = {
++		{ "hutten", "Hutten-Kartell" }, { "pykes", "Pyke-Syndikat" }, { "watch", "Death Watch" },
++		{ "hondo", "Ohnakas Piraten" }, { "gilde", "Kopfgeldjaeger-Gilde" }, { "zyg", "Zygerrianische Sklavenhaendler" },
++		{ "sonne", "Schwarze Sonne" }, { "dawn", "Crimson Dawn" }, { "zann", "Zann-Konsortium" }, { "karrde", "Karrdes Schmugglerbund" },
++	};
++	constexpr int OWK_N = sizeof owk_liste / sizeof owk_liste[0];
++	constexpr int OWK_BOSS_AB = 5; // fallen ranks before the boss shows himself
++
++	int OWK_Index(const char* key)
++	{
++		for (int i = 0; i < OWK_N; i++)
++		{
++			if (!Q_stricmp(owk_liste[i].key, key))
++			{
++				return i;
++			}
++		}
++		return -1;
++	}
++
++	int OWK_Gefallen(const int k)
++	{
++		int n = 0;
++		for (int r = 1; r <= 10; r++)
++		{
++			n += OWS_Wert(va("%s_r%d", owk_liste[k].key, r)) > 0 ? 1 : 0;
++		}
++		return n;
++	}
++}
++
++// the cvars for the star map and wert <key>_rang (the finale's dialogue reads it)
++void OWK_Status()
++{
++	for (int k = 0; k < OWK_N; k++)
++	{
++		const int n = OWK_Gefallen(k);
++		if (OWS_Wert(va("%s_rang", owk_liste[k].key)) != n)
++		{
++			OWS_SetWert(va("%s_rang", owk_liste[k].key), n);
++		}
++		char txt[96];
++		Q_strncpyz(txt, OWS_Wert(va("%s_boss", owk_liste[k].key)) > 0 ? "Boss gefallen. Das Kartell ist zerschlagen."
++			: n >= 10 ? "Alle 10 Raenge gefallen. Der Boss steht allein."
++			: n >= OWK_BOSS_AB ? va("%d von 10 Raengen gefallen. Boss angreifbar.", n)
++			: va("%d von 10 Raengen gefallen. Boss ab %d.", n, OWK_BOSS_AB), sizeof txt);
++		char cv[48];
++		Q_strncpyz(cv, va("ow_kst_%s", owk_liste[k].key), sizeof cv);
++		gi.cvar(cv, "", 0);
++		gi.cvar_set(cv, txt);
++	}
++}
++
++void OWK_Start(const char* key, const char* arg)
++{
++	const int k = OWK_Index(key);
++	if (k < 0)
++	{
++		gi.Printf("[Kartelle] ow_kartell KEY [boss|N]. Kartelle:");
++		for (int i = 0; i < OWK_N; i++)
++		{
++			gi.Printf(" %s", owk_liste[i].key);
++		}
++		gi.Printf("\n");
++		return;
++	}
++	OWK_Status();
++	const int n = OWK_Gefallen(k);
++	if (arg && !Q_stricmp(arg, "boss"))
++	{
++		if (n < OWK_BOSS_AB)
++		{
++			OW_Holonetz(va("%s: Der Boss zeigt sich erst, wenn %d seiner Raenge gefallen sind (jetzt %d).",
++				owk_liste[k].name, OWK_BOSS_AB, n));
++			return;
++		}
++		OWM_Start(va("%sboss", owk_liste[k].key));
++		return;
++	}
++	if (arg && atoi(arg) >= 1 && atoi(arg) <= 10)
++	{
++		OWM_Start(va("%s%d", owk_liste[k].key, atoi(arg)));
++		return;
++	}
++	for (int r = 1; r <= 10; r++)
++	{
++		if (OWS_Wert(va("%s_r%d", owk_liste[k].key, r)) <= 0)
++		{
++			OWM_Start(va("%s%d", owk_liste[k].key, r));
++			return;
++		}
++	}
++	OWM_Start(va("%sboss", owk_liste[k].key)); // all ranks fell: on to the boss
++}
++
 +// v2.42e: the goal the quest of this named figure is at (0 = none or not running), for "knoten zielN" in dialogs
 +int OWQ_FigurZiel(const char* fig)
 +{
@@ -25431,7 +26143,7 @@ index 0000000..6be1306
 +}
 diff --git a/code/game/g_openworld_szene.inc b/code/game/g_openworld_szene.inc
 new file mode 100644
-index 0000000..7992c23
+index 0000000..8b27c07
 --- /dev/null
 +++ b/code/game/g_openworld_szene.inc
 @@ -0,0 +1,990 @@
@@ -25474,7 +26186,7 @@ index 0000000..7992c23
 +
 +namespace
 +{
-+	constexpr int OWZ_MAX_SZ = 256; // v2.44: 25 missions (was 96)
++	constexpr int OWZ_MAX_SZ = 768; // v2.46: + 110 cartel missions (was 256)
 +	constexpr int OWZ_MAX_Z = 12288; // v2.44 (was 2048)
 +	constexpr int OWZ_ZLEN = 320;
 +	constexpr int OWZ_MAX_DAUER = 90000;
