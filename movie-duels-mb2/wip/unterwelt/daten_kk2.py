@@ -3,7 +3,7 @@
 # Modelle ohne eigene Datei (Pyke, Zygerrianer) nutzen Ersatzketten; der erste vorhandene Typ gewinnt.
 from hilfe import R, W, BW
 
-PYKE = "pyke|md_pyke|human_merc_key"
+PYKE = "PykeA|PykeC|pyke|md_pyke|human_merc_key"  # v2.47: Joels Pyke_Pack2 (PykeA, PykeC, geprueft)
 
 PYKES = dict(
     key="pykes", name="Pyke-Syndikat", kurz="Pykes", aera="klonkriege", seite="bande",
