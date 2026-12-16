@@ -110,7 +110,7 @@ mission("jedi1", "duel_geonosis_hangar", "Funken ueber Geonosis", "a_droide", "b
             titelz("FUNKEN UEBER GEONOSIS", "Finde den gefangenen Klontrupp im Hangar.")]),
         stationen=[
             ("patrouille", "Eine Droidenstreife zieht durch die Halle. Bleib im Schatten.", None, None),
-            ("gefangener", "Sergeant Hatch, in Fesseln. Er lebt. @", "sz_jedi1_hatch", [
+            ("gefangener", "Sergeant Hatch, in Fesseln. Er lebt. #md_clo_212th|md_clo4_rt", "sz_jedi1_hatch", [
                 "wann sicht", "kamera fig nah",
                 "sag fig als Sergeant Hatch | General! Wusste, dass ihr kommt. Die anderen sind tiefer drin, beim Hauptreaktor.",
                 "kamera fig schulter", "sag spieler als Du | Kannst du kaempfen?",
@@ -157,7 +157,7 @@ mission("jedi2", "duel_kamino", "Leck in Tipoca", "a_dravis", "ImpOfficer|ImpCom
             "kamera holo nah", "sag holo als Shaak Ti | Das hoffe ich. Die Kaminoaner wollen die Klone der Wache verhoeren. Mit ihren Methoden. Sei schneller.",
             "holoweg", titelz("LECK IN TIPOCA", "Sprich mit der Wache am Terminal-Raum.")]),
         stationen=[
-            ("zeuge", "Ein Klon der Wache hat etwas gesehen. @", "sz_jedi2_zeuge", [
+            ("zeuge", "Ein Klon der Wache hat etwas gesehen. #md_clo_shadow|md_clo2_jt|md_clo_212th", "sz_jedi2_zeuge", [
                 "wann sicht", "kamera fig nah",
                 "sag fig als Klon der Wache | Der Leutnant war nachts da. Zweimal. Er sagte, Befehl von oben.",
                 "kamera spieler nah", "sag spieler als Du | Welcher Leutnant?",
@@ -185,35 +185,35 @@ mission("jedi2", "duel_kamino", "Leck in Tipoca", "a_dravis", "ImpOfficer|ImpCom
             "blende schwarz 0.6", f"holo {SHAAK}", "kamera holo nah", "blende auf 1",
             "nur wert jedi2_wahl 1 | sag holo als Shaak Ti | Ein Prozess. Der Senat wird toben, aber die Klone schulden dir Vertrauen.",
             "nur wert jedi2_wahl 2 | sag holo als Shaak Ti | Die Kaminoaner haben einen Namen. Aber auch die Wache verhoert. Drei Klone sind nicht zurueckgekommen.",
-            "nur wert jedi2_wahl 3 | sag holo als Shaak Ti | Dravis redet. Er nennt eine Senatorin von Naboo. Ivra Tal. Oder jemanden in ihrem Stab.",
+            "nur wert jedi2_wahl 3 | sag holo als Shaak Ti | Dravis redet. Er nennt den Gouverneur von Theed, Arro Tal. Oder jemanden in seinem Stab.",
             "kamera spieler nah", "sag spieler als Du | Dann geht es nach Naboo.",
             "kamera holo nah", "sag holo als Shaak Ti | Sei vorsichtig. Wer im Senat Feinde jagt, findet sie meist ueberall.",
             "holoweg", "kamera spieler fahrt 4"])),
         ende=[("hell", "Das Leck auf Kamino ist gestopft. Die Spur fuehrt nach Naboo (ow_mission jedi3).")])
 
-mission("jedi3", "duel_theed", "Die Senatorin", "a_aide", "ImpOfficer|Merchant",
+mission("jedi3", "duel_theed", "Der Gouverneur", "a_aide", "ImpOfficer|Merchant",
         "Berater Corrin Vael", DROIDEN, "separatisten", kapitel=K, duell=False,
         freund="Padme_senate|padme_ep2|Merchant", fseite="republik",
-        intro=("Naboo: Schuetze Senatorin Ivra Tal und finde den Spion in ihrem Stab.", [
+        intro=("Naboo: Schuetze Gouverneur Arro Tal und finde den Spion in seinem Stab.", [
             "blende schwarz 0.5", "kamera spieler hoch", "blende auf 1.5",
             f"holo {YODA}", "kamera holo nah",
-            "sag holo als Meister Yoda | Nach Theed du gehst. Eine Senatorin, Ziel von Attentaetern sie ist.",
-            "sag holo als Meister Yoda | Und in ihrer Naehe, der Schatten wartet. Hmm. Augen offen halten, du musst.",
-            "kamera spieler nah", "sag spieler als Du | Schuetze ich sie, oder jage ich ihren Stab?",
+            "sag holo als Meister Yoda | Nach Theed du gehst. Ein Gouverneur, Ziel von Attentaetern er ist.",
+            "sag holo als Meister Yoda | Und in seiner Naehe, der Schatten wartet. Hmm. Augen offen halten, du musst.",
+            "kamera spieler nah", "sag spieler als Du | Schuetze ich ihn, oder jage ich seinen Stab?",
             "kamera holo nah", "sag holo als Meister Yoda | Beides. Oder keines. Schwer zu sehen, die Zukunft ist.",
-            "holoweg", titelz("DIE SENATORIN", "Triff die Senatorin am Palastplatz.")]),
+            "holoweg", titelz("DER GOUVERNEUR", "Triff den Gouverneur am Palastplatz.")]),
         stationen=[
-            ("verbuendet", "Senatorin Ivra Tal und ihr Berater warten am Brunnen. @", "sz_jedi3_tal", [
+            ("zeuge", "Gouverneur Arro Tal wartet am Brunnen. #Merchant|NP_Merchant", "sz_jedi3_tal", [
                 "wann sicht", "kamera fig nah",
-                "sag fig als Senatorin Ivra Tal | Ein Jedi. Gut. Mein Berater meint, ich uebertreibe. Drei Drohungen in einer Woche sind keine Uebertreibung.",
+                "sag fig als Gouverneur Arro Tal | Ein Jedi. Gut. Mein Berater meint, ich uebertreibe. Drei Drohungen in einer Woche sind keine Uebertreibung.",
                 "kamera spieler nah", "sag spieler als Du | Wer kennt Eure Wege durch die Stadt?",
-                "kamera fig nah", "sag fig als Senatorin Ivra Tal | Nur Corrin. Mein Berater. Seit zwoelf Jahren.",
-                titelz("EINSATZ", "Begleite die Senatorin zum Palast.")]),
-            ("eskorte", "Bring die Senatorin sicher durch die Gassen.", None, None),
-            ("alarm", "Droiden-Attentaeter! Sie kannten genau diese Route.", None, None),
-            ("spur", "Ein Peilsender im Gepaeck der Senatorin. Nur einer hat es gepackt. @", "sz_jedi3_sender", [
+                "kamera fig nah", "sag fig als Gouverneur Arro Tal | Nur Corrin. Mein Berater. Seit zwoelf Jahren.",
+                titelz("EINSATZ", "Begleite den Gouverneur zum Palast.")]),
+            ("eskorte", "Bring den Gouverneur sicher durch die Gassen. #Merchant|NP_Merchant", None, None),
+            ("hinterhalt", "Droiden-Attentaeter! Sie kannten genau diese Route.", None, None),
+            ("spur", "Ein Peilsender im Gepaeck des Gouverneurs. Nur einer hat es gepackt. @", "sz_jedi3_sender", [
                 "wann sicht", "kamera spieler nah",
-                "sag spieler als Du | Ein Peilsender. Separatistisch. Und genau der Mann, der ihr Gepaeck traegt.",
+                "sag spieler als Du | Ein Peilsender. Separatistisch. Und genau der Mann, der sein Gepaeck traegt.",
                 titelz("EINSATZ", "Stell den Berater, bevor er verschwindet.")]),
         ],
         zielszene=["blende schwarz 0.4", "kamera a_aide totale", "blende auf 0.8",
@@ -223,12 +223,12 @@ mission("jedi3", "duel_theed", "Die Senatorin", "a_aide", "ImpOfficer|Merchant",
                    titelz("EINSATZ", "Sprich mit Corrin Vael.")],
         konfront=("Ich habe nie jemanden getoetet. Ich habe nur Wege verraten. Was macht das aus mir, Jedi?", []),
         entscheidung=("", [
-            ("Die Senatorin soll es erfahren. Und der Senat auch.", "wert jedi3_wahl =1; moral 1; abgang"),
+            ("Der Gouverneur soll es erfahren. Und der Senat auch.", "wert jedi3_wahl =1; moral 1; abgang"),
             ("Du arbeitest ab jetzt fuer uns. Du schickst ihnen, was ich dir gebe.", "wert jedi3_wahl =2; moral -1"),
         ], ""),
         epilog=("Yoda meldet sich.", epi("jedi3", "hell", [
             "blende schwarz 0.6", f"holo {YODA}", "kamera holo nah", "blende auf 1",
-            "nur wert jedi3_wahl 1 | sag holo als Meister Yoda | Die Wahrheit, du gewaehlt hast. Die Senatorin ihr Amt verliert. Ein Preis das ist.",
+            "nur wert jedi3_wahl 1 | sag holo als Meister Yoda | Die Wahrheit, du gewaehlt hast. Der Gouverneur sein Amt verliert. Ein Preis das ist.",
             "nur wert jedi3_wahl 2 | sag holo als Meister Yoda | Ein Spion fuer uns nun. Gefaehrlich das Spiel ist. Doch einen Code er dir gab. Fuer ein Schiff der Handelsfoederation.",
             "sag holo als Meister Yoda | Der Schatten auf Mandalore sich versteckt. Ein Relais, bei der Todeswache.",
             "kamera spieler nah", "sag spieler als Du | Mandalore ist neutral, Meister.",
@@ -245,10 +245,10 @@ mission("jedi4", "duel_mandalore_night", "Die Nacht von Sundari", "a_dw", "md_ma
             "sag holo als Obi-Wan Kenobi | Die Todeswache funkt fuer Dooku. Finde das Relais. Aber vergiss nicht: Jeder Schuss von dir ist Propaganda fuer Vizsla.",
             "holoweg", titelz("DIE NACHT VON SUNDARI", "Folge den Funksignalen durch die Stadt.")]),
         stationen=[
-            ("kontrolle", "Mandalorianische Garde. Neutral. Nervoes. @", "sz_jedi4_garde", [
+            ("kontrolle", "Ein Posten der Todeswache, als Garde getarnt.", "sz_jedi4_garde", [
                 "wann sicht", "kamera fig nah",
-                "sag fig als Gardist | Ausgangssperre. Die Herzogin wuenscht keine Fremden mit Waffen auf den Strassen.",
-                "kamera spieler nah", "sag spieler als Du | Ich suche Leute, die Eurer Herzogin noch weniger gefallen.",
+                "sag fig als Posten | Ausgangssperre. Die Herzogin wuenscht keine Fremden. Und wir auch nicht.",
+                "kamera spieler nah", "sag spieler als Du | Huebsche Garde-Ruestung. Die Farbe am Helm ist nur nicht ganz trocken.",
                 titelz("EINSATZ", "Rede dich durch oder nimm einen anderen Weg.")]),
             ("spur", "Ein ausgebrannter Speeder. Todeswache-Farbe am Rumpf.", None, None),
             ("kampf", "Drei Krieger der Todeswache bewachen eine Tuer.", None, None),
@@ -333,10 +333,10 @@ mission("sithk1", "duel_geonosis_arena", "Die Arena", "b_pad", "md_jed2|md_jed4|
                 "sag spieler als Du | Die Zellen sind offen. Von aussen geoeffnet. Ventress.",
                 titelz("EINSATZ", "Treib die Klone zurueck.")]),
             ("spur", "Ein zerbrochenes Schloss. Ein Lichtschwerthieb. Rote Klinge.", None, None),
-            ("alarm", "Eine Klonpatrouille hat dich gesehen!", None, None),
-            ("zeuge", "Ein Geonosianer-Wachposten zittert. @", "sz_sithk1_wache", [
+            ("patrouille", "Eine Klonpatrouille sucht die Arena ab.", None, None),
+            ("zeuge", "Ein Waerterdroide zittert. #battledroid", "sz_sithk1_wache", [
                 "wann sicht", "kamera fig nah",
-                "sag fig als Arena-Waerter | Die Frau mit den zwei Klingen! Sie hat den Jungen rausgelassen. Er ist beim Tor!",
+                "sag fig als Waerterdroide | Die Frau mit den zwei Klingen! Sie hat den Jungen rausgelassen. Er ist beim Tor!",
                 titelz("EINSATZ", "Der Padawan flieht zum Tor.")]),
         ],
         zielszene=["blende schwarz 0.4", "kamera b_pad totale", "blende auf 0.8",
@@ -369,7 +369,7 @@ mission("sithk2", "duel_jabba", "Der Hutten-Pakt", "b_gesandt", "md_jed9|md_jed6
                 "sag fig als Palastwache | Der Mächtige Jabba empfaengt heute nur einen Gast. Und der traegt schon ein Lichtschwert.",
                 "kamera spieler nah", "sag spieler als Du | Dann empfaengt er heute zwei.",
                 titelz("EINSATZ", "Rede, besteche oder geh durch die Wache.")]),
-            ("zeuge", "Ein Diener hat den Gesandten belauscht.", None, None),
+            ("zeuge", "Ein Diener hat den Gesandten belauscht. #Gran|Rodian", None, None),
             ("spur", "Die Vertragsentwuerfe der Republik. Unterschrift fehlt noch. @", "sz_sithk2_vertrag", [
                 "wann sicht", "kamera spieler nah",
                 "sag spieler als Du | Freies Geleit fuer Republik-Konvois. Gegen Schutz vor den Separatisten. Wie ironisch.",
@@ -403,7 +403,7 @@ mission("sithk3", "duel_mandalore", "Die Todeswache", "b_champ", "md_mando_dw",
             "sag holo als Graf Dooku | Er wird dich pruefen. Mandalorianer pruefen immer. Und Ventress ist auf demselben Planeten. Bleib wachsam.",
             "holoweg", titelz("DIE TODESWACHE", "Finde das Lager der Todeswache.")]),
         stationen=[
-            ("verbuendet", "Ein Spaeher der Todeswache wartet. @", "sz_sithk3_spaeher", [
+            ("zeuge", "Ein Spaeher der Todeswache wartet. #md_mando_dw", "sz_sithk3_spaeher", [
                 "wann sicht", "kamera fig nah",
                 "sag fig als Spaeher | Der Bote des Grafen. Vizsla erwartet dich. Aber erst bestehst du den Weg.",
                 titelz("EINSATZ", "Der Weg der Pruefung.")]),
@@ -440,15 +440,15 @@ mission("sithk4", "duel_jeditemple", "Der Holocron-Raub", "b_bane", "md_cadbane"
             "sag holo als Darth Sidious | Cad Bane wird ihn stehlen. Du sorgst dafuer, dass er ihn mir bringt. Und nicht seinem Preis.",
             "holoweg", titelz("DER HOLOCRON-RAUB", "Triff Cad Bane am Lueftungsschacht.")]),
         stationen=[
-            ("verbuendet", "Cad Bane wartet im Schatten. @", "sz_sithk4_bane", [
-                "wann sicht", "kamera b_bane nah",
-                "sag b_bane als Cad Bane | Ein Sith als Babysitter. Der Kunde traut mir wohl nicht.",
+            ("spur", "Banes Signal am Lueftungsschacht.", "sz_sithk4_bane", [
+                "wann sicht", "holo md_cadbane", "kamera holo nah",
+                "sag holo als Cad Bane | Ein Sith als Babysitter. Der Kunde traut mir wohl nicht.",
                 "kamera spieler nah", "sag spieler als Du | Der Kunde traut niemandem.",
-                "kamera b_bane nah", "sag b_bane als Cad Bane | Kluger Mann. Du haeltst die Waechter auf. Ich hole den Kristall.",
+                "kamera holo nah", "sag holo als Cad Bane | Kluger Mann. Du haeltst die Waechter auf. Ich hole den Kristall.", "holoweg",
                 titelz("EINSATZ", "Lenk die Tempelwache ab.")]),
             ("patrouille", "Tempelwaechter auf Rundgang. Nicht gesehen werden.", None, None),
             ("kampf", "Jedi-Ritter vor dem Archiv. Sie spueren dich.", None, None),
-            ("gefangener", "Ein Padawan, gefesselt von Bane. Er hat dich gesehen.", "sz_sithk4_pad", [
+            ("gefangener", "Ein Padawan, gefesselt von Bane. Er hat dich gesehen. #md_jed2|md_jed4|md_zett_jukassa", "sz_sithk4_pad", [
                 "wann sicht", "kamera fig nah",
                 "nur wert sithk1_wahl 2 | sag fig als Tal Rhenn | Du! Aus der Arena! Du hast mich laufen lassen... Warum?",
                 "nur wert sithk1_wahl 2 | kamera spieler nah",
@@ -534,9 +534,9 @@ mission("exil1", "mos_eisley_trap_v1", "Kein Ort zum Verstecken", "c_sgt", KLONE
                 "kamera spieler nah", "sag spieler als Du | Feuchtfarm. Ich verkaufe Wasser.",
                 "kamera fig nah", "sag fig als Klon | Dann verkauf es schnell. Hier wird gleich gesucht.",
                 titelz("EINSATZ", "Kein Aufsehen. Weiter.")]),
-            ("zeuge", "Eine Haendlerin hat das Kind gesehen.", None, None),
+            ("zeuge", "Eine Haendlerin hat das Kind gesehen. #Merchant|Rodian", None, None),
             ("patrouille", "Eine Streife durchsucht die Gassen. Ausser Sicht bleiben.", None, None),
-            ("gefangener", "Das Kind. In einem Hinterhof, hinter Kisten. @", "sz_exil1_kind", [
+            ("gefangener", "Das Kind. In einem Hinterhof, hinter Kisten. #md_youngling|md_youngfem|md_youngling_afri", "sz_exil1_kind", [
                 "wann sicht", "kamera spieler nah",
                 "sag spieler als Ein Kind | Bist du einer von denen? Die mit den weissen Helmen?",
                 "sag spieler als Du | Nein. Ich bin einer von denen, die sie suchen.",
@@ -606,7 +606,7 @@ mission("exil3", "ffa_bespin_city", "Passage nach Bespin", "c_schwester", "md_2n
             "kamera spieler fahrt 4",
             titelz("PASSAGE NACH BESPIN", "Triff Teck Vorrin in der Bar.")]),
         stationen=[
-            ("verbuendet", "Teck Vorrin, Schmuggler. Er wartet. @", "sz_exil3_teck", [
+            ("zeuge", "Teck Vorrin, Schmuggler. Er wartet. #human_merc_key|Merchant", "sz_exil3_teck", [
                 "wann sicht", "kamera fig nah",
                 "sag fig als Teck Vorrin | Fuenftausend. Und keine Fragen, wohin. Du siehst aus wie jemand, der nicht gefragt werden will.",
                 "kamera spieler nah", "sag spieler als Du | Abgemacht. Wann?",
@@ -617,7 +617,7 @@ mission("exil3", "ffa_bespin_city", "Passage nach Bespin", "c_schwester", "md_2n
                 "wann start", "kamera spieler nah",
                 "sag spieler als Du | Teck hat mich verkauft. Oder jemand hat Teck verkauft.",
                 titelz("EINSATZ", "Kaempf dich zur Plattform durch.")]),
-            ("zeuge", "Teck, verletzt hinter einer Kiste. @", "sz_exil3_teck2", [
+            ("zeuge", "Teck, verletzt hinter einer Kiste. #human_merc_key|Merchant", "sz_exil3_teck2", [
                 "wann sicht", "kamera fig nah",
                 "sag fig als Teck Vorrin | Ich hab dich nicht verraten! Sie haben mein Schiff seit Tagen beobachtet!",
                 "sag fig als Teck Vorrin | Da vorne... eine von denen. Rote Klinge. Lauf!",
@@ -655,13 +655,13 @@ mission("exil4", "cavrilhu", "Hondos Preis", "c_hondo", "md_hondo",
                 "sag fig als Pirat | Kaeufer oder Ware? Hondo hat heute beides.",
                 "kamera spieler nah", "sag spieler als Du | Kaeufer.",
                 titelz("EINSATZ", "Hinein zu Hondo.")]),
-            ("gefangener", "Ein Jedi in einer Energiezelle. Jung. Erschoepft. @", "sz_exil4_jedi", [
+            ("gefangener", "Ein Jedi in einer Energiezelle. Jung. Erschoepft. #md_jed6|md_jed8", "sz_exil4_jedi", [
                 "wann sicht", "kamera fig nah",
                 "sag fig als Jedi Ren Talvo | Du bist... einer von uns? Ich dachte, es gibt keine mehr.",
                 "kamera spieler nah", "sag spieler als Du | Ein paar. Wir verstecken uns gut.",
                 titelz("EINSATZ", "Hondo will verhandeln.")]),
             ("patrouille", "Piraten patrouillieren. Unbemerkt bleiben.", None, None),
-            ("alarm", "Ein Kaeufer des Imperiums ist eingetroffen! Die Piraten werden nervoes.", None, None),
+            ("hinterhalt", "Ein Kaeufer des Imperiums ist eingetroffen! Die Piraten werden nervoes.", None, None),
         ],
         zielszene=["blende schwarz 0.4", "kamera c_hondo totale", "blende auf 0.8",
                    "sag c_hondo als Hondo Ohnaka | Ah! Ein Jedi, der einen Jedi kaufen will. Das ist neu. Das ist sehr neu!",
@@ -694,7 +694,7 @@ mission("exil5", "ISF", "Die Festung", "c_gi", "md_inquisitor_rebels|inquisitor"
             ("patrouille", "Klon-Streifen in den Gaengen. Leise.", None, None),
             ("sabotage", "Die Energiezellen der Zellen. Benutzen halten.", None, None),
             ("kampf", "Purge Trooper bewachen den Zellenblock.", None, None),
-            ("gefangener", "Die Jedi. Am Leben. Gerade so. @", "sz_exil5_zellen", [
+            ("gefangener", "Die Jedi. Am Leben. Gerade so. #md_jed9|md_jed4|md_jed1", "sz_exil5_zellen", [
                 "wann sicht", "kamera fig nah",
                 "sag fig als Gefangene Jedi | Ihr seid gekommen... Der Grossinquisitor ist auf dem Weg. Und er ist nicht allein.",
                 titelz("EINSATZ", "Der Grossinquisitor.")]),
@@ -737,7 +737,7 @@ mission("klon1", "the_citadel", "Die letzte Pruefung", "d_brille", "md_clo_212th
         stationen=[
             ("halten", "Uebungsdroiden stroemen heran. Haltet die Stellung!", None, None),
             ("sabotage", "Ein Tor mit Zeitschloss. Benutzen halten.", None, None),
-            ("verbuendet", "Bolt und Sarge warten. Brille fehlt. @", "sz_klon1_trupp", [
+            ("zeuge", "Bolt wartet. Brille fehlt. #md_clo1_jt|md_clo4_rt", "sz_klon1_trupp", [
                 "wann sicht", "kamera fig nah",
                 "sag fig als Bolt | Wick! Brille ist zurueckgefallen. Sein Bein. Der Simulator zaehlt ihn als verwundet.",
                 "sag fig als Bolt | Wenn wir umkehren, laeuft die Zeit ab. Dann fallen wir alle durch.",
@@ -773,9 +773,9 @@ mission("klon2", "duel_geonosis_battle", "Sand von Geonosis", "d_sarge", "md_clo
         stationen=[
             ("halten", "Droidenwellen am Grat. Halten!", None, None),
             ("kampf", "Ein Droidentrupp hat die Flanke durchbrochen.", None, None),
-            ("eskorte", "Ein verwundeter Bruder. Bring ihn zur Sammelstelle.", None, None),
-            ("alarm", "Rueckzugsbefehl! Alle zum Landungsschiff! @", "sz_klon2_befehl", [
-                "wann start", "kamera spieler nah",
+            ("eskorte", "Ein verwundeter Bruder. Bring ihn zur Sammelstelle. #md_clo_212th|md_clo4_rt", None, None),
+            ("spur", "Rueckzugsbefehl! Alle zum Landungsschiff!", "sz_klon2_befehl", [
+                "wann sicht", "kamera spieler nah",
                 "sag spieler als Funkspruch | An alle Einheiten: Sofortiger Rueckzug. Verwundete werden spaeter geborgen. Wiederhole: sofortiger Rueckzug.",
                 "sag spieler als Du | Spaeter heisst nie. Sarge liegt noch draussen.",
                 titelz("EINSATZ", "Sarge liegt verwundet im Graben.")]),
@@ -806,13 +806,13 @@ mission("klon3", "2010_16a", "Landurlaub", "d_embo", "md_embo",
             "kamera spieler fahrt 4",
             titelz("LANDURLAUB", "Folge Embos Spur durch die Unterwelt.")]),
         stationen=[
-            ("zeuge", "Ein Strassenhaendler hat etwas gesehen.", None, None),
+            ("zeuge", "Ein Strassenhaendler hat etwas gesehen. #Rodian|Gran", None, None),
             ("spur", "Bolts Erkennungsmarke im Dreck. @", "sz_klon3_marke", [
                 "wann sicht", "kamera spieler nah",
                 "sag spieler als Du | CT-5512. Bolt. Er hat sie fallen lassen. Absichtlich. Er wusste, dass ich komme.",
                 titelz("EINSATZ", "Tiefer in die Unterwelt.")]),
             ("kampf", "Embos angeheuerte Schlaeger versperren die Gasse.", None, None),
-            ("gefangener", "Bolt, gefesselt. Er grinst. @", "sz_klon3_bolt", [
+            ("gefangener", "Bolt, gefesselt. Er grinst. #md_clo1_jt|md_clo4_rt", "sz_klon3_bolt", [
                 "wann sicht", "kamera fig nah",
                 "sag fig als Bolt | Wusste es. Ein Wissenschaftler will Klone. Lebend. Fuer Tests. Embo ist noch hier.",
                 titelz("EINSATZ", "Embo.")]),
@@ -889,7 +889,7 @@ mission("klon5", "duel_utapau", "Befehl 66", "d_cody", "md_clo_cody|md_clo_212th
         stationen=[
             ("kampf", "Droiden auf der Plattform. Vorruecken!", None, None),
             ("halten", "Superkampfdroiden kontern. Haltet die Linie!", None, None),
-            ("verbuendet", "Bolt winkt dich zu sich. @", "sz_klon5_bolt", [
+            ("zeuge", "Bolt winkt dich zu sich. #md_clo_212th|md_clo4_rt", "sz_klon5_bolt", [
                 "wann sicht", "kamera fig nah",
                 "sag fig als Bolt | Fast vorbei, Wick. Wenn der Krieg aus ist, eroeffnen wir eine Bar. Das Zweiundsiebzig Zwei.",
                 titelz("EINSATZ", "Zu Commander Cody.")]),
@@ -932,17 +932,17 @@ mission("sith2", "2010_16", "Der Pass-Schmied", "e_vell", "ImpOfficer|ImpCommand
             "nur wert sith1_grau 2 | sag spieler als Der Fuenfte Bruder | (Leise, ueber Funk) Ich bin in der Naehe. Wie besprochen. Der Imperator weiss nichts.",
             "holoweg", titelz("DER PASS-SCHMIED", "Triff ISB-Agent Vell.")]),
         stationen=[
-            ("verbuendet", "ISB-Agent Vell wartet in der Gasse. @", "sz_sith2_vell", [
-                "wann sicht", "kamera e_vell nah",
-                "sag e_vell als Agent Vell | Der Faelscher heisst Kaddo. Frueher CT-sieben-irgendwas. Er hat sich den Chip selbst rausgeschnitten.",
-                "sag e_vell als Agent Vell | Ein nervoeser Informant weiss, wo er arbeitet. Bring ihn zum Reden.",
+            ("spur", "Ein ISB-Signal in der Gasse.", "sz_sith2_vell", [
+                "wann sicht", "holo ImpOfficer|ImpCommander", "kamera holo nah",
+                "sag holo als Agent Vell | Der Faelscher heisst Kaddo. Frueher CT-sieben-irgendwas. Er hat sich den Chip selbst rausgeschnitten.",
+                "sag holo als Agent Vell | Ein nervoeser Informant weiss, wo er arbeitet. Bring ihn zum Reden.", "holoweg",
                 titelz("EINSATZ", "Der Informant.")]),
-            ("zeuge", "Der Informant. Er zittert. @", "sz_sith2_info", [
+            ("zeuge", "Der Informant. Er zittert. #Rodian|Gran|human_merc_key", "sz_sith2_info", [
                 "wann sicht", "kamera fig nah",
                 "sag fig als Informant | Ich sag alles! Kaddo arbeitet hinter dem Kraftwerk. Aber... der Agent. Vell. Er war schon gestern dort. Allein.",
                 titelz("EINSATZ", "Zur Werkstatt hinter dem Kraftwerk.")]),
             ("kampf", "Schlaeger bewachen die Werkstatt. Jemand hat sie bezahlt.", None, None),
-            ("gefangener", "Kaddo, der Faelscher. Gefesselt. Von Vell. @", "sz_sith2_kaddo", [
+            ("gefangener", "Kaddo, der Faelscher. Gefesselt. Von Vell. #human_merc_key|Merchant", "sz_sith2_kaddo", [
                 "wann sicht", "kamera fig nah",
                 "sag fig als Kaddo | Vell will meine Liste. Alle Jedi, denen ich Paesse gemacht habe. Er verkauft sie. An Crimson Dawn.",
                 titelz("EINSATZ", "Vell.")]),
@@ -982,7 +982,7 @@ mission("sith3", "ffa_ns_streets", "Die Auktion", "e_trand", "Trandoshan",
                 "sag holo als Ein Bieter von Crimson Dawn | Hunderttausend. Und jeder, der hoeher bietet, wird nicht alt.",
                 "kamera spieler nah", "sag spieler als Du | Maul. Er lebt. Der Imperator wird das wissen wollen.",
                 "holoweg", titelz("EINSATZ", "Zur Buehne.")]),
-            ("gefangener", "Die Jedi in Ketten. Meisterin Ila Shen. @", "sz_sith3_jedi", [
+            ("gefangener", "Die Jedi in Ketten. Meisterin Ila Shen. #md_jed5|md_jed3", "sz_sith3_jedi", [
                 "wann sicht", "kamera fig nah",
                 "sag fig als Ila Shen | Ein Sith. Natuerlich. Bist du Kaeufer oder Henker?",
                 "kamera spieler nah", "sag spieler als Du | Das entscheidest du gleich.",
