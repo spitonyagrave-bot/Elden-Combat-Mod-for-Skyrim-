@@ -10870,10 +10870,10 @@ index 0000000..3e56fc6
 +#include "g_openworld_szene.inc"
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..954f25f
+index 0000000..bcc28ad
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,3467 @@
+@@ -0,0 +1,3484 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -14035,6 +14035,16 @@ index 0000000..954f25f
 +			const char* start = s;
 +			while (*s && len < 159)
 +			{
++				if (s[0] == '\\' && s[1] == 'n')
++				{
++					// v2.42d: "\n" in a text = new line (holonet reports: headline, then the report)
++					s += 2;
++					while (*s == ' ')
++					{
++						s++;
++					}
++					break;
++				}
 +				line[len] = *s;
 +				line[len + 1] = 0;
 +				if (*s == ' ')
@@ -14279,6 +14289,13 @@ index 0000000..954f25f
 +	dt = dt < 0 ? 0 : dt > 100 ? 100 : dt;
 +	bool want = cv->integer && owd_active && !owd_journal && owd_npc >= MAX_CLIENTS && owd_npc < MAX_GENTITIES &&
 +		g_entities[owd_npc].inuse && g_entities[owd_npc].client && g_entities[0].inuse && g_entities[0].client;
++	// v2.42d (Joel 16.12.): the holonet figure stands on the holo pad above the box, not in the world: no camera move
++	extern bool OW_HoloIs(int entnum);
++	extern bool ow_holo_szene;
++	if (want && OW_HoloIs(owd_npc) && !ow_holo_szene)
++	{
++		want = false;
++	}
 +	if (want)
 +	{
 +		const gentity_t* npc = &g_entities[owd_npc];
@@ -14343,10 +14360,10 @@ index 0000000..954f25f
 +}
 diff --git a/code/game/g_openworld_holo.inc b/code/game/g_openworld_holo.inc
 new file mode 100644
-index 0000000..bd4dcee
+index 0000000..8d6739f
 --- /dev/null
 +++ b/code/game/g_openworld_holo.inc
-@@ -0,0 +1,609 @@
+@@ -0,0 +1,673 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: Prototyp Runde 10 (15.12.2026), included at the end of g_openworld_dialog.cpp
@@ -14771,7 +14788,9 @@ index 0000000..bd4dcee
 +// ---------------- cgame side ----------------
 +
 +// cg_players.cpp CG_AddRefEntityWithPowerups: the hologram gets the holo shader; the speaker's model is remembered
-+// for the head frame. Returns true when it added the entity itself.
++// for the head frame and the holo pad. Returns true when it handled the entity itself.
++// v2.42d (Joel 16.12.): the holonet figure is NOT drawn in the world any more. It only shows on the holo pad above the
++// dialogue box (head to foot) and as a head in the frame left of the box. Scene holograms (missions) stay in the world.
 +bool OW_HoloRefEntity(refEntity_t* ent, const gentity_t* gent)
 +{
 +	if (!gent)
@@ -14779,8 +14798,7 @@ index 0000000..bd4dcee
 +		return false;
 +	}
 +	const int n = gent->s.number;
-+	const bool kopf = owd_active && !owd_journal && n == owd_npc && OW_HoloIs(n);
-+	if (!kopf && !OW_HoloIs(n))
++	if (!OW_HoloIs(n))
 +	{
 +		return false;
 +	}
@@ -14788,23 +14806,98 @@ index 0000000..bd4dcee
 +	{
 +		ow_holo_shader = cgi_R_RegisterShader("gfx/ow/holo");
 +	}
-+	if (kopf)
++	ow_head_ref = *ent;
++	ow_head_ref_ent = n;
++	ow_head_ref_time = cg.time;
++	if (!ow_holo_szene)
 +	{
-+		ow_head_ref = *ent;
-+		ow_head_ref_ent = n;
-+		ow_head_ref_time = cg.time;
++		return true; // the holonet: only on the pad (OW_HoloDrawHead)
 +	}
-+	if (OW_HoloIs(n))
-+	{
-+		ent->customShader = ow_holo_shader;
-+		ent->renderfx |= RF_NOSHADOW;
-+		cgi_R_AddRefEntityToScene(ent);
-+		return true;
-+	}
-+	return false;
++	ent->customShader = ow_holo_shader;
++	ent->renderfx |= RF_NOSHADOW;
++	cgi_R_AddRefEntityToScene(ent);
++	return true;
 +}
 +
-+// left of the dialogue box: the speaker's head, big, in blue holo light (mouth moves with the voice)
++namespace
++{
++	// renders the remembered hologram model alone, standing at the origin and facing the camera.
++	// mitte = height (model units, unscaled) the view is centred on, halb = half the visible height,
++	// x,y,w,h = the place on the 640x480 screen
++	void OW_HoloRender(const float mitte, const float halb, const float x, const float y, const float w, const float h)
++	{
++		refEntity_t r = ow_head_ref;
++		r.customShader = ow_holo_shader;
++		r.renderfx |= RF_NOSHADOW;
++		r.renderfx &= ~(RF_THIRD_PERSON | RF_FIRST_PERSON | RF_DEPTHHACK);
++		// stand at the origin, looking along +x (towards the camera), full size
++		const float sc = r.modelScale[0] > 0.05f ? r.modelScale[0] : 1.0f;
++		VectorClear(r.origin);
++		VectorClear(r.oldorigin);
++		VectorClear(r.lightingOrigin);
++		AxisClear(r.axis);
++		r.nonNormalizedAxes = qfalse;
++		VectorSet(r.modelScale, sc, sc, sc);
++		const float hoehe = 2.0f * halb * sc;
++		const float fov_y = 30.0f;
++		const float dist = hoehe * 0.5f / tanf(DEG2RAD(fov_y * 0.5f));
++		refdef_t rd = {};
++		rd.rdflags = RDF_NOWORLDMODEL;
++		VectorSet(rd.vieworg, dist, 0, mitte * sc);
++		const vec3_t ang = { 0, 180, 0 };
++		AnglesToAxis(ang, rd.viewaxis);
++		const float xs = static_cast<float>(cgs.glconfig.vidWidth) / 640.0f, ys = static_cast<float>(cgs.glconfig.vidHeight) / 480.0f;
++		rd.x = static_cast<int>(x * xs);
++		rd.y = static_cast<int>(y * ys);
++		rd.width = static_cast<int>(w * xs);
++		rd.height = static_cast<int>(h * ys);
++		rd.fov_y = fov_y;
++		rd.fov_x = 2.0f * RAD2DEG(atanf(tanf(DEG2RAD(fov_y * 0.5f)) * (w * xs) / (h * ys > 1 ? h * ys : 1)));
++		rd.time = cg.time;
++		cgi_R_ClearScene();
++		cgi_R_AddRefEntityToScene(&r);
++		cgi_R_RenderScene(&rd);
++	}
++
++	// the holo pad: a flat disc drawn as an ellipse of thin lines, cx = middle, y = its middle, rw/rh = radii
++	void OW_HoloPad(const float cx, const float py, const float rw, const float rh)
++	{
++		const vec4_t metall = { 0.13f, 0.15f, 0.18f, 0.95f };
++		const vec4_t rand = { 0.45f, 0.8f, 1.0f, 1.0f };
++		const vec4_t glut = { 0.55f, 0.85f, 1.0f, 0.55f };
++		const int n = 12;
++		for (int i = 0; i < n; i++)
++		{
++			const float t = (i + 0.5f) / n * 2.0f - 1.0f; // -1..1 top to bottom
++			const float hw = rw * sqrtf(1.0f - t * t);
++			const float ry = py + t * rh - rh / n;
++			CG_FillRect(cx - hw, ry, hw * 2.0f, 2.0f * rh / n + 0.5f, metall);
++			CG_FillRect(cx - hw, ry, 1.0f, 2.0f * rh / n + 0.5f, rand);
++			CG_FillRect(cx + hw - 1.0f, ry, 1.0f, 2.0f * rh / n + 0.5f, rand);
++		}
++		CG_FillRect(cx - rw * 0.15f, py - rh, rw * 0.3f, 1.0f, rand);
++		CG_FillRect(cx - rw * 0.15f, py + rh - 1.0f, rw * 0.3f, 1.0f, rand);
++		// the glowing emitter ring in the middle
++		CG_FillRect(cx - rw * 0.55f, py - 0.5f, rw * 1.1f, 1.0f, glut);
++	}
++
++	// the light from the pad up to the figure: thin bands, brighter near the pad
++	void OW_HoloKegel(const float cx, const float unten, const float oben, const float bu, const float bo)
++	{
++		const int n = 16;
++		for (int i = 0; i < n; i++)
++		{
++			const float t = static_cast<float>(i) / n; // 0 bottom .. 1 top
++			const float bw = bu + (bo - bu) * t;
++			const float y = unten - (unten - oben) * (t + 1.0f / n);
++			const vec4_t c = { 0.35f, 0.7f, 1.0f, 0.10f * (1.0f - t) + 0.02f };
++			CG_FillRect(cx - bw * 0.5f, y, bw, (unten - oben) / n + 0.5f, c);
++		}
++	}
++}
++
++// v2.42d (Joel 16.12.): left of the dialogue box the speaker's HEAD in blue holo light; in the middle of the screen,
++// just above the box, a small holo pad with the whole figure (head to foot) as a hologram. Mouth moves with the voice.
 +void OW_HoloDrawHead(const float box_y)
 +{
 +	if (!owd_active || owd_journal || owd_npc < 0 || owd_npc != ow_head_ref_ent || cg.time - ow_head_ref_time > 250 ||
@@ -14816,6 +14909,17 @@ index 0000000..bd4dcee
 +	if (!e->inuse || !e->client || cgs.glconfig.vidWidth <= 0)
 +	{
 +		return;
++	}
++	// eye height of the figure at full size (model units)
++	float auge = 58.0f;
++	{
++		const float sc = ow_head_ref.modelScale[0] > 0.05f ? ow_head_ref.modelScale[0] : 1.0f;
++		const float dz = (e->client->renderInfo.eyePoint[2] - e->currentOrigin[2]) / sc;
++		const float dxy = Distance(e->client->renderInfo.eyePoint, e->currentOrigin);
++		if (dxy < 150.0f && dz > 30.0f && dz < 90.0f)
++		{
++			auge = dz;
++		}
 +	}
 +	extern const char* OW_HoloSender();
 +	const float fx = 4.0f, fy = box_y, fw = 102.0f, fh = 124.0f, bar = 16.0f; // picture + sender line below
@@ -14839,42 +14943,19 @@ index 0000000..bd4dcee
 +		cgi_R_Font_DrawString(static_cast<int>(fx + (fw - tw) / 2), static_cast<int>(fy + fh - bar + 2), snd, blue,
 +			cgs.media.qhFontMedium, -1, s);
 +	}
++	// 1) the head in the frame: centred a little under the eyes, about 22 units of the figure visible
++	OW_HoloRender(auge - 3.0f, 11.0f, fx + 1, fy + 1, fw - 2, fh - bar - 2);
 +
-+	refEntity_t r = ow_head_ref;
-+	r.customShader = ow_holo_shader;
-+	r.renderfx |= RF_NOSHADOW;
-+	// camera in front of the face, looking back at it
-+	vec3_t eye, fwd, cam, look, ang;
-+	VectorCopy(e->client->renderInfo.eyePoint, eye);
-+	if (Distance(eye, e->currentOrigin) > 150.0f)
-+	{
-+		VectorCopy(e->currentOrigin, eye);
-+		eye[2] += 40.0f;
-+	}
-+	const float sc = r.modelScale[0] > 0.05f ? r.modelScale[0] : 1.0f;
-+	const vec3_t yaw_only = { 0, e->client->ps.viewangles[YAW], 0 };
-+	AngleVectors(yaw_only, fwd, nullptr, nullptr);
-+	VectorMA(eye, 30.0f * sc, fwd, cam);
-+	eye[2] += 1.0f * sc; // eyes are about the middle of the head: centred
-+	VectorSubtract(eye, cam, look);
-+	vectoangles(look, ang);
-+
-+	cgi_R_ClearScene();
-+	cgi_R_AddRefEntityToScene(&r);
-+	refdef_t rd = {};
-+	rd.rdflags = RDF_NOWORLDMODEL;
-+	AnglesToAxis(ang, rd.viewaxis);
-+	VectorCopy(cam, rd.vieworg);
-+	const float ph = fh - bar; // picture height
-+	rd.fov_x = 40.0f;
-+	rd.fov_y = 40.0f * ph / fw;
-+	const float xs = static_cast<float>(cgs.glconfig.vidWidth) / 640.0f, ys = static_cast<float>(cgs.glconfig.vidHeight) / 480.0f;
-+	rd.x = static_cast<int>((fx + 1) * xs);
-+	rd.y = static_cast<int>((fy + 1) * ys);
-+	rd.width = static_cast<int>((fw - 2) * xs);
-+	rd.height = static_cast<int>((ph - 2) * ys);
-+	rd.time = cg.time;
-+	cgi_R_RenderScene(&rd);
++	// 2) the pad in the middle of the screen, just above the box, the figure on it head to foot
++	const float figur_h = 110.0f;               // screen height of the figure (of 480)
++	const float pad_y = box_y - 9.0f;            // middle of the pad, a little above the box line
++	const float pad_rw = 34.0f, pad_rh = 5.0f;
++	const float oben = pad_y - figur_h - 4.0f;
++	OW_HoloKegel(320.0f, pad_y, oben, pad_rw * 1.6f, pad_rw * 1.1f);
++	const float ganz = auge * 1.12f + 4.0f;      // head to foot with a little room above the head
++	const float bild_w = figur_h * 0.9f;
++	OW_HoloRender(ganz * 0.5f - 1.0f, ganz * 0.5f, 320.0f - bild_w * 0.5f, oben, bild_w, figur_h + 2.0f);
++	OW_HoloPad(320.0f, pad_y, pad_rw, pad_rh);
 +}
 +
 +// console: ow_holo [droide|mentor|offizier]
