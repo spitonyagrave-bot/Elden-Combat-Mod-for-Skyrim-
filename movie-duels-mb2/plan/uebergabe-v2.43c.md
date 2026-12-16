@@ -36,3 +36,4 @@ Vorlage: Korriban (quests_raven.txt, rm_sith1_stationen.txt, szenen, dialog) + B
 - ow_mission ändert nie ow_aera/ow_fraktion. Wenige NPCs (max 4 gleichzeitig in Missionen), keine Söldnerhorden.
 - Große Bausteine am Stück bauen, Annahmen nennen statt warten. 10/10-Check am Ende.
 - Neuer Thread pro großem Arbeitspaket (Missionen), aber nicht für Kleinkram. Nach jeder Arbeit das Whiteboard (plan/vision-snapshot.md) aktualisieren und bei Vergessen darauf zurückkommen.
+- 16.12. 00:32: mb2-u8.patch im Branch = MB2 v46 (oc3iic 1409227, enthält 9mkguq v2.46b, MB2-Parade).
