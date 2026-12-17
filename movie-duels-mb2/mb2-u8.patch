@@ -353,7 +353,7 @@ index e0c7a90..6b97b4d 100644
  	"${SPDir}/game/wp_stun_baton.cpp"
  	"${SPDir}/game/wp_thermal.cpp"
 diff --git a/code/game/bg_panimate.cpp b/code/game/bg_panimate.cpp
-index 97f7dfc..0eb25ca 100644
+index 97f7dfc..a85e608 100644
 --- a/code/game/bg_panimate.cpp
 +++ b/code/game/bg_panimate.cpp
 @@ -720,6 +720,8 @@ qboolean PM_VelocityForBlockedMove(const playerState_t* ps, vec3_t throw_dir)
@@ -420,7 +420,7 @@ index 97f7dfc..0eb25ca 100644
  			{
  				//strong attack: jump-hack
  				if (pm->ps->clientNum >= MAX_CLIENTS && !PM_ControlledByPlayer())
-@@ -6355,6 +6380,12 @@ extern qboolean PM_InSaberAnim(int anim);
+@@ -6355,6 +6380,13 @@ extern qboolean PM_InSaberAnim(int anim);
  // 1) The invalid bitwise-OR anim exclusion check
  // 2) Parentheses around fatigue flag tests
  //======================================================================
@@ -429,11 +429,12 @@ index 97f7dfc..0eb25ca 100644
 +extern int MB2_SaberBlend(const gentity_t* gent, int anim, int blend_time);
 +extern qboolean MB2_OwnsSwingSpeed(const gentity_t* gent, int anim);
 +extern void MB2_SetPlayedAnim(int anim);
++extern int MB2_SinglePoseMs(const gentity_t* gent, int anim, int dur_ms);
 +
  void PM_SaberStartTransAnim(const int saberAnimLevel,
  	const int anim_in,
  	float* animSpeed,
-@@ -6381,6 +6412,20 @@ void PM_SaberStartTransAnim(const int saberAnimLevel,
+@@ -6381,6 +6413,20 @@ void PM_SaberStartTransAnim(const int saberAnimLevel,
  		return;
  	}
  
@@ -454,24 +455,35 @@ index 97f7dfc..0eb25ca 100644
  	//======================================================================
  	// 1. Base JKA speeds for all modes
  	//======================================================================
-@@ -6820,10 +6865,16 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
- 	const int anim_hold_m_sec = anim_holdless && time_scale_mod == 1.0f
+@@ -6817,13 +6863,26 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+ 	// animSpeed is 1.0 if the frameLerp (ms/frame) is 50 (20 fps).
+ 	const float anim_fps = fabsf(cur_anim.frameLerp);
+ 	const auto anim_dur_m_sec = static_cast<int>((cur_anim.numFrames - 1) * anim_fps / time_scale_mod);
+-	const int anim_hold_m_sec = anim_holdless && time_scale_mod == 1.0f
++	const int mb2_pose_ms = MB2_SinglePoseMs(gent, anim, anim_dur_m_sec); // v48: 1-frame rebound -> MB2 time
++	const int anim_hold_m_sec = mb2_pose_ms > 0 ? mb2_pose_ms
++		: anim_holdless && time_scale_mod == 1.0f
  		? (anim_dur_m_sec > 1 ? anim_dur_m_sec - 1 : anim_fps)
  		: anim_dur_m_sec;
 +	if (set_anim_parts & SETANIM_TORSO)
 +	{
 +		// v36 measurement: what each saber swing really plays
-+		MB2_LogSwingAnim(gent, anim, cur_anim.numFrames * static_cast<int>(anim_fps), time_scale_mod, anim_dur_m_sec);
++		MB2_LogSwingAnim(gent, anim, cur_anim.numFrames * static_cast<int>(anim_fps), time_scale_mod,
++			mb2_pose_ms > 0 ? mb2_pose_ms : anim_dur_m_sec);
 +	}
  	int anim_flags = cur_anim.loopFrames != -1 ? BONE_ANIM_OVERRIDE_LOOP : BONE_ANIM_OVERRIDE_FREEZE;
  	int anim_start = cur_anim.firstFrame;
  	int anim_end = cur_anim.firstFrame + animations[anim].numFrames;
  
 +	blend_time = MB2_SaberBlend(gent, anim, blend_time); // v45: menu "MB2 Combo Smoothing" (100/200/300 ms)
++	if (mb2_pose_ms > blend_time)
++	{
++		blend_time = mb2_pose_ms; // v48: travel into the 1-frame rebound pose over MB2's rebound time
++	}
  	// If We Have A Blend Timer, Add The Blend Flag
  	//----------------------------------------------
  	if (blend_time > 0)
-@@ -6848,7 +6899,7 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+@@ -6848,7 +6907,7 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
  		const int temp = anim_end;
  		anim_end = anim_start;
  		anim_start = temp;
@@ -1222,10 +1234,10 @@ index 9d13a6b..755ecbb 100644
  		if (ent->client->ps.saber[0].Active()
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
 new file mode 100644
-index 0000000..2e84ed0
+index 0000000..ee3e276
 --- /dev/null
 +++ b/code/game/wp_saber_mb2.cpp
-@@ -0,0 +1,3872 @@
+@@ -0,0 +1,3904 @@
 +/*
 +===========================================================================
 +MB2-style saber blocking layer for Movie Duels (SP).
@@ -5097,6 +5109,38 @@ index 0000000..2e84ed0
 +		d->counter_at = 0; // chance gone
 +	}
 +	return qtrue;
++}
++
++// ---------------------------------------------------------------------------
++// v48 (17.12., from Joel's mb2_schlaglog.txt): every saber anim played exactly MB2's time
++// except the blue corner rebounds BOTH_B1_TL/TR/BL/BR: Movie Duels' animation.cfg gives them
++// 1 frame, so they played 0 ms (MB2: 167 ms) and the blade skipped the rebound straight into
++// the next move (229 of 229 logged cases). Now such a 1-frame saber pose is held for MB2's time
++// and blended into over that time, so the blade travels into the rebound like in MB2.
++// g_MB2PoseFix 0 = old behaviour.
++// ---------------------------------------------------------------------------
++int MB2_SinglePoseMs(const gentity_t* gent, const int anim, const int dur_ms)
++{
++	if (dur_ms > 0)
++	{
++		return 0;
++	}
++	static cvar_t* fix = nullptr;
++	if (!fix)
++	{
++		fix = gi.cvar("g_MB2PoseFix", "1", CVAR_ARCHIVE);
++	}
++	if (!fix->integer || !MB2_ExactOn())
++	{
++		return 0;
++	}
++	const int base = PM_StyleSaberAnimToBase(anim);
++	if (!MB2_OwnsSwingSpeed(gent, base))
++	{
++		return 0;
++	}
++	const int want = MB2_ExactMs(base);
++	return want > 0 ? want : 0;
 +}
 diff --git a/code/game/wp_saber_mb2_duel.h b/code/game/wp_saber_mb2_duel.h
 new file mode 100644
