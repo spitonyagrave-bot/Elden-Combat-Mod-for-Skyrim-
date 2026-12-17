@@ -11,7 +11,7 @@ def scene(name, lines):
     S.append("ende")
     S.append("")
 
-LAUFTEXT = {"jedi1": "kampagne_jedi", "sithk1": "kampagne_sithk", "exil1": "kampagne_exil", "klon1": "kampagne_klon", "schueler1": "schuelerin"}
+LAUFTEXT = {"schuelere2": "schuelerin_treue", "jedi1": "kampagne_jedi", "sithk1": "kampagne_sithk", "exil1": "kampagne_exil", "klon1": "kampagne_klon", "schueler1": "schuelerin"}
 
 def mission(w, karte, titel, ziel_kurz, ziel_typen, ziel_name, feind, seite, stationen, intro, zielszene,
             konfront, entscheidung, epilog, ende, freund="", fseite="", duell=True, hp=1500, kapitel="",
@@ -1258,52 +1258,332 @@ mission("schueler2", "mp/ffa_ilum", "Die blutende Ader", "s_rival", "md_8thbroth
             "nur wert schueler2_wahl 1 | sag spieler als Ila Shen | (Ihre Klinge zuendet. Tiefrot.) Er singt nicht mehr. Er schreit. Wie ich.",
             "nur wert schueler2_wahl 2 | sag spieler als Ila Shen | (Sie gibt ihn dir. Langsam.) Wie Ihr wuenscht. Meister.",
             "nur wert schueler2_wahl 3 | sag spieler als Ila Shen | Er wird reden. Der Imperator wird es wissen. Warum habt Ihr das getan?",
-            "befehl wert schueler_missionen =2",
+            "befehl wert schueler_missionen =4",
             "kamera spieler fahrt 4"])),
-        ende=[("dunkel", "Mission erledigt. Neu im Versteck: Lektion 3 (Klingenform). Der Imperator wird bald rufen.")])
+        ende=[("dunkel", "Mission erledigt. Ilas Klinge blutet jetzt aus eigenem Kristall. Naechste Spur ueber das Holonetz: Murkhana.")])
 
-mission("schueler3", "duel_emperor", "Die Regel der Zwei", "s_sid", SIDIOUS,
-        "Darth Sidious", ROYAL, "imperium", kapitel=K, duell=False,
-        intro=("Der Imperator ruft dich in seinen Thronsaal. Allein. Er weiss von Ila.", [
-            "blende schwarz 0.5", f"holo {SIDIOUS}", "kamera holo nah", "blende auf 1.5",
-            "sag holo als Darth Sidious | Du hast etwas, das dir nicht zusteht. Eine Schuelerin. Komm zu mir. Und bring sie mit.",
-            "holoweg",
+# =====================================================================================
+# v2.50 (Joel 17.12., Lore-Pruefung + Begleiter-Design): Ila Shen, etwa 9 BBY. Offiziell Kandidatin des Inquisitoriums
+# (gefaelschte Akte), gerufen ueber einen verschluesselten Unterraumkanal des Inquisitoriums (das ISB hoert alles andere
+# mit). Ihre Eradicator-Ruestung ist eine geborgene Sith-Reliquie mit Tarn-Abzeichen. Hoechstens 4 Gegner gleichzeitig,
+# benannte Figuren hoechstens einmal. Reihenfolge (wert schueler_missionen danach):
+# schueler1 (1) -> schueler4 Works (2) -> schuelere1 Echo (3) -> schueler2 Ilum (4) -> schueler5 Murkhana (5)
+# -> schuelere2 Rivalitaet (6) -> schueler6 Firrhana (7) -> schueler7 Ziost (8) -> schueler8 Nur (9) -> schueler3 Blick (10)
+# Karten: Ersatzkarten aus Joels Ordner, wo es den Ort nicht gibt (im Text ehrlich als Schauplatz benannt).
+# =====================================================================================
+K = "Deine Schuelerin"
+SEKDROIDE = "NRSD|NRSD_RED|NRSD_blue"
+SOELDNER = "human_merc|human_merc_key|Rodian|Weequay"
+ISBTRUPP = "ST_Officer|stormtrooper|NRSD"
+SITHDROIDE = "mark2|mark1|NRSD_RED"
+ELITE = "ST_shock|stormtrooper"
+
+mission("schueler4", "impfact", "Schatten in The Works", "s_archiv", "ImpWorker|Prisoner|human_merc",
+        "Archivar Dolen Vesk", SOELDNER, "bande", kapitel=K, hp=500,
+        intro=("Coruscant, The Works: Ein Archivar verkauft Inquisitoriums-Akten. Auch Ilas gefaelschte.", [
+            "blende schwarz 0.5", "kamera spieler hoch", "blende auf 1.5",
             "befehl schueler nah",
             "kamera spieler nah",
-            "sag spieler als Ila Shen | Er weiss es. Natuerlich weiss er es. (Leise.) Meister... was wird er verlangen?",
+            "sag spieler als Ila Shen | Meister. Ein Archivar namens Vesk handelt mit Akten des Inquisitoriums. Meine ist dabei. Die falsche.",
+            "sag spieler als Du | Wer die falsche Akte kennt, kennt die echte. Er darf sie nicht weitergeben.",
+            "sag spieler als Ila Shen | Er hat zwei Soeldner. Mehr kann er sich nicht leisten.",
             "kamera spieler fahrt 4",
-            titelz("DIE REGEL DER ZWEI", "Die Rotgardisten pruefen dich auf dem Weg zum Thron.")]),
+            titelz("SCHATTEN IN THE WORKS", "Finde den Archivar in der Fabrik.")]),
         stationen=[
-            ("kampf", "Rotgardisten. Sie schweigen. Sie kaempfen. #" + ROYAL, None, None),
-            ("halten", "Mehr Gardisten treten aus den Nischen. #" + ROYAL, None, None),
+            ("spur", "Ein Datenstick im Kuehlwasser. Vesks Zeichen. @", "sz_schueler4_spur", [
+                "wann sicht", "kamera spieler nah",
+                "sag spieler als Ila Shen | Er war hier. Er hat Angst. Er laesst Dinge fallen.",
+                titelz("EINSATZ", "Folge ihm tiefer in die Fabrik.")]),
+            ("kampf", "Vesks Soeldner. Zwei Mann, gut bezahlt, schlecht gelaunt. #" + SOELDNER, None, None),
         ],
-        zielszene=["blende schwarz 0.4", "kamera s_sid totale", "blende auf 0.8",
-                   "sag s_sid als Darth Sidious | Zwei gibt es. Nicht mehr, nicht weniger. Ein Meister, um die Macht zu verkoerpern. Ein Schueler, um sie zu begehren.",
-                   "sag s_sid als Darth Sidious | Du bist MEIN Schueler. Sie ist eine zu viel.",
-                   titelz("EINSATZ", "Der Imperator wartet auf deine Antwort.")],
-        konfront=("Toete sie. Hier. Vor meinen Augen.", []),
+        zielszene=["blende schwarz 0.4", "kamera s_archiv totale", "blende auf 0.8",
+                   "sag s_archiv als Archivar Dolen Vesk | Bitte! Ich habe nur kopiert, nicht gelesen! (Er sieht Ila.) ...Doch. Ich habe gelesen.",
+                   titelz("EINSATZ", "Der Archivar.")],
+        konfront=("Die Akten gehen an den Hoechstbietenden. Ihr koennt mitbieten.", ["(Klinge zuenden.)", "Wir bieten dein Leben."]),
+        entscheidung=("(Vesk liegt am Boden. Die Akten blinken auf seinem Datapad. Ila wartet.)", [
+            ("(Ihn hinrichten.) Niemand liest die Akte noch einmal.", "wert schueler4_wahl =1; schueler treueplus 2; moral -3; stirbt s_archiv"),
+            ("(Ihn dem ISB uebergeben.) Soll das ISB sich mit ihm beschaeftigen. Die Akte loeschen wir vorher.", "wert schueler4_wahl =2; schueler lichtplus 1; moral -1; abgang"),
+        ], "Vesk ist besiegt. Was geschieht mit ihm?"),
+        epilog=("Ila spricht.", epi("schueler4", "dunkel", [
+            "blende schwarz 0.6", "kamera spieler nah", "blende auf 1",
+            "nur wert schueler4_wahl 1 | sag spieler als Ila Shen | Sauber. Keine Akte, kein Zeuge. So lehrt man es im Inquisitorium, oder?",
+            "nur wert schueler4_wahl 2 | sag spieler als Ila Shen | Das ISB wird ihn ausquetschen. Er wird nichts Wahres mehr wissen. Klug, Meister.",
+            "befehl wert schueler_missionen =2",
+            "kamera spieler fahrt 4"])),
+        ende=[("dunkel", "Ilas Tarnung haelt. Naechste Meldung ueber das Holonetz.")])
+
+mission("schuelere1", "JKG_ImperialBase", "Echo der Umerziehung", "s_horch", "ST_Officer|ImpOfficer|stormtrooper",
+        "Leutnant Varo Kess", SEKDROIDE, "imperium", kapitel=K + " (Treue 1)", duell=False,
+        intro=("Ein Horchposten des Imperiums hat Ilas Signal aufgefangen. Sie hat heimlich alte Jedi gerufen.", [
+            "blende schwarz 0.5", "kamera spieler hoch", "blende auf 1.5",
+            "kamera spieler nah",
+            "sag spieler als Du | (Ein Holo-Mitschnitt, aufgefangen vom Horchposten.) \"...hier spricht Ila Shen. Wenn noch jemand vom Orden lebt...\"",
+            "sag spieler als Du | Sie hat sie gerufen. Die Jedi. Ueber MEINEN Kanal.",
+            "kamera spieler fahrt 4",
+            titelz("ECHO DER UMERZIEHUNG", "Hol dir den Mitschnitt, bevor er das ISB erreicht.")]),
+        stationen=[
+            ("kampf", "Sicherheitsdroiden. Sie sind auf das Signal programmiert. #" + SEKDROIDE, None, None),
+            ("terminal", "Die Aufzeichnung im Horchposten. Benutzen halten zum Loeschen. @", "sz_schuelere1_band", [
+                "wann fertig", "befehl schueler nah", "kamera spieler nah",
+                "sag spieler als Ila Shen | (Sie steht ploetzlich hinter dir.) Ihr habt es gehoert. (Pause.) Niemand hat geantwortet, Meister. Niemand.",
+                titelz("EINSATZ", "Der Offizier hat eine Kopie.")]),
+        ],
+        zielszene=["blende schwarz 0.4", "kamera s_horch totale", "blende auf 0.8",
+                   "sag s_horch als Leutnant Varo Kess | Eine Kandidatin des Inquisitoriums, die Jedi ruft. Das ISB wird mir einen Orden geben.",
+                   titelz("EINSATZ", "Leutnant Kess.")],
+        konfront=("Die Kopie geht in einer Stunde raus. Es sei denn, ihr macht mir ein Angebot.", []),
         entscheidung=("", [
-            ("(Ila toeten.) Wie Ihr befehlt, mein Meister.", "wert schueler3_wahl =1; moral -5"),
-            ("(Luegen.) Sie bedeutet nichts. Sie ist nur ein Werkzeug.", "braucht wert schueler_treue 3; wert schueler3_wahl =2; schueler treueplus 3; moral -2"),
-            ("(Luegen.) Sie bedeutet nichts. Sie ist nur ein Werkzeug.", "braucht nicht wert schueler_treue 3; wert schueler3_wahl =4; moral -2"),
-            ("Nein. Sie gehoert mir.", "wert schueler3_wahl =3; wert sidious_trotz =1; schueler treueplus 2; moral -1"),
-        ], "Der Imperator will Ilas Tod."),
-        epilog=("Der Imperator.", epi("schueler3", "dunkel", [
-            "blende schwarz 0.6", "kamera s_sid nah", "blende auf 1",
-            "nur wert schueler3_wahl 1 | sag spieler als Ila Shen | (Sie sieht dich an. Sie versteht.) Meister... nein...",
-            "nur wert schueler3_wahl 1 | blende schwarz 1",
-            "nur wert schueler3_wahl 1 | befehl schueler toeten",
-            "nur wert schueler3_wahl 1 | blende auf 1",
-            "nur wert schueler3_wahl 1 | sag s_sid als Darth Sidious | Gut. Sehr gut. Jetzt bist du wirklich mein.",
-            "nur wert schueler3_wahl 2 | sag s_sid als Darth Sidious | Ein Werkzeug. (Er laechelt.) Dann benutze es. Und zerbrich es, wenn es stumpf wird.",
-            "nur wert schueler3_wahl 2 | sag spieler als Ila Shen | (Leise, als er sich abwendet) Ich habe verstanden, Meister. Ich bin nichts. Fuer ihn.",
-            "nur wert schueler3_wahl 4 | sag spieler als Ila Shen | (Sie tritt vor und kniet vor dem Thron.) Nichts? Dann diene ich dem, der mich etwas nennt. Mein Imperator.",
-            "nur wert schueler3_wahl 4 | sag s_sid als Darth Sidious | Eine Schuelerin, die ihren Meister verraet. Genau wie es sein soll. Komm, Kind.",
-            "nur wert schueler3_wahl 4 | befehl schueler weg; wert schueler =0; wert schueler_sidious =1",
-            "nur wert schueler3_wahl 3 | sag s_sid als Darth Sidious | (Lange Stille. Dann ein trockenes Lachen.) Trotz. Das gefaellt mir. Fuer jetzt. Lord Vader wird es sich merken.",
+            ("(Kess toeten. Dann zu Ila.) Du hast dich verraten. Noch einmal, und du stirbst.", "wert schuelere1_wahl =1; schueler treueplus -1; schueler lichtplus -2; moral -3; stirbt s_horch"),
+            ("(Kess toeten. Dann zu Ila.) Ich verstehe es. Aber sie haben nicht geantwortet. Ich schon.", "wert schuelere1_wahl =2; schueler treueplus 3; schueler lichtplus 1; moral -2; stirbt s_horch"),
+            ("(Kess laufen lassen.) Sende die Kopie an die Jedi statt ans ISB. Mal sehen, wer kommt.", "wert schuelere1_wahl =3; schueler treueplus 1; wert schueler_koeder =1; moral -1; abgang"),
+        ], "Leutnant Kess hat eine Kopie."),
+        epilog=("Ila spricht.", epi("schuelere1", "dunkel", [
+            "blende schwarz 0.6", "befehl schueler nah", "kamera spieler nah", "blende auf 1",
+            "nur wert schuelere1_wahl 1 | sag spieler als Ila Shen | (Sie senkt den Kopf.) Ja, Meister. Es wird nicht wieder geschehen.",
+            "nur wert schuelere1_wahl 2 | sag spieler als Ila Shen | (Lange Stille.) Ihr habt geantwortet. (Leise.) Danke.",
+            "nur wert schuelere1_wahl 3 | sag spieler als Ila Shen | Ein Koeder. Mit meiner Stimme. (Sie lacht freudlos.) Dann sollen sie kommen.",
             "befehl wert schueler_missionen =3",
             "kamera spieler fahrt 4"])),
-        ende=[("dunkel", "Die Regel der Zwei ist entschieden.")])
+        ende=[("dunkel", "Treue, Stufe 1: Ila weiss jetzt, wem sie gehoert. Neu im Versteck: Lektion 3 (Klingenform).")])
+
+mission("schueler5", "byss_outpost", "Funkstille auf Murkhana", "s_isb", "ST_Officer|ImpOfficer|ImpCommander",
+        "ISB-Agentin Maran Tyce", ISBTRUPP, "imperium", kapitel=K, hp=700,
+        intro=("Murkhana (Schauplatz: ein Aussenposten im Regen): Eine ISB-Agentin wertet Inquisitoriums-Funk aus.", [
+            "blende schwarz 0.5", "kamera spieler hoch", "blende auf 1.5",
+            "befehl schueler nah", "kamera spieler nah",
+            "sag spieler als Ila Shen | Agentin Tyce hat unseren Kanal entschluesselt. Halb. Noch eine Woche, und sie hat alles.",
+            "sag spieler als Du | Dann bekommt sie keine Woche.",
+            "kamera spieler fahrt 4",
+            titelz("FUNKSTILLE AUF MURKHANA", "Finde die Funkstation der Agentin.")]),
+        stationen=[
+            ("kampf", "Ein ISB-Trupp mit Sicherheitsdroide. #" + ISBTRUPP, None, None),
+            ("terminal", "Die Funkprotokolle. Benutzen halten, Ila kopiert sie. @", "sz_schueler5_log", [
+                "wann fertig", "kamera spieler nah",
+                "sag spieler als Ila Shen | Alles da. Unsere Rufe, ihre Notizen. (Sie zoegert.) Und Namen von Rebellenzellen. Sehr viele Namen.",
+                titelz("EINSATZ", "Die Agentin.")]),
+        ],
+        zielszene=["blende schwarz 0.4", "kamera s_isb totale", "blende auf 0.8",
+                   "sag s_isb als ISB-Agentin Maran Tyce | Inquisitoren, die ihren eigenen Kanal verstecken. Ich wusste, dass da etwas faul ist.",
+                   titelz("EINSATZ", "Agentin Tyce.")],
+        konfront=("Ihr toetet mich, und das ISB schickt zehn wie mich.", ["(Klinge zuenden.)", "Dann toeten wir zehn."]),
+        entscheidung=("(Tyce kniet. Ila haelt die Protokolle. Sie sieht dich an.)", [
+            ("(Tyce eliminieren und alles loeschen.)", "wert schueler5_wahl =1; schueler treueplus 1; moral -3; stirbt s_isb"),
+            ("(Tyce eliminieren. Die Rebellen-Namen an die Rebellen schicken, als Warnung.)", "wert schueler5_wahl =2; schueler lichtplus 2; schueler treueplus 1; moral 1; stirbt s_isb"),
+        ], "Agentin Tyce ist besiegt."),
+        epilog=("Ila spricht.", epi("schueler5", "dunkel", [
+            "blende schwarz 0.6", "kamera spieler nah", "blende auf 1",
+            "nur wert schueler5_wahl 1 | sag spieler als Ila Shen | Funkstille. Wie es sein soll.",
+            "nur wert schueler5_wahl 2 | sag spieler als Ila Shen | Ihr habt die Rebellen gewarnt. (Sie mustert dich.) Ich werde nicht fragen, warum.",
+            "befehl wert schueler_missionen =5",
+            "kamera spieler fahrt 4"])),
+        ende=[("dunkel", "Der Kanal ist wieder sicher.")])
+
+mission("schuelere2", "duel_coruscantlp", "Rivalitaet im Orden", "s_fuenf", "md_5thbrother|md_inquisitor_rebels|inquisitor",
+        "Der Fuenfte Bruder", PURGE, "imperium", kapitel=K + " (Treue 2)", hp=2000,
+        intro=("Ila sendet einen Notruf von einer Landeplattform. Der Fuenfte Bruder hat sie gestellt.", [
+            "blende schwarz 0.5", "kamera spieler hoch", "blende auf 1.5",
+            "kamera spieler nah",
+            "sag spieler als Ila Shen | (Notruf, verrauscht) Meister! Der Fuenfte Bruder. Er sagt, meine Akte riecht falsch. Er hat Purge Trooper dabei. Bitte.",
+            "sag spieler als Du | Halt durch. Ich komme.",
+            "befehl schueler nah",
+            "kamera spieler fahrt 4",
+            titelz("RIVALITAET IM ORDEN", "Erreiche die Landeplattform.")]),
+        stationen=[
+            ("kampf", "Purge Trooper riegeln die Plattform ab. #" + PURGE, None, None),
+        ],
+        zielszene=["blende schwarz 0.4", "kamera s_fuenf totale", "blende auf 0.8",
+                   "sag s_fuenf als Der Fuenfte Bruder | Eine Kandidatin, die nirgends ausgebildet wurde. Ein Meister, der sie versteckt. Der Grossinquisitor wird das hoeren wollen.",
+                   titelz("EINSATZ", "Der Fuenfte Bruder.")],
+        konfront=("Tritt zur Seite. Sie gehoert dem Orden.", ["(Klinge zuenden.)", "Sie gehoert mir."]),
+        entscheidung=("(Der Fuenfte Bruder kniet. Er wird leben, er ist zu wichtig. Aber wie verlaesst er diese Plattform?)", [
+            ("(Ila) Gib ihm eine Narbe, die er nie vergisst.", "wert schuelere2_wahl =1; schueler treueplus 3; moral -2; abgang"),
+            ("(Selbst) Sag deinem Grossinquisitor: Die Akte ist echt. Und jetzt geh.", "wert schuelere2_wahl =2; schueler treueplus 2; moral -1; abgang"),
+            ("(Ihn demuetigen.) Knie, bis wir weg sind.", "wert schuelere2_wahl =3; schueler treueplus 1; moral -2; abgang"),
+        ], "Der Fuenfte Bruder ist besiegt. Er muss leben."),
+        epilog=("Ila spricht.", epi("schuelere2", "dunkel", [
+            "blende schwarz 0.6", "befehl schueler nah", "kamera spieler nah", "blende auf 1",
+            "sag spieler als Ila Shen | Ihr seid gekommen. Fuer mich. Gegen einen von ihnen.",
+            "nur wert schuelere2_wahl 1 | sag spieler als Ila Shen | Er wird mich hassen. Gut. Dann weiss er, wer ich bin.",
+            "nur wert schuelere2_wahl 2 | sag spieler als Ila Shen | Ihr luegt fuer mich. (Sie nickt langsam.) Das merke ich mir.",
+            "befehl wert schueler_missionen =6",
+            "kamera spieler fahrt 4"])),
+        ende=[("dunkel", "Treue, Stufe 2: Ila weiss jetzt, dass du fuer sie kaempfst.")])
+
+mission("schueler6", "duel_dantooine_enclave", "Asche von Firrhana", "s_jedi", "~kotor+jedi|md_jed15|md_jed9|Jedi",
+        "Jedi-Ritter Aren Solus", SITHDROIDE, "bande", kapitel=K, hp=1800,
+        intro=("Firrhana (Schauplatz: eine verfallene Jedi-Enklave): Ein Jedi-Ritter versteckt sich. Ein Kopfgeldjaeger hat ihn gesehen.", [
+            "blende schwarz 0.5", "kamera spieler hoch", "blende auf 1.5",
+            "befehl schueler nah", "kamera spieler nah",
+            "sag spieler als Du | Diesmal nicht ich. Du. Dein erster Jedi. Allein.",
+            "sag spieler als Ila Shen | (Ihre Hand an der Klinge zittert nicht.) Ich bin bereit.",
+            "kamera spieler fahrt 4",
+            titelz("ASCHE VON FIRRHANA", "Finde den Jedi in den Ruinen.")]),
+        stationen=[
+            ("gefangener", "Der Kopfgeldjaeger, der den Jedi verraten hat. Er will sein Geld. #Trandoshan|human_merc_key @", "sz_schueler6_zeuge", [
+                "wann sicht", "kamera fig nah",
+                "sag fig als Kopfgeldjaeger | Da drin. Der Jedi. Ich hab ihn zuerst gefunden, also krieg ich die Praemie, klar?",
+                titelz("EINSATZ", "Der Zeuge hat alles gesehen.")]),
+            ("kampf", "Alte Wachdroiden der Enklave. Sie schuetzen ihn noch. #" + SITHDROIDE, None, None),
+        ],
+        zielszene=["blende schwarz 0.4", "kamera s_jedi totale", "blende auf 0.8",
+                   "sag s_jedi als Jedi-Ritter Aren Solus | Ila Shen. Ich habe dich im Tempel gesehen. Als Kind. Du hast Steine schweben lassen.",
+                   "sag spieler als Ila Shen | Das Kind ist tot.",
+                   titelz("EINSATZ", "Ila gegen den Jedi. Du greifst nur ein, wenn sie faellt.")],
+        konfront=("Dann bring es zu Ende, wenn du kannst.", ["(Zuruecktreten. Ila kaempft, du sicherst.)", "(Gemeinsam angreifen.)"]),
+        entscheidung=("(Der Jedi liegt sterbend im Staub. Er will noch etwas sagen. Der Kopfgeldjaeger sieht von der Tuer aus zu.)", [
+            ("(Ihn sprechen lassen.)", "wert schueler6_wahl =1; schueler lichtplus 2; schueler treueplus -1; moral 1; stirbt s_jedi"),
+            ("(Zu Ila) Beende es. Und dann den Zeugen.", "wert schueler6_wahl =2; schueler treueplus 3; schueler lichtplus -2; moral -4; stirbt s_jedi"),
+        ], "Der Jedi ist besiegt."),
+        epilog=("Ila spricht.", epi("schueler6", "dunkel", [
+            "blende schwarz 0.6", "befehl schueler nah", "kamera spieler nah", "blende auf 1",
+            "nur wert schueler6_wahl 1 | sag spieler als Ila Shen | Er sagte: \"Es ist nie zu spaet.\" (Pause.) Er hat sich geirrt. Oder?",
+            "nur wert schueler6_wahl 2 | sag spieler als Ila Shen | Zwei. Der Jedi und der Zeuge. (Sie steckt die Klinge weg.) Es war leichter, als ich dachte.",
+            "befehl wert schueler_missionen =7",
+            "kamera spieler fahrt 4"])),
+        ende=[("dunkel", "Ila hat ihren ersten Jedi besiegt.")])
+
+mission("schueler7", "(x-sith)TEMPLE_v4", "Schrein von Ziost", "s_raeuber", "human_merc_key|Rodian|human_merc",
+        "Grabraeuberin Sel Mardo", SITHDROIDE, "bande", kapitel=K, hp=800,
+        intro=("Ziost (Schauplatz: ein Sith-Tempel): Eine Grabraeuberin hat einen Schrein geoeffnet. Etwas Altes ist wach.", [
+            "blende schwarz 0.5", "kamera spieler hoch", "blende auf 1.5",
+            "befehl schueler nah", "kamera spieler nah",
+            "sag spieler als Ila Shen | Hier ist die Macht kalt, Meister. Kalt und hungrig. Die Ruestung, die ich trage, stammt aus so einem Ort.",
+            "kamera spieler fahrt 4",
+            titelz("SCHREIN VON ZIOST", "Finde den geoeffneten Schrein.")]),
+        stationen=[
+            ("kampf", "Sith-Waechterdroiden, aus tausendjaehrigem Schlaf geweckt. #" + SITHDROIDE, None, None),
+            ("terminal", "Eine Inschrift im Schrein. Verbotenes Wissen. Benutzen halten. @", "sz_schueler7_schrift", [
+                "wann fertig", "kamera spieler nah",
+                "sag spieler als Ila Shen | Das ist eine Technik. Wie man einem Gegner die Kraft aus dem Leib zieht. (Sie sieht dich an.) Lasst Ihr mich lesen?",
+                titelz("EINSATZ", "Die Grabraeuberin hat den Rest.")]),
+        ],
+        zielszene=["blende schwarz 0.4", "kamera s_raeuber totale", "blende auf 0.8",
+                   "sag s_raeuber als Grabraeuberin Sel Mardo | Ich war zuerst hier! Das Holocron gehoert mir! ...Ihr seid keine Haendler, oder?",
+                   titelz("EINSATZ", "Sel Mardo.")],
+        konfront=("Bleibt weg! Ich weiss, wie man diese Droiden aufweckt!", ["(Klinge zuenden.)", "Zu spaet."]),
+        entscheidung=("(Mardo flieht ohne das Holocron. Ila haelt es in den Haenden. Es fluestert.)", [
+            ("(Das Wissen mit ihr teilen.) Lies. Wir lernen es zusammen.", "wert schueler7_wahl =1; schueler treueplus 3; schueler lichtplus -2; moral -2; abgang"),
+            ("(Es behalten.) Das ist nichts fuer dich. Noch nicht.", "wert schueler7_wahl =2; schueler treueplus -1; moral -1; abgang"),
+        ], "Das Holocron gehoert euch."),
+        epilog=("Ila spricht.", epi("schueler7", "dunkel", [
+            "blende schwarz 0.6", "befehl schueler nah", "kamera spieler nah", "blende auf 1",
+            "nur wert schueler7_wahl 1 | sag spieler als Ila Shen | (Sie liest, lange.) Die Jedi haben das verbrannt, wo sie es fanden. Jetzt weiss ich, warum.",
+            "nur wert schueler7_wahl 2 | sag spieler als Ila Shen | Noch nicht. (Sie wiederholt es leise.) Dann warte ich. Aber nicht ewig.",
+            "befehl wert schueler_missionen =8",
+            "kamera spieler fahrt 4"])),
+        ende=[("dunkel", "Das Holocron von Ziost ist in deinem Besitz.")])
+
+mission("schueler8", "mp_Imp_Exec", "Inspektion im Zentralhangar", "s_kurier", "rebel2|Prisoner|human_merc",
+        "Kurierin des Verborgenen Pfads", "stormtrooper|ST_Officer", "bande", kapitel=K, hp=600,
+        intro=("Nur (Schauplatz: ein Hangar der Flotte): Der Grossinquisitor inspiziert Ila. Eine Kurierin des Verborgenen Pfads ist an Bord.", [
+            "blende schwarz 0.5", "holo md_inquisitor_rebels|inquisitor", "kamera holo nah", "blende auf 1.5",
+            "sag holo als Der Grossinquisitor | Die Kandidatin Shen. Ich habe viel ueber sie gehoert. Heute will ich sie sehen. Bei der Arbeit.",
+            "holoweg",
+            "befehl schueler nah", "kamera spieler nah",
+            "sag spieler als Ila Shen | Er beobachtet jeden Schritt. Wenn ich zoegere, sind wir beide tot.",
+            "kamera spieler fahrt 4",
+            titelz("INSPEKTION IM ZENTRALHANGAR", "Finde die Kurierin.")]),
+        stationen=[
+            ("kampf", "Die Begleiter der Kurierin, in Uniformen der Flotte. #stormtrooper|ST_Officer", None, None),
+        ],
+        zielszene=["blende schwarz 0.4", "kamera s_kurier totale", "blende auf 0.8",
+                   "sag s_kurier als Kurierin | Keinen Schritt naeher! (Sie zieht einen Techniker vor sich, den Blaster an seiner Schlaefe.) Ich nehme ihn mit!",
+                   "sag spieler als Ila Shen | (Leise) Meister... der Techniker...",
+                   titelz("EINSATZ", "Die Kurierin hat eine Geisel.")],
+        konfront=("Ein Schritt, und er stirbt!", ["(Angreifen.)", "(Ila ansehen.)"]),
+        entscheidung=("(Die Kurierin ist besiegt. Die Geisel lebt noch. Ila hat einen Moment gezoegert. Der Grossinquisitor hat es gesehen.)", [
+            ("(Den gnadenlosen Schlag befehlen.) Ila. Beide. Jetzt.", "wert schueler8_wahl =1; schueler treueplus -1; schueler lichtplus -2; wert gi_respekt =1; moral -4; stirbt s_kurier"),
+            ("(Ihr Zoegern decken.) Ich habe ihr befohlen zu warten. Die Kurierin lebt, fuer das Verhoer.", "wert schueler8_wahl =2; schueler treueplus 3; schueler lichtplus 1; moral -1; abgang"),
+        ], "Die Kurierin ist besiegt."),
+        epilog=("Der Grossinquisitor.", epi("schueler8", "dunkel", [
+            "blende schwarz 0.6", "holo md_inquisitor_rebels|inquisitor", "kamera holo nah", "blende auf 1",
+            "nur wert schueler8_wahl 1 | sag holo als Der Grossinquisitor | Effizient. Die Kandidatin wird im Orden aufgenommen. Lord Vader wird zufrieden sein.",
+            "nur wert schueler8_wahl 2 | sag holo als Der Grossinquisitor | Ein Verhoer. Wie umsichtig. (Er laechelt.) Ich werde es mir merken. Und sie auch.",
+            "holoweg",
+            "befehl schueler nah", "kamera spieler nah",
+            "nur wert schueler8_wahl 2 | sag spieler als Ila Shen | Ihr habt fuer mich gelogen. Vor IHM. (Leise.) Ich gehe mit Euch, wohin Ihr wollt.",
+            "nur wert schueler8_wahl 1 | sag spieler als Ila Shen | (Sie wischt sich das Blut von der Ruestung.) Bestanden. Meister.",
+            "befehl wert schueler_missionen =9",
+            "kamera spieler fahrt 4"])),
+        ende=[("dunkel", "Die Inspektion ist vorbei. Bald ruft der Imperator.")])
+
+mission("schueler3", "mp_ImpClass1_SD", "Blick des Imperators", "s_garde", ROYAL,
+        "Rotgardist", ELITE, "imperium", kapitel=K + " (Treue 3)", hp=1600,
+        intro=("An Bord der Devastator, kurz vor Lord Vaders Pruefung: Der Imperator meldet sich. Er weiss von Ila.", [
+            "blende schwarz 0.5", f"holo {SIDIOUS}", "kamera holo nah", "blende auf 1.5",
+            "sag holo als Darth Sidious | Eine Kandidatin des Inquisitoriums, die nie im Inquisitorium war. Wie ungewoehnlich.",
+            "sag holo als Darth Sidious | Mein Gardist ist bei dir an Bord. Er wird mir berichten, was er sieht. Zeig ihm, wem sie gehoert.",
+            "holoweg",
+            "befehl schueler nah", "kamera spieler nah",
+            "sag spieler als Ila Shen | Er weiss es. Natuerlich weiss er es. (Leise.) Meister. Was wird er sehen?",
+            "kamera spieler fahrt 4",
+            titelz("BLICK DES IMPERATORS", "Der Gardist wartet auf der Bruecke.")]),
+        stationen=[
+            ("kampf", "Elite-Sturmtruppen des Imperators. Zeugen. #" + ELITE, None, None),
+        ],
+        zielszene=["blende schwarz 0.4", "kamera s_garde totale", "blende auf 0.8",
+                   "sag s_garde als Rotgardist | (Schweigt. Dann hebt er die Lanze.) Der Imperator sieht durch meine Augen.",
+                   titelz("EINSATZ", "Der Rotgardist.")],
+        konfront=("(Der Gardist sagt nichts mehr. Er greift an.)", ["(Kaempfen.)"]),
+        entscheidung=("(Der Gardist kniet. Sein Komlink ist noch offen. Ila steht neben dir. Was sieht der Imperator?)", [
+            ("(Inszenierter Schlag: Ila verstossen, vor dem Komlink.) Du bist nichts. Verschwinde. (Leise: Versteck. Warte auf mich.)", "wert schueler3_wahl =1; schueler treueplus 2; wert schueler_tarnung =1; moral -2; abgang"),
+            ("(Gemeinsam die Zeugen toeten.) Dann soll er nichts sehen. Und wir zwei stuerzen die Sith.", "braucht wert schueler_treue 3; wert schueler3_wahl =2; wert schueler_pakt =1; schueler treueplus 4; moral -4; stirbt s_garde"),
+            ("(Gemeinsam die Zeugen toeten.) Dann soll er nichts sehen. Und wir zwei stuerzen die Sith.", "braucht nicht wert schueler_treue 3; wert schueler3_wahl =4; moral -3; stirbt s_garde"),
+            ("(Ila toeten.) Wie der Imperator es will.", "wert schueler3_wahl =3; moral -5; stirbt s_garde"),
+        ], "Der Gardist ist besiegt."),
+        epilog=("Der Imperator.", epi("schueler3", "dunkel", [
+            "blende schwarz 0.6", "befehl schueler nah", "kamera spieler nah", "blende auf 1",
+            "nur wert schueler3_wahl 1 | sag spieler als Ila Shen | (Ueber den verschluesselten Kanal, Stunden spaeter) Ich bin im Versteck. Er hat es geglaubt, Meister. Ich fast auch.",
+            "nur wert schueler3_wahl 1 | befehl schueler versteck",
+            "nur wert schueler3_wahl 2 | sag spieler als Ila Shen | (Sie nimmt deine Hand. Kurz. Fest.) Zwei. Wie es die Regel will. Nur nicht die zwei, die er meint.",
+            "nur wert schueler3_wahl 4 | sag spieler als Ila Shen | Stuerzen? Mit Euch? (Sie tritt zurueck.) Nein. Ich gehe zu dem, der ohnehin gewinnt.",
+            "nur wert schueler3_wahl 4 | befehl schueler weg; wert schueler =0; wert schueler_sidious =1",
+            "nur wert schueler3_wahl 3 | sag spieler als Ila Shen | (Sie sieht dich an. Sie versteht.) Meister... nein...",
+            "nur wert schueler3_wahl 3 | blende schwarz 1",
+            "nur wert schueler3_wahl 3 | befehl schueler toeten",
+            "nur wert schueler3_wahl 3 | blende auf 1",
+            f"nur wert schueler3_wahl 3 | holo {SIDIOUS}",
+            "nur wert schueler3_wahl 3 | sag holo als Darth Sidious | Gut. Sehr gut. Jetzt bist du wirklich mein.",
+            "nur wert schueler3_wahl 3 | holoweg",
+            "befehl wert schueler_missionen =10",
+            "kamera spieler fahrt 4"])),
+        ende=[("dunkel", "Treue, Stufe 3: Der Blick des Imperators ist vorbei. Lord Vaders Pruefung wartet (Sith-Kampagne).")])
+
+# =====================================================================================
+# v2.50 (P2 #13, Set-Piece mit Uhr): "Der Traktorstrahl" - Jedi im Exil, Todesstern. 5 Minuten, dann ist es zu spaet.
+# =====================================================================================
+K = "Kampagne Jedi im Exil"
+mission("exil6", "ffa_deathstar", "Der Traktorstrahl", "e_neun", "md_9thsister|md_inquisitor_rebels|inquisitor",
+        "Die Neunte Schwester", STURM, "imperium", kapitel=K, hp=2000,
+        intro=("Todesstern: Dein Schiff haengt im Traktorstrahl. Fuenf Minuten, bis die Garnison den Hangar stuermt.", [
+            "blende schwarz 0.5", "kamera spieler hoch", "blende auf 1.5",
+            "kamera spieler nah",
+            "sag spieler als Du | Der Strahl haelt uns fest. Die Steuerung ist irgendwo ueber dem Schacht.",
+            "befehl film uhr 300",
+            "kamera spieler fahrt 4",
+            titelz("DER TRAKTORSTRAHL", "Schalte den Traktorstrahl ab, bevor die Uhr ablaeuft.")]),
+        stationen=[
+            ("kampf", "Sturmtruppen im Korridor. #" + STURM, None, None),
+            ("sabotage", "Die Strahlsteuerung ueber dem Abgrund. Benutzen halten. @", "sz_exil6_strahl", [
+                "wann fertig", "befehl film uhr aus", "kamera spieler nah",
+                "sag spieler als Du | Strahl aus. Jetzt nur noch zurueck zum Schiff.",
+                "befehl film uhr 180",
+                titelz("EINSATZ", "Drei Minuten bis zum Start. Jemand steht im Weg.")]),
+        ],
+        zielszene=["blende schwarz 0.4", "kamera e_neun totale", "blende auf 0.8", "befehl film uhr aus",
+                   "sag e_neun als Die Neunte Schwester | Ein Jedi, der sich selbst in den Todesstern zieht. Das erspart mir die Reise.",
+                   titelz("EINSATZ", "Die Neunte Schwester.")],
+        konfront=("Dein Schiff bleibt hier. Und du auch.", ["(Klinge zuenden.)", "Wir werden sehen."]),
+        entscheidung=("(Die Neunte Schwester kniet. Hinter ihr heulen die Alarme. Das Schiff wartet.)", [
+            ("(Sie liegen lassen und zum Schiff rennen.)", "wert exil6_wahl =1; moral 2; abgang"),
+            ("(Ihre Klinge mitnehmen. Sie soll nie wieder jagen.)", "wert exil6_wahl =2; moral 1; abgang"),
+        ], "Die Neunte Schwester ist besiegt."),
+        epilog=("Flucht.", epi("exil6", "hell", [
+            "blende schwarz 0.6", "kamera spieler hoch", "blende auf 1",
+            "sag spieler als Du | Los, los, los! (Das Schiff reisst sich los, Turbolaser streifen die Huelle.)",
+            "nur wert exil6_wahl 2 | sag spieler als Du | (Die Inquisitoren-Klinge liegt auf dem Sitz neben dir. Sie ist kalt.)",
+            "kamera spieler fahrt 4"])),
+        ende=[("hell", "Entkommen. Der Todesstern ist kein Gefaengnis fuer dich.")])
 
 import os
 os.makedirs(OUT, exist_ok=True)
