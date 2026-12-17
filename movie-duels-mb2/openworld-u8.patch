@@ -419,10 +419,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..ad4fc25
+index 0000000..1025116
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,11207 @@
+@@ -0,0 +1,11268 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -493,6 +493,9 @@ index 0000000..ad4fc25
 +bool OWR_Ruhe();
 +bool OWR_StoryLaeuft();
 +const char* OWR_HeuteHierZusatz();
++void OWLD_Frame(gentity_t* player); // v2.53 g_openworld_landung.inc
++bool OWLD_Konsole(const char* cmd);
++bool OWLD_Laeuft();
 +void OWG_Frame(gentity_t* player); // v2.46 Gefaengnis (g_openworld_gefaengnis.inc)
 +void OWG_MapInit();
 +void OWSch_Frame(gentity_t* player); // v2.47 Schueler (g_openworld_schueler.inc)
@@ -2327,12 +2330,15 @@ index 0000000..ad4fc25
 +	const ow_syn_t ow_syn[] = {
 +		{ "hutten", "Hutten-Kartell", "Hutten", OW_SEITE_HUTTEN, 7, "Weequay|Weequay2", "Weequay|Weequay2" }, // v2.40d (Joel: too many Gamorreans on Nar Shaddaa): Gamorreans only at Jabba's palace (list)
 +		{ "pykes", "Pyke-Syndikat", "Pykes", OW_SEITE_BANDE, 7, "PykeA|PykeC|Rodian", "PykeC|PykeA|Rodian2" },
-+		{ "blacksun", "Black Sun", "Black Sun", OW_SEITE_BANDE, 7, "human_merc_key|human_merc", "human_merc" },
++		{ "blacksun", "Black Sun", "Black Sun", OW_SEITE_BANDE, 7, "~falleen|human_merc_key|human_merc", "human_merc" },
 +		{ "deathwatch", "Death Watch", "Death Watch", OW_SEITE_BANDE, 1, "md_mando_dw|slk_dw_mando", "slk_dw_mando|md_mando_dw" },
 +		{ "kollektiv", "Schattenkollektiv", "Mauls Kollektiv", OW_SEITE_BANDE, 1, "md_mando_maul|md_mando_maul2", "md_mando_maul2|md_mando_maul" },
 +		{ "nachtfalken", "Bo-Katans Nachtfalken", "Nachtfalken", OW_SEITE_BANDE, 7, "war_mando|md_mando_dw", "war_mando|md_mando_dw" },
 +		{ "superkommandos", "Imperiale Super-Kommandos", "Super-Kommandos", OW_SEITE_BANDE, 6, "md_mando_maul3", "md_mando_maul3" },
-+		{ "crimsondawn", "Crimson Dawn", "Crimson Dawn", OW_SEITE_BANDE, 6, "human_merc_key|human_merc", "human_merc|dev_merc" },
++		// v2.53 (Joel: Crimson Dawn and Black Sun looked the same): own figures of the game by name part (~crimson, ~dryden,
++		// ~qira, ~vos); the old merc only when the game has none of them (missing names are dropped)
++		{ "crimsondawn", "Crimson Dawn", "Crimson Dawn", OW_SEITE_BANDE, 6, "~crimson|~dryden|~qira|human_merc_key|human_merc",
++			"~crimson|~dryden|human_merc|dev_merc" },
 +		{ "piraten", "Piraten", "Piraten", OW_SEITE_BANDE, 7, "Weequay2|Weequay", "Weequay|human_merc" },
 +	};
 +	constexpr int OW_SYN_N = static_cast<int>(sizeof ow_syn / sizeof ow_syn[0]);
@@ -2424,13 +2430,61 @@ index 0000000..ad4fc25
 +		return OW_SynEra(s) ? OW_SynEinflussVon(ow_syn_karte_key, s, ow_syn_start[s]) : -1;
 +	}
 +
++	// v2.53 (Whiteboard 2, "vier klare Gesichter", Joel: the other syndicates can not be told apart): only the clear
++	// faces rule a turf. Clone Wars: Hutten, Pykes, Death Watch, Mauls Kollektiv. Empire: Hutten, Pykes, Crimson Dawn,
++	// Mandalorian clans (Nachtfalken). The others stay in the background (cartel missions, story): their influence counts
++	// for the face they belong to (Black Sun -> Kollektiv in the Clone Wars (Shadow Collective) / Crimson Dawn later,
++	// Piraten -> Hutten), the Imperial Super Commandos rule nothing. ow_syndikate_alle 1 = old behaviour.
++	bool OW_SynGesicht(const int s)
++	{
++		if (gi.cvar("ow_syndikate_alle", "0", CVAR_ARCHIVE)->integer)
++		{
++			return true;
++		}
++		const char* k = ow_syn[s].key;
++		return !Q_stricmp(k, "hutten") || !Q_stricmp(k, "pykes") || !Q_stricmp(k, "deathwatch") || !Q_stricmp(k, "kollektiv") ||
++			!Q_stricmp(k, "crimsondawn") || !Q_stricmp(k, "nachtfalken");
++	}
++
++	int OW_SynGesichtVon(const int s)
++	{
++		const char* k = ow_syn[s].key;
++		if (!Q_stricmp(k, "blacksun"))
++		{
++			const int z = OW_SynIdx(OW_SynEraBit() == 1 ? "kollektiv" : "crimsondawn");
++			return OW_SynEra(z) ? z : -1;
++		}
++		if (!Q_stricmp(k, "piraten"))
++		{
++			return OW_SynIdx("hutten");
++		}
++		return -1;
++	}
++
 +	int OW_SynHerrNeu()
 +	{
-+		int best = -1, bv = 24; // under 25 nobody really controls a map
++		int sum[OW_SYN_N];
++		for (int s = 0; s < OW_SYN_N; s++)
++		{
++			sum[s] = -1;
++		}
 +		for (int s = 0; s < OW_SYN_N; s++)
 +		{
 +			const int v = OW_SynEinfluss(s);
-+			if (v > bv)
++			if (v < 0)
++			{
++				continue;
++			}
++			// folded into its face only when that face is on this map too (otherwise it keeps its own turf)
++			const int g = OW_SynGesicht(s) ? s : OW_SynGesichtVon(s);
++			const int z = g >= 0 && OW_SynEinfluss(g) >= 0 ? g : s;
++			sum[z] = (sum[z] < 0 ? 0 : sum[z]) + v;
++		}
++		int best = -1, bv = 24; // under 25 nobody really controls a map
++		for (int s = 0; s < OW_SYN_N; s++)
++		{
++			const int v = sum[s] > 100 ? 100 : sum[s];
++			if (v > bv && OW_SynEra(s))
 +			{
 +				bv = v;
 +				best = s;
@@ -2552,7 +2606,7 @@ index 0000000..ad4fc25
 +		{
 +			ow_type_t& t = ow_types[ow_num_types];
 +			memset(&t, 0, sizeof t);
-+			Q_strncpyz(t.name, ow_syn[ow_syn_herr].typen, sizeof t.name);
++			Q_strncpyz(t.name, OW_Aufloesen(ow_syn[ow_syn_herr].typen), sizeof t.name); // v2.53 "~name"
 +			int w = ow_total_weight * hv / 250;
 +			t.weight = w < 2 ? 2 : w;
 +			t.role = OW_WACHE;
@@ -2568,7 +2622,7 @@ index 0000000..ad4fc25
 +		for (int s = 0; s < OW_SYN_N; s++)
 +		{
 +			const int v = OW_SynEinfluss(s);
-+			if (s != ow_syn_herr && v > rv && hv - v < 20)
++			if (s != ow_syn_herr && v > rv && hv - v < 20 && OW_SynGesicht(s)) // v2.53: only the clear faces fight for a turf
 +			{
 +				rv = v;
 +				rival = s;
@@ -2582,7 +2636,7 @@ index 0000000..ad4fc25
 +			{
 +				ow_type_t& t = ow_types[ow_num_types];
 +				memset(&t, 0, sizeof t);
-+				Q_strncpyz(t.name, ow_syn[who[g]].kaempfer, sizeof t.name);
++				Q_strncpyz(t.name, OW_Aufloesen(ow_syn[who[g]].kaempfer), sizeof t.name); // v2.53 "~name"
 +				t.weight = 1;
 +				t.role = OW_TRUPP;
 +				t.era = OW_ERA_ALLE;
@@ -8545,6 +8599,7 @@ index 0000000..ad4fc25
 +		OWR_Frame(&g_entities[0]); // v2.52 Welt-Regisseur: Vorrang, Ruhefenster, Haken, Folgezeile (self-throttled)
 +		if (!OWMP_Aktiv()) // v2.51: on a trial map you are alone (no world scenes, apprentice, reactions)
 +		{
++			OWLD_Frame(&g_entities[0]); // v2.53 landing (ship + camera), landing guards, turf voices, heat
 +			OWW_Frame(&g_entities[0]); // v2.43 Weltszenen director (self-throttled)
 +			OWG_Frame(&g_entities[0]); // v2.46 Gefaengnis (self-throttled)
 +			OWSch_Frame(&g_entities[0]); // v2.47 Schueler (self-throttled)
@@ -9036,6 +9091,10 @@ index 0000000..ad4fc25
 +	if (OW_HoloKonsole(cmd))
 +	{
 +		return true; // Prototyp Runde 10: ow_holo
++	}
++	if (OWLD_Konsole(cmd)) // v2.53 ow_landung_test
++	{
++		return true;
 +	}
 +	if (OWW_Konsole(cmd))
 +	{
@@ -10270,7 +10329,8 @@ index 0000000..ad4fc25
 +	if (!Q_stricmp(what, "mitglied"))
 +	{
 +		const int m = OW_SynMitglied();
-+		return !Q_stricmp(arg, "irgendein") ? m >= 0 : m >= 0 && m == OW_SynIdx(arg);
++		return !Q_stricmp(arg, "irgendein") ? m >= 0 : !Q_stricmp(arg, "herr") ? m >= 0 && m == ow_syn_herr // v2.53 landing guards
++			: m >= 0 && m == OW_SynIdx(arg);
 +	}
 +	if (!Q_stricmp(what, "kontrolle"))
 +	{
@@ -10467,7 +10527,7 @@ index 0000000..ad4fc25
 +
 +const char* OW_SynTypen(const int s, const bool kaempfer)
 +{
-+	return s >= 0 && s < OW_SYN_N ? (kaempfer ? ow_syn[s].kaempfer : ow_syn[s].typen) : "human_merc";
++	return s >= 0 && s < OW_SYN_N ? OW_Aufloesen(kaempfer ? ow_syn[s].kaempfer : ow_syn[s].typen) : "human_merc"; // v2.53 "~name"
 +}
 +
 +int OW_SynRivaleVon(const int s, const unsigned seed)
@@ -11630,12 +11690,13 @@ index 0000000..ad4fc25
 +#include "g_openworld_p2.inc" // v2.50 Uhr, dunkle Seite, Vision
 +#include "g_openworld_pruefung.inc" // v2.51 Macht-Pruefungen (Sith-Akademie, Jedi-Tempel)
 +#include "g_openworld_regie.inc" // v2.52 Welt-Regisseur (Mega-Report der KI-Analysen)
++#include "g_openworld_landung.inc" // v2.53 Landung, Landewache, Revier-Stimmen, Hitze, Schiff
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..9a1597f
+index 0000000..39dbee1
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,3632 @@
+@@ -0,0 +1,3640 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -12643,6 +12704,14 @@ index 0000000..9a1597f
 +			else if (!Q_stricmp(w1, "pruefung"))
 +			{
 +				OWMP_Befehl(w2, w3, npc_num); // v2.51 Macht-Pruefungen
++			}
++			else if (!Q_stricmp(w1, "schiff"))
++			{
++				extern const char* OWLD_Befehl(const char* w2, const char* w3); // v2.53 g_openworld_landung.inc
++				if (const char* fb = OWLD_Befehl(w2, w3))
++				{
++					OWD_Feedback(fb);
++				}
 +			}
 +			else if (!Q_stricmp(w1, "haken"))
 +			{
@@ -15270,10 +15339,10 @@ index 0000000..9a1597f
 +#include "g_openworld_film.inc" // v2.49 (Joel 17.12.): P1 Film-Gefuehl + Stabilitaet
 diff --git a/code/game/g_openworld_film.inc b/code/game/g_openworld_film.inc
 new file mode 100644
-index 0000000..466ba22
+index 0000000..bc41833
 --- /dev/null
 +++ b/code/game/g_openworld_film.inc
-@@ -0,0 +1,561 @@
+@@ -0,0 +1,563 @@
 +// ======================================================================
 +// v2.49 (Joel 17.12.2026, Expertenrunde 14/15, P1): FILM-GEFUEHL + STABILITAET
 +// Included at the end of g_openworld_dialog.cpp (game + cgame are one module in single player).
@@ -15431,6 +15500,7 @@ index 0000000..466ba22
 +	{
 +		return;
 +	}
++	gi.cvar_set("ow_landung_jetzt", "1"); // v2.53: the ship lands on the next map (g_openworld_landung.inc)
 +	if (!OWF_Cvar("ow_hyperraum", "1")->integer || owf_hyper)
 +	{
 +		gi.SendConsoleCommand(va("maptransition %s\n", karte));
@@ -15520,6 +15590,7 @@ index 0000000..466ba22
 +	datei("openworld/spielstand.txt", 20000);
 +	datei("openworld/szenen_protokoll.txt", 12000);
 +	datei("openworld/welt_protokoll.txt", 12000); // v2.52 why world scenes wait
++	datei("openworld/landung_protokoll.txt", 6000); // v2.53 landing (ship, guards, heat)
 +	datei("openworld/npc_liste.txt", 60000);
 +	fileHandle_t f = 0;
 +	gi.FS_FOpenFile("openworld/bericht.txt", &f, FS_WRITE);
@@ -17140,6 +17211,811 @@ index 0000000..e8899ea
 +int OWQ_JDetail(const char* name, owj_row_t* rows, int max);
 +int OWQ_JDinge(char out[][48], int max);
 +bool OWQ_JIsTracked(const char* name);
+diff --git a/code/game/g_openworld_landung.inc b/code/game/g_openworld_landung.inc
+new file mode 100644
+index 0000000..e6900fe
+--- /dev/null
++++ b/code/game/g_openworld_landung.inc
+@@ -0,0 +1,799 @@
++// ======================================================================
++// v2.53 (Joel 17.12.2026, Whiteboard 2 "Ankunft und Unterwelt"). Included at the end of g_openworld.cpp after
++// g_openworld_regie.inc (same unit: spawner, syndicates, world scenes, director).
++//
++// 1. LANDUNG (Joel 17.12. 09:27: "die Animation des Fliegers, der langsam runterkommt und landet, danach wechselt die
++//    Kamera auf dich in der Open World"): after a hyperspace jump a ship comes down slowly on a free place with open
++//    sky near the arrival point and lands. The camera watches it from beside the player, then moves behind the player
++//    and gives control back. The ship stays parked there for this visit. Use skips. No open sky / no room = no ship.
++//    Model: an existing map model of the game (md3), checked on disk; its size is read from the file itself.
++//    Console: ow_landung 0 off, ow_landung_modell PATH (own md3), ow_landung_test (play it here now).
++// 2. LANDEWACHE: on a map ruled by a syndicate, two of its people wait at the landed ship (landing fee = protection
++//    money of this map, so no collector comes after paying). Members of the ruling syndicate are waved through.
++// 3. REVIER-STIMMEN: the ruling syndicate's guards say a line when the player walks past (at most every 40 s).
++// 4. HITZE: with a bounty on you, Spice in the bag or a law faction that hates you, a checkpoint may wait for you after
++//    the quiet window of the arrival (once per visit, chance by heat). Uses the world scene "Kontrolle".
++// 5. SCHIFF: $r5 (the droid's report of the last mission, wanted level, apprentice) and "schiff route 1|2|3"
++//    (smuggling run from the ship: safe/normal/hot, payout and checkpoint risk).
++// Everything writes into openworld/landung_protokoll.txt (also in the report file).
++// ======================================================================
++
++extern void SetClientViewAngle(gentity_t* ent, vec3_t angle);
++extern void CGCam_Enable();
++extern void CGCam_Disable();
++extern void CGCam_SetPosition(vec3_t org);
++extern void CGCam_SetAngles(vec3_t ang);
++extern void CGCam_Move(vec3_t dest, float duration);
++bool OWW_HitzeKontrolle(const gentity_t* player, const char* grund); // g_openworld_welt.inc (v2.53)
++
++namespace
++{
++	enum { OWLD_AUS = 0, OWLD_WARTE, OWLD_SINKT, OWLD_STEHT, OWLD_ZUM_SPIELER, OWLD_FERTIG };
++
++	struct owld_t
++	{
++		int phase;
++		int t0, phase_t;
++		int ent;          // the ship entity (-1 none)
++		vec3_t pad;       // floor point under the ship's middle
++		vec3_t top;       // where the descent starts
++		float yaw0, yaw1;
++		vec3_t mins, maxs; // model bounds (md3 frame 0)
++		vec3_t cam;
++		bool kamera;
++		int start_um;     // level.time the landing may begin
++		char modell[MAX_QPATH];
++	};
++	owld_t owld;
++	int owld_last_time = 0;
++	bool owld_prot_neu = true;
++	int owld_prot_n = 0;
++
++	// landing guards + voices + heat
++	bool owld_wachen_gesetzt = false;
++	int owld_stimme_next = 0;
++	int owld_hitze_um = 0;      // 0 = decided / nothing to do
++	bool owld_hitze_gewuerfelt = false;
++
++	const float OWLD_SINK_MS = 7000.0f;
++	const int OWLD_STEH_MS = 1300;
++	const int OWLD_MOVE_MS = 1400;
++
++	void OWLD_Prot(const char* text)
++	{
++		if (owld_prot_n >= 60)
++		{
++			return;
++		}
++		fileHandle_t f = 0;
++		gi.FS_FOpenFile("openworld/landung_protokoll.txt", &f, owld_prot_neu ? FS_WRITE : FS_APPEND);
++		if (!f)
++		{
++			return;
++		}
++		owld_prot_neu = false;
++		owld_prot_n++;
++		const char* z = va("%s %6.1fs %s\r\n", level.mapname, static_cast<float>(level.time) / 1000.0f, text);
++		gi.FS_Write(z, static_cast<int>(strlen(z)), f);
++		gi.FS_FCloseFile(f);
++	}
++
++	int OWLD_LeseInt(const unsigned char* b, const int o)
++	{
++		return static_cast<int>(static_cast<unsigned>(b[o]) | static_cast<unsigned>(b[o + 1]) << 8 |
++			static_cast<unsigned>(b[o + 2]) << 16 | static_cast<unsigned>(b[o + 3]) << 24);
++	}
++
++	float OWLD_LeseFloat(const unsigned char* b, const int o)
++	{
++		const int i = OWLD_LeseInt(b, o);
++		float f;
++		memcpy(&f, &i, sizeof f);
++		return f;
++	}
++
++	// the size of an md3 model, read from the file (header "IDP3", frame 0 bounds). false = not there / no md3
++	bool OWLD_Md3Groesse(const char* pfad, vec3_t mins, vec3_t maxs)
++	{
++		unsigned char* buf = nullptr;
++		const long len = gi.FS_ReadFile(pfad, reinterpret_cast<void**>(&buf));
++		if (len <= 0 || !buf)
++		{
++			return false;
++		}
++		bool ok = false;
++		if (len >= 108 && buf[0] == 'I' && buf[1] == 'D' && buf[2] == 'P' && buf[3] == '3')
++		{
++			const int frames = OWLD_LeseInt(buf, 76);
++			const int ofs = OWLD_LeseInt(buf, 92);
++			if (frames > 0 && ofs > 0 && ofs + 24 <= len)
++			{
++				for (int k = 0; k < 3; k++)
++				{
++					mins[k] = OWLD_LeseFloat(buf, ofs + k * 4);
++					maxs[k] = OWLD_LeseFloat(buf, ofs + 12 + k * 4);
++				}
++				ok = maxs[0] > mins[0] && maxs[1] > mins[1] && maxs[2] > mins[2] && maxs[0] - mins[0] < 4000.0f &&
++					maxs[1] - mins[1] < 4000.0f && maxs[2] - mins[2] < 2000.0f;
++			}
++		}
++		gi.FS_FreeFile(buf);
++		return ok;
++	}
++
++	// which ship: Empire era on the dark side = Lambda shuttle, otherwise the game's shuttle; own model by cvar
++	bool OWLD_ModellWahl()
++	{
++		const char* eigen = gi.cvar("ow_landung_modell", "", CVAR_ARCHIVE)->string;
++		const int aera = ow_aera ? ow_aera->integer : 1;
++		const bool imp = aera != 1 && OW_PlayerSide() != 1;
++		const char* liste[6];
++		int n = 0;
++		if (eigen[0])
++		{
++			liste[n++] = eigen;
++		}
++		if (imp)
++		{
++			liste[n++] = "models/map_objects/cinematics/imp_shuttle.md3";
++		}
++		liste[n++] = "models/map_objects/cinematics/shuttle.md3";
++		liste[n++] = "models/map_objects/imp_mine/shuttle.md3";
++		liste[n++] = "models/map_objects/imp_detention/transport.md3";
++		for (int i = 0; i < n; i++)
++		{
++			if (OWLD_Md3Groesse(liste[i], owld.mins, owld.maxs))
++			{
++				Q_strncpyz(owld.modell, liste[i], sizeof owld.modell);
++				return true;
++			}
++			OWLD_Prot(va("Modell fehlt oder ist kein md3: %s", liste[i]));
++		}
++		return false;
++	}
++
++	// a free place with open sky for the ship near the player
++	bool OWLD_PlatzSuchen(const gentity_t* pl)
++	{
++		const float hx = (owld.maxs[0] - owld.mins[0]) * 0.5f, hy = (owld.maxs[1] - owld.mins[1]) * 0.5f;
++		const float halb = (hx > hy ? hx : hy) * 0.8f; // a little smaller than the model: wings may stick out
++		const float hoch = owld.maxs[2] - owld.mins[2];
++		const float rad = sqrtf(hx * hx + hy * hy);
++		vec3_t bmin = { -halb, -halb, 0 }, bmax = { halb, halb, hoch * 0.8f };
++		const float abst[3] = { rad + 160.0f, rad + 320.0f, rad + 520.0f };
++		const int start = Q_irand(0, 15);
++		for (const float d : abst)
++		{
++			for (int k = 0; k < 16; k++)
++			{
++				const float w = static_cast<float>((start + k) % 16) * (M_PI * 2.0f / 16.0f);
++				vec3_t c = { pl->currentOrigin[0] + d * cosf(w), pl->currentOrigin[1] + d * sinf(w), pl->currentOrigin[2] + 48.0f };
++				// the way there must be free (no ship behind a wall)
++				trace_t tr;
++				vec3_t auge;
++				VectorCopy(pl->currentOrigin, auge);
++				auge[2] += 48.0f;
++				gi.trace(&tr, auge, nullptr, nullptr, c, pl->s.number, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
++				if (tr.fraction < 1.0f || tr.startsolid)
++				{
++					continue;
++				}
++				// floor
++				vec3_t unten;
++				VectorCopy(c, unten);
++				unten[2] -= 400.0f;
++				gi.trace(&tr, c, nullptr, nullptr, unten, ENTITYNUM_NONE, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
++				if (tr.fraction >= 1.0f || tr.startsolid || tr.plane.normal[2] < 0.85f || fabs(tr.endpos[2] - pl->currentOrigin[2]) > 140.0f)
++				{
++					continue;
++				}
++				vec3_t boden;
++				VectorCopy(tr.endpos, boden);
++				if (OW_InSperre(boden))
++				{
++					continue;
++				}
++				// open sky: straight up at least 900 units free (or the sky itself)
++				vec3_t oben;
++				VectorCopy(boden, oben);
++				oben[2] += 3000.0f;
++				vec3_t a;
++				VectorCopy(boden, a);
++				a[2] += 16.0f;
++				gi.trace(&tr, a, nullptr, nullptr, oben, ENTITYNUM_NONE, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
++				const float frei = tr.endpos[2] - boden[2];
++				const bool himmel = tr.fraction >= 1.0f || (tr.surfaceFlags & SURF_SKY);
++				if (!himmel || frei < 900.0f)
++				{
++					continue;
++				}
++				// the whole ship fits on the way down
++				const float sh = frei - hoch - 40.0f < 1400.0f ? frei - hoch - 40.0f : 1400.0f;
++				if (sh < 700.0f)
++				{
++					continue;
++				}
++				vec3_t von, bis;
++				VectorCopy(boden, von);
++				von[2] += sh;
++				VectorCopy(boden, bis);
++				bis[2] += 8.0f;
++				gi.trace(&tr, von, bmin, bmax, bis, ENTITYNUM_NONE, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
++				if (tr.startsolid || tr.allsolid || tr.fraction < 0.98f)
++				{
++					continue;
++				}
++				// not on top of a figure
++				gentity_t* liste[MAX_GENTITIES];
++				vec3_t amin = { boden[0] - halb, boden[1] - halb, boden[2] }, amax = { boden[0] + halb, boden[1] + halb, boden[2] + hoch };
++				const int nn = gi.EntitiesInBox(amin, amax, liste, MAX_GENTITIES);
++				bool belegt = false;
++				for (int j = 0; j < nn && !belegt; j++)
++				{
++					belegt = liste[j]->client != nullptr;
++				}
++				if (belegt)
++				{
++					continue;
++				}
++				VectorCopy(boden, owld.pad);
++				VectorCopy(boden, owld.top);
++				owld.top[2] += sh;
++				return true;
++			}
++		}
++		return false;
++	}
++
++	void OWLD_SchiffSetzen(const float h, const float yaw)
++	{
++		if (owld.ent < MAX_CLIENTS)
++		{
++			return;
++		}
++		gentity_t* e = &g_entities[owld.ent];
++		vec3_t p;
++		VectorCopy(owld.pad, p);
++		p[2] += h - owld.mins[2]; // the model's floor on the ground
++		G_SetOrigin(e, p);
++		const vec3_t ang = { 0, yaw, 0 };
++		G_SetAngles(e, ang);
++		gi.linkentity(e);
++	}
++
++	void OWLD_SchiffMitte(vec3_t out)
++	{
++		if (owld.ent >= MAX_CLIENTS)
++		{
++			VectorCopy(g_entities[owld.ent].currentOrigin, out);
++			out[2] += (owld.mins[2] + owld.maxs[2]) * 0.5f;
++		}
++		else
++		{
++			VectorCopy(owld.pad, out);
++		}
++	}
++
++	void OWLD_Blick(const vec3_t cam, const vec3_t ziel)
++	{
++		vec3_t d, ang;
++		VectorSubtract(ziel, cam, d);
++		vectoangles(d, ang);
++		CGCam_SetAngles(ang);
++	}
++
++	void OWLD_KameraAus()
++	{
++		if (owld.kamera)
++		{
++			owld.kamera = false;
++			if (!OWZ_Laeuft())
++			{
++				CGCam_Disable(); // a cutscene that took over keeps its own camera
++			}
++		}
++		gentity_t* pl = &g_entities[0];
++		if (pl->inuse)
++		{
++			pl->flags &= ~FL_NOTARGET;
++		}
++	}
++
++	// the parked ship keeps people from spawning inside it (the walk net ignores the model)
++	void OWLD_Sperre()
++	{
++		if (ow_num_sperren >= OW_MAX_SPERREN)
++		{
++			return;
++		}
++		const float hx = (owld.maxs[0] - owld.mins[0]) * 0.5f, hy = (owld.maxs[1] - owld.mins[1]) * 0.5f;
++		const float r = (hx > hy ? hx : hy) + 32.0f;
++		ow_sperre_min[ow_num_sperren][0] = owld.pad[0] - r;
++		ow_sperre_min[ow_num_sperren][1] = owld.pad[1] - r;
++		ow_sperre_min[ow_num_sperren][2] = owld.pad[2];
++		ow_sperre_max[ow_num_sperren][0] = owld.pad[0] + r;
++		ow_sperre_max[ow_num_sperren][1] = owld.pad[1] + r;
++		ow_sperre_max[ow_num_sperren][2] = owld.pad[2] + owld.maxs[2] - owld.mins[2];
++		ow_num_sperren++;
++	}
++
++	// a camera place beside the player that sees the landing place
++	void OWLD_KameraPlatz(const gentity_t* pl)
++	{
++		vec3_t auge, zu, rechts;
++		VectorCopy(pl->currentOrigin, auge);
++		auge[2] += 40.0f;
++		VectorSubtract(owld.pad, auge, zu);
++		zu[2] = 0;
++		VectorNormalize(zu);
++		rechts[0] = zu[1];
++		rechts[1] = -zu[0];
++		rechts[2] = 0;
++		vec3_t want;
++		VectorMA(auge, -170.0f, zu, want);
++		VectorMA(want, 90.0f, rechts, want);
++		want[2] += 30.0f;
++		trace_t tr;
++		const vec3_t mn = { -8, -8, -8 }, mx = { 8, 8, 8 };
++		gi.trace(&tr, auge, mn, mx, want, pl->s.number, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
++		VectorCopy(tr.endpos, owld.cam);
++	}
++
++	void OWLD_Start(gentity_t* pl, const bool test)
++	{
++		owld.phase = OWLD_AUS;
++		if (!OWLD_ModellWahl())
++		{
++			OWLD_Prot("keine Landung: kein Schiffsmodell gefunden");
++			return;
++		}
++		if (!OWLD_PlatzSuchen(pl))
++		{
++			OWLD_Prot(va("keine Landung: kein freier Platz mit offenem Himmel (Modell %s, %.0f x %.0f x %.0f)", owld.modell,
++				owld.maxs[0] - owld.mins[0], owld.maxs[1] - owld.mins[1], owld.maxs[2] - owld.mins[2]));
++			if (test)
++			{
++				gi.Printf("[Landung] kein freier Platz mit offenem Himmel hier\n");
++			}
++			return;
++		}
++		gentity_t* e = G_Spawn();
++		if (!e)
++		{
++			return;
++		}
++		e->classname = "ow_landeschiff";
++		e->s.eType = ET_GENERAL;
++		e->s.modelindex = G_ModelIndex(owld.modell);
++		e->contents = 0;
++		e->clipmask = 0;
++		VectorCopy(owld.mins, e->mins);
++		VectorCopy(owld.maxs, e->maxs);
++		owld.ent = e->s.number;
++		// it comes in from the side away from the player and turns a little while it sinks
++		vec3_t d;
++		VectorSubtract(owld.pad, pl->currentOrigin, d);
++		owld.yaw1 = vectoyaw(d) + 90.0f;
++		owld.yaw0 = owld.yaw1 - 35.0f;
++		OWLD_SchiffSetzen(owld.top[2] - owld.pad[2], owld.yaw0);
++		OWLD_KameraPlatz(pl);
++		CGCam_Enable();
++		owld.kamera = true;
++		CGCam_SetPosition(owld.cam);
++		vec3_t m;
++		OWLD_SchiffMitte(m);
++		OWLD_Blick(owld.cam, m);
++		pl->flags |= FL_NOTARGET;
++		owld.phase = OWLD_SINKT;
++		owld.t0 = owld.phase_t = level.time;
++		OWLD_Sperre();
++		OWLD_Prot(va("Landung beginnt: %s bei %.0f %.0f %.0f, Hoehe %.0f", owld.modell, owld.pad[0], owld.pad[1], owld.pad[2],
++			owld.top[2] - owld.pad[2]));
++	}
++
++	void OWLD_Ende(const char* grund)
++	{
++		if (owld.ent >= MAX_CLIENTS)
++		{
++			OWLD_SchiffSetzen(0, owld.yaw1); // parked
++		}
++		OWLD_KameraAus();
++		owld.phase = OWLD_FERTIG;
++		owld.phase_t = level.time;
++		OWLD_Prot(va("Landung fertig (%s)", grund));
++	}
++
++	bool OWLD_Ueberspringen(const gentity_t* pl)
++	{
++		static cvar_t* sk = nullptr;
++		if (!sk)
++		{
++			sk = gi.cvar("skippingCinematic", "0", 0);
++		}
++		return sk->integer || (pl->client && (pl->client->usercmd.buttons & BUTTON_USE) && level.time - owld.t0 > 600);
++	}
++
++	void OWLD_Lauf(gentity_t* pl)
++	{
++		if (owld.phase < OWLD_SINKT || owld.phase >= OWLD_FERTIG)
++		{
++			return;
++		}
++		if (pl->health <= 0 || OWZ_Laeuft() || OW_DialogOffen())
++		{
++			OWLD_Ende("unterbrochen");
++			return;
++		}
++		if (OWLD_Ueberspringen(pl))
++		{
++			OWLD_Ende("uebersprungen");
++			return;
++		}
++		const int t = level.time - owld.phase_t;
++		vec3_t m;
++		if (owld.phase == OWLD_SINKT)
++		{
++			float s = static_cast<float>(t) / OWLD_SINK_MS;
++			s = s > 1.0f ? 1.0f : s;
++			const float rest = 1.0f - s;
++			const float h = (owld.top[2] - owld.pad[2]) * rest * rest * rest; // fast at first, very slow at the end
++			OWLD_SchiffSetzen(h, owld.yaw0 + (owld.yaw1 - owld.yaw0) * (1.0f - rest * rest));
++			OWLD_SchiffMitte(m);
++			OWLD_Blick(owld.cam, m);
++			if (s >= 1.0f)
++			{
++				owld.phase = OWLD_STEHT;
++				owld.phase_t = level.time;
++			}
++			return;
++		}
++		if (owld.phase == OWLD_STEHT)
++		{
++			OWLD_SchiffMitte(m);
++			OWLD_Blick(owld.cam, m);
++			if (t >= OWLD_STEH_MS)
++			{
++				// the player looks at the ship; the camera moves behind him (where the game's own camera will be)
++				vec3_t d, ang = { 0, 0, 0 };
++				VectorSubtract(owld.pad, pl->currentOrigin, d);
++				ang[YAW] = vectoyaw(d);
++				SetClientViewAngle(pl, ang);
++				vec3_t fwd, ziel, auge;
++				AngleVectors(ang, fwd, nullptr, nullptr);
++				VectorCopy(pl->currentOrigin, auge);
++				auge[2] += pl->client ? pl->client->ps.viewheight : 40.0f;
++				VectorMA(auge, -110.0f, fwd, ziel);
++				ziel[2] += 12.0f;
++				trace_t tr;
++				const vec3_t mn = { -8, -8, -8 }, mx = { 8, 8, 8 };
++				gi.trace(&tr, auge, mn, mx, ziel, pl->s.number, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
++				VectorCopy(tr.endpos, ziel);
++				CGCam_Move(ziel, static_cast<float>(OWLD_MOVE_MS));
++				VectorCopy(ziel, owld.cam);
++				OWLD_Blick(ziel, m);
++				owld.phase = OWLD_ZUM_SPIELER;
++				owld.phase_t = level.time;
++			}
++			return;
++		}
++		if (owld.phase == OWLD_ZUM_SPIELER && t >= OWLD_MOVE_MS)
++		{
++			OWLD_Ende("normal");
++		}
++	}
++
++	// ---------------- landing guards ----------------
++	void OWLD_Wachen()
++	{
++		if (owld_wachen_gesetzt || ow_syn_herr < 0 || ow_num_fix + 2 > OW_MAX_FIX || owld.phase == OWLD_AUS)
++		{
++			return;
++		}
++		owld_wachen_gesetzt = true;
++		const int s = ow_syn_herr;
++		// beside the ship, on the side of the player
++		vec3_t zu, quer;
++		VectorSubtract(g_entities[0].currentOrigin, owld.pad, zu);
++		zu[2] = 0;
++		VectorNormalize(zu);
++		quer[0] = -zu[1];
++		quer[1] = zu[0];
++		quer[2] = 0;
++		const float hx = (owld.maxs[0] - owld.mins[0]) * 0.5f, hy = (owld.maxs[1] - owld.mins[1]) * 0.5f;
++		const float r = (hx > hy ? hx : hy) + 70.0f;
++		for (int k = 0; k < 2; k++)
++		{
++			vec3_t p;
++			VectorMA(owld.pad, r, zu, p);
++			VectorMA(p, k ? -70.0f : 70.0f, quer, p);
++			p[2] += 8.0f;
++			const float yaw = vectoyaw(zu);
++			const int fi = ow_num_fix;
++			OW_AddFixedImpl(ow_syn[s].typen, k ? "landewache2" : "landewache", va("Landewache (%s)", ow_syn[s].kurz), p, yaw, false,
++				"wache", OW_SeiteWort(ow_syn[s].seite), false, -1, -1, -1);
++			if (ow_num_fix > fi)
++			{
++				ow_fix_fluechtig[fi] = true; // for this visit only
++				ow_types[ow_fix[fi].type].syn1 = s + 1;
++			}
++		}
++		OWLD_Prot(va("Landewache: %s", ow_syn[s].show));
++	}
++
++	// ---------------- voices of the turf ----------------
++	const char* OWLD_Stimme(const int s, const bool mitglied, const bool rivale)
++	{
++		const char* key = ow_syn[s].key;
++		if (mitglied)
++		{
++			static const char* m[] = { "Alles ruhig hier. Gut, dass du da bist.", "Der Boss laesst gruessen.", "Unsere Strassen. Unsere Regeln." };
++			return m[Q_irand(0, 2)];
++		}
++		if (rivale)
++		{
++			static const char* r[] = { "Dich kenn ich. Falsches Revier.", "Sag deinen Leuten, sie sollen wegbleiben.", "Noch ein Schritt, und wir reden anders." };
++			return r[Q_irand(0, 2)];
++		}
++		if (!Q_stricmp(key, "hutten"))
++		{
++			static const char* h[] = { "(Huttisch) Bo shuda. Der Hutt sieht alles.", "Wer hier Geschaefte macht, zahlt dem Hutt.",
++				"Keine Waffen in der Hand. Nicht in diesem Viertel." };
++			return h[Q_irand(0, 2)];
++		}
++		if (!Q_stricmp(key, "pykes"))
++		{
++			static const char* p[] = { "Die Ware geht durch uns. Immer.", "Kessel ist weit weg. Wir nicht.", "Kein Spice ohne die Pykes. Merk dir das." };
++			return p[Q_irand(0, 2)];
++		}
++		if (!Q_stricmp(key, "deathwatch") || !Q_stricmp(key, "nachtfalken") || !Q_stricmp(key, "superkommandos"))
++		{
++			static const char* d[] = { "Ein Clan. Ein Wort. Geh weiter.", "Mandalore wird sich erinnern.", "Dieser Weg ist der Weg. Und er gehoert uns." };
++			return d[Q_irand(0, 2)];
++		}
++		if (!Q_stricmp(key, "crimsondawn") || !Q_stricmp(key, "kollektiv"))
++		{
++			static const char* c[] = { "Lady Qi'ra hoert alles.", "Jeder schuldet irgendwem etwas. Hier schuldest du uns.",
++				"Rot steht dir nicht. Halt dich raus." };
++			return !Q_stricmp(key, "kollektiv") ? "Der Herr des Kollektivs vergisst keinen Namen." : c[Q_irand(0, 2)];
++		}
++		return "Das hier ist unser Revier.";
++	}
++
++	void OWLD_Stimmen(const gentity_t* pl)
++	{
++		if (ow_syn_herr < 0 || level.time < owld_stimme_next || OWR_Ruhe() || OW_Sterne() > 0)
++		{
++			return;
++		}
++		const int s = ow_syn_herr;
++		const int m = OW_SynMitglied();
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			gentity_t* e = &g_entities[i];
++			if (!OW_IsOurs(e) || e->health <= 0 || e->enemy || ow_type_of[i] < 0 || ow_types[ow_type_of[i]].syn1 != s + 1)
++			{
++				continue;
++			}
++			if (Distance(e->currentOrigin, pl->currentOrigin) > 220.0f || !OW_PlayerCanSee(pl, e->currentOrigin))
++			{
++				continue;
++			}
++			owld_stimme_next = level.time + 40000;
++			gi.SendServerCommand(0, va("cp \"^3%s:^7 %s\"", e->fullName ? e->fullName : ow_syn[s].kurz,
++				OWLD_Stimme(s, m == s, m >= 0 && OW_SynRivalen(m, s))));
++			return;
++		}
++	}
++
++	// ---------------- heat on arrival ----------------
++	void OWLD_Hitze(const gentity_t* pl)
++	{
++		if (!owld_hitze_um || level.time < owld_hitze_um)
++		{
++			return;
++		}
++		if (OWR_Ruhe() || owld.phase == OWLD_SINKT || owld.phase == OWLD_STEHT || owld.phase == OWLD_ZUM_SPIELER)
++		{
++			owld_hitze_um = level.time + 3000; // after the quiet window of the arrival
++			return;
++		}
++		owld_hitze_um = 0;
++		if (owld_hitze_gewuerfelt)
++		{
++			return;
++		}
++		owld_hitze_gewuerfelt = true;
++		const int kg = OW_KopfgeldSumme();
++		const int spice = OWS_Ding("Spice");
++		const int route = OWS_GetWert("schmuggel");
++		const char* hass = OW_HassText();
++		int chance = 0;
++		const char* grund = "";
++		if (spice > 0 && route > 0)
++		{
++			chance = route >= 3 ? 60 : route == 2 ? 35 : 15;
++			grund = "Schmuggelware an Bord";
++		}
++		if (kg >= 500 && chance < 30)
++		{
++			chance = kg >= 2000 ? 45 : 30;
++			grund = "Kopfgeld auf dich";
++		}
++		if (hass[0] && chance < 35)
++		{
++			chance = 35;
++			grund = "verhasst bei der Obrigkeit";
++		}
++		if (!chance)
++		{
++			return;
++		}
++		const int w = Q_irand(1, 100);
++		OWLD_Prot(va("Hitze: %s, Chance %d %%, Wurf %d", grund, chance, w));
++		if (w > chance)
++		{
++			return;
++		}
++		if (OWW_HitzeKontrolle(pl, grund))
++		{
++			OW_Holonetz(va("^3HITZE:^7 %s. Am Raumhafen wird kontrolliert. Papiere, Bestechung, ein Machttrick oder die Klinge.", grund));
++		}
++	}
++}
++
++// ---------------- public ----------------
++
++// the camera of the landing runs: cgame shows the player (cg_players.cpp asks OWZ_SpielerZeigen)
++bool OWLD_Kamera()
++{
++	return owld.kamera;
++}
++
++bool OWLD_Laeuft()
++{
++	return owld.phase >= OWLD_SINKT && owld.phase < OWLD_FERTIG;
++}
++
++// $r5: what the droid says about the last mission, the wanted level and the apprentice
++const char* OWLD_R5Text()
++{
++	static char t[400];
++	t[0] = 0;
++	const char* m = gi.cvar("ow_letzte_mission", "", 0)->string;
++	if (m[0])
++	{
++		const char* q = va("rm_%s", m);
++		const int v = OWQ_WertVon(q);
++		Q_strcat(t, sizeof t, v >= 100 ? va("LETZTER EINSATZ: %s - ABGESCHLOSSEN. ", OWQ_TitelVon(q))
++			: va("LETZTER EINSATZ: %s - OFFEN. ", OWQ_TitelVon(q)));
++	}
++	else
++	{
++		Q_strcat(t, sizeof t, "LETZTER EINSATZ: KEINE DATEN. ");
++	}
++	const int st = OW_Sterne();
++	const int kg = OW_KopfgeldSumme();
++	Q_strcat(t, sizeof t, st > 0 ? va("FAHNDUNG: %d STERNE. ", st) : "FAHNDUNG: KEINE. ");
++	Q_strcat(t, sizeof t, kg > 0 ? va("KOPFGELD: %d CREDITS. ", kg) : "KOPFGELD: KEINS. ");
++	if (OWS_GetWert("schueler") >= 1)
++	{
++		const int tr = OWS_GetWert("schueler_treue");
++		Q_strcat(t, sizeof t, tr >= 60 ? "ILA: TREU. " : tr >= 30 ? "ILA: UNRUHIG. " : "ILA: ZWEIFELT AN DIR. ");
++	}
++	const int r = OWS_GetWert("schmuggel");
++	Q_strcat(t, sizeof t, r > 0 && OWS_Ding("Spice") > 0 ? va("SCHMUGGELFACH: VOLL (ROUTE %s).", r >= 3 ? "HEISS" : r == 2 ? "NORMAL" : "SICHER")
++		: "SCHMUGGELFACH: LEER.");
++	return t;
++}
++
++// dialogue command "schiff route 1|2|3" (R5 on the ship): smuggling run with risk
++const char* OWLD_Befehl(const char* w2, const char* w3)
++{
++	if (!Q_stricmp(w2, "route"))
++	{
++		const int r = atoi(w3);
++		if (r < 1 || r > 3 || OWS_GetWert("schmuggel") > 0)
++		{
++			return nullptr;
++		}
++		OWS_AddDing("Spice", 3);
++		OWS_PutWert("schmuggel", r);
++		OW_Holonetz(va("^3SCHMUGGEL:^7 3 Spice im Schmuggelfach. Route %s: %d Credits beim Verwalter im Versteck (Nar Shaddaa). "
++			"Kontrollposten nach jeder Landung: %s.", r == 3 ? "HEISS" : r == 2 ? "NORMAL" : "SICHER", r == 3 ? 1100 : r == 2 ? 650 : 350,
++			r == 3 ? "oft (60 %)" : r == 2 ? "manchmal (35 %)" : "selten (15 %)"));
++		return "Schmuggelauftrag";
++	}
++	if (!Q_stricmp(w2, "landung"))
++	{
++		gi.cvar_set("ow_landung_jetzt", "1"); // test: the next map start plays a landing
++		return nullptr;
++	}
++	return nullptr;
++}
++
++bool OWLD_Konsole(const char* cmd)
++{
++	if (!Q_stricmp(cmd, "ow_landung_test"))
++	{
++		if (OWLD_Laeuft())
++		{
++			return true;
++		}
++		if (owld.ent >= MAX_CLIENTS && g_entities[owld.ent].inuse)
++		{
++			G_FreeEntity(&g_entities[owld.ent]);
++		}
++		owld.ent = -1;
++		owld_prot_n = 0;
++		OWLD_Start(&g_entities[0], true);
++		return true;
++	}
++	return false;
++}
++
++void OWLD_Frame(gentity_t* player)
++{
++	static char karte[MAX_QPATH] = "";
++	const bool neu = level.time < owld_last_time || Q_stricmp(karte, level.mapname);
++	owld_last_time = level.time;
++	Q_strncpyz(karte, level.mapname, sizeof karte);
++	if (neu)
++	{
++		// new map: the old ship is gone with the map
++		memset(&owld, 0, sizeof owld);
++		owld.ent = -1;
++		owld_wachen_gesetzt = false;
++		owld_stimme_next = 0;
++		owld_hitze_gewuerfelt = false;
++		owld_hitze_um = 0;
++		owld_prot_n = 0;
++		if (gi.cvar("ow_landung_jetzt", "0", 0)->integer)
++		{
++			gi.cvar_set("ow_landung_jetzt", "0");
++			const bool aus = !gi.cvar("ow_landung", "1", CVAR_ARCHIVE)->integer;
++			const bool drinnen = !Q_stricmp(level.mapname, "yt2000e") || OWSch_ImVersteck() || OWMP_Aktiv() || OWL_AutorHier() ||
++				ow_hartmax > 0;
++			if (!aus && !drinnen)
++			{
++				owld.phase = OWLD_WARTE;
++				owld.start_um = level.time + 900;
++			}
++			else
++			{
++				OWLD_Prot(aus ? "keine Landung: ow_landung 0" : "keine Landung: Innenraum, Versteck, Pruefung oder Mission");
++			}
++			owld_hitze_um = level.time + 8000; // decided after the quiet window of the arrival
++		}
++	}
++	if (!player || !player->client || !player->inuse)
++	{
++		return;
++	}
++	if (owld.phase == OWLD_WARTE && level.time >= owld.start_um)
++	{
++		if (player->health > 0 && !OWZ_Laeuft() && !OW_DialogOffen())
++		{
++			OWLD_Start(player, false);
++		}
++		else
++		{
++			owld.phase = OWLD_AUS;
++		}
++	}
++	OWLD_Lauf(player);
++	if (owld.phase == OWLD_FERTIG || owld.phase == OWLD_SINKT)
++	{
++		OWLD_Wachen();
++	}
++	static int next = 0;
++	if (level.time < next && next - level.time <= 250)
++	{
++		return;
++	}
++	next = level.time + 250;
++	if (player->health > 0)
++	{
++		OWLD_Stimmen(player);
++		OWLD_Hitze(player);
++	}
++}
 diff --git a/code/game/g_openworld_level.h b/code/game/g_openworld_level.h
 new file mode 100644
 index 0000000..5b35d3d
@@ -21807,10 +22683,10 @@ index 0000000..53dc1e0
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..a3c3820
+index 0000000..64fd329
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,7750 @@
+@@ -0,0 +1,7756 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -26922,6 +27798,12 @@ index 0000000..a3c3820
 +				rep = "";
 +			}
 +		}
++		else if (!Q_stricmpn(p, "$r5", 3))
++		{
++			extern const char* OWLD_R5Text(); // v2.53 g_openworld_landung.inc: the droid's report on the ship
++			rep = OWLD_R5Text();
++			skip = 3;
++		}
 +		else if (!Q_stricmpn(p, "$haken", 6) && p[6] >= '1' && p[6] <= '3')
 +		{
 +			rep = OWR_HakenText(p[6] - '0');
@@ -29563,10 +30445,10 @@ index 0000000..a3c3820
 +}
 diff --git a/code/game/g_openworld_regie.inc b/code/game/g_openworld_regie.inc
 new file mode 100644
-index 0000000..c43f0d3
+index 0000000..5300d49
 --- /dev/null
 +++ b/code/game/g_openworld_regie.inc
-@@ -0,0 +1,475 @@
+@@ -0,0 +1,476 @@
 +// ======================================================================
 +// v2.52 (Joel 17.12.2026, Mega-Report der drei KI-Analysen, Whiteboard 2): WELT-REGISSEUR ("Welt-Takt").
 +// Included at the end of g_openworld.cpp (same unit: spawner, syndicates, world scenes).
@@ -29585,6 +30467,7 @@ index 0000000..c43f0d3
 +extern int OWQ_WertVon(const char* quest);         // g_openworld_quest.cpp (v2.52)
 +extern const char* OWQ_TitelVon(const char* quest); // g_openworld_quest.cpp (v2.52)
 +const char* OWW_GeruechtOrt(); // g_openworld_welt.inc (v2.52)
++bool OWLD_Laeuft(); // v2.53 g_openworld_landung.inc
 +
 +namespace
 +{
@@ -29627,7 +30510,7 @@ index 0000000..c43f0d3
 +		{
 +			return 2;
 +		}
-+		return OW_DialogOffen() ? 1 : 0;
++		return OW_DialogOffen() || OWLD_Laeuft() ? 1 : 0; // v2.53: the landing = a short story moment (20 s quiet after it)
 +	}
 +
 +	// ---------------- consequence line ----------------
@@ -30840,10 +31723,10 @@ index 0000000..b41ec2e
 +}
 diff --git a/code/game/g_openworld_szene.inc b/code/game/g_openworld_szene.inc
 new file mode 100644
-index 0000000..e926c94
+index 0000000..b7efecf
 --- /dev/null
 +++ b/code/game/g_openworld_szene.inc
-@@ -0,0 +1,1069 @@
+@@ -0,0 +1,1070 @@
 +// ======================================================================
 +// v2.42 (Joel 16.12.2026): SZENEN-MOTOR. Cutscenes like Raven's levels, written as text (openworld/szenen.txt).
 +// Included at the end of g_openworld.cpp after g_openworld_level.inc (same unit: walk net, level, fixed figures).
@@ -31908,17 +32791,18 @@ index 0000000..e926c94
 +
 +// v2.43 (Joel 16.12.: "der Player war nicht in der Zwischensequenz"): the engine skips drawing the player while a
 +// scripted camera runs (cg_players.cpp CG_Player, in_camera). Our scenes show him: cgame asks here.
++bool OWLD_Kamera(); // v2.53 g_openworld_landung.inc
 +bool OWZ_SpielerZeigen()
 +{
-+	return owz_kamera;
++	return owz_kamera || OWLD_Kamera();
 +}
 +
 diff --git a/code/game/g_openworld_welt.inc b/code/game/g_openworld_welt.inc
 new file mode 100644
-index 0000000..4093deb
+index 0000000..4d2b7ed
 --- /dev/null
 +++ b/code/game/g_openworld_welt.inc
-@@ -0,0 +1,1656 @@
+@@ -0,0 +1,1684 @@
 +// ======================================================================
 +// v2.43 (Joel 16.12.2026, Expertenrunde Weltszenen, Baustein A): WELTSZENEN in der offenen Welt (nicht in Missionen).
 +// Included at the end of g_openworld.cpp after g_openworld_szene.inc (same unit: walk net, spawner, scenes).
@@ -33220,6 +34104,34 @@ index 0000000..4093deb
 +		return;
 +	}
 +	OWSP_Frame(player);
++}
++
++// v2.53 (Whiteboard 2, Hitze bei Ankunft): a checkpoint ahead of the player because of heat (bounty, Spice, hated by
++// the law). Not at a fixed place, once per visit, only when no other world scene runs and nothing locks world scenes
++// (wanted stars bring their own waves). false = not now (no room, locked, a scene runs).
++bool OWW_HitzeKontrolle(const gentity_t* player, const char* grund)
++{
++	if (!player || !player->client || oww.art || ow_num_spots <= 0)
++	{
++		return false;
++	}
++	const char* sperre = OWW_SperrGrund(player);
++	if (sperre)
++	{
++		OWW_Prot(va("Hitze-Kontrolle (%s) faellt aus: %s", grund, sperre));
++		return false;
++	}
++	oww_fix_an = false;
++	const int vorher = owsp_aktiv;
++	owsp_aktiv = -1;
++	if (!OWW_Start(OWW_KONTROLLE, player))
++	{
++		owsp_aktiv = vorher;
++		OWW_Prot(va("Hitze-Kontrolle (%s): kein Platz vor dir", grund));
++		return false;
++	}
++	OWW_Prot(va("Hitze-Kontrolle wartet (%s) bei %.0f %.0f", grund, oww.pos[0], oww.pos[1]));
++	return true;
 +}
 +
 +// v2.52: where the people of a world scene stand ready (for a soft light, only while they wait for the player)
