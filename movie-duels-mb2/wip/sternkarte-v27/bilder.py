@@ -39,7 +39,8 @@ for rad, name in [(48, "TIEFKERN"), (100, "KERNWELTEN"), (150, "KOLONIEN"), (200
                   (310, "MITTLERER RAND"), (400, "AEUSSERER RAND")]:
     ry = rad / 1.35
     d.ellipse([cx - rad, cy - ry, cx + rad, cy + ry], outline=(120, 200, 255, 70), width=1)
-    d.text((cx - 20, cy - ry - 15), name, fill=(150, 215, 255, 120), font=f)
+    if name == "AEUSSERER RAND":
+        d.text((cx - 50, cy + ry + 2), name, fill=(150, 215, 255, 110), font=f)
 d.text((14, 330), "UNBEKANNTE\nREGIONEN", fill=(150, 215, 255, 110), font=fb)
 hx, hy = 372 * S, 252 * S
 d.ellipse([hx - 70, hy - 50, hx + 70, hy + 55], outline=(255, 190, 90, 110), width=2)
@@ -47,12 +48,13 @@ d.text((hx - 40, hy + 58), "HUTT-RAUM", fill=(255, 200, 110, 170), font=f)
 pos = {p["key"]: (p["x"] * S, p["y"] * S) for p in P}
 def route(keys, name, lab):
     pts = [pos[k] for k in keys]
+    lab = (lab[0] * S, lab[1] * S)
     d.line(pts, fill=(255, 220, 140, 90), width=2)
     d.text(lab, name, fill=(255, 220, 140, 150), font=f)
-route(["coruscant", "corellia", "geonosis", "tatooine"], "CORELLIANISCHER RUN", (pos["corellia"][0] + 40, pos["corellia"][1] + 30))
-route(["coruscant", "garnison", "mandalore", "korriban"], "PERLEMIANISCHE ROUTE", (pos["mandalore"][0] + 30, pos["mandalore"][1] - 38))
-route(["mygeeto", "garnison", "flotte", "narshaddaa", "scarif"], "HYDIANISCHER WEG", (pos["narshaddaa"][0] + 18, pos["narshaddaa"][1] + 60))
-route(["coruscant", "onderon", "bespin", "hoth"], "RIMMA-HANDELSROUTE", (pos["bespin"][0] - 150, pos["bespin"][1] - 20))
+route(["coruscant", "corellia", "geonosis", "tatooine"], "CORELLIANISCHER RUN", (283, 280))
+route(["coruscant", "garnison", "mandalore", "korriban"], "PERLEMIANISCHE ROUTE", (330, 136))
+route(["mygeeto", "garnison", "flotte", "narshaddaa", "scarif"], "HYDIANISCHER WEG", (150, 182))
+route(["coruscant", "onderon", "bespin", "hoth"], "RIMMA-HANDELSROUTE", (40, 372))
 im.resize((1024, 1024), Image.LANCZOS).save(out + "/gfx/ow/sk/galaxis.jpg", quality=90)
 
 # ---------- planets 128x128 RGBA

@@ -101,6 +101,8 @@ for p in P:
     k, x, y = p["key"], p["x"], p["y"]
     item(f"pr_{k}", (x - 17, y - 17, 34, 34), shader="gfx/ow/sk/ring", test=sel(k))
     item(f"pb_{k}", (x - 12, y - 12, 24, 24), shader=f"gfx/ow/sk/p_{k}")
+    lw = len(p["name"]) * 5 + 8
+    item(f"plh_{k}", (x - lw // 2, y + 12, lw, 10), fill="0 0.02 0.05 0.6")
     item(f"pl_{k}", (x - 60, y + 12, 120, 10), text=p["name"], scale=0.27, color="0.85 0.93 1 1", align="ITEM_ALIGN_CENTER", ax=60)
     item(f"pm_{k}", (x + 7, y - 20, 12, 12), shader="gfx/ow/sk/haken", test=(f"ow_sk_m_{k}", ["1"]))
     item(f"pd_{k}", (x - 19, y - 22, 11, 11), shader="gfx/ow/sk/hier", test=(f"ow_sk_d_{k}", ["1"]))
@@ -129,14 +131,16 @@ for p in P:
     item(f"fg_{k}", (PX + 8, y + 2, 60, 10), text="HEUTE HIER", scale=0.27, color=GOLD, test=sel(k)); y += 12
     for e, txt in (("1", p["ger"][0]), ("23", p["ger"][1])):
         # two short lines (menu text does not wrap)
-        words, l1, l2 = txt.split(), "", ""
-        for wd in words:
-            if len(l1) + len(wd) < 40 and not l2: l1 += (" " if l1 else "") + wd
-            else: l2 += (" " if l2 else "") + wd
-        item(f"fg{e}a_{k}", (PX + 8, y, 176, 10), text=l1, scale=0.28, color="0.85 0.93 1 1", test=sel(k, list(e)))
-        item(f"fg{e}b_{k}", (PX + 8, y + 9, 176, 10), text=l2, scale=0.28, color="0.85 0.93 1 1", test=sel(k, list(e)))
-    y += 19
-    item(f"fl_{k}", (PX + 8, y, 176, 10), cvar=f"ow_sk_lv_{k}", scale=0.28, color="0.5 1 0.6 1", test=sel(k)); y += 10
+        zeilen = [""]
+        for wd in txt.split():
+            if len(zeilen[-1]) + len(wd) + 1 > 30: zeilen.append(wd)
+            else: zeilen[-1] += (" " if zeilen[-1] else "") + wd
+        assert len(zeilen) <= 3, txt
+        for zi, z in enumerate(zeilen):
+            item(f"fg{e}{zi}_{k}", (PX + 8, y + zi * 9, 176, 10), text=z, scale=0.28, color="0.85 0.93 1 1", test=sel(k, list(e)))
+    y += 28
+    item(f"fl_{k}", (PX + 8, y, 176, 10), cvar=f"ow_sk_lv_{k}", scale=0.28, color="0.5 1 0.6 1", test=sel(k)); y += 9
+    item(f"fl2_{k}", (PX + 8, y, 176, 10), cvar=f"ow_sk_lw_{k}", scale=0.28, color="0.5 1 0.6 1", test=sel(k)); y += 10
     item(f"ff_{k}", (PX + 8, y, 176, 10), cvar="ow_sk_fahndung", scale=0.28, color="1 0.5 0.4 1", test=sel(k)); y += 13
     # landing sites, per era like the old pages
     rows = [(t, m) for t, m in p["karten"]]
@@ -144,7 +148,7 @@ for p in P:
     n_rows = len(rows) + (len(mis) + 1 if mis else 0) + 1
     rh = min(12, (PY + PH - 6 - y) // n_rows)
     sc = 0.3 if rh >= 11 else 0.27
-    item(f"fk_{k}", (PX + 8, y, 176, 10), text="LANDEPLAETZE  (anklicken = Hyperraum-Sprung)", scale=0.27, color=GOLD, test=sel(k)); y += rh
+    item(f"fk_{k}", (PX + 8, y, 176, 10), text="LANDEPLAETZE  (Klick = Sprung)", scale=0.27, color=GOLD, test=sel(k)); y += rh
     for i, (t, m) in enumerate(rows):
         eras = aera.get(m, set(ERAS))
         btn(f"fz{i}_{k}", (PX + 6, y, 178, rh), "> " + t, f'uiScript closeingame ; exec "ow_reise {m}"', scale=sc, test=sel(k, eras))
@@ -152,7 +156,7 @@ for p in P:
     if mis:
         item(f"fm_{k}", (PX + 8, y + 1, 176, 10), text="MISSIONEN HIER", scale=0.27, color=GOLD, test=sel(k)); y += rh
         for i, (w, titel, kamp) in enumerate(mis):
-            btn(f"fmi{i}_{k}", (PX + 6, y, 178, rh), f"* {titel} ({kamp})", f'uiScript closeingame ; exec "ow_mission {w}"',
+            btn(f"fmi{i}_{k}", (PX + 6, y, 178, rh), f"{titel} [{kamp}]", f'uiScript closeingame ; exec "ow_mission {w}"',
                 scale=sc, color="1 0.85 0.5 1", test=sel(k))
             y += rh
     assert y <= PY + PH, (k, y)
@@ -167,7 +171,7 @@ LEISTE = [("Kampagnen", "close sternkarte ; open sternkarte12"), ("Kartelle", "c
 item("leiste", (0, 444, 640, 36), fill="0.01 0.03 0.07 0.88", border="0.3 0.6 0.9 0.8")
 bw = 640 // len(LEISTE)
 for i, (t, a) in enumerate(LEISTE):
-    btn(f"lt{i}", (i * bw + 2, 448, bw - 4, 26), t.upper(), a, scale=0.33, align="ITEM_ALIGN_CENTER", ax=(bw - 4) // 2,
+    btn(f"lt{i}", (i * bw + 2, 448, bw - 4, 26), t.upper(), a, scale=0.27, align="ITEM_ALIGN_CENTER", ax=(bw - 4) // 2,
         fill="0.03 0.08 0.15 0.9", border="0.3 0.6 0.9 0.6")
 
 menu = f'''// Sternkarte v27 - Galaxie-Ansicht (Movie Duels SP Open World), erzeugt von mach_v27.py

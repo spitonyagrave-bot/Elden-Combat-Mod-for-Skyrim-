@@ -4,7 +4,7 @@
 //   ow_sk_h1..3 / ow_sk_hn   the next steps (the director's hooks) as text, "ow_haken N" starts one
 //   ow_sk_m_<planet>  "1"    a hook leads to this planet (gold mark)
 //   ow_sk_d_<planet>  "1"    you are here (green mark)
-//   ow_sk_lv_<planet>        a live line for the planet you are on (a rumour of this map), else ""
+//   ow_sk_lv_/lw_<planet>    two live lines for the planet you are on (a rumour of this map), else ""
 //   ow_sk_fahndung           your wanted level as text
 //   ow_sk_wahl               the selected planet + era digit ("tatooine2"); set to your planet on each new map
 // ======================================================================
@@ -132,12 +132,40 @@ void OWSK_Frame()
 	}
 	char live[192];
 	Q_strncpyz(live, OWR_HeuteHierZusatz(), sizeof live); // " Geruecht: ..." or "" (va buffer: copy it)
+	// "DU BIST HIER. Geruecht: ..." in two lines of at most 31 letters (menu text does not wrap)
+	char ganz[256], zeile1[40] = "", zeile2[40] = "";
+	Com_sprintf(ganz, sizeof ganz, "DU BIST HIER.%s", live);
+	{
+		const char* p = ganz;
+		int z = 0;
+		while (*p && z < 2)
+		{
+			char* ziel = z ? zeile2 : zeile1;
+			int len = static_cast<int>(strlen(p));
+			if (len > 31)
+			{
+				len = 31;
+				while (len > 10 && p[len] != ' ')
+				{
+					len--; // break at a space
+				}
+			}
+			Q_strncpyz(ziel, p, len + 1);
+			p += len;
+			while (*p == ' ')
+			{
+				p++;
+			}
+			z++;
+		}
+	}
 	for (int k = 0; k < OWSK_N; k++)
 	{
 		const bool da = hier[0] && !Q_stricmp(hier, owsk_planeten[k]);
 		OWSK_Set(va("ow_sk_m_%s", owsk_planeten[k]), mark[k] ? "1" : "0");
 		OWSK_Set(va("ow_sk_d_%s", owsk_planeten[k]), da ? "1" : "0");
-		OWSK_Set(va("ow_sk_lv_%s", owsk_planeten[k]), da ? (live[0] ? va("DU BIST HIER.%s", live) : "DU BIST HIER.") : "");
+		OWSK_Set(va("ow_sk_lv_%s", owsk_planeten[k]), da ? zeile1 : "");
+		OWSK_Set(va("ow_sk_lw_%s", owsk_planeten[k]), da ? zeile2 : "");
 	}
 	const int st = OW_FahndungSterne();
 	OWSK_Set("ow_sk_fahndung", st > 0 ? va("FAHNDUNG: %d von 5 Sternen", st) : "FAHNDUNG: keine");
