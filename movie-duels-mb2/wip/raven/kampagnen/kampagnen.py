@@ -11,6 +11,8 @@ def scene(name, lines):
     S.append("ende")
     S.append("")
 
+LAUFTEXT = {"jedi1": "kampagne_jedi", "sithk1": "kampagne_sithk", "exil1": "kampagne_exil", "klon1": "kampagne_klon", "schueler1": "schuelerin"}
+
 def mission(w, karte, titel, ziel_kurz, ziel_typen, ziel_name, feind, seite, stationen, intro, zielszene,
             konfront, entscheidung, epilog, ende, freund="", fseite="", duell=True, hp=1500, kapitel="",
             extra_quest=None, entsch_fig="", extra_dialog=None):
@@ -46,7 +48,10 @@ def mission(w, karte, titel, ziel_kurz, ziel_typen, ziel_name, feind, seite, sta
     Q.append(f"ende neutral | {ziel_name} ist entkommen. Versuch es noch einmal: Konsole ow_mission {w}.")
     Q.append("")
     # scenes
-    scene(f"sz_{w}_intro", intro[1])
+    il = list(intro[1])
+    if w in LAUFTEXT:  # v2.49: the first mission of a campaign opens with the yellow crawl
+        il.insert(1 if il and il[0].startswith("blende schwarz") else 0, f"lauftext {LAUFTEXT[w]}")
+    scene(f"sz_{w}_intro", il)
     scene(f"sz_{w}_ziel", zielszene)
     scene(f"sz_{w}_epilog", epilog[1])
     # dialog of the target figure

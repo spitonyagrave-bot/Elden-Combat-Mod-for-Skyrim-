@@ -659,7 +659,8 @@ void OWSch_Befehl(const char* w2, const char* w3, const int npc)
 			return;
 		}
 		gi.cvar_set("ow_versteck_ankunft", "1");
-		gi.SendConsoleCommand(va("maptransition %s\n", OWSCH_VERSTECK));
+		extern void OWF_Reise(const char* karte);
+		OWF_Reise(OWSCH_VERSTECK); // v2.49: through hyperspace
 	}
 	else if (!Q_stricmp(w2, "treue") || !Q_stricmp(w2, "licht"))
 	{
