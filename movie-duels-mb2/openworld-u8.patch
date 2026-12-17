@@ -419,10 +419,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..4b0ea84
+index 0000000..ad4fc25
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,11143 @@
+@@ -0,0 +1,11207 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -489,6 +489,10 @@ index 0000000..4b0ea84
 +static int ow_besiegt_bis = 0;
 +static void OW_BesiegtLos();
 +void OWW_Frame(gentity_t* player); // v2.43 Weltszenen (g_openworld_welt.inc)
++void OWR_Frame(gentity_t* player); // v2.52 Welt-Regisseur (g_openworld_regie.inc)
++bool OWR_Ruhe();
++bool OWR_StoryLaeuft();
++const char* OWR_HeuteHierZusatz();
 +void OWG_Frame(gentity_t* player); // v2.46 Gefaengnis (g_openworld_gefaengnis.inc)
 +void OWG_MapInit();
 +void OWSch_Frame(gentity_t* player); // v2.47 Schueler (g_openworld_schueler.inc)
@@ -579,6 +583,7 @@ index 0000000..4b0ea84
 +		int seite;        // faction (ow_seite_t): decides who attacks the player
 +		bool hidden;      // only used by encounters ("begegnung"), never picked by the normal spawner
 +		int syn1;         // syndicate + 1 (0 = none): list word "syndikat NAME" or the owner's guards
++		bool clan;        // v2.52 list word "clan": stands together with its own kind (Mandalorians in groups)
 +	};
 +
 +	// factions. Light side friends: Republik, Jedi, Rebellen. Dark side friends: Imperium, Separatisten, Sith.
@@ -1363,6 +1368,7 @@ index 0000000..4b0ea84
 +				t.unique_dead = false;
 +				t.hidden = false;
 +				t.seite = OW_SEITE_KEINE;
++				t.clan = false;
 +				{
 +					char copy[256];
 +					Q_strncpyz(copy, s, sizeof copy);
@@ -1380,6 +1386,11 @@ index 0000000..4b0ea84
 +						if (!Q_stricmp(t2, "syndikat"))
 +						{
 +							syn_next = true;
++							continue;
++						}
++						if (!Q_stricmp(t2, "clan"))
++						{
++							t.clan = true; // v2.52
 +							continue;
 +						}
 +						const int sd = OW_SeiteFromWord(t2);
@@ -2637,7 +2648,9 @@ index 0000000..4b0ea84
 +				const char* zusatz = m == ow_syn_herr ? " Deine Leute. Sie lassen dich in Ruhe und helfen dir."
 +					: m >= 0 && OW_SynRivalen(m, ow_syn_herr) ? " Rivalen deines Syndikats! Sie erkennen dich."
 +					: " Wer hier Geschaefte macht, zahlt.";
-+				OW_Holonetz(va("REVIER: %s (%d %%).%s", ow_syn[ow_syn_herr].show, OW_SynEinfluss(ow_syn_herr), zusatz));
++				// v2.52 "Heute hier": the turf plus a rumour where something happens on this map
++				OW_Holonetz(va("^3HEUTE HIER:^7 Revier %s (%d %%).%s%s", ow_syn[ow_syn_herr].show, OW_SynEinfluss(ow_syn_herr), zusatz,
++					OWR_HeuteHierZusatz()));
 +				if (ow_syn_krieg >= 0)
 +				{
 +					OW_Holonetz(va("REVIERKRIEG: %s gegen %s (%d %%). Auf den Strassen wird geschossen.", ow_syn[ow_syn_herr].kurz,
@@ -2653,8 +2666,12 @@ index 0000000..4b0ea84
 +			}
 +			else
 +			{
-+				OW_Holonetz("REVIER: Niemandsland. Kein Syndikat hat hier das Sagen.");
++				OW_Holonetz(va("^3HEUTE HIER:^7 Niemandsland. Kein Syndikat hat hier das Sagen.%s", OWR_HeuteHierZusatz()));
 +			}
++		}
++		if (ow_syn_eintreiber && level.time >= ow_syn_eintreiber && OWR_Ruhe())
++		{
++			ow_syn_eintreiber = level.time + 10000; // v2.52: the collector waits until the story moment is over
 +		}
 +		if (ow_syn_eintreiber && level.time >= ow_syn_eintreiber && ow_syn_herr >= 0 && ow_num_fix < OW_MAX_FIX)
 +		{
@@ -3176,10 +3193,43 @@ index 0000000..4b0ea84
 +		return false;
 +	}
 +
++	// v2.52 (Joel 17.12.: "Mandalorianer sollen oefter vorkommen, in Gruppen, in Kantinen und draussen"): a type of the
++	// list marked "clan" (Death Watch in the Clone Wars, clan warriors later) that may stand in a group now
++	const ow_type_t* OW_PickClanType()
++	{
++		int total = 0;
++		for (int i = 0; i < ow_num_types; i++)
++		{
++			if (ow_types[i].clan && !ow_types[i].hidden && OW_TypeFitsMode(ow_types[i], 2) && OW_TypeAvailable(i))
++			{
++				total += OW_TypeWeight(ow_types[i]);
++			}
++		}
++		if (total <= 0)
++		{
++			return nullptr;
++		}
++		int r = Q_irand(1, total);
++		for (int i = 0; i < ow_num_types; i++)
++		{
++			if (ow_types[i].clan && !ow_types[i].hidden && OW_TypeFitsMode(ow_types[i], 2) && OW_TypeAvailable(i))
++			{
++				r -= OW_TypeWeight(ow_types[i]);
++				if (r <= 0)
++				{
++					return &ow_types[i];
++				}
++			}
++		}
++		return nullptr;
++	}
++
 +	// A circle of 3..6 citizens of mixed kinds standing together, facing each other.
++	// v2.52: every second group on a map with "clan" types is a clan group of 2..4 (only their own kind).
 +	int OW_SpawnGroup(const gentity_t* player, const int room)
 +	{
-+		const int roll = Q_irand(3, 6);
++		const bool clan = OW_PickClanType() != nullptr && Q_irand(1, 100) <= 50;
++		const int roll = clan ? Q_irand(2, 4) : Q_irand(3, 6);
 +		const int want = roll < room ? roll : room;
 +		if (want < 2)
 +		{
@@ -3237,7 +3287,7 @@ index 0000000..4b0ea84
 +				{
 +					continue;
 +				}
-+				ow_type_t* type = const_cast<ow_type_t*>(OW_PickType(2));
++				ow_type_t* type = const_cast<ow_type_t*>(clan ? OW_PickClanType() : OW_PickType(2));
 +				if (!type)
 +				{
 +					break;
@@ -4892,6 +4942,13 @@ index 0000000..4b0ea84
 +		{
 +			return;
 +		}
++		if (OWR_Ruhe())
++		{
++			// v2.52 Welt-Regisseur: no new wave during a dialogue, cutscene or mission scene, nor in the quiet window
++			// after it. The stars stay; the wave comes when the story moment is over.
++			ow_next_verfolger = level.time + 2000;
++			return;
++		}
 +		// clean fights instead of a massacre: a new wave only when the last one is gone,
 +		// then 20 s to breathe; always far away and out of sight (never into the crossfire)
 +		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
@@ -5774,6 +5831,10 @@ index 0000000..4b0ea84
 +				return;
 +			}
 +			ow_jaeger_warn = true;
++			if (ow_jaeger_zeit < level.time + 10000)
++			{
++				ow_jaeger_zeit = level.time + 10000; // v2.52: after a quiet window the 10 s warning still holds
++			}
 +			OW_Holonetz(va("FUNKSPRUCH ABGEFANGEN: \"Ziel gelandet. Kopfgeld %d Credits.\" Jaeger kommen - in 10 Sekunden.", kg));
 +			return;
 +		}
@@ -6843,7 +6904,7 @@ index 0000000..4b0ea84
 +	{
 +		OW_KadettenThink(const_cast<gentity_t*>(player));
 +		OW_BeglThink(const_cast<gentity_t*>(player));
-+		const bool ruhe = OWL_Ruhe(); // v2.41 mission calm
++		const bool ruhe = OWL_Ruhe() || OWR_Ruhe(); // v2.41 mission calm, v2.52 + the director (story first, then 75 s quiet)
 +		if (!ruhe)
 +		{
 +			OW_KopfgeldJaeger(player);
@@ -6986,6 +7047,7 @@ index 0000000..4b0ea84
 +	ow_moral_cv = gi.cvar("ow_moral", "0", CVAR_ARCHIVE); // percent of citizen spawns that become a standing group // how many indoor rooms get filled by themselves // 1 = Klonkriege, 2 = Imperium (original trilogy)
 +
 +	ow_num_types = 0;
++	memset(ow_types, 0, sizeof ow_types); // v2.52: every new field starts at 0 (clan)
 +	ow_num_spots = 0;
 +	ow_nur_wachen = false;
 +	ow_ruhig = false;
@@ -8480,6 +8542,7 @@ index 0000000..4b0ea84
 +	{
 +		OWQ_Frame(); // quest goals "ort" (works on every map)
 +		OWMP_Frame(&g_entities[0]); // v2.51 Macht-Pruefungen + abilities (self-throttled)
++		OWR_Frame(&g_entities[0]); // v2.52 Welt-Regisseur: Vorrang, Ruhefenster, Haken, Folgezeile (self-throttled)
 +		if (!OWMP_Aktiv()) // v2.51: on a trial map you are alone (no world scenes, apprentice, reactions)
 +		{
 +			OWW_Frame(&g_entities[0]); // v2.43 Weltszenen director (self-throttled)
@@ -8935,7 +8998,7 @@ index 0000000..4b0ea84
 +	}
 +
 +	// random encounters: a lone Jedi or Sith, or two groups in a fight, somewhere near but out of sight
-+	if (ow_num_kampfe > 0 && ow_begegnung && ow_begegnung->integer > 0 && level.time >= ow_next_kampf)
++	if (ow_num_kampfe > 0 && ow_begegnung && ow_begegnung->integer > 0 && level.time >= ow_next_kampf && !OWR_Ruhe())
 +	{
 +		const int gap = ow_begegnung->integer * 1000;
 +		if (kampf_alive < 8 && OW_SpawnKampf(player))
@@ -11566,12 +11629,13 @@ index 0000000..4b0ea84
 +#include "g_openworld_schueler.inc" // v2.47 Schueler (Holonetz-Ruf)
 +#include "g_openworld_p2.inc" // v2.50 Uhr, dunkle Seite, Vision
 +#include "g_openworld_pruefung.inc" // v2.51 Macht-Pruefungen (Sith-Akademie, Jedi-Tempel)
++#include "g_openworld_regie.inc" // v2.52 Welt-Regisseur (Mega-Report der KI-Analysen)
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..b9c9d81
+index 0000000..9a1597f
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,3612 @@
+@@ -0,0 +1,3632 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -11698,6 +11762,8 @@ index 0000000..b9c9d81
 +void OWF_Draw();
 +void OW_Holonetz(const char* text);
 +void OWW_Befehl(const char* w);
++void OWR_HakenStart(int n); // v2.52 g_openworld_regie.inc
++void OWR_DialogKnoten();
 +bool OW_DialogStartMit(int ent, const char* name); // g_openworld_holo.inc
 +void OW_ErgebenCmd(const char* what);
 +void OW_HoloFrame(gentity_t* player);
@@ -12578,6 +12644,10 @@ index 0000000..b9c9d81
 +			{
 +				OWMP_Befehl(w2, w3, npc_num); // v2.51 Macht-Pruefungen
 +			}
++			else if (!Q_stricmp(w1, "haken"))
++			{
++				OWR_HakenStart(atoi(w2)); // v2.52 Welt-Regisseur: start next step 1..3
++			}
 +			else if (!Q_stricmp(w1, "verhoer") && npc_num >= 0)
 +			{
 +				OWV_Command(w2, npc_num); // v2.30 interrogation (goes on at the node it picks)
@@ -12978,6 +13048,7 @@ index 0000000..b9c9d81
 +				Q_strcat(owd_said, sizeof owd_said, n.text);
 +			}
 +		}
++		OWR_DialogKnoten(); // v2.52: fresh next steps ($haken1..3, wert haken1..3) before text and answers are built
 +		{
 +			char tmp[700];
 +			OWB_Expand(owd_said, tmp, sizeof tmp, owd_npc);
@@ -14978,8 +15049,21 @@ index 0000000..b9c9d81
 +
 +// v2.41 (Expertenrunde 11): a pulsing gold light at the goal of this map, so the eye finds it in the open world
 +// (not for bounty targets: those are hunted with the tracker). Called while the 3D scene is built (cg_view.cpp).
++bool OWW_BuehnePos(vec3_t out); // v2.52 g_openworld_welt.inc
 +void OW_ZielLeuchtfeuer()
 +{
++	{
++		// v2.52 (Welt-Regisseur): a soft blue-white light where the people of a world scene stand ready, so the eye finds
++		// the stage. Only while they wait for the player, never on him. Off: ow_buehnenlicht 0
++		vec3_t bp;
++		const gentity_t* p0 = &g_entities[0];
++		if (p0->inuse && p0->client && OWW_BuehnePos(bp) && Distance(bp, p0->currentOrigin) > 350.0f)
++		{
++			const float pb = 0.6f + 0.4f * sin(cg.time * 0.003f);
++			bp[2] += 56.0f;
++			cgi_R_AddLightToScene(bp, 90.0f + 70.0f * pb, 0.55f, 0.7f, 1.0f);
++		}
++	}
 +	vec3_t mp;
 +	bool here = false, kopf = false;
 +	const char* mt = nullptr;
@@ -15186,10 +15270,10 @@ index 0000000..b9c9d81
 +#include "g_openworld_film.inc" // v2.49 (Joel 17.12.): P1 Film-Gefuehl + Stabilitaet
 diff --git a/code/game/g_openworld_film.inc b/code/game/g_openworld_film.inc
 new file mode 100644
-index 0000000..17ca63a
+index 0000000..466ba22
 --- /dev/null
 +++ b/code/game/g_openworld_film.inc
-@@ -0,0 +1,560 @@
+@@ -0,0 +1,561 @@
 +// ======================================================================
 +// v2.49 (Joel 17.12.2026, Expertenrunde 14/15, P1): FILM-GEFUEHL + STABILITAET
 +// Included at the end of g_openworld_dialog.cpp (game + cgame are one module in single player).
@@ -15435,6 +15519,7 @@ index 0000000..17ca63a
 +	};
 +	datei("openworld/spielstand.txt", 20000);
 +	datei("openworld/szenen_protokoll.txt", 12000);
++	datei("openworld/welt_protokoll.txt", 12000); // v2.52 why world scenes wait
 +	datei("openworld/npc_liste.txt", 60000);
 +	fileHandle_t f = 0;
 +	gi.FS_FOpenFile("openworld/bericht.txt", &f, FS_WRITE);
@@ -21722,10 +21807,10 @@ index 0000000..53dc1e0
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..f018447
+index 0000000..a3c3820
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,7731 @@
+@@ -0,0 +1,7750 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -26804,7 +26889,9 @@ index 0000000..f018447
 +}
 +
 +// text placeholders in dialogues: $brett1..$brett5, $rang, $gilde, $figur (short name of the NPC), $auftraege
++// v2.52: $haken1..$haken3 = the next steps of the Welt-Regisseur
 +const char* OWP_Text();
++const char* OWR_HakenText(int n);
 +void OWB_Expand(const char* in, char* out, const int size, const int npc)
 +{
 +	out[0] = 0;
@@ -26834,6 +26921,11 @@ index 0000000..f018447
 +			{
 +				rep = "";
 +			}
++		}
++		else if (!Q_stricmpn(p, "$haken", 6) && p[6] >= '1' && p[6] <= '3')
++		{
++			rep = OWR_HakenText(p[6] - '0');
++			skip = 7;
 +		}
 +		else if (!Q_stricmpn(p, "$kopfgeld", 9))
 +		{
@@ -29266,6 +29358,18 @@ index 0000000..f018447
 +	OWS_PutWert(va("sz_%s", name), 1);
 +}
 +
++// v2.52 Welt-Regisseur (g_openworld_regie.inc): a quest's value (0 not started, 1.. running, 100+ done) and title
++int OWQ_WertVon(const char* quest)
++{
++	return OWQ_Val(quest);
++}
++
++const char* OWQ_TitelVon(const char* quest)
++{
++	const owq_quest_t* q = OWQ_Find(quest);
++	return q ? q->title : "";
++}
++
 +// ow_mission WORT: start an authored mission from its beginning
 +void OWM_Start(const char* wort)
 +{
@@ -29456,6 +29560,487 @@ index 0000000..f018447
 +		}
 +	}
 +	return 0;
++}
+diff --git a/code/game/g_openworld_regie.inc b/code/game/g_openworld_regie.inc
+new file mode 100644
+index 0000000..c43f0d3
+--- /dev/null
++++ b/code/game/g_openworld_regie.inc
+@@ -0,0 +1,475 @@
++// ======================================================================
++// v2.52 (Joel 17.12.2026, Mega-Report der drei KI-Analysen, Whiteboard 2): WELT-REGISSEUR ("Welt-Takt").
++// Included at the end of g_openworld.cpp (same unit: spawner, syndicates, world scenes).
++//
++// 1. Vorrang: story (dialogue, cutscene, mission on this map, duel, trial, prison) > conflict (wanted waves, bounty
++//    hunters, random fights, nemesis, collectors) > daily life (world scenes). Lower layers wait, nothing is deleted.
++// 2. Ruhefenster: after a mission, cutscene or duel 75 s without new pressure, after a normal dialogue 20 s.
++// 3. Nach dem Einsatz: when a mission (ow_mission ...) is finished and its epilogue is over, the holo droid sends ONE
++//    message with up to three next steps ("Haken"). The Holonetz (H) shows them on top and starts them with one click.
++// 4. Folgezeile: when a dialogue changed reputation, moral, the apprentice's loyalty/light or a syndicate's
++//    influence, one line "FOLGE: ..." says what changed.
++// 5. Heute hier: on arrival one line with the turf and a rumour where something happens on this map.
++// Console: ow_regie 0 switches 1-4 off (old behaviour), ow_regie_ruhe SEK (quiet window, default 75).
++// ======================================================================
++
++extern int OWQ_WertVon(const char* quest);         // g_openworld_quest.cpp (v2.52)
++extern const char* OWQ_TitelVon(const char* quest); // g_openworld_quest.cpp (v2.52)
++const char* OWW_GeruechtOrt(); // g_openworld_welt.inc (v2.52)
++
++namespace
++{
++	int owr_last_time = 0;
++	int owr_ruhe_bis = 0;
++	int owr_story_art = 0;      // 0 none, 1 dialogue, 2 big (scene, mission, duel, trial, prison)
++	int owr_story_seit = 0;
++	int owr_next = 0;
++
++	// dialogue snapshot for the consequence line
++	bool owr_dlg_vorher = false;
++	int owr_snap_moral = 0;
++	int owr_snap_ruf[8];
++	int owr_snap_treue = 0, owr_snap_licht = 0;
++	int owr_snap_einfl[16];
++
++	// mission end
++	char owr_mission[32] = "";
++	bool owr_mission_offen = false;
++	int owr_meldung_at = 0;
++
++	// the hooks
++	char owr_haken_text[3][160];
++	char owr_haken_cmd[3][64];
++	int owr_haken_n = 0;
++	int owr_haken_next = 0;
++
++	// arrival line on maps without syndicates (with syndicates the REVIER banner carries it)
++	int owr_heute_at = 0;
++
++	bool OWR_An()
++	{
++		return gi.cvar("ow_regie", "1", CVAR_ARCHIVE)->integer != 0;
++	}
++
++	// 0 nothing, 1 a normal dialogue, 2 a big story moment
++	int OWR_StoryArt()
++	{
++		if (OWZ_Laeuft() || OWL_Ruhe() || OWL_AutorHier() || OW_DuellLaeuft() || OWMP_Aktiv() || OWG_Haft())
++		{
++			return 2;
++		}
++		return OW_DialogOffen() ? 1 : 0;
++	}
++
++	// ---------------- consequence line ----------------
++	void OWR_Snapshot()
++	{
++		owr_snap_moral = gi.cvar("ow_moral", "0", CVAR_ARCHIVE)->integer;
++		for (int s = 1; s <= 7; s++)
++		{
++			owr_snap_ruf[s] = OW_Ruf(s);
++		}
++		owr_snap_treue = OWS_GetWert("schueler_treue");
++		owr_snap_licht = OWS_GetWert("schueler_licht");
++		for (int s = 0; s < OW_SYN_N && s < 16; s++)
++		{
++			owr_snap_einfl[s] = OW_SynEinfluss(s);
++		}
++	}
++
++	void OWR_Folge()
++	{
++		char t[400] = "";
++		auto add = [&t](const char* x)
++		{
++			Q_strcat(t, sizeof t, t[0] ? va("  -  %s", x) : x);
++		};
++		static const char* ruf_name[8] = { "", "Republik", "Separatisten", "Imperium", "Rebellen", "Jedi", "Sith", "Hutten" };
++		for (int s = 1; s <= 7; s++)
++		{
++			const int d = OW_Ruf(s) - owr_snap_ruf[s];
++			if (d)
++			{
++				add(va("Ruf %s %+d", ruf_name[s], d));
++			}
++		}
++		const int dm = gi.cvar("ow_moral", "0", CVAR_ARCHIVE)->integer - owr_snap_moral;
++		if (dm)
++		{
++			add(va("Moral %+d (%s)", dm, dm > 0 ? "heller" : "dunkler"));
++		}
++		const int dt = OWS_GetWert("schueler_treue") - owr_snap_treue;
++		const int dl = OWS_GetWert("schueler_licht") - owr_snap_licht;
++		if (dt)
++		{
++			add(va("Ila: Treue %+d", dt));
++		}
++		if (dl)
++		{
++			add(va("Ila: Licht %+d", dl));
++		}
++		for (int s = 0; s < OW_SYN_N && s < 16; s++)
++		{
++			const int v = OW_SynEinfluss(s);
++			if (v >= 0 && owr_snap_einfl[s] >= 0 && v != owr_snap_einfl[s])
++			{
++				add(va("Einfluss %s %+d %%", ow_syn[s].kurz, v - owr_snap_einfl[s]));
++			}
++		}
++		if (t[0])
++		{
++			OW_Holonetz(va("^3FOLGE:^7 %s", t));
++		}
++	}
++
++	// ---------------- the hooks ----------------
++	// the campaign of this hero: class, era and faction decide (v2.44: 5 campaigns)
++	const char* OWR_Kampagne()
++	{
++		if (OW_KlasseKlon())
++		{
++			return "klon";
++		}
++		const int a = ow_aera ? ow_aera->integer : 1;
++		const int k = OW_Fraktion();
++		const bool hell = OW_PlayerSide() == 1;
++		if (a == 1)
++		{
++			if (k == 3 || k == 4 || k == 2)
++			{
++				return "jedi";
++			}
++			if (k == 5 || k == 6 || k == 7 || k == 1)
++			{
++				return "sithk";
++			}
++			return hell ? "jedi" : "sithk";
++		}
++		if (k == 2 || k == 3 || k == 4)
++		{
++			return "exil";
++		}
++		if (k == 1 || k == 5 || k == 6)
++		{
++			return "sith";
++		}
++		return hell ? "exil" : "sith";
++	}
++
++	// cartel keys of g_openworld_quest.cpp (OWK) per syndicate of this map
++	const char* OWR_KartellVonSyn(const int s)
++	{
++		if (s < 0 || s >= OW_SYN_N)
++		{
++			return nullptr;
++		}
++		const char* k = ow_syn[s].key;
++		return !Q_stricmp(k, "hutten") ? "hutten" : !Q_stricmp(k, "pykes") ? "pykes" : !Q_stricmp(k, "deathwatch") ? "watch"
++			: !Q_stricmp(k, "blacksun") ? "sonne" : !Q_stricmp(k, "crimsondawn") ? "dawn" : nullptr;
++	}
++
++	bool OWR_KartellAera(const char* key)
++	{
++		const bool kk = !ow_aera || ow_aera->integer == 1;
++		static const char* kk_keys[] = { "hutten", "pykes", "watch", "hondo", "gilde", "zyg" };
++		for (const char* x : kk_keys)
++		{
++			if (!Q_stricmp(x, key))
++			{
++				return kk;
++			}
++		}
++		return !kk;
++	}
++
++	int OWR_KartellGefallen(const char* key)
++	{
++		int n = 0;
++		for (int r = 1; r <= 10; r++)
++		{
++			n += OWS_GetWert(va("%s_r%d", key, r)) > 0 ? 1 : 0;
++		}
++		return n;
++	}
++
++	const char* OWR_KartellName(const char* key)
++	{
++		static const char* p[][2] = { { "hutten", "Hutten-Kartell" }, { "pykes", "Pyke-Syndikat" }, { "watch", "Death Watch" },
++			{ "hondo", "Ohnakas Piraten" }, { "gilde", "Kopfgeldjaeger-Gilde" }, { "zyg", "Zygerrianer" }, { "sonne", "Schwarze Sonne" },
++			{ "dawn", "Crimson Dawn" }, { "zann", "Zann-Konsortium" }, { "karrde", "Karrdes Schmuggler" } };
++		for (const auto& x : p)
++		{
++			if (!Q_stricmp(x[0], key))
++			{
++				return x[1];
++			}
++		}
++		return key;
++	}
++
++	void OWR_HakenAdd(const char* text, const char* cmd)
++	{
++		if (owr_haken_n >= 3)
++		{
++			return;
++		}
++		Q_strncpyz(owr_haken_text[owr_haken_n], text, sizeof owr_haken_text[0]);
++		Q_strncpyz(owr_haken_cmd[owr_haken_n], cmd, sizeof owr_haken_cmd[0]);
++		owr_haken_n++;
++	}
++
++	void OWR_HakenBerechnen()
++	{
++		owr_haken_n = 0;
++		// 1. story: the next mission of this hero's campaign, else the apprentice's next mission
++		{
++			const char* c = OWR_Kampagne();
++			for (int n = 1; n <= 5; n++)
++			{
++				const char* q = va("rm_%s%d", c, n);
++				const char* titel = OWQ_TitelVon(q);
++				if (titel[0] && OWQ_WertVon(q) < 100)
++				{
++					OWR_HakenAdd(va("[Kampagne] %s (Mission %d von 5)", titel, n), va("ow_mission %s%d", c, n));
++					break;
++				}
++			}
++			if (!owr_haken_n && OWS_GetWert("schueler") >= 1)
++			{
++				static const char* kette[10] = { "schueler1", "schueler4", "schuelere1", "schueler2", "schueler5", "schuelere2",
++					"schueler6", "schueler7", "schueler8", "schueler3" };
++				const int m = OWS_GetWert("schueler_missionen");
++				if (m >= 0 && m < 10)
++				{
++					const char* titel = OWQ_TitelVon(va("rm_%s", kette[m]));
++					if (titel[0])
++					{
++						OWR_HakenAdd(va("[Schuelerin] Ila meldet eine Spur: %s", titel), va("ow_mission %s", kette[m]));
++					}
++				}
++			}
++		}
++		// 2. underworld: a cartel already under attack, else the one that rules this map, else none
++		{
++			const char* best = nullptr;
++			static const char* alle[] = { "hutten", "pykes", "watch", "hondo", "gilde", "zyg", "sonne", "dawn", "zann", "karrde" };
++			for (const char* k : alle)
++			{
++				const int g = OWR_KartellGefallen(k);
++				if (OWR_KartellAera(k) && g > 0 && OWS_GetWert(va("%s_boss", k)) <= 0)
++				{
++					best = k;
++					break;
++				}
++			}
++			if (!best)
++			{
++				const char* k = OWR_KartellVonSyn(ow_syn_herr);
++				if (k && OWR_KartellAera(k) && OWS_GetWert(va("%s_boss", k)) <= 0)
++				{
++					best = k;
++				}
++			}
++			if (best)
++			{
++				const int g = OWR_KartellGefallen(best);
++				OWR_HakenAdd(g >= 10 ? va("[Unterwelt] %s: der Boss steht allein", OWR_KartellName(best))
++					: va("[Unterwelt] %s: Rang %d von 10", OWR_KartellName(best), g + 1), va("ow_kartell %s", best));
++			}
++		}
++		// 3. the world: a rumour on this map, else the force trials when they are ready
++		if (const char* g = OWW_GeruechtOrt())
++		{
++			OWR_HakenAdd(va("[Hier] Geruecht: %s", g), "");
++		}
++	}
++
++	// ---------------- mission end ----------------
++	void OWR_MissionFrame()
++	{
++		const char* m = gi.cvar("ow_letzte_mission", "", 0)->string;
++		if (!m[0])
++		{
++			return;
++		}
++		const char* q = va("rm_%s", m);
++		const int v = OWQ_WertVon(q);
++		if (Q_stricmp(m, owr_mission))
++		{
++			Q_strncpyz(owr_mission, m, sizeof owr_mission);
++			owr_mission_offen = v > 0 && v < 100;
++			owr_meldung_at = 0;
++			return;
++		}
++		if (v > 0 && v < 100)
++		{
++			owr_mission_offen = true;
++		}
++		if (owr_mission_offen && v >= 100 && !owr_meldung_at)
++		{
++			owr_mission_offen = false;
++			owr_meldung_at = level.time + 6000; // the epilogue first
++		}
++		if (owr_meldung_at && level.time >= owr_meldung_at && !OWR_StoryLaeuft())
++		{
++			owr_meldung_at = 0;
++			OWR_HakenBerechnen();
++			char t[600];
++			Q_strncpyz(t, va("^3HOLONETZ:^7 Einsatz abgeschlossen: %s.", OWQ_TitelVon(q)), sizeof t);
++			if (owr_haken_n)
++			{
++				Q_strcat(t, sizeof t, " Als Naechstes:");
++				for (int i = 0; i < owr_haken_n; i++)
++				{
++					Q_strcat(t, sizeof t, va(" %d) %s", i + 1, owr_haken_text[i]));
++				}
++				Q_strcat(t, sizeof t, " - Holonetz (H) startet es mit einem Klick.");
++			}
++			else
++			{
++				Q_strcat(t, sizeof t, " Die Galaxis gehoert dir: Sternkarte (M) oder Holonetz (H).");
++			}
++			OW_Holonetz(t);
++		}
++	}
++}
++
++// ---------------- public ----------------
++
++bool OWR_StoryLaeuft()
++{
++	return OWR_StoryArt() != 0;
++}
++
++// story running or the quiet window after it: conflict and world scenes wait
++bool OWR_Ruhe()
++{
++	if (!OWR_An())
++	{
++		return false;
++	}
++	return OWR_StoryArt() != 0 || level.time < owr_ruhe_bis;
++}
++
++// "Heute hier": the rumour part for the arrival banner ("" = nothing to tell)
++const char* OWR_HeuteHierZusatz()
++{
++	if (!OWR_An())
++	{
++		return "";
++	}
++	const char* g = OWW_GeruechtOrt();
++	return g ? va(" Geruecht: %s.", g) : "";
++}
++
++// the hooks for the Holonetz ($haken1..3 in dialoge.txt, wert haken1..3 = 1 while there is one)
++const char* OWR_HakenText(const int n)
++{
++	return n >= 1 && n <= owr_haken_n ? owr_haken_text[n - 1] : "";
++}
++
++void OWR_HakenStart(const int n)
++{
++	if (n < 1 || n > owr_haken_n)
++	{
++		return;
++	}
++	if (owr_haken_cmd[n - 1][0])
++	{
++		gi.SendConsoleCommand(va("%s\n", owr_haken_cmd[n - 1]));
++	}
++	else
++	{
++		OW_Holonetz(va("^3HOLONETZ:^7 %s. Geh hin: ein sanftes blaues Licht zeigt den Ort, sobald die Leute dort bereitstehen.",
++			owr_haken_text[n - 1]));
++	}
++}
++
++// every new dialogue screen (g_openworld_dialog.cpp): fresh hooks; the first screen of a dialogue takes the snapshot
++void OWR_DialogKnoten()
++{
++	if (!owr_dlg_vorher)
++	{
++		OWR_Snapshot();
++		owr_dlg_vorher = true;
++	}
++	OWR_HakenBerechnen();
++	for (int i = 1; i <= 3; i++)
++	{
++		const int soll = OWR_An() && i <= owr_haken_n ? 1 : 0;
++		if (OWS_GetWert(va("haken%d", i)) != soll)
++		{
++			OWS_PutWert(va("haken%d", i), soll); // only on change: every write saves the file
++		}
++	}
++}
++
++void OWR_Frame(gentity_t* player)
++{
++	if (level.time < owr_last_time)
++	{
++		// new map
++		owr_ruhe_bis = 0;
++		owr_story_art = 0;
++		owr_dlg_vorher = false;
++		owr_heute_at = level.time + 6000;
++		owr_haken_next = 0;
++	}
++	owr_last_time = level.time;
++	if (!player || !player->client || level.time < owr_next)
++	{
++		return;
++	}
++	owr_next = level.time + 250;
++	if (!OWR_An())
++	{
++		return;
++	}
++	// 1 + 2: story edges and the quiet window
++	const int art = OWR_StoryArt();
++	if (art && !owr_story_art)
++	{
++		owr_story_seit = level.time;
++	}
++	if (!art && owr_story_art)
++	{
++		const int sek = gi.cvar("ow_regie_ruhe", "75", CVAR_ARCHIVE)->integer;
++		const int lang = owr_story_art == 2 ? sek * 1000 : (level.time - owr_story_seit > 8000 ? 20000 : 8000);
++		if (level.time + lang > owr_ruhe_bis)
++		{
++			owr_ruhe_bis = level.time + lang;
++		}
++	}
++	if (art > owr_story_art || !art)
++	{
++		owr_story_art = art;
++	}
++	// 4: consequence line of a dialogue
++	const bool dlg = OW_DialogOffen();
++	if (dlg && !owr_dlg_vorher)
++	{
++		OWR_Snapshot(); // fallback (OWR_DialogKnoten normally took it already)
++	}
++	if (!dlg && owr_dlg_vorher)
++	{
++		OWR_Folge();
++	}
++	owr_dlg_vorher = dlg;
++	// 3: after a mission
++	OWR_MissionFrame();
++	// 5: arrival line on maps whose list has no syndicates (there the REVIER banner says it)
++	if (owr_heute_at && level.time >= owr_heute_at)
++	{
++		owr_heute_at = 0;
++		bool syn = false;
++		for (int s = 0; s < OW_SYN_N; s++)
++		{
++			syn = syn || OW_SynEinfluss(s) >= 0;
++		}
++		const char* g = OWW_GeruechtOrt();
++		if (!syn && g && !OWL_AutorHier())
++		{
++			OW_Holonetz(va("^3HEUTE HIER:^7 Geruecht: %s.", g));
++		}
++	}
 +}
 diff --git a/code/game/g_openworld_schueler.inc b/code/game/g_openworld_schueler.inc
 new file mode 100644
@@ -31330,10 +31915,10 @@ index 0000000..e926c94
 +
 diff --git a/code/game/g_openworld_welt.inc b/code/game/g_openworld_welt.inc
 new file mode 100644
-index 0000000..94cc5c7
+index 0000000..4093deb
 --- /dev/null
 +++ b/code/game/g_openworld_welt.inc
-@@ -0,0 +1,1510 @@
+@@ -0,0 +1,1656 @@
 +// ======================================================================
 +// v2.43 (Joel 16.12.2026, Expertenrunde Weltszenen, Baustein A): WELTSZENEN in der offenen Welt (nicht in Missionen).
 +// Included at the end of g_openworld.cpp after g_openworld_szene.inc (same unit: walk net, spawner, scenes).
@@ -31355,6 +31940,8 @@ index 0000000..94cc5c7
 +// ======================================================================
 +
 +bool OW_DialogStartMit(int ent, const char* name); // g_openworld_holo.inc
++bool OWR_Ruhe(); // v2.52 Welt-Regisseur (g_openworld_regie.inc): story running or quiet window after it
++bool OWR_StoryLaeuft();
 +
 +namespace
 +{
@@ -31410,6 +31997,32 @@ index 0000000..94cc5c7
 +	bool oww_fix_an = false;   // OWW_Platz gives the fixed place
 +	vec3_t oww_fix_pos;
 +	float oww_fix_yaw = 0.0f;
++
++	// v2.52 (Joel 17.12.: "Weltszenen haben bei mir nie ausgeloest"): a record in openworld/welt_protokoll.txt that says
++	// which places this map has, which one is armed, why the director waits and when people stand ready. New each game
++	// start, at most 80 lines per map visit (no growing file).
++	bool oww_prot_neu = true;
++	int oww_prot_zeilen = 0;
++	char oww_prot_grund[64] = "";
++	int oww_versuche = 0; // v2.52: armed places tried on this visit (a full place passes the turn on, at most 3)
++	void OWW_Prot(const char* text)
++	{
++		if (oww_prot_zeilen >= 80)
++		{
++			return;
++		}
++		fileHandle_t f = 0;
++		gi.FS_FOpenFile("openworld/welt_protokoll.txt", &f, oww_prot_neu ? FS_WRITE : FS_APPEND);
++		if (!f)
++		{
++			return;
++		}
++		oww_prot_neu = false;
++		oww_prot_zeilen++;
++		const char* zeile = va("%s %6.1fs %s\r\n", level.mapname, static_cast<float>(level.time) / 1000.0f, text);
++		gi.FS_Write(zeile, static_cast<int>(strlen(zeile)), f);
++		gi.FS_FCloseFile(f);
++	}
 +
 +	cvar_t* OWW_Cvar(const char* name, const char* def, const int flags)
 +	{
@@ -31864,20 +32477,42 @@ index 0000000..94cc5c7
 +	}
 +
 +	// ---------------- the director ----------------
-+	bool OWW_Gesperrt(const gentity_t* player)
++	// v2.52: the reason why no world scene may start now (nullptr = free). Same rules as before, plus the director.
++	const char* OWW_SperrGrund(const gentity_t* player)
 +	{
-+		if (OW_DialogOffen() || OWZ_Laeuft() || OWL_Laeuft() || OWL_AutorHier() || ow_hartmax > 0)
++		if (OW_DialogOffen() || OWZ_Laeuft())
 +		{
-+			return true;
++			return "Gespraech oder Szene laeuft";
 +		}
-+		if (OW_Sterne() > 0 || player->health < player->max_health / 2)
++		if (OWL_Laeuft() || OWL_AutorHier())
 +		{
-+			return true;
++			return "Mission auf dieser Karte";
++		}
++		if (ow_hartmax > 0)
++		{
++			return "Karte mit Figuren-Grenze (Graeber)";
++		}
++		if (OW_Sterne() > 0)
++		{
++			return va("Fahndung (%d Sterne)", OW_Sterne());
++		}
++		if (OWR_Ruhe())
++		{
++			return "Ruhe nach Einsatz/Gespraech";
++		}
++		if (player->health < player->max_health / 2)
++		{
++			return "Gesundheit unter der Haelfte";
 +		}
 +		vec3_t v;
 +		VectorCopy(player->client->ps.velocity, v);
 +		v[2] = 0;
-+		return VectorLength(v) > 330.0f; // sprinting or speeding
++		return VectorLength(v) > 330.0f ? "Sprint" : nullptr; // sprinting or speeding
++	}
++
++	bool OWW_Gesperrt(const gentity_t* player)
++	{
++		return OWW_SperrGrund(player) != nullptr;
 +	}
 +
 +	int OWW_Wahl()
@@ -31912,7 +32547,7 @@ index 0000000..94cc5c7
 +	{
 +		if (OW_Sterne() > 0)
 +		{
-+			oww_kampf_bis = level.time + 180000;
++			oww_kampf_bis = level.time + 75000; // v2.52: was 3 minutes, now the director's quiet window
 +			return;
 +		}
 +		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
@@ -31920,7 +32555,7 @@ index 0000000..94cc5c7
 +			const gentity_t* e = &g_entities[i];
 +			if (e->inuse && e->client && e->health > 0 && e->enemy == player && Distance(e->currentOrigin, player->currentOrigin) < 2500.0f)
 +			{
-+				oww_kampf_bis = level.time + 180000;
++				oww_kampf_bis = level.time + 75000; // v2.52: was 3 minutes
 +				return;
 +			}
 +		}
@@ -32093,8 +32728,11 @@ index 0000000..94cc5c7
 +			}
 +			gi.FS_FreeFile(buf);
 +		}
-+		// arm a few places on this visit (rare 1, normal 2, often 3), never all: the map stays a surprise
-+		const int stufe = OWW_Cvar("ow_ereignisse", "2", CVAR_ARCHIVE)->integer;
++		// v2.52 (Welt-Regisseur, "eine Buehne pro Besuch"): one place is armed per visit (ow_ereignisse 3: two). If its
++		// people find no room, the turn passes to the next free place (at most 3 tries, never a loop).
++		const int stufe = OWW_Cvar("ow_ereignisse", "2", CVAR_ARCHIVE)->integer >= 3 ? 2
++			: OWW_Cvar("ow_ereignisse", "2", CVAR_ARCHIVE)->integer > 0 ? 1 : 0;
++		oww_versuche = 0;
 +		int frei[OWSP_MAX], nf = 0;
 +		for (int i = 0; i < owsp_num; i++)
 +		{
@@ -32113,6 +32751,22 @@ index 0000000..94cc5c7
 +		{
 +			gi.Printf("[Weltszene] %d Schauplaetze auf dieser Karte\n", owsp_num);
 +		}
++		oww_prot_zeilen = 0;
++		oww_prot_grund[0] = 0;
++		{
++			char scharf[160] = "";
++			int gespielt = 0;
++			for (int i = 0; i < owsp_num; i++)
++			{
++				gespielt += owsp[i].gespielt ? 1 : 0;
++				if (owsp[i].scharf)
++				{
++					Q_strcat(scharf, sizeof scharf, va(" %s", owsp[i].name));
++				}
++			}
++			OWW_Prot(owsp_num ? va("Karte geladen: %d Schauplaetze, %d ruhen noch (2 Reisen), bereit:%s", owsp_num, gespielt,
++				scharf[0] ? scharf : " keiner") : "Karte geladen: keine Schauplaetze auf dieser Karte (keine Weltszenen hier)");
++		}
 +	}
 +
 +	// the people of an armed place take their places while the player is far and does not see it
@@ -32126,7 +32780,8 @@ index 0000000..94cc5c7
 +				continue;
 +			}
 +			const float d = Distance(player->currentOrigin, sp.pos);
-+			if (d < 900.0f || d > 2600.0f || OW_PlayerCanSee(player, sp.pos))
++			// v2.52: from 500 units on (was 900): a place next to the arrival point got its people only after a walk away
++			if (d < 500.0f || d > 2600.0f || OW_PlayerCanSee(player, sp.pos))
 +			{
 +				continue;
 +			}
@@ -32138,9 +32793,28 @@ index 0000000..94cc5c7
 +			if (ok)
 +			{
 +				owsp_aktiv = i;
++				OWW_Prot(va("Leute stehen bereit: %s (%.0f Einheiten entfernt)", sp.name, d));
 +				return;
 +			}
 +			sp.scharf = false; // no room there now: not on this visit, never a retry loop
++			OWW_Prot(va("kein Platz fuer die Leute: %s", sp.name));
++			if (++oww_versuche < 3)
++			{
++				// v2.52: the turn passes to another free place (bounded: at most 3 per visit)
++				int frei[OWSP_MAX], nf = 0;
++				for (int k = 0; k < owsp_num; k++)
++				{
++					if (!owsp[k].gespielt && !owsp[k].scharf && k != i)
++					{
++						frei[nf++] = k;
++					}
++				}
++				if (nf)
++				{
++					owsp[frei[Q_irand(0, nf - 1)]].scharf = true;
++				}
++			}
++			return;
 +		}
 +	}
 +
@@ -32184,6 +32858,7 @@ index 0000000..94cc5c7
 +			}
 +			if (Distance(player->currentOrigin, oww.pos) < r && OW_PlayerCanSee(player, ae->currentOrigin))
 +			{
++				OWW_Prot(va("Szene beginnt: %s", owsp_aktiv >= 0 ? owsp[owsp_aktiv].name : "?"));
 +				OWW_SpotGespielt();
 +				oww.phase = 2;
 +				oww.phase_t = oww.t0 = level.time;
@@ -32523,11 +33198,67 @@ index 0000000..94cc5c7
 +	const int stufe = OWW_Cvar("ow_ereignisse", "2", CVAR_ARCHIVE)->integer;
 +	// v2.43c: no more events around the player at random places. Only the fixed places of the map (Schauplaetze), whose
 +	// people stand there before he comes. The clock only keeps them apart (no two right after each other).
-+	if (stufe <= 0 || level.time < 20000 || level.time < oww_kampf_bis || level.time < oww_fail_bis || OWW_Gesperrt(player))
++	// v2.52: the people may take their places 5 s after loading (was 20 s); the scene itself still starts only when the
++	// player walks in. Every change of the reason for waiting goes into openworld/welt_protokoll.txt.
++	{
++		bool offen = false;
++		for (int i = 0; i < owsp_num; i++)
++		{
++			offen = offen || (owsp[i].scharf && !owsp[i].gespielt);
++		}
++		const char* grund = stufe <= 0 ? "ausgeschaltet (ow_ereignisse 0)" : level.time < 5000 ? nullptr
++			: level.time < oww_kampf_bis ? "Ruhe nach Kampf in der Naehe (75 s)" : level.time < oww_fail_bis ? "kurze Pause nach Fehlversuch"
++			: OWW_SperrGrund(player);
++		if (offen && Q_stricmp(grund ? grund : "frei", oww_prot_grund))
++		{
++			Q_strncpyz(oww_prot_grund, grund ? grund : "frei", sizeof oww_prot_grund);
++			OWW_Prot(grund ? va("wartet: %s", grund) : "frei: die Leute duerfen sich aufstellen");
++		}
++	}
++	if (stufe <= 0 || level.time < 5000 || level.time < oww_kampf_bis || level.time < oww_fail_bis || OWW_Gesperrt(player))
 +	{
 +		return;
 +	}
 +	OWSP_Frame(player);
++}
++
++// v2.52: where the people of a world scene stand ready (for a soft light, only while they wait for the player)
++bool OWW_BuehnePos(vec3_t out)
++{
++	if (!oww.art || oww.phase != 1 || owsp_aktiv < 0 || !gi.cvar("ow_buehnenlicht", "1", CVAR_ARCHIVE)->integer)
++	{
++		return false;
++	}
++	VectorCopy(oww.pos, out);
++	return true;
++}
++
++// v2.52: a rumour about the armed place of this visit ("in der Kantine"), nullptr = none. Read from the place's name.
++const char* OWW_GeruechtOrt()
++{
++	int i = owsp_aktiv >= 0 && !owsp[owsp_aktiv].gespielt ? owsp_aktiv : -1;
++	for (int k = 0; i < 0 && k < owsp_num; k++)
++	{
++		if (owsp[k].scharf && !owsp[k].gespielt)
++		{
++			i = k;
++		}
++	}
++	if (i < 0)
++	{
++		return nullptr;
++	}
++	const char* n = owsp[i].name;
++	const char* wo = Q_stristr(n, "cantina") || Q_stristr(n, "tresen") || Q_stristr(n, "bar") || Q_stristr(n, "lounge")
++		? "in der Kantine" : Q_stristr(n, "zoll") || Q_stristr(n, "kontroll") ? "am Kontrollposten"
++		: Q_stristr(n, "raumhafen") ? "am Raumhafen" : Q_stristr(n, "dock") ? "an den Docks"
++		: Q_stristr(n, "gasse") || Q_stristr(n, "gang") ? "in einer Gasse" : Q_stristr(n, "platz") ? "auf dem Platz"
++		: Q_stristr(n, "terrasse") ? "auf der Terrasse" : Q_stristr(n, "halle") ? "in der Halle"
++		: Q_stristr(n, "arena") ? "bei der Arena" : "in der Naehe";
++	const int art = owsp[i].art;
++	return va("%s %s", art == OWW_RUHIG ? "Leute reden" : art == OWW_RAUB ? "Ein Taschendieb treibt sich herum"
++		: art == OWW_DUELL ? "Ein Herausforderer wartet" : art == OWW_KONTROLLE ? "Wachen kontrollieren"
++		: "Es gibt Aerger", wo);
 +}
 +
 +// v2.43: the dialogue of an event person (dialog chooser in g_openworld_dialog.cpp), nullptr = none
