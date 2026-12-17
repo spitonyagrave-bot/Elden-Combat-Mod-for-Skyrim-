@@ -164,7 +164,7 @@ for p in P:
 # ---- bottom bar (point 3): all old pages and tools
 LEISTE = [("Kampagnen", "close sternkarte ; open sternkarte12"), ("Kartelle", "close sternkarte ; open sternkarte13"),
           ("Order 66", "close sternkarte ; open sternkarte11"), ("Holonetz", 'uiScript closeingame ; exec "ow_holo"'),
-          ("Questlog", 'uiScript closeingame ; exec "ow_tagebuch"'), ("Zum Schiff", 'uiScript closeingame ; exec "ow_reise duel_tantiveiv"'),
+          ("Questlog", 'uiScript closeingame ; exec "ow_tagebuch"'), ("Zum Schiff", 'uiScript closeingame ; exec "ow_reise yt2000e"'),
           ("Charakter", "close sternkarte ; open sternkarte8"), ("Helden", "close sternkarte ; open sternkarte10"),
           ("Werkzeuge", "close sternkarte ; open sternkarte9"), ("Listen", "close sternkarte ; open sternkarte1"),
           ("Bericht", 'uiScript closeingame ; exec "ow_bericht"')]

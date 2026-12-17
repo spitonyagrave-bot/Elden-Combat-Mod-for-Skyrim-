@@ -30602,10 +30602,10 @@ index 0000000..06aa336
 +}
 diff --git a/code/game/g_openworld_raumhafen.inc b/code/game/g_openworld_raumhafen.inc
 new file mode 100644
-index 0000000..a420278
+index 0000000..2ca2893
 --- /dev/null
 +++ b/code/game/g_openworld_raumhafen.inc
-@@ -0,0 +1,630 @@
+@@ -0,0 +1,791 @@
 +// ======================================================================
 +// v2.55 (Joel 17.12.2026, "YT-2000 als Heimatbasis mit Raumhaefen"). Included at the end of g_openworld.cpp after
 +// g_openworld_sternkarte.inc (same unit: fixed figures, wanted level, star map planets).
@@ -30654,6 +30654,23 @@ index 0000000..a420278
 +		bool gesetz;      // law: the wanted level and Spice count; else (crime): the bounty counts
 +		char name[64];
 +	};
++	// v2.55b (Joel 18.12.): "station HAFEN SICH..." these securities always use this port (the imperial/clone station);
++	// "inquisitor HAFEN SICH": an Inquisitor goes to this port instead (star destroyer, only troopers of SICH);
++	// "checkin KARTE X Y Z YAW": where the check-in stands on this map (guards left and right of him)
++	struct owrh_checkin_t
++	{
++		char karte[MAX_QPATH];
++		vec3_t pos;
++		float yaw;
++	};
++	constexpr int OWRH_MAX_CHECKIN = 8;
++	owrh_checkin_t owrh_checkin[OWRH_MAX_CHECKIN];
++	int owrh_nci = 0;
++	int owrh_station = -1;            // port of the station rule
++	char owrh_station_sich[8][24];
++	int owrh_nstation = 0;
++	int owrh_inq = -1;                // port for an Inquisitor
++	char owrh_inq_sich[2][24] = { "", "" }; // [0] Klonkriege, [1] Imperium
 +	owrh_hafen_t owrh_hafen[OWRH_MAX_HAFEN];
 +	owrh_sektor_t owrh_sektor[OWRH_MAX_SEKTOR];
 +	owrh_sich_t owrh_sich[OWRH_MAX_SICH];
@@ -30672,6 +30689,7 @@ index 0000000..a420278
 +		int frei_seit;       // fight: no enemy near since
 +		char grund[96];
 +		int bestechung;
++		bool inq;            // an Inquisitor on the star destroyer: no fee, no check
 +	};
 +	owrh_besuch_t owrh;
 +	char owrh_menue[48] = "";
@@ -30710,6 +30728,8 @@ index 0000000..a420278
 +		}
 +		owrh_geladen = true;
 +		owrh_nh = owrh_ns = owrh_nsi = 0;
++		owrh_nci = owrh_nstation = 0;
++		owrh_station = owrh_inq = -1;
 +		char* buf = nullptr;
 +		const int len = gi.FS_ReadFile("openworld/raumhaefen.txt", reinterpret_cast<void**>(&buf));
 +		if (len <= 0 || !buf)
@@ -30801,6 +30821,39 @@ index 0000000..a420278
 +					gi.Printf(S_COLOR_YELLOW "[Raumhafen] Sektor %s: Hafen '%s' fehlt (zuerst die hafen-Zeilen)\n", w[1], w[2]);
 +				}
 +			}
++			else if (!Q_stricmp(w[0], "station") && n >= 3)
++			{
++				for (int i = 0; i < owrh_nh; i++)
++				{
++					if (!Q_stricmp(owrh_hafen[i].key, w[1]))
++					{
++						owrh_station = i;
++					}
++				}
++				for (int k = 2; k < n && owrh_nstation < 8; k++)
++				{
++					Q_strncpyz(owrh_station_sich[owrh_nstation++], w[k], sizeof owrh_station_sich[0]);
++				}
++			}
++			else if (!Q_stricmp(w[0], "inquisitor") && n >= 3)
++			{
++				for (int i = 0; i < owrh_nh; i++)
++				{
++					if (!Q_stricmp(owrh_hafen[i].key, w[1]))
++					{
++						owrh_inq = i;
++					}
++				}
++				Q_strncpyz(owrh_inq_sich[0], w[2], sizeof owrh_inq_sich[0]);
++				Q_strncpyz(owrh_inq_sich[1], n >= 4 ? w[3] : w[2], sizeof owrh_inq_sich[1]);
++			}
++			else if (!Q_stricmp(w[0], "checkin") && n >= 6 && owrh_nci < OWRH_MAX_CHECKIN)
++			{
++				owrh_checkin_t& c = owrh_checkin[owrh_nci++];
++				Q_strncpyz(c.karte, w[1], sizeof c.karte);
++				VectorSet(c.pos, static_cast<float>(atof(w[2])), static_cast<float>(atof(w[3])), static_cast<float>(atof(w[4])));
++				c.yaw = static_cast<float>(atof(w[5]));
++			}
 +			else if (!Q_stricmp(w[0], "sicherheit") && n >= 8 && owrh_nsi < OWRH_MAX_SICH)
 +			{
 +				owrh_sich_t& c = owrh_sich[owrh_nsi++];
@@ -30853,6 +30906,64 @@ index 0000000..a420278
 +		return false;
 +	}
 +
++	// which port and which security for a sector now (era, Inquisitor)
++	void OWRH_Wahl(const int k, int& hafen, int& sich, bool& inq)
++	{
++		const int aera = ow_aera ? ow_aera->integer : 1;
++		const char* key = owrh_sektor[k].sich[aera == 1 ? 0 : 1];
++		hafen = owrh_sektor[k].hafen;
++		sich = OWRH_SichVon(key);
++		inq = false;
++		bool station = false;
++		for (int i = 0; i < owrh_nstation; i++)
++		{
++			station = station || !Q_stricmp(owrh_station_sich[i], key);
++		}
++		if (station && owrh_inq >= 0 && OW_FraktionIs("inquisitor"))
++		{
++			hafen = owrh_inq;
++			const int s = OWRH_SichVon(owrh_inq_sich[aera == 1 ? 0 : 1]);
++			sich = s >= 0 ? s : sich;
++			inq = true;
++		}
++		else if (station && owrh_station >= 0)
++		{
++			hafen = owrh_station;
++		}
++	}
++
++	// "Name Klonkriege / Name Imperium": the part of the era
++	const char* OWRH_Name(const char* n)
++	{
++		static char t[64];
++		const char* sl = strchr(n, '/');
++		if (!sl)
++		{
++			return n;
++		}
++		const int aera = ow_aera ? ow_aera->integer : 1;
++		if (aera == 1)
++		{
++			Q_strncpyz(t, n, sizeof t);
++			t[sl - n < 63 ? sl - n : 63] = 0;
++		}
++		else
++		{
++			const char* r = sl + 1;
++			while (*r == ' ')
++			{
++				r++;
++			}
++			Q_strncpyz(t, r, sizeof t);
++		}
++		int l = static_cast<int>(strlen(t));
++		while (l > 0 && t[l - 1] == ' ')
++		{
++			t[--l] = 0;
++		}
++		return t;
++	}
++
 +	void OWRH_Leeren()
 +	{
 +		gi.cvar_set("ow_rh_ziel", "");
@@ -30886,7 +30997,11 @@ index 0000000..a420278
 +		const int kg = OW_KopfgeldSumme();
 +		const bool spice = OWS_Ding("Spice") > 0 && OWS_GetWert("schmuggel") > 0;
 +		const int geb = owrh_sektor[owrh.sektor].gebuehr;
-+		if (c.gesetz)
++		if (owrh.inq)
++		{
++			// the Inquisitor is the law here
++		}
++		else if (c.gesetz)
 +		{
 +			if (st > 0)
 +			{
@@ -30941,13 +31056,23 @@ index 0000000..a420278
 +		OWRH_Leeren();
 +		return "";
 +	}
-+	const int aera = ow_aera ? ow_aera->integer : 1;
 +	owrh.aktiv = true;
 +	owrh.sektor = k;
-+	owrh.hafen = owrh_sektor[k].hafen;
-+	owrh.sich = OWRH_SichVon(owrh_sektor[k].sich[aera == 1 ? 0 : 1]);
++	OWRH_Wahl(k, owrh.hafen, owrh.sich, owrh.inq);
++	if (Q_stricmp(owrh_hafen[owrh.hafen].karte, level.mapname))
++	{
++		// the faction changed on the way: the port of this map counts
++		for (int i = 0; i < owrh_nh; i++)
++		{
++			if (!Q_stricmp(owrh_hafen[i].karte, level.mapname))
++			{
++				owrh.hafen = i;
++			}
++		}
++	}
 +	owrh.start = level.time;
-+	OWS_PutWert("rh_gebuehr", owrh_sektor[k].gebuehr);
++	OWS_PutWert("rh_gebuehr", owrh.inq ? 0 : owrh_sektor[k].gebuehr);
++	OWS_PutWert("rh_inquisitor", owrh.inq ? 1 : 0);
 +	OWRH_Kontrolle();
 +	OWRH_Prot(va("Raumhafen %s fuer %s (Sektor %s, Sicherheit %s, Kontrolle: %s)", owrh_hafen[owrh.hafen].name, ziel,
 +		owrh_sektor[k].planet, owrh.sich >= 0 ? owrh_sich[owrh.sich].key : "keine", owrh.grund[0] ? owrh.grund : "nein"));
@@ -30971,12 +31096,42 @@ index 0000000..a420278
 +	}
 +	const owrh_sich_t& c = owrh_sich[owrh.sich];
 +	const int vorher = ow_num_fix;
-+	OW_AddFixedImpl(c.beamter, "rh_checkin", va("Check-in (%s)", c.name), zero, 0, true, "wache", c.seite, false, -1, -1, -1);
-+	OW_AddFixedImpl(c.wachen, "rh_wache1", va("Sicherheit (%s)", c.name), zero, 0, true, "wache", c.seite, false, -1, -1, -1, "rh_checkin");
-+	OW_AddFixedImpl(c.wachen, "rh_wache2", va("Sicherheit (%s)", c.name), zero, 0, true, "wache", c.seite, false, -1, -1, -1, "rh_checkin");
-+	if (c.droide[0] && Q_stricmp(c.droide, "-"))
++	int ci = -1;
++	for (int i = 0; i < owrh_nci; i++)
 +	{
-+		OW_AddFixedImpl(c.droide, "rh_droide", "Sicherheitsdroide", zero, 0, true, "wache", c.seite, false, -1, -1, -1, "rh_checkin");
++		if (!Q_stricmp(owrh_checkin[i].karte, level.mapname))
++		{
++			ci = i;
++		}
++	}
++	const bool droide = c.droide[0] && Q_stricmp(c.droide, "-");
++	if (ci >= 0)
++	{
++		// v2.55b: a measured check-in post: the officer in the middle, the guards left and right, the droid behind him
++		const owrh_checkin_t& p = owrh_checkin[ci];
++		vec3_t fwd, rechts, a, b, h;
++		const vec3_t ang = { 0, p.yaw, 0 };
++		AngleVectors(ang, fwd, rechts, nullptr);
++		VectorMA(p.pos, -110.0f, rechts, a);
++		VectorMA(p.pos, 110.0f, rechts, b);
++		VectorMA(p.pos, -90.0f, fwd, h);
++		OW_AddFixedImpl(c.beamter, "rh_checkin", va("Check-in (%s)", c.name), p.pos, p.yaw, false, "wache", c.seite, false, -1, -1, -1);
++		OW_AddFixedImpl(c.wachen, "rh_wache1", va("Sicherheit (%s)", c.name), a, p.yaw, false, "wache", c.seite, false, -1, -1, -1);
++		OW_AddFixedImpl(c.wachen, "rh_wache2", va("Sicherheit (%s)", c.name), b, p.yaw, false, "wache", c.seite, false, -1, -1, -1);
++		if (droide)
++		{
++			OW_AddFixedImpl(c.droide, "rh_droide", "Sicherheitsdroide", h, p.yaw, false, "wache", c.seite, false, -1, -1, -1);
++		}
++	}
++	else
++	{
++		OW_AddFixedImpl(c.beamter, "rh_checkin", va("Check-in (%s)", c.name), zero, 0, true, "wache", c.seite, false, -1, -1, -1);
++		OW_AddFixedImpl(c.wachen, "rh_wache1", va("Sicherheit (%s)", c.name), zero, 0, true, "wache", c.seite, false, -1, -1, -1, "rh_checkin");
++		OW_AddFixedImpl(c.wachen, "rh_wache2", va("Sicherheit (%s)", c.name), zero, 0, true, "wache", c.seite, false, -1, -1, -1, "rh_checkin");
++		if (droide)
++		{
++			OW_AddFixedImpl(c.droide, "rh_droide", "Sicherheitsdroide", zero, 0, true, "wache", c.seite, false, -1, -1, -1, "rh_checkin");
++		}
 +	}
 +	for (int i = vorher; i < ow_num_fix; i++)
 +	{
@@ -30997,14 +31152,20 @@ index 0000000..a420278
 +	const int k = planet[0] ? OWRH_SektorVon(planet) : -1;
 +	const bool aus = !gi.cvar("ow_raumhafen", "1", CVAR_ARCHIVE)->integer;
 +	const bool gleicher_planet = planet[0] && !Q_stricmp(planet, OWSK_PlanetVon(level.mapname)) && !owrh.aktiv;
-+	if (aus || k < 0 || !Q_stricmp(karte, "yt2000e") || OWRH_IstHafenKarte(karte) || gleicher_planet ||
-+		!Q_stricmp(owrh_hafen[owrh_sektor[k].hafen].karte, karte))
++	int hi = -1, si = -1;
++	bool inq = false;
++	if (k >= 0)
++	{
++		OWRH_Wahl(k, hi, si, inq);
++	}
++	if (aus || k < 0 || hi < 0 || !Q_stricmp(karte, "yt2000e") || OWRH_IstHafenKarte(karte) || gleicher_planet ||
++		!Q_stricmp(owrh_hafen[hi].karte, karte))
 +	{
 +		OWRH_Leeren();
 +		OWF_Reise(karte);
 +		return;
 +	}
-+	const owrh_hafen_t& h = owrh_hafen[owrh_sektor[k].hafen];
++	const owrh_hafen_t& h = owrh_hafen[hi];
 +	gi.cvar_set("ow_rh_ziel", karte);
 +	gi.cvar_set("ow_rh_planet", planet);
 +	if (owrh.aktiv && !Q_stricmp(level.mapname, h.karte) && owrh.sektor == k)
@@ -31120,7 +31281,7 @@ index 0000000..a420278
 +	*len = 0;
 +	if (ist("hafen"))
 +	{
-+		Q_strncpyz(t, owrh.hafen >= 0 ? owrh_hafen[owrh.hafen].name : "Raumhafen", sizeof t);
++		Q_strncpyz(t, owrh.hafen >= 0 ? OWRH_Name(owrh_hafen[owrh.hafen].name) : "Raumhafen", sizeof t);
 +	}
 +	else if (ist("sicherheit"))
 +	{
@@ -31188,7 +31349,7 @@ index 0000000..a420278
 +		owrh.gemeldet = true;
 +		const char* ziel = gi.cvar("ow_rh_ziel", "", 0)->string;
 +		OW_Holonetz(va("^3%s:^7 Ziel %s. Sicherheit: %s. Melde dich beim Check-in (Benutzen).%s",
-+			owrh.hafen >= 0 ? owrh_hafen[owrh.hafen].name : "RAUMHAFEN", ziel, owrh.sich >= 0 ? owrh_sich[owrh.sich].name : "keine",
++			owrh.hafen >= 0 ? OWRH_Name(owrh_hafen[owrh.hafen].name) : "RAUMHAFEN", ziel, owrh.sich >= 0 ? owrh_sich[owrh.sich].name : "keine",
 +			owrh.grund[0] ? " ^1Vorsicht: Man wird dich kontrollieren.^7" : ""));
 +	}
 +	const int fi = OWRH_FixVon("rh_checkin");
