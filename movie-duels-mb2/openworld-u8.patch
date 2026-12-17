@@ -11338,7 +11338,7 @@ index 0000000..ed4aad4
 +#include "g_openworld_schueler.inc" // v2.47 Schueler (Holonetz-Ruf)
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..3c0a1a5
+index 0000000..da0c5c1
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
 @@ -0,0 +1,3589 @@
@@ -11461,7 +11461,7 @@ index 0000000..3c0a1a5
 +int OWQ_FigurZiel(const char* fig); // g_openworld_quest.cpp (v2.42e)
 +const char* OWW_DialogName(int ent); // g_openworld_welt.inc (v2.43 Weltszenen)
 +const char* OWSch_DialogName(int ent); // g_openworld_schueler.inc (v2.47)
-+void OWSch_Befehl(const char* w2, int npc);
++void OWSch_Befehl(const char* w2, const char* w3, int npc);
 +void OWW_Befehl(const char* w);
 +bool OW_DialogStartMit(int ent, const char* name); // g_openworld_holo.inc
 +void OW_ErgebenCmd(const char* what);
@@ -12333,7 +12333,7 @@ index 0000000..3c0a1a5
 +			}
 +			else if (!Q_stricmp(w1, "schueler"))
 +			{
-+				OWSch_Befehl(w2, npc_num); // v2.47: rufen / nah / weg / weihe
++				OWSch_Befehl(w2, w3, npc_num); // v2.47/v2.48
 +			}
 +			else if (!Q_stricmp(w1, "verhoer") && npc_num >= 0)
 +			{
@@ -26393,10 +26393,10 @@ index 0000000..318f6c3
 +}
 diff --git a/code/game/g_openworld_schueler.inc b/code/game/g_openworld_schueler.inc
 new file mode 100644
-index 0000000..b740bab
+index 0000000..f51da28
 --- /dev/null
 +++ b/code/game/g_openworld_schueler.inc
-@@ -0,0 +1,433 @@
+@@ -0,0 +1,790 @@
 +// ======================================================================
 +// v2.47 (Joel 16.12.2026): DEIN SCHUELER.
 +// Included at the end of g_openworld.cpp (same unit: spawner, walk net, flow field, fixed figures).
@@ -26415,7 +26415,7 @@ index 0000000..b740bab
 +void OWSch_Frame(gentity_t* player);
 +void OWSch_MapInit();
 +const char* OWSch_DialogName(int ent);
-+void OWSch_Befehl(const char* w2, int npc);
++void OWSch_Befehl(const char* w2, const char* w3, int npc);
 +bool OWSch_Konsole(const char* cmd);
 +bool OWSch_Ist(int ent);
 +
@@ -26435,6 +26435,74 @@ index 0000000..b740bab
 +	int owsch_auto = 0;      // she was with you before the map change: comes again at
 +	float owsch_dist_alt = 0;
 +	int owsch_stuck = 0;
++
++	// v2.48 (Joel 17.12.): hideout, loyalty, light, training, betrayal
++	const char* OWSCH_VERSTECK = "ffa_ns_hideout";            // Nar Shaddaa, the back room in the south-west (floor -128, measured)
++	const vec3_t owsch_warteplatz = { 100.0f, -1790.0f, -100.0f };
++	const vec3_t owsch_ankunft = { 420.0f, -1700.0f, -100.0f };
++	int owsch_gespraech = 0;     // bit 1 loyalty, bit 2 light: changed by talk on this map already
++	int owsch_kampf = 0;         // 0 none, 1 training, 2 betrayal, 3 her light, 4 the Rule of Two
++	int owsch_lektion = 0;       // lesson of the running training
++	int owsch_kampf_seit = 0;
++	bool owsch_kniet = false;
++	int owsch_ankunft_um = 0;    // travel to the hideout: put the player into the room at
++
++	bool OWSch_ImVersteck()
++	{
++		return !Q_stricmp(level.mapname, OWSCH_VERSTECK);
++	}
++
++	void OWSch_Kraefte(gentity_t* e)
++	{
++		// the lessons (training in the hideout): powers the Jedi AI of the game uses by itself
++		const int l = OWS_GetWert("schueler_lektion");
++		playerState_t& ps = e->client->ps;
++		auto gib = [&ps](const int fp, const int lvl)
++		{
++			ps.forcePowersKnown |= 1 << fp;
++			if (ps.forcePowerLevel[fp] < lvl)
++			{
++				ps.forcePowerLevel[fp] = lvl;
++			}
++		};
++		if (l >= 1)
++		{
++			gib(FP_RAGE, 2);
++		}
++		if (l >= 2)
++		{
++			gib(FP_GRIP, 2);
++		}
++		if (l >= 3)
++		{
++			gib(FP_SABERTHROW, 2);
++			gib(FP_SABER_OFFENSE, 3);
++		}
++		if (l >= 1 && ps.forcePowerMax < 100)
++		{
++			ps.forcePowerMax = 100;
++		}
++	}
++
++	void OWSch_Aendern(const char* was, const int d, const bool gespraech)
++	{
++		const bool treue = !Q_stricmp(was, "treue");
++		if (gespraech)
++		{
++			const int bit = treue ? 1 : 2;
++			if (owsch_gespraech & bit)
++			{
++				return; // one change by talk per map (no farming)
++			}
++			owsch_gespraech |= bit;
++		}
++		const char* name = treue ? "schueler_treue" : "schueler_licht";
++		int v = OWS_GetWert(name) + d;
++		const int lo = treue ? -10 : 0;
++		v = v < lo ? lo : v > 10 ? 10 : v;
++		OWS_PutWert(name, v);
++		OW_Holonetz(va("^5%s:^7 %s %+d (jetzt %d)", OWSCH_NAME, treue ? "Treue" : "Licht", d, v));
++	}
 +
 +	bool OWSch_Hat()
 +	{
@@ -26524,6 +26592,7 @@ index 0000000..b740bab
 +		OW_SetTeam(e, TEAM_PLAYER, true);
 +		e->flags |= FL_UNDYING;       // she breaks off wounded, she never dies
 +		OWSch_Rot(e);
++		OWSch_Kraefte(e);
 +		owsch_ent = n;
 +		return e;
 +	}
@@ -26568,9 +26637,9 @@ index 0000000..b740bab
 +			{
 +				OW_Holonetz(va("%s: Ich bin hier, Meister.", OWSCH_NAME));
 +			}
-+			if (owsch_phase == OWSCH_GEHT)
++			if (owsch_phase == OWSCH_GEHT || !OWSch_Ent()->client->leader)
 +			{
-+				OWSch_Folgen(OWSch_Ent());
++				OWSch_Folgen(OWSch_Ent()); // v2.48: also when she waited in the hideout
 +			}
 +			return true;
 +		}
@@ -26604,6 +26673,7 @@ index 0000000..b740bab
 +		{
 +			return false;
 +		}
++		OWS_PutWert("schueler_ort", 0); // she left the hideout
 +		if (weit)
 +		{
 +			owsch_phase = OWSCH_KOMMT;
@@ -26652,6 +26722,130 @@ index 0000000..b740bab
 +			OW_Holonetz(text);
 +		}
 +	}
++
++	// she waits in the hideout (sent back there, or not with you): standing at the west wall, talkable
++	void OWSch_ImVersteckWarten()
++	{
++		if (!OWSch_Hat() || OWSch_Ent() || !OWSch_ImVersteck() || OWSch_Dabei()->integer)
++		{
++			return;
++		}
++		gentity_t* e = OWSch_Spawn(owsch_warteplatz, 0.0f);
++		if (!e)
++		{
++			return;
++		}
++		e->client->leader = nullptr;
++		e->NPC->behaviorState = e->NPC->defaultBehavior = BS_DEFAULT;
++		ow_begl_slot[e->s.number] = 0;
++		owsch_phase = OWSCH_FOLGT; // "with you" for the checks, but standing
++		OWS_PutWert("schueler_ort", 1);
++	}
++
++	// a fight with her: 1 training (to half her strength), 2 betrayal / 3 her light / 4 Rule of Two (to a quarter, she kneels)
++	void OWSch_KampfStart(const int art, const int lektion)
++	{
++		gentity_t* e = OWSch_Ent();
++		gentity_t* player = &g_entities[0];
++		if (!e || owsch_kampf)
++		{
++			return;
++		}
++		owsch_kampf = art;
++		owsch_lektion = lektion;
++		owsch_kampf_seit = level.time;
++		owsch_kniet = false;
++		const int n = e->s.number;
++		ow_begl_slot[n] = 0;                    // the companion code must not pull her back to your side
++		e->health = e->max_health;
++		e->flags |= FL_UNDYING;
++		e->client->leader = nullptr;
++		e->NPC->behaviorState = e->NPC->defaultBehavior = BS_DEFAULT;
++		OW_SetTeam(e, TEAM_ENEMY, true);
++		G_SetEnemy(e, player);
++		player->flags |= FL_UNDYING;            // nobody dies here: the fight ends before
++		OW_Holonetz(art == 1 ? va("^3TRAINING:^7 Lektion %d. Bring sie auf die Haelfte ihrer Kraft.", lektion)
++			: va("^1%s greift dich an!^7", OWSCH_NAME));
++	}
++
++	void OWSch_KampfEnde(const bool sieg)
++	{
++		gentity_t* e = OWSch_Ent();
++		gentity_t* player = &g_entities[0];
++		const int art = owsch_kampf;
++		owsch_kampf = 0;
++		player->flags &= ~FL_UNDYING;
++		if (player->health < player->client->ps.stats[STAT_MAX_HEALTH] / 2)
++		{
++			player->health = player->client->ps.stats[STAT_HEALTH] = player->client->ps.stats[STAT_MAX_HEALTH] / 2;
++		}
++		if (!e)
++		{
++			return;
++		}
++		OW_SetTeam(e, TEAM_PLAYER, true);
++		G_ClearEnemy(e);
++		if (art == 1)
++		{
++			e->health = e->max_health;
++			if (sieg && owsch_lektion > OWS_GetWert("schueler_lektion"))
++			{
++				OWS_PutWert("schueler_lektion", owsch_lektion);
++				OWSch_Kraefte(e);
++				const char* was[] = { "", "Zorn: sie nutzt jetzt Macht-Wut.", "Wuergen: sie packt Feinde mit der Macht.",
++					"Klingenform: sie wirft ihr Schwert und schlaegt haerter zu." };
++				OW_Holonetz(va("^3LEKTION %d GELERNT^7 - %s", owsch_lektion, was[owsch_lektion]));
++				OWSch_Aendern("treue", 1, false);
++			}
++			else if (!sieg)
++			{
++				OW_Holonetz(va("%s: (senkt die Klinge) Heute nicht, Meister. Versucht es noch einmal.", OWSCH_NAME));
++			}
++			e->client->leader = nullptr;
++			e->NPC->behaviorState = e->NPC->defaultBehavior = BS_DEFAULT;
++			return;
++		}
++		if (!sieg)
++		{
++			// you went down: she is gone
++			OWS_PutWert("schueler", 0);
++			OWS_PutWert(art == 3 ? "schueler_jedi" : "schueler_verbannt", 1);
++			OWSch_Weg(art == 3 ? va("%s laesst dich liegen und geht. Zurueck zum Licht. Du siehst sie nie wieder.", OWSCH_NAME)
++				: va("%s steht ueber dir. Dann dreht sie sich um und geht. Sie ist nicht mehr deine Schuelerin.", OWSCH_NAME));
++			return;
++		}
++		// beaten: on her knees, the dialogue decides
++		owsch_kniet = true;
++		e->flags |= FL_UNDYING | FL_NOTARGET;
++		if (e->health < 1)
++		{
++			e->health = 1;
++		}
++		OW_Holonetz(va("%s ist besiegt und kniet. Sprich mit ihr.", OWSCH_NAME));
++	}
++
++	void OWSch_KnienFrame(gentity_t* e)
++	{
++		if (e->client->ps.weapon == WP_SABER)
++		{
++			e->client->ps.SaberDeactivate();
++		}
++		VectorClear(e->client->ps.velocity);
++		e->NPC->goalEntity = nullptr;
++		NPC_SetAnim(e, SETANIM_BOTH, BOTH_KNEES1, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
++		e->client->ps.legsAnimTimer = e->client->ps.torsoAnimTimer = 1500;
++	}
++
++	void OWSch_KnienLos(gentity_t* e)
++	{
++		owsch_kniet = false;
++		if (e)
++		{
++			e->flags &= ~FL_NOTARGET;
++			e->client->ps.legsAnimTimer = e->client->ps.torsoAnimTimer = 0;
++			e->health = e->max_health;
++		}
++	}
 +}
 +
 +bool OWSch_Ist(const int ent)
@@ -26665,6 +26859,15 @@ index 0000000..b740bab
 +	owsch_ent = -1;
 +	owsch_next = 0;
 +	owsch_ruhe_bis = 0;
++	owsch_gespraech = 0;
++	owsch_kampf = 0;
++	owsch_kniet = false;
++	owsch_ankunft_um = 0;
++	if (OWSch_ImVersteck() && gi.cvar("ow_versteck_ankunft", "0", 0)->integer)
++	{
++		owsch_ankunft_um = level.time + 1500; // travelled with the holonet: into the room
++	}
++	gi.cvar_set("ow_versteck_ankunft", "0");
 +	// she was with you when you left: she comes along (like the companions, 4 s after the arrival)
 +	owsch_auto = OWSch_Dabei()->integer ? level.time + 4000 : 0;
 +}
@@ -26676,6 +26879,14 @@ index 0000000..b740bab
 +		return;
 +	}
 +	owsch_next = level.time + 500;
++	if (owsch_ankunft_um && level.time >= owsch_ankunft_um)
++	{
++		owsch_ankunft_um = 0;
++		vec3_t at, ang = { 0.0f, 180.0f, 0.0f };
++		VectorCopy(owsch_ankunft, at);
++		TeleportPlayer(player, at, ang);
++		OW_Holonetz("^3DEIN VERSTECK^7 - Nar Shaddaa, Hinterzimmer. Der Verwalter steht an der Ostseite, deine Schuelerin wartet an der Westwand.");
++	}
 +	if (owsch_auto && level.time >= owsch_auto)
 +	{
 +		owsch_auto = 0;
@@ -26684,7 +26895,39 @@ index 0000000..b740bab
 +			OWSch_Rufen(player, true, true);
 +		}
 +	}
++	if (!owsch_auto && level.time > 3000)
++	{
++		OWSch_ImVersteckWarten();
++	}
 +	gentity_t* e = OWSch_Ent();
++	if (owsch_kampf && (!e || player->health <= 0))
++	{
++		owsch_kampf = 0;
++		player->flags &= ~FL_UNDYING;
++	}
++	if (e && owsch_kniet)
++	{
++		OWSch_KnienFrame(e);
++		return;
++	}
++	if (e && owsch_kampf)
++	{
++		OWSch_Rot(e);
++		const int grenze = owsch_kampf == 1 ? e->max_health / 2 : e->max_health / 4;
++		if (e->health <= grenze)
++		{
++			OWSch_KampfEnde(true);
++		}
++		else if (player->health <= player->client->ps.stats[STAT_MAX_HEALTH] / 5)
++		{
++			OWSch_KampfEnde(false);
++		}
++		else if (!e->enemy)
++		{
++			G_SetEnemy(e, player);
++		}
++		return;
++	}
 +	if (!e)
 +	{
 +		if (owsch_phase == OWSCH_KOMMT || owsch_phase == OWSCH_FOLGT)
@@ -26743,13 +26986,35 @@ index 0000000..b740bab
 +// dialogue of the apprentice (Use key)
 +const char* OWSch_DialogName(const int ent)
 +{
-+	return OWSch_Ist(ent) ? "schueler" : nullptr;
++	if (!OWSch_Ist(ent))
++	{
++		return nullptr;
++	}
++	if (owsch_kampf)
++	{
++		return "schueler_kampf";
++	}
++	if (owsch_kniet)
++	{
++		return "schueler_kniet";
++	}
++	if (OWS_GetWert("schueler_treue") <= -5)
++	{
++		return "schueler_verrat";
++	}
++	if (OWS_GetWert("schueler_licht") >= 5)
++	{
++		return "schueler_licht";
++	}
++	return OWSch_ImVersteck() ? "schueler_versteck" : "schueler";
 +}
 +
-+// dialogue / scene commands: "schueler rufen|nah|weg|weihe"
-+void OWSch_Befehl(const char* w2, const int npc)
++// dialogue / scene commands: "schueler rufen|nah|weg|weihe|versteck|reise|treue N|licht N|treueplus N|lichtplus N|
++// uebung N|verrat|niederstrecken|regel|verzeihen|verbannen|toeten|lichtgehen|verbieten|mission WORT"
++void OWSch_Befehl(const char* w2, const char* w3, const int npc)
 +{
 +	gentity_t* player = &g_entities[0];
++	gentity_t* e = OWSch_Ent();
 +	if (!Q_stricmp(w2, "rufen"))
 +	{
 +		OWSch_Rufen(player, false, false);
@@ -26761,6 +27026,98 @@ index 0000000..b740bab
 +	else if (!Q_stricmp(w2, "weg"))
 +	{
 +		OWSch_Weg(va("%s verneigt sich und geht. Ruf sie ueber das Holonetz, wenn du sie brauchst.", OWSCH_NAME));
++	}
++	else if (!Q_stricmp(w2, "folgen"))
++	{
++		if (e)
++		{
++			OWSch_Folgen(e);
++		}
++	}
++	else if (!Q_stricmp(w2, "versteck"))
++	{
++		// v2.48: back to the hideout, she waits there (and still comes when you call)
++		OWS_PutWert("schueler_ort", 1);
++		if (OWSch_ImVersteck() && e)
++		{
++			ow_begl_slot[e->s.number] = 0;
++			e->client->leader = nullptr;
++			e->NPC->behaviorState = e->NPC->defaultBehavior = BS_DEFAULT;
++			NPC_SetMoveGoal(e, const_cast<float*>(owsch_warteplatz), 40, qtrue);
++			gi.cvar_set("ow_schueler_dabei", "0");
++			OW_Holonetz(va("%s geht an ihren Platz an der Westwand.", OWSCH_NAME));
++			return;
++		}
++		OWSch_Weg(va("%s geht zurueck ins Versteck (Nar Shaddaa, Hinterzimmer). Dort wartet sie. Rufen geht weiter ueber das Holonetz.", OWSCH_NAME));
++	}
++	else if (!Q_stricmp(w2, "reise"))
++	{
++		if (OWSch_ImVersteck())
++		{
++			owsch_ankunft_um = level.time;
++			return;
++		}
++		gi.cvar_set("ow_versteck_ankunft", "1");
++		gi.SendConsoleCommand(va("maptransition %s\n", OWSCH_VERSTECK));
++	}
++	else if (!Q_stricmp(w2, "treue") || !Q_stricmp(w2, "licht"))
++	{
++		OWSch_Aendern(w2, atoi(w3), true);
++	}
++	else if (!Q_stricmp(w2, "treueplus") || !Q_stricmp(w2, "lichtplus"))
++	{
++		OWSch_Aendern(w2[0] == 't' ? "treue" : "licht", atoi(w3), false);
++	}
++	else if (!Q_stricmp(w2, "uebung"))
++	{
++		OWSch_KampfStart(1, atoi(w3));
++	}
++	else if (!Q_stricmp(w2, "verrat") || !Q_stricmp(w2, "niederstrecken") || !Q_stricmp(w2, "regel"))
++	{
++		OWSch_KampfStart(!Q_stricmp(w2, "verrat") ? 2 : !Q_stricmp(w2, "niederstrecken") ? 3 : 4, 0);
++	}
++	else if (!Q_stricmp(w2, "verzeihen"))
++	{
++		OWSch_KnienLos(e);
++		OWS_PutWert("schueler_treue", 0);
++		OWS_PutWert("schueler_licht", 0);
++		if (e)
++		{
++			OWSch_Folgen(e);
++		}
++		OW_Holonetz(va("%s steht auf. Treue und Licht sind wieder bei 0.", OWSCH_NAME));
++	}
++	else if (!Q_stricmp(w2, "verbannen") || !Q_stricmp(w2, "lichtgehen"))
++	{
++		const bool licht = !Q_stricmp(w2, "lichtgehen");
++		OWSch_KnienLos(e);
++		OWS_PutWert("schueler", 0);
++		OWS_PutWert(licht ? "schueler_jedi" : "schueler_verbannt", 1);
++		OWSch_Weg(licht ? va("%s geht. Zurueck zum Licht. Vielleicht kreuzen sich eure Wege noch einmal.", OWSCH_NAME)
++			: va("%s ist verbannt. Sie ist nicht mehr deine Schuelerin.", OWSCH_NAME));
++	}
++	else if (!Q_stricmp(w2, "verbieten"))
++	{
++		OWSch_Aendern("licht", -3, false);
++		OWSch_Aendern("treue", -2, false);
++	}
++	else if (!Q_stricmp(w2, "toeten"))
++	{
++		OWSch_KnienLos(e);
++		OWS_PutWert("schueler", 0);
++		OWS_PutWert("schueler_tot", 1);
++		gi.cvar_set("ow_schueler_dabei", "0");
++		if (e)
++		{
++			e->flags &= ~(FL_UNDYING | FL_GODMODE | FL_NOTARGET);
++			G_Damage(e, player, player, nullptr, e->currentOrigin, e->health + 100, DAMAGE_NO_PROTECTION, MOD_SABER);
++		}
++		owsch_ent = -1;
++		owsch_phase = OWSCH_AUS;
++	}
++	else if (!Q_stricmp(w2, "mission") && w3[0])
++	{
++		gi.SendConsoleCommand(va("ow_mission %s\n", w3));
 +	}
 +	else if (!Q_stricmp(w2, "weihe"))
 +	{
@@ -26827,7 +27184,7 @@ index 0000000..b740bab
 +		OW_NpcListeSchreiben(true);
 +		return true;
 +	}
-+	OWSch_Befehl(w, -1);
++	OWSch_Befehl(w, gi.argc() > 2 ? gi.argv(2) : "", -1);
 +	return true;
 +}
 diff --git a/code/game/g_openworld_szene.inc b/code/game/g_openworld_szene.inc
