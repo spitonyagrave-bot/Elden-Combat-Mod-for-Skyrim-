@@ -419,10 +419,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..6faf619
+index 0000000..a01d960
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,11340 @@
+@@ -0,0 +1,11353 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -496,6 +496,11 @@ index 0000000..6faf619
 +void OWLD_Frame(gentity_t* player); // v2.53 g_openworld_landung.inc
 +void OWSK_Frame(); // v2.54 g_openworld_sternkarte.inc
 +void OWSK_Haken(int n);
++const char* OWRH_ListeDatei(); // v2.55 g_openworld_raumhafen.inc (Raumhafen + Garderobe)
++void OWRH_Figuren();
++void OWRH_Frame(gentity_t* pl);
++bool OWRH_Konsole(const char* cmd);
++bool OWRH_ImHafen();
 +bool OWLD_Konsole(const char* cmd);
 +bool OWLD_Laeuft();
 +void OWG_Frame(gentity_t* player); // v2.46 Gefaengnis (g_openworld_gefaengnis.inc)
@@ -7238,11 +7243,13 @@ index 0000000..6faf619
 +	ow_syn_banner = ow_syn_eintreiber = 0;
 +	OW_SynZerfall();
 +	OW_SynSternkarte();
-+	if (!OW_LoadListFile(va("openworld/%s.txt", level.mapname)))
++	const char* rh_liste = OWRH_ListeDatei(); // v2.55: at the spaceport of a journey the port's own population
++	if (!OW_LoadListFile(rh_liste[0] ? rh_liste : va("openworld/%s.txt", level.mapname)))
 +	{
 +		OW_SynSetup(); // story can move a syndicate onto a map without a list: no people, but the value counts
 +		return;
 +	}
++	OWRH_Figuren(); // v2.55 check-in, security, wardrobe (before the saved places: ow_platz moves them)
 +	OW_LoadListFile(OW_OrteFile()); // places Joel marked in game with ow_hier (only "ort" lines)
 +	OW_LoadListFile(OW_PlaetzeFile()); // fixed NPCs and figure places set in game with ow_platz
 +	OW_LoadListFile(va("openworld/%s_wege.txt", level.mapname)); // walking routes set in game with ow_weg
@@ -8666,6 +8673,7 @@ index 0000000..6faf619
 +		if (!OWMP_Aktiv()) // v2.51: on a trial map you are alone (no world scenes, apprentice, reactions)
 +		{
 +			OWLD_Frame(&g_entities[0]); // v2.53 landing (ship + camera), landing guards, turf voices, heat
++			OWRH_Frame(&g_entities[0]); // v2.55 spaceport check-in, wardrobe menus
 +			OWW_Frame(&g_entities[0]); // v2.43 Weltszenen director (self-throttled)
 +			OWG_Frame(&g_entities[0]); // v2.46 Gefaengnis (self-throttled)
 +			OWSch_Frame(&g_entities[0]); // v2.47 Schueler (self-throttled)
@@ -9159,6 +9167,10 @@ index 0000000..6faf619
 +		return true; // Prototyp Runde 10: ow_holo
 +	}
 +	if (OWLD_Konsole(cmd)) // v2.53 ow_landung_test
++	{
++		return true;
++	}
++	if (OWRH_Konsole(cmd)) // v2.55 ow_rh (spaceports)
 +	{
 +		return true;
 +	}
@@ -11763,12 +11775,13 @@ index 0000000..6faf619
 +#include "g_openworld_regie.inc" // v2.52 Welt-Regisseur (Mega-Report der KI-Analysen)
 +#include "g_openworld_landung.inc" // v2.53 Landung, Landewache, Revier-Stimmen, Hitze, Schiff
 +#include "g_openworld_sternkarte.inc" // v2.54 Sternkarte v29 (Galaxie-Ansicht)
++#include "g_openworld_raumhafen.inc" // v2.55 Raumhafen-Reise, Check-in, Garderobe auf der YT-2000
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..79499a4
+index 0000000..de0da99
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,3640 @@
+@@ -0,0 +1,3649 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -11897,6 +11910,7 @@ index 0000000..79499a4
 +void OWW_Befehl(const char* w);
 +void OWR_HakenStart(int n); // v2.52 g_openworld_regie.inc
 +const char* OWLD_Befehl(const char* w2, const char* w3); // v2.53 g_openworld_landung.inc
++void OWRH_Befehl(const char* w1, const char* w2, const char* w3, int npc_num); // v2.55 g_openworld_raumhafen.inc
 +void OWR_DialogKnoten();
 +bool OW_DialogStartMit(int ent, const char* name); // g_openworld_holo.inc
 +void OW_ErgebenCmd(const char* what);
@@ -12426,6 +12440,10 @@ index 0000000..79499a4
 +					{
 +						r = OW_BeglCheck(what, owd_npc);
 +					}
++					else if (!Q_stricmp(what, "karte"))
++					{
++						r = !Q_stricmp(level.mapname, arg) ? 1 : 0; // v2.55: "braucht karte yt2000e" (only on this map)
++					}
 +					else if (!Q_stricmp(what, "einsatz"))
 +					{
 +						r = OWE_Check(arg, owd_npc); // v2.30: frei, bericht, lebend, gnade, falle
@@ -12777,6 +12795,10 @@ index 0000000..79499a4
 +			else if (!Q_stricmp(w1, "pruefung"))
 +			{
 +				OWMP_Befehl(w2, w3, npc_num); // v2.51 Macht-Pruefungen
++			}
++			else if (!Q_stricmp(w1, "raumhafen") || !Q_stricmp(w1, "garderobe"))
++			{
++				OWRH_Befehl(w1, w2, w3, npc_num); // v2.55 check-in / wardrobe
 +			}
 +			else if (!Q_stricmp(w1, "schiff"))
 +			{
@@ -15411,10 +15433,10 @@ index 0000000..79499a4
 +#include "g_openworld_film.inc" // v2.49 (Joel 17.12.): P1 Film-Gefuehl + Stabilitaet
 diff --git a/code/game/g_openworld_film.inc b/code/game/g_openworld_film.inc
 new file mode 100644
-index 0000000..bc41833
+index 0000000..199e042
 --- /dev/null
 +++ b/code/game/g_openworld_film.inc
-@@ -0,0 +1,563 @@
+@@ -0,0 +1,565 @@
 +// ======================================================================
 +// v2.49 (Joel 17.12.2026, Expertenrunde 14/15, P1): FILM-GEFUEHL + STABILITAET
 +// Included at the end of g_openworld_dialog.cpp (game + cgame are one module in single player).
@@ -15429,6 +15451,7 @@ index 0000000..bc41833
 +int OWF_Wisch(bool zu, float sek);
 +int OWF_Lauftext(const char* name);
 +void OWF_Reise(const char* karte);
++void OWRH_Reise(const char* karte); // v2.55 g_openworld_raumhafen.inc
 +void OWF_Frame();
 +void OWF_MapInit();
 +bool OWF_Konsole(const char* cmd);
@@ -15663,6 +15686,7 @@ index 0000000..bc41833
 +	datei("openworld/szenen_protokoll.txt", 12000);
 +	datei("openworld/welt_protokoll.txt", 12000); // v2.52 why world scenes wait
 +	datei("openworld/landung_protokoll.txt", 6000); // v2.53 landing (ship, guards, heat)
++	datei("openworld/raumhafen_protokoll.txt", 6000); // v2.55 spaceport, check-in, wardrobe
 +	datei("openworld/npc_liste.txt", 60000);
 +	fileHandle_t f = 0;
 +	gi.FS_FOpenFile("openworld/bericht.txt", &f, FS_WRITE);
@@ -15723,7 +15747,7 @@ index 0000000..bc41833
 +{
 +	if (!Q_stricmp(cmd, "ow_reise"))
 +	{
-+		OWF_Reise(gi.argc() > 1 ? gi.argv(1) : "");
++		OWRH_Reise(gi.argc() > 1 ? gi.argv(1) : ""); // v2.55: star map journeys go through the sector's spaceport
 +		return true;
 +	}
 +	if (!Q_stricmp(cmd, "ow_lauftext"))
@@ -17285,10 +17309,10 @@ index 0000000..e8899ea
 +bool OWQ_JIsTracked(const char* name);
 diff --git a/code/game/g_openworld_landung.inc b/code/game/g_openworld_landung.inc
 new file mode 100644
-index 0000000..e6900fe
+index 0000000..b02d45c
 --- /dev/null
 +++ b/code/game/g_openworld_landung.inc
-@@ -0,0 +1,799 @@
+@@ -0,0 +1,804 @@
 +// ======================================================================
 +// v2.53 (Joel 17.12.2026, Whiteboard 2 "Ankunft und Unterwelt"). Included at the end of g_openworld.cpp after
 +// g_openworld_regie.inc (same unit: spawner, syndicates, world scenes, director).
@@ -17881,6 +17905,11 @@ index 0000000..e6900fe
 +	{
 +		if (!owld_hitze_um || level.time < owld_hitze_um)
 +		{
++			return;
++		}
++		if (OWRH_ImHafen())
++		{
++			owld_hitze_um = 0; // v2.55: at the spaceport the check-in does the checking
 +			return;
 +		}
 +		if (OWR_Ruhe() || owld.phase == OWLD_SINKT || owld.phase == OWLD_STEHT || owld.phase == OWLD_ZUM_SPIELER)
@@ -22755,10 +22784,10 @@ index 0000000..53dc1e0
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..c41a7b4
+index 0000000..06aa336
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,7800 @@
+@@ -0,0 +1,7812 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -22792,6 +22821,7 @@ index 0000000..c41a7b4
 +extern void OW_RunCommandString(const char* cmds, int npc);
 +void OWM_Anmelden(const char* wort, const char* quest, const char* karte); // v2.44, defined further down
 +void OWF_Reise(const char* karte); // v2.49 g_openworld_film.inc
++const char* OWRH_Var(const char* p, int* len); // v2.55 g_openworld_raumhafen.inc
 +extern void OW_AddFixedQ(const char* types, const char* name, const char* show, const vec3_t pos, float yaw, bool autopos,
 +	const char* role, const char* seite, bool einzig, int quest, int ab, int bis, const char* near);
 +const char* OW_SenatorTypen(const char* types); // v2.54 g_openworld.cpp
@@ -27876,6 +27906,17 @@ index 0000000..c41a7b4
 +				rep = "";
 +			}
 +		}
++		else if (!Q_stricmpn(p, "$rh_ziel", 8))
++		{
++			rep = OWQ_MapName(gi.cvar("ow_rh_ziel", "", 0)->string); // v2.55 spaceport: where the ferry goes
++			skip = 8;
++		}
++		else if (!Q_stricmpn(p, "$rh_", 4))
++		{
++			int n = 0;
++			rep = OWRH_Var(p + 4, &n); // v2.55 hafen, sicherheit, gebuehr, bestechung, grund
++			skip = 4 + n;
++		}
 +		else if (!Q_stricmpn(p, "$r5", 3))
 +		{
 +			rep = OWLD_R5Text();
@@ -30558,6 +30599,642 @@ index 0000000..c41a7b4
 +		}
 +	}
 +	return 0;
++}
+diff --git a/code/game/g_openworld_raumhafen.inc b/code/game/g_openworld_raumhafen.inc
+new file mode 100644
+index 0000000..a420278
+--- /dev/null
++++ b/code/game/g_openworld_raumhafen.inc
+@@ -0,0 +1,630 @@
++// ======================================================================
++// v2.55 (Joel 17.12.2026, "YT-2000 als Heimatbasis mit Raumhaefen"). Included at the end of g_openworld.cpp after
++// g_openworld_sternkarte.inc (same unit: fixed figures, wanted level, star map planets).
++//
++// 1. RAUMHAFEN: a journey from the star map (ow_reise KARTE) no longer lands on the planet map. It goes to the
++//    spaceport of the planet's sector first (Joel: "wie bei Old Republic"). Several sectors share one spaceport map;
++//    who guards it (Hutten, Republik/Klone, Imperium with the Rogue-One droid, Death Watch, Syndikat ...) comes from
++//    the sector and the era. At the check-in the officer takes the landing fee; with a wanted level, a bounty or
++//    Spice on board there is a check: bribe, mind trick (not on droids), fight, or back to the ship.
++//    After the check-in a ferry brings you to the wanted map. Missions, the ship, the hideout and travel on the
++//    same planet stay direct. Everything is in openworld/raumhaefen.txt (ports, sectors, security), so a port map
++//    is changed there, not in the code. Off: ow_raumhafen 0.
++// 2. GARDEROBE on the YT-2000: a protocol droid (dialogue "garderobe": character, lightsaber, hero profiles, kyber).
++//    Holonet on the ship: "Garderobe hier aufstellen" puts it where you stand (saved like ow_platz).
++// Writes openworld/raumhafen_protokoll.txt (also in the report file).
++// ======================================================================
++
++namespace
++{
++	constexpr int OWRH_MAX_HAFEN = 8;
++	constexpr int OWRH_MAX_SEKTOR = 40;
++	constexpr int OWRH_MAX_SICH = 16;
++
++	struct owrh_hafen_t
++	{
++		char key[24];
++		char karte[MAX_QPATH];
++		char liste[48];
++		char name[64];
++	};
++	struct owrh_sektor_t
++	{
++		char planet[24];
++		int hafen;
++		char sich[2][24]; // [0] Klonkriege, [1] Imperium
++		int gebuehr;
++	};
++	struct owrh_sich_t
++	{
++		char key[24];
++		char beamter[128];
++		char wachen[128];
++		char droide[128]; // "-" = none
++		char seite[16];
++		bool trick;       // a mind trick can work (not on droids)
++		bool gesetz;      // law: the wanted level and Spice count; else (crime): the bounty counts
++		char name[64];
++	};
++	owrh_hafen_t owrh_hafen[OWRH_MAX_HAFEN];
++	owrh_sektor_t owrh_sektor[OWRH_MAX_SEKTOR];
++	owrh_sich_t owrh_sich[OWRH_MAX_SICH];
++	int owrh_nh = 0, owrh_ns = 0, owrh_nsi = 0;
++	bool owrh_geladen = false;
++
++	// this visit
++	struct owrh_besuch_t
++	{
++		bool aktiv;          // we are at the spaceport of a journey
++		int hafen, sektor, sich;
++		int start;
++		bool gemeldet;
++		bool beamter_da;     // the officer has stood there once
++		bool kampf;          // the check-in turned into a fight
++		int frei_seit;       // fight: no enemy near since
++		char grund[96];
++		int bestechung;
++	};
++	owrh_besuch_t owrh;
++	char owrh_menue[48] = "";
++	int owrh_menue_um = 0;
++	bool owrh_prot_neu = true;
++	int owrh_prot_n = 0;
++
++	void OWRH_Prot(const char* text)
++	{
++		if (owrh_prot_n >= 60)
++		{
++			return;
++		}
++		fileHandle_t f = 0;
++		gi.FS_FOpenFile("openworld/raumhafen_protokoll.txt", &f, owrh_prot_neu ? FS_WRITE : FS_APPEND);
++		if (!f)
++		{
++			return;
++		}
++		owrh_prot_neu = false;
++		owrh_prot_n++;
++		const char* z = va("%s %6.1fs %s\r\n", level.mapname, static_cast<float>(level.time) / 1000.0f, text);
++		gi.FS_Write(z, static_cast<int>(strlen(z)), f);
++		gi.FS_FCloseFile(f);
++	}
++
++	// openworld/raumhaefen.txt
++	//   hafen KEY KARTE LISTE Anzeigename ...
++	//   sektor PLANET HAFENKEY SICHERHEIT_KLONKRIEGE SICHERHEIT_IMPERIUM GEBUEHR
++	//   sicherheit KEY BEAMTER WACHEN DROIDE SEITE trick|kein_trick gesetz|unterwelt Anzeigename ...
++	void OWRH_Laden()
++	{
++		if (owrh_geladen)
++		{
++			return;
++		}
++		owrh_geladen = true;
++		owrh_nh = owrh_ns = owrh_nsi = 0;
++		char* buf = nullptr;
++		const int len = gi.FS_ReadFile("openworld/raumhaefen.txt", reinterpret_cast<void**>(&buf));
++		if (len <= 0 || !buf)
++		{
++			gi.Printf(S_COLOR_YELLOW "[Raumhafen] openworld/raumhaefen.txt fehlt: Reisen gehen direkt\n");
++			return;
++		}
++		std::string s(buf, len);
++		gi.FS_FreeFile(buf);
++		size_t p = 0;
++		while (p < s.size())
++		{
++			size_t e = s.find('\n', p);
++			if (e == std::string::npos)
++			{
++				e = s.size();
++			}
++			std::string z = s.substr(p, e - p);
++			p = e + 1;
++			while (!z.empty() && (z.back() == '\r' || z.back() == ' ' || z.back() == '\t'))
++			{
++				z.pop_back();
++			}
++			if (z.empty() || z[0] == '#')
++			{
++				continue;
++			}
++			char w[8][128];
++			for (auto& x : w)
++			{
++				x[0] = 0;
++			}
++			int rest_ab = 0;
++			const int n = sscanf(z.c_str(), "%127s %127s %127s %127s %127s %127s %127s %127s%n", w[0], w[1], w[2], w[3], w[4], w[5],
++				w[6], w[7], &rest_ab);
++			// the display name is the rest of the line after the fixed words
++			auto rest = [&z](const int woerter) -> std::string {
++				size_t q = 0;
++				for (int k = 0; k < woerter; k++)
++				{
++					while (q < z.size() && (z[q] == ' ' || z[q] == '\t'))
++					{
++						q++;
++					}
++					while (q < z.size() && z[q] != ' ' && z[q] != '\t')
++					{
++						q++;
++					}
++				}
++				while (q < z.size() && (z[q] == ' ' || z[q] == '\t'))
++				{
++					q++;
++				}
++				return z.substr(q);
++			};
++			if (!Q_stricmp(w[0], "hafen") && n >= 4 && owrh_nh < OWRH_MAX_HAFEN)
++			{
++				owrh_hafen_t& h = owrh_hafen[owrh_nh++];
++				Q_strncpyz(h.key, w[1], sizeof h.key);
++				Q_strncpyz(h.karte, w[2], sizeof h.karte);
++				Q_strncpyz(h.liste, w[3], sizeof h.liste);
++				Q_strncpyz(h.name, rest(4).c_str(), sizeof h.name);
++				if (!h.name[0])
++				{
++					Q_strncpyz(h.name, "Raumhafen", sizeof h.name);
++				}
++			}
++			else if (!Q_stricmp(w[0], "sektor") && n >= 5 && owrh_ns < OWRH_MAX_SEKTOR)
++			{
++				owrh_sektor_t& k = owrh_sektor[owrh_ns];
++				Q_strncpyz(k.planet, w[1], sizeof k.planet);
++				k.hafen = -1;
++				for (int i = 0; i < owrh_nh; i++)
++				{
++					if (!Q_stricmp(owrh_hafen[i].key, w[2]))
++					{
++						k.hafen = i;
++					}
++				}
++				Q_strncpyz(k.sich[0], w[3], sizeof k.sich[0]);
++				Q_strncpyz(k.sich[1], w[4], sizeof k.sich[1]);
++				k.gebuehr = n >= 6 ? atoi(w[5]) : 50;
++				if (k.hafen >= 0)
++				{
++					owrh_ns++;
++				}
++				else
++				{
++					gi.Printf(S_COLOR_YELLOW "[Raumhafen] Sektor %s: Hafen '%s' fehlt (zuerst die hafen-Zeilen)\n", w[1], w[2]);
++				}
++			}
++			else if (!Q_stricmp(w[0], "sicherheit") && n >= 8 && owrh_nsi < OWRH_MAX_SICH)
++			{
++				owrh_sich_t& c = owrh_sich[owrh_nsi++];
++				Q_strncpyz(c.key, w[1], sizeof c.key);
++				Q_strncpyz(c.beamter, w[2], sizeof c.beamter);
++				Q_strncpyz(c.wachen, w[3], sizeof c.wachen);
++				Q_strncpyz(c.droide, w[4], sizeof c.droide);
++				Q_strncpyz(c.seite, w[5], sizeof c.seite);
++				c.trick = Q_stricmp(w[6], "kein_trick") != 0;
++				c.gesetz = Q_stricmp(w[7], "unterwelt") != 0;
++				Q_strncpyz(c.name, rest(8).c_str(), sizeof c.name);
++			}
++		}
++		gi.Printf("[Raumhafen] %d Haefen, %d Sektoren, %d Sicherheiten geladen\n", owrh_nh, owrh_ns, owrh_nsi);
++	}
++
++	int OWRH_SektorVon(const char* planet)
++	{
++		for (int i = 0; i < owrh_ns; i++)
++		{
++			if (!Q_stricmp(owrh_sektor[i].planet, planet))
++			{
++				return i;
++			}
++		}
++		return -1;
++	}
++
++	int OWRH_SichVon(const char* key)
++	{
++		for (int i = 0; i < owrh_nsi; i++)
++		{
++			if (!Q_stricmp(owrh_sich[i].key, key))
++			{
++				return i;
++			}
++		}
++		return -1;
++	}
++
++	bool OWRH_IstHafenKarte(const char* karte)
++	{
++		for (int i = 0; i < owrh_nh; i++)
++		{
++			if (!Q_stricmp(owrh_hafen[i].karte, karte))
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
++	void OWRH_Leeren()
++	{
++		gi.cvar_set("ow_rh_ziel", "");
++		gi.cvar_set("ow_rh_hafen", "");
++		gi.cvar_set("ow_rh_planet", "");
++	}
++
++	int OWRH_FixVon(const char* name)
++	{
++		for (int i = 0; i < ow_num_fix; i++)
++		{
++			if (!Q_stricmp(ow_fix[i].name, name))
++			{
++				return i;
++			}
++		}
++		return -1;
++	}
++
++	// why the officer stops you ("" = he doesn't)
++	void OWRH_Kontrolle()
++	{
++		owrh.grund[0] = 0;
++		owrh.bestechung = 0;
++		if (owrh.sich < 0)
++		{
++			return;
++		}
++		const owrh_sich_t& c = owrh_sich[owrh.sich];
++		const int st = OW_Sterne();
++		const int kg = OW_KopfgeldSumme();
++		const bool spice = OWS_Ding("Spice") > 0 && OWS_GetWert("schmuggel") > 0;
++		const int geb = owrh_sektor[owrh.sektor].gebuehr;
++		if (c.gesetz)
++		{
++			if (st > 0)
++			{
++				Com_sprintf(owrh.grund, sizeof owrh.grund, "Ihr Gesicht steht auf der Fahndungsliste (%d %s).", st, st == 1 ? "Stern" : "Sterne");
++				owrh.bestechung = geb * 3 + st * 150;
++			}
++			else if (spice)
++			{
++				Q_strncpyz(owrh.grund, "Der Scanner meldet Spice in Ihrem Gepaeck.", sizeof owrh.grund);
++				owrh.bestechung = geb * 4;
++			}
++		}
++		else if (kg >= 500)
++		{
++			Com_sprintf(owrh.grund, sizeof owrh.grund, "Auf deinen Kopf sind %d Credits ausgesetzt. Das macht dich hier zu Ware.", kg);
++			owrh.bestechung = geb * 2 + kg / 10;
++		}
++		OWS_PutWert("rh_kontrolle", owrh.grund[0] ? 1 : 0);
++		const gentity_t* pl = &g_entities[0];
++		const bool kann = pl->client && (pl->client->ps.forcePowersKnown & (1 << FP_TELEPATHY));
++		OWS_PutWert("rh_trick", c.trick && kann ? 1 : 0);
++	}
++}
++
++// ---------------- public ----------------
++
++bool OWRH_ImHafen()
++{
++	return owrh.aktiv;
++}
++
++// OW_Init: at our spaceport the population list of the port replaces the map's own list ("" = the map's own)
++const char* OWRH_ListeDatei()
++{
++	OWRH_Laden();
++	memset(&owrh, 0, sizeof owrh);
++	owrh.hafen = owrh.sektor = owrh.sich = -1;
++	owrh_prot_n = 0;
++	const char* ziel = gi.cvar("ow_rh_ziel", "", 0)->string;
++	const char* hafen = gi.cvar("ow_rh_hafen", "", 0)->string;
++	if (!ziel[0] || Q_stricmp(hafen, level.mapname))
++	{
++		if (ziel[0])
++		{
++			OWRH_Leeren(); // left the journey some other way (mission, ship): nothing waits anymore
++		}
++		return "";
++	}
++	const int k = OWRH_SektorVon(gi.cvar("ow_rh_planet", "", 0)->string);
++	if (k < 0)
++	{
++		OWRH_Leeren();
++		return "";
++	}
++	const int aera = ow_aera ? ow_aera->integer : 1;
++	owrh.aktiv = true;
++	owrh.sektor = k;
++	owrh.hafen = owrh_sektor[k].hafen;
++	owrh.sich = OWRH_SichVon(owrh_sektor[k].sich[aera == 1 ? 0 : 1]);
++	owrh.start = level.time;
++	OWS_PutWert("rh_gebuehr", owrh_sektor[k].gebuehr);
++	OWRH_Kontrolle();
++	OWRH_Prot(va("Raumhafen %s fuer %s (Sektor %s, Sicherheit %s, Kontrolle: %s)", owrh_hafen[owrh.hafen].name, ziel,
++		owrh_sektor[k].planet, owrh.sich >= 0 ? owrh_sich[owrh.sich].key : "keine", owrh.grund[0] ? owrh.grund : "nein"));
++	return va("openworld/%s.txt", owrh_hafen[owrh.hafen].liste);
++}
++
++// OW_Init, after the list and BEFORE the places saved with ow_platz (they move these figures for good)
++void OWRH_Figuren()
++{
++	const vec3_t zero = { 0, 0, 0 };
++	if (!Q_stricmp(level.mapname, "yt2000e"))
++	{
++		// the wardrobe: a protocol droid, first beside R5; "Garderobe hier aufstellen" moves it to the blue field
++		OW_AddFixedImpl("protocol_imp|protocol|~protocol|protocol_gold|R5D2", "garderobe", "Garderoben-Droide", zero, 0, true, "buerger", "",
++			false, -1, -1, -1, OWRH_FixVon("astromech") >= 0 ? "astromech" : nullptr);
++		return;
++	}
++	if (!owrh.aktiv || owrh.sich < 0)
++	{
++		return;
++	}
++	const owrh_sich_t& c = owrh_sich[owrh.sich];
++	const int vorher = ow_num_fix;
++	OW_AddFixedImpl(c.beamter, "rh_checkin", va("Check-in (%s)", c.name), zero, 0, true, "wache", c.seite, false, -1, -1, -1);
++	OW_AddFixedImpl(c.wachen, "rh_wache1", va("Sicherheit (%s)", c.name), zero, 0, true, "wache", c.seite, false, -1, -1, -1, "rh_checkin");
++	OW_AddFixedImpl(c.wachen, "rh_wache2", va("Sicherheit (%s)", c.name), zero, 0, true, "wache", c.seite, false, -1, -1, -1, "rh_checkin");
++	if (c.droide[0] && Q_stricmp(c.droide, "-"))
++	{
++		OW_AddFixedImpl(c.droide, "rh_droide", "Sicherheitsdroide", zero, 0, true, "wache", c.seite, false, -1, -1, -1, "rh_checkin");
++	}
++	for (int i = vorher; i < ow_num_fix; i++)
++	{
++		ow_fix_fluechtig[i] = true; // for this visit only
++	}
++	OWRH_Prot(va("Figuren: Beamter %s, Wachen %s, Droide %s", c.beamter, c.wachen, c.droide));
++}
++
++// star map journey (console ow_reise): through the spaceport of the sector
++void OWRH_Reise(const char* karte)
++{
++	if (!karte || !karte[0])
++	{
++		return;
++	}
++	OWRH_Laden();
++	const char* planet = OWSK_PlanetVon(karte);
++	const int k = planet[0] ? OWRH_SektorVon(planet) : -1;
++	const bool aus = !gi.cvar("ow_raumhafen", "1", CVAR_ARCHIVE)->integer;
++	const bool gleicher_planet = planet[0] && !Q_stricmp(planet, OWSK_PlanetVon(level.mapname)) && !owrh.aktiv;
++	if (aus || k < 0 || !Q_stricmp(karte, "yt2000e") || OWRH_IstHafenKarte(karte) || gleicher_planet ||
++		!Q_stricmp(owrh_hafen[owrh_sektor[k].hafen].karte, karte))
++	{
++		OWRH_Leeren();
++		OWF_Reise(karte);
++		return;
++	}
++	const owrh_hafen_t& h = owrh_hafen[owrh_sektor[k].hafen];
++	gi.cvar_set("ow_rh_ziel", karte);
++	gi.cvar_set("ow_rh_planet", planet);
++	if (owrh.aktiv && !Q_stricmp(level.mapname, h.karte) && owrh.sektor == k)
++	{
++		// already at this port: only a new ticket, no new journey
++		OW_Holonetz(va("^3RAUMHAFEN:^7 Neues Ziel: %s. Melde dich beim Check-in.", karte));
++		return;
++	}
++	gi.cvar_set("ow_rh_hafen", h.karte);
++	OWRH_Prot(va("Reise nach %s ueber %s (%s)", karte, h.name, h.karte));
++	OWF_Reise(h.karte);
++}
++
++// the officer lets you through: the ferry to the planet
++static void OWRH_Fahre(const char* wie)
++{
++	const std::string ziel = gi.cvar("ow_rh_ziel", "", 0)->string;
++	if (ziel.empty())
++	{
++		return;
++	}
++	OWRH_Prot(va("Check-in (%s): weiter nach %s", wie, ziel.c_str()));
++	OWRH_Leeren();
++	owrh.aktiv = false;
++	OWF_Reise(ziel.c_str());
++}
++
++// dialogue commands: "raumhafen einchecken|trick|kampf|schiff|sternkarte", "garderobe charakter|schwert|saber|helden|karte|hier"
++void OWRH_Befehl(const char* w1, const char* w2, const char* w3, const int npc_num)
++{
++	if (!Q_stricmp(w1, "raumhafen"))
++	{
++		if (!Q_stricmp(w2, "einchecken"))
++		{
++			OWRH_Fahre("bezahlt");
++		}
++		else if (!Q_stricmp(w2, "trick"))
++		{
++			OWRH_Fahre("Gedankentrick");
++		}
++		else if (!Q_stricmp(w2, "kampf"))
++		{
++			owrh.kampf = true;
++			owrh.frei_seit = 0;
++			gentity_t* pl = &g_entities[0];
++			for (const char* n : { "rh_wache1", "rh_wache2", "rh_droide" })
++			{
++				const int fi = OWRH_FixVon(n);
++				if (fi >= 0 && ow_fix[fi].ent >= MAX_CLIENTS && g_entities[ow_fix[fi].ent].inuse && g_entities[ow_fix[fi].ent].health > 0)
++				{
++					gentity_t* e = &g_entities[ow_fix[fi].ent];
++					if (e->client && e->NPC)
++					{
++						e->client->playerTeam = TEAM_ENEMY;
++						e->client->enemyTeam = TEAM_PLAYER;
++						e->NPC->scriptFlags |= SCF_LOOK_FOR_ENEMIES;
++						OW_MakeHostile(e->s.number);
++						G_SetEnemy(e, pl);
++					}
++				}
++			}
++			OWRH_Prot("Check-in: Kampf");
++		}
++		else if (!Q_stricmp(w2, "schiff"))
++		{
++			OWRH_Leeren();
++			owrh.aktiv = false;
++			OWF_Reise("yt2000e");
++		}
++		else if (!Q_stricmp(w2, "sternkarte"))
++		{
++			Q_strncpyz(owrh_menue, "sternkarte", sizeof owrh_menue);
++			owrh_menue_um = level.time + 400;
++		}
++		return;
++	}
++	if (!Q_stricmp(w1, "garderobe"))
++	{
++		const char* m = !Q_stricmp(w2, "charakter") ? "ingamecharacter"
++			: !Q_stricmp(w2, "schwert") ? "ingamesabercustomizationMenu"
++			: !Q_stricmp(w2, "saber") ? "ingamespsaberMenu"
++			: !Q_stricmp(w2, "helden") ? "sternkarte10"
++			: !Q_stricmp(w2, "spieler") ? "sternkarte8"
++			: !Q_stricmp(w2, "karte") ? "sternkarte" : "";
++		if (m[0])
++		{
++			Q_strncpyz(owrh_menue, m, sizeof owrh_menue);
++			owrh_menue_um = level.time + 400; // after the dialogue box is closed
++			OWRH_Prot(va("Garderobe: Menue %s", m));
++		}
++		else if (!Q_stricmp(w2, "hier") && !Q_stricmp(level.mapname, "yt2000e"))
++		{
++			gi.SendConsoleCommand("ow_platz garderobe\n");
++			OW_Holonetz("^3GARDEROBE:^7 Gespeichert. Geh ein paar Schritte weg, dann steht der Garderoben-Droide hier, auch bei jedem naechsten Besuch.");
++		}
++	}
++}
++
++// $rh_... in dialogue texts. len = letters used after "$rh_"
++const char* OWRH_Var(const char* p, int* len)
++{
++	static char t[128];
++	t[0] = 0;
++	auto ist = [p, len](const char* w) {
++		const int n = static_cast<int>(strlen(w));
++		if (!Q_stricmpn(p, w, n))
++		{
++			*len = n;
++			return true;
++		}
++		return false;
++	};
++	*len = 0;
++	if (ist("hafen"))
++	{
++		Q_strncpyz(t, owrh.hafen >= 0 ? owrh_hafen[owrh.hafen].name : "Raumhafen", sizeof t);
++	}
++	else if (ist("sicherheit"))
++	{
++		Q_strncpyz(t, owrh.sich >= 0 ? owrh_sich[owrh.sich].name : "Hafenverwaltung", sizeof t);
++	}
++	else if (ist("gebuehr"))
++	{
++		Com_sprintf(t, sizeof t, "%d", owrh.sektor >= 0 ? owrh_sektor[owrh.sektor].gebuehr : 50);
++	}
++	else if (ist("bestechung"))
++	{
++		Com_sprintf(t, sizeof t, "%d", owrh.bestechung > 0 ? owrh.bestechung : 200);
++	}
++	else if (ist("grund"))
++	{
++		Q_strncpyz(t, owrh.grund, sizeof t);
++	}
++	return t;
++}
++
++bool OWRH_Konsole(const char* cmd)
++{
++	if (Q_stricmp(cmd, "ow_rh"))
++	{
++		return false;
++	}
++	OWRH_Laden();
++	const char* w = gi.argc() > 1 ? gi.argv(1) : "status";
++	if (!Q_stricmp(w, "neu"))
++	{
++		owrh_geladen = false;
++		OWRH_Laden();
++		return true;
++	}
++	gi.Printf("[Raumhafen] ow_raumhafen %d, hier: %s, Ziel: %s, Hafen: %s, Planet: %s\n", gi.cvar("ow_raumhafen", "1", CVAR_ARCHIVE)->integer,
++		owrh.aktiv ? "Raumhafen" : "kein Raumhafen", gi.cvar("ow_rh_ziel", "", 0)->string, gi.cvar("ow_rh_hafen", "", 0)->string,
++		gi.cvar("ow_rh_planet", "", 0)->string);
++	for (int i = 0; i < owrh_nh; i++)
++	{
++		gi.Printf("  hafen %s = %s (%s)\n", owrh_hafen[i].key, owrh_hafen[i].karte, owrh_hafen[i].name);
++	}
++	return true;
++}
++
++void OWRH_Frame(gentity_t* pl)
++{
++	// a menu of the wardrobe opens once the dialogue box is gone
++	if (owrh_menue[0] && level.time >= owrh_menue_um && !OW_DialogOffen())
++	{
++		gi.SendConsoleCommand(va("uimenu %s\n", owrh_menue));
++		owrh_menue[0] = 0;
++	}
++	if (!owrh.aktiv || !pl || !pl->client || pl->health <= 0)
++	{
++		return;
++	}
++	static int next = 0;
++	if (level.time < next && next - level.time <= 250)
++	{
++		return;
++	}
++	next = level.time + 250;
++	if (!owrh.gemeldet && level.time - owrh.start > 2500 && !OWLD_Laeuft() && !OWZ_Laeuft())
++	{
++		owrh.gemeldet = true;
++		const char* ziel = gi.cvar("ow_rh_ziel", "", 0)->string;
++		OW_Holonetz(va("^3%s:^7 Ziel %s. Sicherheit: %s. Melde dich beim Check-in (Benutzen).%s",
++			owrh.hafen >= 0 ? owrh_hafen[owrh.hafen].name : "RAUMHAFEN", ziel, owrh.sich >= 0 ? owrh_sich[owrh.sich].name : "keine",
++			owrh.grund[0] ? " ^1Vorsicht: Man wird dich kontrollieren.^7" : ""));
++	}
++	const int fi = OWRH_FixVon("rh_checkin");
++	const bool lebt = fi >= 0 && ow_fix[fi].ent >= MAX_CLIENTS && g_entities[ow_fix[fi].ent].inuse && g_entities[ow_fix[fi].ent].health > 0;
++	if (lebt)
++	{
++		owrh.beamter_da = true;
++		return;
++	}
++	if (!owrh.beamter_da)
++	{
++		return;
++	}
++	if (fi >= 0 && (ow_fix_weg[fi] || (ow_fix[fi].ent >= MAX_CLIENTS && g_entities[ow_fix[fi].ent].inuse &&
++		g_entities[ow_fix[fi].ent].health <= 0)))
++	{
++		owrh.kampf = true; // he lies there: killed (with or without a word)
++	}
++	if (!owrh.kampf)
++	{
++		return; // only gone from sight (far away): nothing happened
++	}
++	// the officer is down: when nobody fights you anymore, you take a ferry by force (and they will remember you)
++	bool feind = false;
++	for (int i = MAX_CLIENTS; i < globals.num_entities && !feind; i++)
++	{
++		const gentity_t* e = &g_entities[i];
++		feind = e->inuse && e->client && e->health > 0 && e->enemy == pl && Distance(e->currentOrigin, pl->currentOrigin) < 1000.0f;
++	}
++	if (feind)
++	{
++		owrh.frei_seit = 0;
++		return;
++	}
++	if (!owrh.frei_seit)
++	{
++		owrh.frei_seit = level.time;
++		OW_Holonetz("^3RAUMHAFEN:^7 Der Weg zu den Faehren ist frei. Gleich bist du weg.");
++		return;
++	}
++	if (level.time - owrh.frei_seit >= 3000)
++	{
++		OW_FahndungDialog(owrh_sich[owrh.sich >= 0 ? owrh.sich : 0].gesetz ? 200 : 100);
++		OW_Holonetz("^3RAUMHAFEN:^7 Du kaperst eine Faehre. Die Sicherheit hat dein Gesicht.");
++		OWRH_Fahre("Durchbruch");
++	}
 +}
 diff --git a/code/game/g_openworld_regie.inc b/code/game/g_openworld_regie.inc
 new file mode 100644
