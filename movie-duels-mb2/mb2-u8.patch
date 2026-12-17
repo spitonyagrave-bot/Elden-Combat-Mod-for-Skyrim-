@@ -64,7 +64,7 @@ index 3309d56..855d1a4 100644
  	{
  		if (cg.snap->ps.powerups[PW_CLOAKED])
 diff --git a/code/game/AI_Jedi.cpp b/code/game/AI_Jedi.cpp
-index c4c4fb2..0906d36 100644
+index c4c4fb2..56f0d89 100644
 --- a/code/game/AI_Jedi.cpp
 +++ b/code/game/AI_Jedi.cpp
 @@ -48,6 +48,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
@@ -221,7 +221,18 @@ index c4c4fb2..0906d36 100644
  	if (!NPC->enemy || !NPC->enemy->client)
  	{
  		return;
-@@ -9205,6 +9268,61 @@ static void jedi_combat()
+@@ -9197,14 +9260,77 @@ void RT_CheckJump()
+ 
+ extern qboolean NPC_Should_Block(const gentity_t* npc);
+ 
++static int mb2_add_counter = -1; // v47b: NPC that answers a block this frame
++
+ static void jedi_combat()
+ {
++	mb2_add_counter = -1;
+ 	vec3_t enemy_dir, enemy_movedir, enemy_dest;
+ 	float enemy_dist = 0.0f, enemy_movespeed = 0.0f;
+ 
  	// See where enemy will be 300 ms from now
  	jedi_set_enemy_info(enemy_dest, enemy_dir, &enemy_dist, enemy_movedir, &enemy_movespeed, 300);
  
@@ -230,7 +241,12 @@ index c4c4fb2..0906d36 100644
 +	{
 +		mb2DuelCmd_t mb2_cmd;
 +		const qboolean mb2_path = jedi_clear_path_to_spot(enemy_dest, NPC->enemy->s.number);
-+		if (MB2_DuelThink(NPC, (int)enemy_dist, mb2_path, &mb2_cmd))
++		if (MB2_DuelThink(NPC, (int)enemy_dist, mb2_path, &mb2_cmd) && !MB2_DuelFull())
++		{
++			// v47b default: MD's AI keeps everything (jumps, kicks, force, throws); only the MB2 answer is added
++			mb2_add_counter = mb2_cmd.counter ? NPC->s.number : -1;
++		}
++		else if (mb2_cmd.face) // full duel brain (g_MB2DuelAI2 2)
 +		{
 +			NPC->client->ps.ManualBlockingFlags &= ~(1 << MBF_NPCBLOCKSTANCE);
 +			VectorClear(NPC->client->ps.moveDir);
@@ -283,7 +299,7 @@ index c4c4fb2..0906d36 100644
  	// ----------------------------------------------------------------------
  	// GLOBAL BLOCK STANCE OVERRIDE
  	// If this NPC should be blocking, hold position and face the enemy.
-@@ -10425,6 +10543,10 @@ static qboolean NPC_CanDoKata(gentity_t* self)
+@@ -10425,6 +10551,10 @@ static qboolean NPC_CanDoKata(gentity_t* self)
  
  static qboolean Jedi_CheckKataAttack()
  {
@@ -294,7 +310,7 @@ index c4c4fb2..0906d36 100644
  	if (NPC_CanDoKata(NPC))
  	{
  		//only top-level guys and bosses do this
-@@ -11382,6 +11504,10 @@ static void JediExecuteCombo(gentity_t* self, const saberCombo_t& combo)
+@@ -11382,6 +11512,10 @@ static void JediExecuteCombo(gentity_t* self, const saberCombo_t& combo)
  
  static qboolean JediShouldAttack(gentity_t* self)
  {
@@ -305,7 +321,18 @@ index c4c4fb2..0906d36 100644
  	if (!self || !self->enemy)
  	{
  		return qfalse;
-@@ -11983,6 +12109,7 @@ static void Jedi_Attack(void)
+@@ -11822,6 +11956,10 @@ static void Jedi_Attack(void)
+ 
+ 	// Track the enemy and attempt to kill them
+ 	jedi_combat();
++	if (mb2_add_counter == NPC->s.number && NPC->client->ps.weaponTime <= 0 && !(NPCInfo->scriptFlags & SCF_DONT_FIRE))
++	{
++		ucmd.buttons |= BUTTON_ATTACK; // v47b MB2: answer while the attacker still bounces
++	}
+ 
+ 	if (!(NPCInfo->scriptFlags & SCF_CHASE_ENEMIES) ||
+ 		((NPC->client->ps.forcePowersActive & (1 << FP_HEAL)) &&
+@@ -11983,6 +12121,7 @@ static void Jedi_Attack(void)
  			}
  			// Alora flip-toward-player behavior
  			else if (NPC->enemy &&
@@ -1195,10 +1222,10 @@ index 9d13a6b..755ecbb 100644
  		if (ent->client->ps.saber[0].Active()
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
 new file mode 100644
-index 0000000..84402ac
+index 0000000..2e84ed0
 --- /dev/null
 +++ b/code/game/wp_saber_mb2.cpp
-@@ -0,0 +1,3861 @@
+@@ -0,0 +1,3872 @@
 +/*
 +===========================================================================
 +MB2-style saber blocking layer for Movie Duels (SP).
@@ -4754,7 +4781,7 @@ index 0000000..84402ac
 +	{
 +		return;
 +	}
-+	mb2_duel_ai = gi.cvar("g_MB2DuelAI", "1", CVAR_ARCHIVE);
++	mb2_duel_ai = gi.cvar("g_MB2DuelAI2", "1", CVAR_ARCHIVE); // v47b: 1 = only MB2 answers on top of MD AI (all jumps/kicks/force/throws stay), 2 = full duel brain, 0 = off
 +	mb2_duel_reach = gi.cvar("g_MB2DuelReach", "70", CVAR_ARCHIVE);
 +	mb2_duel_space = gi.cvar("g_MB2DuelSpace", "130", CVAR_ARCHIVE);
 +	mb2_duel_slap = gi.cvar("g_MB2DuelSlap", "1", CVAR_ARCHIVE);
@@ -4781,6 +4808,10 @@ index 0000000..84402ac
 +	{
 +		return qfalse;
 +	}
++	if (!mb2_duel_ai || mb2_duel_ai->integer != 2)
++	{
++		return qfalse; // v47b (Joel): MD acrobatics, kicks, force and throws always stay
++	}
 +	return mb2_duel[npc->s.number].active_time && level.time - mb2_duel[npc->s.number].active_time < 400 ? qtrue : qfalse;
 +}
 +
@@ -4805,6 +4836,12 @@ index 0000000..84402ac
 +}
 +
 +// Decide this frame. Returns qfalse when MD's own AI should run (no duel situation).
++qboolean MB2_DuelFull()
++{
++	MB2_DuelCvars();
++	return mb2_duel_ai->integer == 2 ? qtrue : qfalse;
++}
++
 +qboolean MB2_DuelThink(gentity_t* npc, const int enemy_dist, const qboolean clear_path, mb2DuelCmd_t* out)
 +{
 +	MB2_DuelCvars();
@@ -5007,6 +5044,7 @@ index 0000000..84402ac
 +		if (d->counter_at && level.time >= d->counter_at && (!enemy_swing || enemy_open))
 +		{
 +			go = qtrue; // answer / punish
++			out->counter = qtrue;
 +			d->counter_at = 0;
 +		}
 +		else if (d->mode == 0 && !d->counter_at)
@@ -5021,7 +5059,7 @@ index 0000000..84402ac
 +			}
 +		}
 +		// slap: he stands in guard at point blank (MB2: about one per 15 s)
-+		if (!go && mb2_duel_slap->integer && level.time >= d->next_slap && enemy_dist <= reach - 14 && !enemy_swing
++		if (!go && mb2_duel_ai->integer == 2 && mb2_duel_slap->integer && level.time >= d->next_slap && enemy_dist <= reach - 14 && !enemy_swing
 +			&& !enemy_open && Q_irand(0, 99) < 4)
 +		{
 +			out->slap = qtrue;
@@ -5062,10 +5100,10 @@ index 0000000..84402ac
 +}
 diff --git a/code/game/wp_saber_mb2_duel.h b/code/game/wp_saber_mb2_duel.h
 new file mode 100644
-index 0000000..680fcb0
+index 0000000..f3f505e
 --- /dev/null
 +++ b/code/game/wp_saber_mb2_duel.h
-@@ -0,0 +1,14 @@
+@@ -0,0 +1,16 @@
 +// v47 MB2 duel AI: what the duel brain (wp_saber_mb2.cpp) wants the NPC to do this frame.
 +#pragma once
 +struct mb2DuelCmd_t
@@ -5076,7 +5114,9 @@ index 0000000..680fcb0
 +	qboolean attack;  // press attack
 +	qboolean slap;    // MB2 slap (knockdown)
 +	qboolean face;    // face the enemy
++	qboolean counter; // answer after a block / whiff (used on top of MD's AI)
 +};
 +qboolean MB2_DuelThink(gentity_t* npc, int enemy_dist, qboolean clear_path, mb2DuelCmd_t* out);
 +qboolean MB2_DuelOwns(const gentity_t* npc);
 +void MB2_DuelEnd(const gentity_t* npc);
++qboolean MB2_DuelFull();
