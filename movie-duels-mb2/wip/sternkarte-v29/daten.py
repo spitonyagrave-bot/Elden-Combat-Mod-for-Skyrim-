@@ -1,4 +1,4 @@
-# Sternkarte v27 (Galaxis nach Joels Vorlage 17.12.2026): Planeten, Karten, Missionen.
+# Sternkarte v29 (Galaxis nach Joels Vorlage 17.12.2026): Planeten, Karten, Missionen.
 # key = Planet-Schluessel (gleich wie "planet" in openworld/<karte>.txt und ow_k_<key>), x/y = Bildschirm 640x480.
 # farbe = Grundfarbe fuer das Planetenbild, art = Bildstil.
 # herr = (Klonkriege, Imperium) wer herrscht; ger = (Klonkriege, Imperium) Geruecht "Heute hier".

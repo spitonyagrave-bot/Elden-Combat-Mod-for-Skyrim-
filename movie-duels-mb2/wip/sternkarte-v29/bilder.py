@@ -1,4 +1,4 @@
-# Sternkarte v27: Galaxie-Hintergrund + Planetenbilder + Markierungen. Alles Zweierpotenz (Crash 15.12. bei 1024x768).
+# Sternkarte v29: Galaxie-Hintergrund + Planetenbilder + Markierungen. Alles Zweierpotenz (Crash 15.12. bei 1024x768).
 import sys, math, numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 sys.path.insert(0, __import__("os").path.dirname(__file__))

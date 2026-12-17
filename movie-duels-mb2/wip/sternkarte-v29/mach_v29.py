@@ -1,5 +1,5 @@
-# Sternkarte v27 = neue Galaxie-Ansicht "sternkarte" (Joels Vorlage 17.12.) + alte Seiten 1-13 als Listen ("sternkarte1"..13).
-# Aufruf: python3 mach_v27.py alt_v26.menu neu.menu tabelle.inc
+# Sternkarte v29 = neue Galaxie-Ansicht "sternkarte" (Joels Vorlage 17.12.) + alte Seiten 1-13 als Listen ("sternkarte1"..13).
+# Aufruf: python3 mach_v29.py alt_v28.menu neu.menu tabelle.inc
 import re, sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from daten import P, M
@@ -9,7 +9,7 @@ alt = open(src, encoding="latin-1").read()
 # ---- era rule of every map from the old pages (showCvar/hideCvar on ow_aera)
 aera = {}
 for it in re.findall(r"itemDef\s*\{(.*?)\n  \}", alt, re.S):
-    m = re.search(r'maptransition ([^"]+)"', it)
+    m = re.search(r'(?:maptransition|ow_reise) ([^"]+)"', it)
     if not m:
         continue
     k = m.group(1).strip()
@@ -36,7 +36,7 @@ def titel_knopf(teil):
     text "< GALAXIS"
     action {{ close {menu} ; open sternkarte }}''', 1)
 alt = "".join(titel_knopf(t) for t in re.split(r'(?m)^(?=menuDef)', alt))
-alt = alt.replace("// Sternkarte v23 - Reiter-Layout", "// Sternkarte v27 - alte Listen-Seiten (Reiter-Layout)")
+alt = alt.replace("// Sternkarte v23 - Reiter-Layout", "// Sternkarte v29 - alte Listen-Seiten (Reiter-Layout)")
 
 # ---- helpers
 items = []
@@ -174,7 +174,7 @@ for i, (t, a) in enumerate(LEISTE):
     btn(f"lt{i}", (i * bw + 2, 448, bw - 4, 26), t.upper(), a, scale=0.27, align="ITEM_ALIGN_CENTER", ax=(bw - 4) // 2,
         fill="0.03 0.08 0.15 0.9", border="0.3 0.6 0.9 0.6")
 
-menu = f'''// Sternkarte v27 - Galaxie-Ansicht (Movie Duels SP Open World), erzeugt von mach_v27.py
+menu = f'''// Sternkarte v29 - Galaxie-Ansicht (Movie Duels SP Open World), erzeugt von mach_v29.py
 menuDef
 {{
   name "sternkarte"
@@ -194,7 +194,7 @@ for p in P:
     for t, m in p["karten"]:
         mp.append((m, p["key"]))
 with open(inc, "w", encoding="latin-1", newline="\n") as f:
-    f.write("// erzeugt von wip/sternkarte-v27/mach_v27.py (daten.py): Karte -> Planet der Sternkarte v27\n")
+    f.write("// erzeugt von wip/sternkarte-v29/mach_v29.py (daten.py): Karte -> Planet der Sternkarte v29\n")
     f.write("static const char* const owsk_planeten[] = { %s };\n" % ", ".join('"%s"' % p["key"] for p in P))
     f.write("static const char* const owsk_karten[][2] = {\n")
     for i in range(0, len(mp), 4):

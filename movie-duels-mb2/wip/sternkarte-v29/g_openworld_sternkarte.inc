@@ -1,5 +1,5 @@
 // ======================================================================
-// v2.54 Sternkarte v27 (Joel 17.12., Vorlage-Bild): the galaxy map (menu "sternkarte") reads these cvars.
+// v2.54 Sternkarte v29 (Joel 17.12., Vorlage-Bild): the galaxy map (menu "sternkarte") reads these cvars.
 // The menu can only test cvars, and the game pauses while it is open, so everything is ready before it opens:
 //   ow_sk_h1..3 / ow_sk_hn   the next steps (the director's hooks) as text, "ow_haken N" starts one
 //   ow_sk_m_<planet>  "1"    a hook leads to this planet (gold mark)
@@ -8,7 +8,7 @@
 //   ow_sk_fahndung           your wanted level as text
 //   ow_sk_wahl               the selected planet + era digit ("tatooine2"); set to your planet on each new map
 // ======================================================================
-// erzeugt von wip/sternkarte-v27/mach_v27.py (daten.py): Karte -> Planet der Sternkarte v27
+// erzeugt von wip/sternkarte-v29/mach_v29.py (daten.py): Karte -> Planet der Sternkarte v29
 static const char* const owsk_planeten[] = { "coruscant", "byss", "corellia", "garnison", "onderon", "jedha", "naboo", "taris", "malachor", "dantooine", "mygeeto", "yavin", "korriban", "mandalore", "narshaddaa", "geonosis", "tatooine", "mustafar", "utapau", "scarif", "kamino", "hoth", "bespin", "ilum", "rand", "flotte", "todesstern" };
 static const char* const owsk_karten[][2] = {
 	{ "corheights2", "coruscant" }, { "2010_16", "coruscant" }, { "2010_16a", "coruscant" }, { "CoruscantStreets", "coruscant" },
