@@ -419,10 +419,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..1025116
+index 0000000..efc42af
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,11268 @@
+@@ -0,0 +1,11340 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -494,6 +494,8 @@ index 0000000..1025116
 +bool OWR_StoryLaeuft();
 +const char* OWR_HeuteHierZusatz();
 +void OWLD_Frame(gentity_t* player); // v2.53 g_openworld_landung.inc
++void OWSK_Frame(); // v2.54 g_openworld_sternkarte.inc
++void OWSK_Haken(int n);
 +bool OWLD_Konsole(const char* cmd);
 +bool OWLD_Laeuft();
 +void OWG_Frame(gentity_t* player); // v2.46 Gefaengnis (g_openworld_gefaengnis.inc)
@@ -8067,6 +8069,69 @@ index 0000000..1025116
 +	return out;
 +}
 +
++// v2.54 (Joel 17.12.: "Senatoren sollen wie Senatoren aussehen"). "$senator|rest" -> the game's own generic senators:
++// every NPC whose name, model or full name contains "senat", without the named ones (Padme, Bail Organa, Mon Mothma,
++// Palpatine, Riyo Chuchi ...) and without guards. At most 4 (the order code rotates the list, 128 chars).
++// Console "ow_senator NAME" puts that NPC first. None found: the rest of the list (the old merchant look).
++const char* OW_SenatorTypen(const char* types)
++{
++	static char gefunden[112];
++	static bool gesucht = false;
++	if (!gesucht)
++	{
++		gesucht = true;
++		gefunden[0] = 0;
++		int n = 0;
++		static const char* const benannt[] = { "padme", "amidala", "naberrie", "organa", "bail", "mothma", "palp", "sidious",
++			"amedda", "binks", "jarjar", "chuchi", "riyo", "bonteri", "farr", "onaconda", "orn_free", "taa", "burtoni",
++			"lott", "clovis", "deechi", "kharrus", "garde", "guard", "wache", "droid", "kanzler", "chancellor", "valorum" };
++		OW_NpcAlle([&](const char* name, const char* model, const char* skin, const char* voll) {
++			char text[200];
++			Com_sprintf(text, sizeof text, "%s %s %s %s", name, model, skin, voll);
++			if (!Q_stristr(text, "senat"))
++			{
++				return false;
++			}
++			for (const char* b : benannt)
++			{
++				if (Q_stristr(text, b))
++				{
++					return false;
++				}
++			}
++			if (strlen(gefunden) + strlen(name) + 2 >= sizeof gefunden)
++			{
++				return true;
++			}
++			if (gefunden[0])
++			{
++				Q_strcat(gefunden, sizeof gefunden, "|");
++			}
++			Q_strcat(gefunden, sizeof gefunden, name);
++			return ++n >= 4;
++		});
++		gi.Printf("[OpenWorld] Senatoren aus dem Spiel: %s\n", gefunden[0] ? gefunden : "keine gefunden (Haendler-Aussehen bleibt)");
++	}
++	static char out[128];
++	const char* rest = strchr(types, '|') ? strchr(types, '|') + 1 : "";
++	const char* eigen = gi.cvar("ow_senator", "", CVAR_ARCHIVE)->string;
++	out[0] = 0;
++	if (eigen[0] && OW_NpcExists(eigen))
++	{
++		Q_strncpyz(out, eigen, sizeof out);
++	}
++	if (gefunden[0])
++	{
++		Q_strcat(out, sizeof out, out[0] ? "|" : "");
++		Q_strcat(out, sizeof out, gefunden);
++	}
++	if (!out[0])
++	{
++		Q_strncpyz(out, rest, sizeof out);
++	}
++	return out;
++}
++
 +// openworld/npc_liste.txt once (when missing): every NPC the game knows, with model and skin
 +void OW_NpcListeSchreiben(const bool immer)
 +{
@@ -8597,6 +8662,7 @@ index 0000000..1025116
 +		OWQ_Frame(); // quest goals "ort" (works on every map)
 +		OWMP_Frame(&g_entities[0]); // v2.51 Macht-Pruefungen + abilities (self-throttled)
 +		OWR_Frame(&g_entities[0]); // v2.52 Welt-Regisseur: Vorrang, Ruhefenster, Haken, Folgezeile (self-throttled)
++		OWSK_Frame(); // v2.54 Sternkarte v27: hooks, marks, wanted line for the galaxy map (self-throttled)
 +		if (!OWMP_Aktiv()) // v2.51: on a trial map you are alone (no world scenes, apprentice, reactions)
 +		{
 +			OWLD_Frame(&g_entities[0]); // v2.53 landing (ship + camera), landing guards, turf voices, heat
@@ -9399,6 +9465,11 @@ index 0000000..1025116
 +	if (!Q_stricmp(cmd, "ow_o66"))
 +	{
 +		OWO_Start(gi.argc() > 1 ? gi.argv(1) : "");
++		return true;
++	}
++	if (!Q_stricmp(cmd, "ow_haken"))
++	{
++		OWSK_Haken(gi.argc() > 1 ? atoi(gi.argv(1)) : 1); // v2.54 star map: start a next step
 +		return true;
 +	}
 +	if (!Q_stricmp(cmd, "ow_mission"))
@@ -11691,6 +11762,7 @@ index 0000000..1025116
 +#include "g_openworld_pruefung.inc" // v2.51 Macht-Pruefungen (Sith-Akademie, Jedi-Tempel)
 +#include "g_openworld_regie.inc" // v2.52 Welt-Regisseur (Mega-Report der KI-Analysen)
 +#include "g_openworld_landung.inc" // v2.53 Landung, Landewache, Revier-Stimmen, Hitze, Schiff
++#include "g_openworld_sternkarte.inc" // v2.54 Sternkarte v27 (Galaxie-Ansicht)
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
 index 0000000..79499a4
@@ -22683,10 +22755,10 @@ index 0000000..53dc1e0
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..22df3c8
+index 0000000..c41a7b4
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,7756 @@
+@@ -0,0 +1,7800 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -22722,6 +22794,7 @@ index 0000000..22df3c8
 +void OWF_Reise(const char* karte); // v2.49 g_openworld_film.inc
 +extern void OW_AddFixedQ(const char* types, const char* name, const char* show, const vec3_t pos, float yaw, bool autopos,
 +	const char* role, const char* seite, bool einzig, int quest, int ab, int bis, const char* near);
++const char* OW_SenatorTypen(const char* types); // v2.54 g_openworld.cpp
 +extern void OW_AddFixedNear(const char* types, const char* name, const char* show, const char* role, const char* seite,
 +	int quest, int ab, int bis, const char* near);
 +extern const char* OW_FixName(int entnum);
@@ -24129,6 +24202,10 @@ index 0000000..22df3c8
 +	// sonst die 212. (Phase 2). Der Name des Kartenfelds kommt aus level.mapname.
 +	const char* OWQ_Garde(const char* types)
 +	{
++		if (types && types[0] == '$')
++		{
++			return OW_SenatorTypen(types); // v2.54: real senators instead of the merchant look
++		}
 +		if (!types || !Q_stristr(types, "md_clo_red_player"))
 +		{
 +			return types;
@@ -24190,7 +24267,7 @@ index 0000000..22df3c8
 +		// Sith (Klonkriege: Dooku; danach: Vader)
 +		{ 5, 1, OWE_AUS, "Der Jedi-Spaeher", "Ein Jedi spioniert fuer den Rat. Ich will ihn tot sehen.", "Jedi-Spaeher", OWE_JEDI, "jedi", "md_clo_red_player", "republik", 2, K_STADT | K_KK, nullptr },
 +		{ 5, 1, OWE_BERGEN, "Die Holocron-Jagd", "Grabraeuber haben auf Korriban ein Sith-Holocron gefunden. Nimm es ihnen ab.", "Grabraeuber", "Weequay|Trandoshan|human_merc", "bande", OWE_SCHLAEGER, "bande", 3, K_SITH, "Sith-Holocron" },
-+		{ 5, 1, OWE_LEBEND, "Der zoegernde Senator", "Ein Senator hat unser Geld genommen und zoegert nun. Bring ihn zu mir. Lebend.", "Senator", "human_merc_key|Merchant", "keine", "md_clo_red_player", "republik", 2, K_STADT, nullptr },
++		{ 5, 1, OWE_LEBEND, "Der zoegernde Senator", "Ein Senator hat unser Geld genommen und zoegert nun. Bring ihn zu mir. Lebend.", "Senator", "$senator|human_merc_key|Merchant", "keine", "md_clo_red_player", "republik", 2, K_STADT, nullptr },
 +		{ 5, 1, OWE_FALLE, "Verrat ist der Weg", "Ein anderer Akolyth will dich treffen. Er sagt, er wolle verhandeln. Ich sage: Nur einer von euch kehrt zurueck.", "Rivalisierender Akolyth", "md_darkjedi|md_darkjedi2|reborn", "sith", "md_darkjedi|reborn", "sith", 2, K_SITH | K_STADT, nullptr },
 +		{ 5, 4, OWE_AUS, "Der Rebellenfuehrer", "Ein Rebellenfuehrer verhoehnt das Imperium. Bring mir sein Ende.", "Rebellen-Anfuehrer", "rebel2|rebel", "rebellen", "rebel2|rebel", "rebellen", 2, K_STADT | K_REB, nullptr },
 +		{ 5, 6, OWE_AUS, "Der Ueberlebende", "Ein Jedi lebt noch. Toete ihn und beweise deine Staerke.", "Jedi-Ueberlebender", OWE_JEDI, "jedi", "", "keine", 0, K_VERSTECK, nullptr },
@@ -24201,8 +24278,8 @@ index 0000000..22df3c8
 +		// tests his apprentices with traps).
 +		{ 5, 2, OWE_AUS, "Die letzten Separatisten", "Die Konfoederation ist zerschlagen, doch ein Separatisten-Offizier sammelt Soeldner um sich. Der Imperator duldet keine Reste. Beende es.", "Separatisten-Loyalist", "human_merc_key|Rodian", "bande", OWE_SCHLAEGER, "bande", 3, K_STADT | K_WILD, nullptr, 0, 1 },
 +		{ 5, 2, OWE_AUS, "Der Klon, der nicht gehorcht", "Ein Klon hat Order 66 verweigert und ist desertiert. Ein Soldat, der nicht gehorcht, ist eine Seuche. Finde ihn.", "Klon-Deserteur", "md_clo_212th|md_clo_red_player", "keine", OWE_SCHLAEGER, "bande", 2, K_STADT | K_VERSTECK, nullptr, 0, 1 },
-+		{ 5, 2, OWE_LEBEND, "Die Petition der Zweitausend", "Ein Senator der Petition der Zweitausend trifft sich heimlich mit Verschwoerern. Bring ihn mir. Lebend. Er wird reden.", "Senator", "human_merc_key|Merchant", "keine", OWE_SCHLAEGER, "bande", 2, K_STADT, nullptr, 0, 1 },
-+		{ 5, 4, OWE_LEBEND, "Der Verschwoerer im Senat", "Ein Senator versorgt die Rebellen mit Geld und Namen. Bring ihn mir lebend. Er wird mir alle Namen nennen.", "Senator", "human_merc_key|Merchant", "keine", "rebel2|rebel", "rebellen", 2, K_STADT, nullptr, 0, 1 },
++		{ 5, 2, OWE_LEBEND, "Die Petition der Zweitausend", "Ein Senator der Petition der Zweitausend trifft sich heimlich mit Verschwoerern. Bring ihn mir. Lebend. Er wird reden.", "Senator", "$senator|human_merc_key|Merchant", "keine", OWE_SCHLAEGER, "bande", 2, K_STADT, nullptr, 0, 1 },
++		{ 5, 4, OWE_LEBEND, "Der Verschwoerer im Senat", "Ein Senator versorgt die Rebellen mit Geld und Namen. Bring ihn mir lebend. Er wird mir alle Namen nennen.", "Senator", "$senator|human_merc_key|Merchant", "keine", "rebel2|rebel", "rebellen", 2, K_STADT, nullptr, 0, 1 },
 +		{ 5, 6, OWE_BERGEN, "Das Holocron aus dem Tempel", "Aus dem gepluenderten Jedi-Tempel wurde ein Holocron verkauft. Es gehoert dem Imperator. Hol es zurueck.", "Hehler", OWE_HEHLER, "bande", OWE_SCHLAEGER, "bande", 2, K_STADT, "Holocron", 0, 1 },
 +		{ 5, 6, OWE_FALLE, "Die Pruefung des Meisters", "Ein Kopfgeldjaeger hat einen Auftrag auf dich angenommen. Ich weiss davon. Triff ihn. Zeig mir, dass du es wert bist.", "Kopfgeldjaeger", "Trandoshan|human_merc|Rodian", "bande", "Trandoshan|human_merc", "bande", 3, K_STADT, nullptr, 0, 1 },
 +		{ 5, 6, OWE_LEBEND, "Ein Funke der Macht", "Ein Machtsensitiver versteckt sich vor dem Imperium. Bring ihn mir lebend. Vielleicht wird ein Werkzeug aus ihm.", "Machtsensitiver", "human_merc_key|Merchant|Rodian", "keine", OWE_SCHLAEGER, "bande", 2, K_STADT | K_VERSTECK, nullptr, 0, 1 },
@@ -24218,7 +24295,7 @@ index 0000000..22df3c8
 +		// jeder dritte Bericht geht an Graf Dooku (Joel 9.12.: "FRAKTION CIS IST IMMER NOCH NICHT IM SPIEL")
 +		{ 7, 1, OWE_AUS, "Der Jedi-General", "Ein Jedi-General fuehrt seine Klone gegen unsere Fabriken. Toete ihn und bring mir sein Lichtschwert. *hust*", "Jedi-General", OWE_JEDI, "jedi", "md_clo_212th", "republik", 3, K_STADT | K_KK, nullptr },
 +		{ 7, 1, OWE_BERGEN, "Die Kommando-Codes", "Ein Kurier der Republik traegt die Codes der Klon-Kommandokette. Hol mir die Datenkarte.", "Kurier der Republik", "md_clo_red_player", "republik", "md_clo_212th", "republik", 2, K_STADT | K_KK, "Datenkarte" },
-+		{ 7, 1, OWE_LEBEND, "Der wankende Senator", "Ein Senator der Konfoederation will zur Republik ueberlaufen. Der Graf will ihn lebend. Bring ihn zurueck.", "Abtruenniger Senator", "human_merc_key|Merchant", "keine", "md_clo_red_player", "republik", 2, K_STADT, nullptr },
++		{ 7, 1, OWE_LEBEND, "Der wankende Senator", "Ein Senator der Konfoederation will zur Republik ueberlaufen. Der Graf will ihn lebend. Bring ihn zurueck.", "Abtruenniger Senator", "$senator|human_merc_key|Merchant", "keine", "md_clo_red_player", "republik", 2, K_STADT, nullptr },
 +		{ 7, 1, OWE_FALLE, "Die Plaene von Kamino", "Ein Waffenschieber bietet Plaene der Klonfabrik auf Kamino an. Triff ihn. Graf Dooku traut ihm nicht.", "Waffenschieber", OWE_HEHLER, "bande", OWE_SCHLAEGER, "bande", 3, K_STADT | K_WILD, nullptr },
 +		{ 7, 1, OWE_AUS, "Der Klon-Kommandant", "Ein Klon-Kommandant jagt unsere Droidenkommandos. Beende seine Jagd.", "Klon-Kommandant", "md_clo_212th", "republik", "md_clo_212th", "republik", 3, K_STADT | K_KK, nullptr },
 +		{ 7, 1, OWE_AUS, "Der Blockadebrecher", "Ein Schmuggler fliegt Nachschub fuer die Republik durch unsere Blockade. Er fliegt nie wieder.", "Blockadebrecher", OWE_HEHLER, "bande", OWE_SCHLAEGER, "bande", 2, K_STADT | K_WILD, nullptr },
@@ -24235,7 +24312,7 @@ index 0000000..22df3c8
 +		{ 7, 1, "corheights2", { 7, 1, OWE_FALLE, "Der Senator auf der Gehaltsliste",
 +			"Vizekoenig Gunray laesst ausrichten: Ein Senator der Republik steht auf unserer Gehaltsliste. Bring ihm das Geld "
 +			"persoenlich, in Coruscant Heights. Kein Klon darf dich sehen. *hust*",
-+			"Bestechlicher Senator", "human_merc_key|Merchant", "keine", "md_clo_red_player", "republik", 3, K_STADT, nullptr } },
++			"Bestechlicher Senator", "$senator|human_merc_key|Merchant", "keine", "md_clo_red_player", "republik", 3, K_STADT, nullptr } },
 +		{ 7, 2, "duel_geonosis_hangar", { 7, 1, OWE_AUS, "Die Droidenschmiede",
 +			"Ein Klon-Kommandotrupp hat sich in unsere Droidenfabrik auf Geonosis geschlichen. Die Fliessbaender stehen still. "
 +			"Vernichte ihren Anfuehrer.",
@@ -30423,6 +30500,45 @@ index 0000000..22df3c8
 +	OWM_Start(va("%sboss", owk_liste[k].key)); // all ranks fell: on to the boss
 +}
 +
++// v2.54 Sternkarte: the map an "ow_mission WORT" start travels to ("" = unknown)
++const char* OWM_KarteVon(const char* wort)
++{
++	const char* k = "";
++	for (const auto& e : owm_liste)
++	{
++		if (!Q_stricmp(e.wort, wort) || !Q_stricmp(e.quest, wort))
++		{
++			k = e.karte;
++		}
++	}
++	for (int i = 0; i < owm_ndyn; i++)
++	{
++		if (!Q_stricmp(owm_dyn[i].wort, wort) || !Q_stricmp(owm_dyn[i].quest, wort))
++		{
++			k = owm_dyn[i].karte;
++		}
++	}
++	return k ? k : "";
++}
++
++// v2.54 Sternkarte: the map "ow_kartell KEY" would travel to now (next open rank, else the boss)
++const char* OWK_KarteVon(const char* key)
++{
++	const int k = OWK_Index(key);
++	if (k < 0)
++	{
++		return "";
++	}
++	for (int r = 1; r <= 10; r++)
++	{
++		if (OWS_Wert(va("%s_r%d", owk_liste[k].key, r)) <= 0)
++		{
++			return OWM_KarteVon(va("%s%d", owk_liste[k].key, r));
++		}
++	}
++	return OWM_KarteVon(va("%sboss", owk_liste[k].key));
++}
++
 +// v2.42e: the goal the quest of this named figure is at (0 = none or not running), for "knoten zielN" in dialogs
 +int OWQ_FigurZiel(const char* fig)
 +{
@@ -31720,6 +31836,163 @@ index 0000000..b41ec2e
 +	}
 +	OWSch_Befehl(w, gi.argc() > 2 ? gi.argv(2) : "", -1);
 +	return true;
++}
+diff --git a/code/game/g_openworld_sternkarte.inc b/code/game/g_openworld_sternkarte.inc
+new file mode 100644
+index 0000000..c939734
+--- /dev/null
++++ b/code/game/g_openworld_sternkarte.inc
+@@ -0,0 +1,151 @@
++// ======================================================================
++// v2.54 Sternkarte v27 (Joel 17.12., Vorlage-Bild): the galaxy map (menu "sternkarte") reads these cvars.
++// The menu can only test cvars, and the game pauses while it is open, so everything is ready before it opens:
++//   ow_sk_h1..3 / ow_sk_hn   the next steps (the director's hooks) as text, "ow_haken N" starts one
++//   ow_sk_m_<planet>  "1"    a hook leads to this planet (gold mark)
++//   ow_sk_d_<planet>  "1"    you are here (green mark)
++//   ow_sk_lv_<planet>        a live line for the planet you are on (a rumour of this map), else ""
++//   ow_sk_fahndung           your wanted level as text
++//   ow_sk_wahl               the selected planet + era digit ("tatooine2"); set to your planet on each new map
++// ======================================================================
++// erzeugt von wip/sternkarte-v27/mach_v27.py (daten.py): Karte -> Planet der Sternkarte v27
++static const char* const owsk_planeten[] = { "coruscant", "byss", "corellia", "garnison", "onderon", "jedha", "naboo", "taris", "malachor", "dantooine", "mygeeto", "yavin", "korriban", "mandalore", "narshaddaa", "geonosis", "tatooine", "mustafar", "utapau", "scarif", "kamino", "hoth", "bespin", "ilum", "rand", "flotte", "todesstern" };
++static const char* const owsk_karten[][2] = {
++	{ "corheights2", "coruscant" }, { "2010_16", "coruscant" }, { "2010_16a", "coruscant" }, { "CoruscantStreets", "coruscant" },
++	{ "dex_club", "coruscant" }, { "EpIIIPalpatineRooftopFinalMap2", "coruscant" }, { "md_ch_palp", "coruscant" }, { "duel_jeditemple", "coruscant" },
++	{ "duel_jt_garden", "coruscant" }, { "duel_jt_outside", "coruscant" }, { "duel_jt_training", "coruscant" }, { "duel_jt_tfu", "coruscant" },
++	{ "duel_coruscantlp", "coruscant" }, { "duel_office", "coruscant" }, { "duel_senate", "coruscant" }, { "duel_coruscantcity", "coruscant" },
++	{ "impfact", "coruscant" }, { "byss_outpost", "byss" }, { "bridgestreet_tcl", "corellia" }, { "cwtp", "corellia" },
++	{ "alzoc3", "corellia" }, { "ISF", "garnison" }, { "JKG_ImperialBase", "garnison" }, { "mp/siege_imperial_b4", "garnison" },
++	{ "mp/siege_imperial_facility", "garnison" }, { "duel_onderon_palace", "onderon" }, { "jedhacity", "jedha" }, { "duel_jedhacity", "jedha" },
++	{ "duel_theed", "naboo" }, { "duel_taris_horizons", "taris" }, { "Taris_RP", "taris" }, { "duel_malachor_trayus_academy", "malachor" },
++	{ "duel_dantooine_enclave", "dantooine" }, { "duel_mygeeto", "mygeeto" }, { "the_academy_v3", "yavin" }, { "duel_yavin", "yavin" },
++	{ "mp/ffa_korac", "korriban" }, { "(x-sith)TEMPLE_v4", "korriban" }, { "korriban_holdout", "korriban" }, { "duel_korriban_sith_academy", "korriban" },
++	{ "duel_mandalore", "mandalore" }, { "duel_mandalore_night", "mandalore" }, { "ffa_ns_streets", "narshaddaa" }, { "ffa_ns_hideout", "narshaddaa" },
++	{ "duel_geonosis_battle", "geonosis" }, { "duel_geonosis_arena", "geonosis" }, { "duel_geonosis_hangar", "geonosis" }, { "tatooine_rpg", "tatooine" },
++	{ "duel_mos_espa", "tatooine" }, { "mos_eisley_trap_v1", "tatooine" }, { "SJC_JKG_PREVIEW", "tatooine" }, { "tatooine_nights_v2", "tatooine" },
++	{ "ff_tatooine_v1", "tatooine" }, { "duel_jabba", "tatooine" }, { "JKG_Jawa_Fortress", "tatooine" }, { "JKG_Mos_Eisley_Arena", "tatooine" },
++	{ "duel_tusken", "tatooine" }, { "duel_lars_homestead_day", "tatooine" }, { "duel_tatooine_outpost", "tatooine" }, { "duel_mustafar", "mustafar" },
++	{ "duel_mus_both", "mustafar" }, { "duel_vad_castle", "mustafar" }, { "duel_utapau", "utapau" }, { "duel_utapau_lp", "utapau" },
++	{ "duel_scarif", "scarif" }, { "duel_kamino", "kamino" }, { "the_citadel", "kamino" }, { "hoth_assault", "hoth" },
++	{ "duel_hoth", "hoth" }, { "duel_cloudcity", "bespin" }, { "ffa_bespin_city", "bespin" }, { "FFA_New_bespin", "bespin" },
++	{ "mp/ffa_ilum", "ilum" }, { "rpg_yalara_2_5", "rand" }, { "cavrilhu", "rand" }, { "rpg_rift", "rand" },
++	{ "bacrana", "rand" }, { "duel_telos_citadel_station", "rand" }, { "duel_tradefed", "flotte" }, { "mp/sith_vessel_mp", "flotte" },
++	{ "ROisd1sp", "flotte" }, { "mp_ImpClass1_SD", "flotte" }, { "carrack", "flotte" }, { "mp_Imp_Exec", "flotte" },
++	{ "duel_executor", "flotte" }, { "duel_profundity", "flotte" }, { "duel_tantiveiv", "flotte" }, { "ffa_44", "flotte" },
++	{ "yt2000e", "flotte" }, { "ffa_sdstar", "todesstern" }, { "duel_deathstar", "todesstern" }, { "duel_emperor", "todesstern" },
++	{ "ffa_deathstar", "todesstern" }, { "duel_deathstar_tfu", "todesstern" },
++};
++
++const char* OWM_KarteVon(const char* wort); // g_openworld_quest.cpp (v2.54)
++const char* OWK_KarteVon(const char* key);
++
++namespace
++{
++	int owsk_next = 0;
++	int owsk_last_time = 0;
++	bool owsk_wahl_gesetzt = false;
++	constexpr int OWSK_N = sizeof owsk_planeten / sizeof owsk_planeten[0];
++
++	const char* OWSK_PlanetVon(const char* karte)
++	{
++		if (!karte || !karte[0])
++		{
++			return "";
++		}
++		for (const auto& k : owsk_karten)
++		{
++			if (!Q_stricmp(k[0], karte))
++			{
++				return k[1];
++			}
++		}
++		return "";
++	}
++
++	// only write on change: cvar writes are cheap, but this keeps the console quiet and the values stable
++	void OWSK_Set(const char* name, const char* wert)
++	{
++		if (Q_stricmp(gi.cvar(name, "", 0)->string, wert))
++		{
++			gi.cvar_set(name, wert);
++		}
++	}
++
++	const char* OWSK_HakenPlanet(const int i)
++	{
++		const char* cmd = owr_haken_cmd[i];
++		if (!cmd[0])
++		{
++			return OWSK_PlanetVon(level.mapname); // a rumour here
++		}
++		char w1[32] = { 0 }, w2[48] = { 0 };
++		sscanf(cmd, "%31s %47s", w1, w2);
++		if (!Q_stricmp(w1, "ow_mission"))
++		{
++			return OWSK_PlanetVon(OWM_KarteVon(w2));
++		}
++		if (!Q_stricmp(w1, "ow_kartell"))
++		{
++			return OWSK_PlanetVon(OWK_KarteVon(w2));
++		}
++		return "";
++	}
++}
++
++void OWSK_Frame()
++{
++	if (level.time < owsk_last_time)
++	{
++		owsk_next = 0; // new map
++		owsk_wahl_gesetzt = false;
++	}
++	owsk_last_time = level.time;
++	if (level.time < owsk_next)
++	{
++		return;
++	}
++	owsk_next = level.time + 1500;
++	const char* hier = OWSK_PlanetVon(level.mapname);
++	const int aera = gi.cvar("ow_aera", "1", CVAR_ARCHIVE)->integer;
++	if (!owsk_wahl_gesetzt)
++	{
++		owsk_wahl_gesetzt = true;
++		gi.cvar_set("ow_sk_wahl", va("%s%d", hier[0] ? hier : "coruscant", aera >= 1 && aera <= 3 ? aera : 1));
++	}
++	// the hooks of the director (point 4)
++	OWR_HakenBerechnen();
++	const int n = OWR_An() ? owr_haken_n : 0;
++	OWSK_Set("ow_sk_hn", va("%d", n));
++	bool mark[OWSK_N] = {};
++	for (int i = 0; i < 3; i++)
++	{
++		OWSK_Set(va("ow_sk_h%d", i + 1), i < n ? va("%d) %s", i + 1, owr_haken_text[i]) : "");
++		if (i < n)
++		{
++			const char* p = OWSK_HakenPlanet(i);
++			for (int k = 0; k < OWSK_N; k++)
++			{
++				mark[k] = mark[k] || (p[0] && !Q_stricmp(p, owsk_planeten[k]));
++			}
++		}
++	}
++	char live[192];
++	Q_strncpyz(live, OWR_HeuteHierZusatz(), sizeof live); // " Geruecht: ..." or "" (va buffer: copy it)
++	for (int k = 0; k < OWSK_N; k++)
++	{
++		const bool da = hier[0] && !Q_stricmp(hier, owsk_planeten[k]);
++		OWSK_Set(va("ow_sk_m_%s", owsk_planeten[k]), mark[k] ? "1" : "0");
++		OWSK_Set(va("ow_sk_d_%s", owsk_planeten[k]), da ? "1" : "0");
++		OWSK_Set(va("ow_sk_lv_%s", owsk_planeten[k]), da ? (live[0] ? va("DU BIST HIER.%s", live) : "DU BIST HIER.") : "");
++	}
++	const int st = OW_FahndungSterne();
++	OWSK_Set("ow_sk_fahndung", st > 0 ? va("FAHNDUNG: %d von 5 Sternen", st) : "FAHNDUNG: keine");
++}
++
++// console "ow_haken N" (star map): start hook N like the Holonetz does
++void OWSK_Haken(const int n)
++{
++	OWR_HakenBerechnen();
++	OWR_HakenStart(n);
 +}
 diff --git a/code/game/g_openworld_szene.inc b/code/game/g_openworld_szene.inc
 new file mode 100644
