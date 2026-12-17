@@ -22,7 +22,7 @@ bool OW_DialogStartMit(int ent, const char* name); // g_openworld_holo.inc
 
 namespace
 {
-	enum { OWW_KEINE = 0, OWW_FEST, OWW_RAUB, OWW_RUHIG };
+	enum { OWW_KEINE = 0, OWW_FEST, OWW_RAUB, OWW_RUHIG, OWW_DUELL, OWW_KONTROLLE }; // v2.50: honour duel, checkpoint
 
 	struct oww_t
 	{
@@ -426,6 +426,80 @@ namespace
 		return true;
 	}
 
+	// v2.50 (Expertenrunde 14, P2 #9): EHRENDUELL. A lone fighter waits at a fixed place. Who it is depends on the
+	// player's path: a dark player meets a Jedi (or a survivor of the purge), a light one a dark warrior, the grey one a
+	// wandering duellist. He salutes (bow), asks, and fights to the knee. Then the player spares or kills him.
+	bool OWW_StartDuell(const gentity_t* player)
+	{
+		vec3_t at;
+		if (!OWW_Platz(player, at, 4, 9))
+		{
+			return false;
+		}
+		const int moral = gi.cvar("ow_moral", "0", CVAR_ARCHIVE)->integer;
+		const bool kk = gi.cvar("ow_aera", "1", CVAR_ARCHIVE)->integer == 1;
+		const char* typ = "RebornMaster|Reborn";
+		const char* name = "Wandernder Duellant";
+		if (moral <= -30)
+		{
+			typ = "md_jedimaster3_jt|md_jedimaster5_jt|md_jed15|Jedi";
+			name = kk ? "Jedi-Ritter" : "Ueberlebender Jedi";
+		}
+		else if (moral >= 30)
+		{
+			typ = kk ? "md_darkjedi|Reborn" : "md_inquisitor_rebels|inquisitor|Reborn";
+			name = kk ? "Dunkler Akolyth" : "Inquisitor";
+		}
+		gentity_t* d = OWW_Spawn(typ, OW_BUERGER, "keine", at, oww_fix_an ? oww_fix_yaw : Q_flrand(0, 360), 0, 0);
+		if (!d)
+		{
+			return false;
+		}
+		OWW_Add(d);
+		d->fullName = G_NewString(name);
+		if (d->client->ps.weapon == WP_SABER)
+		{
+			d->client->ps.SaberDeactivate();
+		}
+		VectorCopy(at, oww.pos);
+		return true;
+	}
+
+	// v2.50 (P3 #15): KONTROLLE. Two guards of the law of this map block a passage. Papers, a bribe, a mind trick, or the
+	// blade. Who carries Spice is scanned and caught (smuggling run).
+	bool OWW_StartKontrolle(const gentity_t* player)
+	{
+		vec3_t at;
+		const int lt = OW_LawType();
+		if (lt < 0 || !OWW_Platz(player, at, 4, 9))
+		{
+			return false;
+		}
+		const int law = OW_LawSeite();
+		const char* seite = OWW_RufWort(law);
+		const float yaw = oww_fix_an ? oww_fix_yaw : Q_flrand(0, 360);
+		gentity_t* a = OWW_Spawn(ow_types[lt].name, OW_WACHE, seite, at, yaw, 0, -40.0f);
+		gentity_t* b = OWW_Spawn(ow_types[lt].name, OW_WACHE, seite, at, yaw, 0, 40.0f);
+		if (!a)
+		{
+			if (b)
+			{
+				G_FreeEntity(b);
+			}
+			return false;
+		}
+		OWW_Add(a);
+		if (b)
+		{
+			OWW_Add(b);
+		}
+		a->fullName = G_NewString(law == OW_SEITE_REPUBLIK ? "Klon-Wachposten" : law == OW_SEITE_IMPERIUM ? "Kontrollposten"
+			: law == OW_SEITE_SEPARATISTEN ? "Droiden-Kontrolle" : "Hutt-Zoellner");
+		VectorCopy(at, oww.pos);
+		oww.seite = law;
+		return true;
+	}
+
 	bool OWW_Start(const int art, const gentity_t* player)
 	{
 		OWW_Ende(false);
@@ -435,6 +509,8 @@ namespace
 		case OWW_FEST: ok = OWW_StartFest(player); break;
 		case OWW_RAUB: ok = OWW_StartRaub(player); break;
 		case OWW_RUHIG: ok = OWW_StartRuhig(player); break;
+		case OWW_DUELL: ok = OWW_StartDuell(player); break;
+		case OWW_KONTROLLE: ok = OWW_StartKontrolle(player); break;
 		default: break;
 		}
 		if (!ok)
@@ -445,7 +521,8 @@ namespace
 		oww.art = art;
 		oww.phase = 1;
 		oww.t0 = oww.phase_t = level.time;
-		gi.Printf("[Weltszene] %s bei %.0f %.0f\n", art == OWW_FEST ? "Festnahme" : art == OWW_RAUB ? "Raub" : "Ruhiger Moment",
+		gi.Printf("[Weltszene] %s bei %.0f %.0f\n", art == OWW_FEST ? "Festnahme" : art == OWW_RAUB ? "Raub" : art == OWW_DUELL ? "Ehrenduell" :
+			art == OWW_KONTROLLE ? "Kontrolle" : "Ruhiger Moment",
 			oww.pos[0], oww.pos[1]);
 		return true;
 	}
@@ -643,7 +720,8 @@ namespace
 				}
 				owsp_t& sp = owsp[owsp_num];
 				memset(&sp, 0, sizeof sp);
-				sp.art = !Q_stricmp(w[2], "raub") ? OWW_RAUB : !Q_stricmp(w[2], "ruhig") ? OWW_RUHIG : OWW_FEST;
+				sp.art = !Q_stricmp(w[2], "raub") ? OWW_RAUB : !Q_stricmp(w[2], "ruhig") ? OWW_RUHIG
+					: !Q_stricmp(w[2], "duell") ? OWW_DUELL : !Q_stricmp(w[2], "kontrolle") ? OWW_KONTROLLE : OWW_FEST;
 				sp.pos[0] = static_cast<float>(atof(w[3]));
 				sp.pos[1] = static_cast<float>(atof(w[4]));
 				sp.pos[2] = static_cast<float>(atof(w[5]));
@@ -730,6 +808,135 @@ namespace
 		}
 	}
 
+	void OWW_Befehl_Schonen(const int a)
+	{
+		if (!OWW_Lebt(a))
+		{
+			return;
+		}
+		gentity_t* ae = &g_entities[a];
+		if (OW_BesiegtEnt() == a)
+		{
+			OW_BesiegtLos();
+		}
+		ae->flags &= ~(FL_GODMODE | FL_NOTARGET | FL_UNDYING);
+		ae->svFlags &= ~SVF_ICARUS_FREEZE;
+		OWW_Halte(a, BOTH_BOW, 1500);
+		OW_SendAway(a);
+		oww.phase = 6;
+		oww.phase_t = level.time;
+	}
+
+	// v2.50: honour duel and checkpoint. Phases: 1 waiting at the place, 2 he walks up / they call out, 3 dialogue,
+	// 4 duel running, 5 duel over (spare or kill), 6 done
+	void OWW_LaufP2(gentity_t* player)
+	{
+		const int a = oww.ent[0];
+		if (!OWW_Lebt(a))
+		{
+			return;
+		}
+		gentity_t* ae = &g_entities[a];
+		const float r = owsp_aktiv >= 0 ? owsp[owsp_aktiv].r : 500.0f;
+		const float d = Distance(player->currentOrigin, ae->currentOrigin);
+		switch (oww.phase)
+		{
+		case 1:
+			if (oww.art == OWW_DUELL)
+			{
+				OWW_Halte(a, BOTH_STAND4, 1200); // he waits, arms crossed (when the model has it)
+			}
+			if (Distance(player->currentOrigin, oww.pos) < r && OW_PlayerCanSee(player, ae->currentOrigin))
+			{
+				OWW_SpotGespielt();
+				oww.phase = 2;
+				oww.phase_t = oww.t0 = level.time;
+				if (oww.art == OWW_KONTROLLE)
+				{
+					gi.SendServerCommand(0, va("cp \"^3%s:^7 Halt! Kontrolle. Stehen bleiben.\"", ae->fullName ? ae->fullName : "Wache"));
+					G_AddVoiceEvent(ae, Q_irand(EV_DETECTED1, EV_DETECTED5), 3000);
+				}
+			}
+			else if (owsp_aktiv >= 0 && Distance(player->currentOrigin, oww.pos) > 1400.0f)
+			{
+				oww.phase_t = level.time;
+			}
+			return;
+		case 2:
+			if (level.time - oww.phase_t > 40000)
+			{
+				OWW_TaktNach(oww.art, false);
+				OWW_Ende(true); // he walked away: nothing happened
+				return;
+			}
+			if (d > 170.0f)
+			{
+				NPC_SetMoveGoal(ae, const_cast<float*>(player->currentOrigin), 96, qfalse);
+				ae->NPC->goalEntity = ae->NPC->tempGoal;
+				ae->NPC->goalRadius = 96;
+				return;
+			}
+			ae->NPC->goalEntity = nullptr;
+			OWW_Blicke(a, player->currentOrigin);
+			if (oww.art == OWW_DUELL)
+			{
+				OWW_Halte(a, BOTH_BOW, 1800); // the salute
+				gi.SendServerCommand(0, va("cp \"^3EHRENDUELL:^7 %s gruesst dich mit der Klinge.\"", ae->fullName ? ae->fullName : "Ein Fremder"));
+			}
+			oww.phase = 3;
+			oww.phase_t = level.time;
+			OWW_TaktNach(oww.art, true);
+			oww.dialog = OW_DialogStartMit(a, oww.art == OWW_DUELL ? "welt_duell" : "welt_kontrolle");
+			return;
+		case 3:
+			if (oww.art == OWW_KONTROLLE && !OW_DialogOffen() && level.time - oww.phase_t > 20000)
+			{
+				// he just walked on: they let him pass with a warning
+				gi.SendServerCommand(0, "cp \"^3Na gut. Weitergehen.\"");
+				oww.phase = 6;
+			}
+			if (oww.art == OWW_DUELL && !OW_DialogOffen() && level.time - oww.phase_t > 60000)
+			{
+				OW_SendAway(a);
+				oww.phase = 6;
+			}
+			return;
+		case 4:
+			if (OW_DuellLaeuft())
+			{
+				return;
+			}
+			if (OW_BesiegtEnt() == a)
+			{
+				oww.phase = 5;
+				oww.phase_t = level.time;
+				OW_DialogStartMit(a, "welt_duell_sieg");
+			}
+			else
+			{
+				// the player is down: the stranger lowers his blade and goes
+				OW_BesiegtLos();
+				ae->flags &= ~(FL_GODMODE | FL_NOTARGET | FL_UNDYING);
+				gi.SendServerCommand(0, va("cp \"^3%s:^7 (senkt die Klinge) Nicht heute. Werde staerker.\"", ae->fullName ? ae->fullName : "Er"));
+				OW_SendAway(a);
+				oww.phase = 6;
+			}
+			return;
+		case 5:
+			if (!OW_DialogOffen() && level.time - oww.phase_t > 90000)
+			{
+				OWW_Befehl_Schonen(a);
+			}
+			return;
+		default:
+			if (level.time - oww.phase_t > 60000 || d > 2600.0f)
+			{
+				OWW_Ende(true);
+			}
+			return;
+		}
+	}
+
 	void OWW_Lauf(gentity_t* player)
 	{
 		const int ttl = level.time - oww.t0;
@@ -751,6 +958,11 @@ namespace
 				oww_raub_offen = 0;
 			}
 			OWW_Ende(true);
+			return;
+		}
+		if (oww.art == OWW_DUELL || oww.art == OWW_KONTROLLE)
+		{
+			OWW_LaufP2(player);
 			return;
 		}
 		switch (oww.phase)
@@ -1003,6 +1215,15 @@ const char* OWW_DialogName(const int ent)
 	{
 		return "welt_raub";
 	}
+	if (oww.art == OWW_DUELL && ent == oww.ent[0])
+	{
+		return oww.phase == 5 ? "welt_duell_sieg" : oww.phase <= 3 ? "welt_duell" : nullptr;
+	}
+	if (oww.art == OWW_KONTROLLE && (ent == oww.ent[0] || ent == oww.ent[1]) && oww.phase <= 3)
+	{
+		oww.dialog = true;
+		return "welt_kontrolle";
+	}
 	return nullptr;
 }
 
@@ -1015,6 +1236,107 @@ void OWW_Befehl(const char* w)
 		return;
 	}
 	const int a = oww.ent[0], c = oww.ent[1], b = oww.ent[2];
+	if (oww.art == OWW_DUELL)
+	{
+		// welt duell_an | duell_ab | schonen | toeten
+		if (!Q_stricmp(w, "duell_an") && OWW_Lebt(a) && oww.phase <= 3)
+		{
+			if (OW_DuellStartEnt(a, 1200, 25, false) >= 0)
+			{
+				OW_DuellKnien();
+				oww.phase = 4;
+				oww.phase_t = oww.t0 = level.time;
+			}
+		}
+		else if (!Q_stricmp(w, "duell_ab") && OWW_Lebt(a))
+		{
+			OWW_Halte(a, BOTH_BOW, 1200);
+			OW_SendAway(a);
+			oww.phase = 6;
+			oww.phase_t = level.time;
+		}
+		else if (!Q_stricmp(w, "schonen"))
+		{
+			OWW_Befehl_Schonen(a);
+		}
+		else if (!Q_stricmp(w, "toeten") && OWW_Lebt(a))
+		{
+			gentity_t* ae = &g_entities[a];
+			if (OW_BesiegtEnt() == a)
+			{
+				OW_BesiegtLos();
+			}
+			ae->flags &= ~(FL_GODMODE | FL_NOTARGET | FL_UNDYING);
+			ae->svFlags &= ~SVF_ICARUS_FREEZE;
+			G_Damage(ae, pl, pl, nullptr, ae->currentOrigin, ae->health + 100, DAMAGE_NO_PROTECTION | DAMAGE_NO_KNOCKBACK, MOD_SABER);
+			oww.phase = 6;
+			oww.phase_t = level.time;
+		}
+		return;
+	}
+	if (oww.art == OWW_KONTROLLE)
+	{
+		// welt k_frei | k_scan | k_trick | k_kampf
+		oww.phase = 6;
+		oww.phase_t = level.time;
+		auto weg = [&]()
+		{
+			for (const int n : { a, c })
+			{
+				if (OWW_Lebt(n))
+				{
+					OW_SendAway(n);
+				}
+			}
+		};
+		auto kampf = [&]()
+		{
+			for (const int n : { a, c })
+			{
+				if (OWW_Lebt(n))
+				{
+					OW_MakeHostile(n);
+					G_SetEnemy(&g_entities[n], pl);
+				}
+			}
+		};
+		if (!Q_stricmp(w, "k_frei"))
+		{
+			weg();
+		}
+		else if (!Q_stricmp(w, "k_scan"))
+		{
+			if (OWS_Ding("Spice") > 0)
+			{
+				gi.SendServerCommand(0, "cp \"^1Der Scanner piept. Spice! Festnehmen!\"");
+				kampf();
+			}
+			else
+			{
+				gi.SendServerCommand(0, "cp \"^3Sauber. Weitergehen.\"");
+				weg();
+			}
+		}
+		else if (!Q_stricmp(w, "k_trick"))
+		{
+			const bool kann = pl->client && pl->client->ps.forcePowerLevel[FP_TELEPATHY] > 0;
+			if (kann)
+			{
+				gi.SendServerCommand(0, "cp \"^3(glasiger Blick) Das sind nicht die... Weitergehen.\"");
+				weg();
+			}
+			else
+			{
+				gi.SendServerCommand(0, "cp \"^1(lacht) Netter Versuch. Haende hoch!\"");
+				kampf();
+			}
+		}
+		else if (!Q_stricmp(w, "k_kampf"))
+		{
+			kampf();
+		}
+		return;
+	}
 	if (oww.art == OWW_FEST)
 	{
 		oww.phase = 4;
@@ -1141,7 +1463,8 @@ bool OWW_Konsole(const char* cmd)
 			gi.Printf("[Weltszene] ow_schauplatz fest|raub|ruhig [radius]  (stell dich dorthin, wo die Leute stehen sollen)\n");
 			return true;
 		}
-		const char* art = !Q_stricmp(gi.argv(1), "raub") ? "raub" : !Q_stricmp(gi.argv(1), "ruhig") ? "ruhig" : "fest";
+		const char* art = !Q_stricmp(gi.argv(1), "raub") ? "raub" : !Q_stricmp(gi.argv(1), "ruhig") ? "ruhig"
+			: !Q_stricmp(gi.argv(1), "duell") ? "duell" : !Q_stricmp(gi.argv(1), "kontrolle") ? "kontrolle" : "fest";
 		const char* line = va("schauplatz %s %s %.0f %.0f %.0f %.0f%s\r\n", level.mapname, art, pl->currentOrigin[0],
 			pl->currentOrigin[1], pl->currentOrigin[2], pl->client->ps.viewangles[YAW],
 			gi.argc() > 2 ? va(" radius %d", atoi(gi.argv(2))) : "");
@@ -1169,7 +1492,8 @@ bool OWW_Konsole(const char* cmd)
 		OWW_Ende(true);
 		return true;
 	}
-	const int art = !Q_stricmp(w, "raub") ? OWW_RAUB : !Q_stricmp(w, "ruhig") ? OWW_RUHIG : OWW_FEST;
+	const int art = !Q_stricmp(w, "raub") ? OWW_RAUB : !Q_stricmp(w, "ruhig") ? OWW_RUHIG : !Q_stricmp(w, "duell") ? OWW_DUELL
+		: !Q_stricmp(w, "kontrolle") ? OWW_KONTROLLE : OWW_FEST;
 	if (!pl->inuse || !pl->client)
 	{
 		return true;

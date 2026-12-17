@@ -312,10 +312,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..9cd0d77
+index 0000000..46f0b59
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,11073 @@
+@@ -0,0 +1,11129 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -388,6 +388,8 @@ index 0000000..9cd0d77
 +void OWSch_MapInit();
 +bool OW_DuellLaeuft();
 +void OWF_Frame(); // v2.49 g_openworld_film.inc (in g_openworld_dialog.cpp)
++void OWP_Frame(gentity_t* player); // v2.50 g_openworld_p2.inc
++bool OWP_Konsole(const char* cmd);
 +void OWF_MapInit();
 +int OWF_Wisch(bool zu, float sek);
 +int OWF_Lauftext(const char* name);
@@ -402,6 +404,8 @@ index 0000000..9cd0d77
 +const char* OWL_FigName(int n);
 +bool OWL_Konsole(const char* cmd); // v2.40 "Station hier setzen" (star map)
 +extern void OWS_AddDing(const char* name, int n);
++extern int OWS_Ding(const char* name); // v2.50 checkpoint scan
++extern qboolean PM_HasAnimation(const gentity_t* ent, int animation); // v2.50 boss phases
 +extern int OWS_GetWert(const char* name);
 +extern void OWF_Befehl();
 +extern void OWS_PutWert(const char* name, int n);
@@ -8367,6 +8371,7 @@ index 0000000..9cd0d77
 +		OWG_Frame(&g_entities[0]); // v2.46 Gefaengnis (self-throttled)
 +		OWSch_Frame(&g_entities[0]); // v2.47 Schueler (self-throttled)
 +		OWF_Frame(); // v2.49 hyperspace jump, new hero
++		OWP_Frame(&g_entities[0]); // v2.50 clock, dark side reactions, visions
 +		{
 +			// v2.49 (P1): the boss theme of the map's own music while a duel with a named enemy runs (Vader, legends,
 +			// mission bosses); back to the normal music after it. Off: ow_musik 0
@@ -8856,6 +8861,10 @@ index 0000000..9cd0d77
 +	if (OWW_Konsole(cmd))
 +	{
 +		return true; // v2.43: ow_ereignis
++	}
++	if (OWP_Konsole(cmd))
++	{
++		return true;
 +	}
 +	if (OWF_Konsole(cmd))
 +	{
@@ -10854,6 +10863,8 @@ index 0000000..9cd0d77
 +// Nobody dies here: at "bruch" % of his health the enemy breaks off. The player is kept alive against NPC hits
 +// (FL_UNDYING, only while the duel runs) and the duel ends when he is down to his last breath.
 +// ---------------------------------------------------------------------------------------------
++int OW_DuellStartEnt(int n, int hp, int bruch, bool flieht); // v2.50
++static int ow_duell_phase = 1; // v2.50 boss phases
 +static int ow_duell_ent = -1;
 +bool OW_DuellLaeuft() { return ow_duell_ent >= 0; } // v2.49 boss music
 +static int ow_duell_bruch = 35;
@@ -10991,7 +11002,13 @@ index 0000000..9cd0d77
 +			}
 +		}
 +	}
-+	if (n < 0)
++	return OW_DuellStartEnt(n, hp, bruch, flieht);
++}
++
++// v2.50: the duel with one figure that stands here already (honour duel of a world scene)
++int OW_DuellStartEnt(const int n, const int hp, const int bruch, const bool flieht)
++{
++	if (n < MAX_CLIENTS || n >= MAX_GENTITIES)
 +	{
 +		return -1;
 +	}
@@ -11007,6 +11024,7 @@ index 0000000..9cd0d77
 +	ow_duell_bruch = bruch;
 +	ow_duell_flieht = flieht;
 +	ow_duell_knien = false;
++	ow_duell_phase = 1;
 +	OW_DuellSchutz(true);
 +	return n;
 +}
@@ -11089,6 +11107,43 @@ index 0000000..9cd0d77
 +	}
 +	if (!r)
 +	{
++		// v2.50 (Expertenrunde 14, P2): boss phases. At two thirds and one third of the way to his break point the enemy
++		// changes: a short taunt, one line, then he fights harder (more aggressive, force refilled). No effects.
++		const int voll = e->max_health > 0 ? e->max_health : 1;
++		const int rest = e->health * 100 / voll;
++		const int b = ow_duell_bruch;
++		const int grenze = ow_duell_phase == 1 ? b + (100 - b) * 2 / 3 : ow_duell_phase == 2 ? b + (100 - b) / 3 : -1;
++		if (grenze >= 0 && rest <= grenze && e->NPC)
++		{
++			ow_duell_phase++;
++			const char* typ = e->NPC_type ? e->NPC_type : "";
++			const char* wer = e->fullName && e->fullName[0] ? e->fullName : "Der Gegner";
++			static const char* p2[] = { "(tritt zurueck und wechselt die Haltung) Genug gespielt.",
++				"(laechelt kalt) Du bist besser, als man mir gesagt hat. Das aendert nichts.",
++				"(atmet tief ein) Jetzt kaempfe ich ernst." };
++			static const char* p3[] = { "(blutend, wuetend) Ich falle nicht. Nicht gegen dich!",
++				"(die Klinge zittert) Dann eben alles oder nichts.",
++				"(schreit) Die Macht gehoert MIR!" };
++			const char* zeile = ow_duell_phase == 2 ? p2[Q_irand(0, 2)] : p3[Q_irand(0, 2)];
++			if (Q_stristr(typ, "vader"))
++			{
++				zeile = ow_duell_phase == 2 ? "(atmet schwer, hebt die Klinge) Beeindruckend. Aber du bist noch kein Jedi." 
++					: "(die Klinge wird schneller) Du unterschaetzt die Macht der dunklen Seite.";
++			}
++			else if (Q_stristr(typ, "sidious") || Q_stristr(typ, "palpatine"))
++			{
++				zeile = ow_duell_phase == 2 ? "(gackert) Gut! Lass deinen Hass fliessen!" : "(kreischt) Unbegrenzte MACHT!";
++			}
++			gi.SendServerCommand(0, va("cp \"^1%s:^7 %s\"", wer, zeile));
++			if (PM_HasAnimation(e, BOTH_ENGAGETAUNT))
++			{
++				NPC_SetAnim(e, SETANIM_TORSO, BOTH_ENGAGETAUNT, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
++				e->client->ps.torsoAnimTimer = 1200;
++			}
++			G_AddVoiceEvent(e, Q_irand(EV_ANGER1, EV_ANGER3), 2000);
++			e->NPC->stats.aggression = e->NPC->stats.aggression + 2 > 5 ? 5 : e->NPC->stats.aggression + 2;
++			e->client->ps.forcePower = e->client->ps.forcePowerMax;
++		}
 +		if (!e->enemy && pl->health > 0)
 +		{
 +			G_SetEnemy(e, const_cast<gentity_t*>(pl)); // he does not give up the duel
@@ -11389,6 +11444,7 @@ index 0000000..9cd0d77
 +#include "g_openworld_welt.inc" // v2.43 Weltszenen (Festnahme, Raub, ruhige Momente)
 +#include "g_openworld_gefaengnis.inc" // v2.46 Gefaengnis (Build B Unterwelt)
 +#include "g_openworld_schueler.inc" // v2.47 Schueler (Holonetz-Ruf)
++#include "g_openworld_p2.inc" // v2.50 Uhr, dunkle Seite, Vision
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
 index 0000000..a74c966
@@ -14996,10 +15052,10 @@ index 0000000..a74c966
 +#include "g_openworld_film.inc" // v2.49 (Joel 17.12.): P1 Film-Gefuehl + Stabilitaet
 diff --git a/code/game/g_openworld_film.inc b/code/game/g_openworld_film.inc
 new file mode 100644
-index 0000000..1482ac5
+index 0000000..17ca63a
 --- /dev/null
 +++ b/code/game/g_openworld_film.inc
-@@ -0,0 +1,542 @@
+@@ -0,0 +1,560 @@
 +// ======================================================================
 +// v2.49 (Joel 17.12.2026, Expertenrunde 14/15, P1): FILM-GEFUEHL + STABILITAET
 +// Included at the end of g_openworld_dialog.cpp (game + cgame are one module in single player).
@@ -15019,6 +15075,8 @@ index 0000000..1482ac5
 +bool OWF_Konsole(const char* cmd);
 +void OWF_Befehl(const char* w2, const char* w3);
 +void OWF_Draw();
++void OWP_Uhr(int sek); // v2.50 g_openworld_p2.inc
++extern int OWP_UhrRest;
 +
 +namespace
 +{
@@ -15293,6 +15351,10 @@ index 0000000..1482ac5
 +	{
 +		OWF_Reise(w3);
 +	}
++	else if (!Q_stricmp(w2, "uhr"))
++	{
++		OWP_Uhr(Q_stricmp(w3, "aus") ? atoi(w3) : 0); // v2.50 set-piece clock
++	}
 +}
 +
 +bool OWF_Konsole(const char* cmd)
@@ -15541,6 +15603,18 @@ index 0000000..1482ac5
 +	OWF_DrawLauftext();
 +	OWF_DrawWisch();
 +	OWF_DrawHyper();
++	if (OWP_UhrRest >= 0)
++	{
++		// v2.50 set-piece clock: top centre, red in the last ten seconds
++		const char* t = va("%d:%02d", OWP_UhrRest / 60, OWP_UhrRest % 60);
++		const int fnt = cgs.media.qhFontMedium;
++		const bool knapp = OWP_UhrRest <= 10;
++		const vec4_t farbe = { 1.0f, knapp ? 0.25f : 0.86f, knapp ? 0.2f : 0.2f, 1.0f };
++		const vec4_t box = { 0, 0, 0, 0.55f };
++		const int w = cgi_R_Font_StrLenPixels(t, fnt, 0.8f);
++		CG_FillRect(320 - w / 2 - 10, 18, w + 20, 30, box);
++		cgi_R_Font_DrawString(320 - w / 2, 20, t, farbe, fnt, -1, 0.8f);
++	}
 +}
 diff --git a/code/game/g_openworld_gefaengnis.inc b/code/game/g_openworld_gefaengnis.inc
 new file mode 100644
@@ -19267,6 +19341,216 @@ index 0000000..36bafe3
 +		}
 +	}
 +	return false;
++}
+diff --git a/code/game/g_openworld_p2.inc b/code/game/g_openworld_p2.inc
+new file mode 100644
+index 0000000..91c0291
+--- /dev/null
++++ b/code/game/g_openworld_p2.inc
+@@ -0,0 +1,204 @@
++// ======================================================================
++// v2.50 (Joel 17.12.2026, Expertenrunde 14/15, P2 + P3): WELT, DIE AUF DICH REAGIERT
++// Included at the end of g_openworld.cpp (after g_openworld_schueler.inc).
++//  - Countdown ("film uhr SEK" / "film uhr aus"): a set-piece clock at the top of the screen. At 0 the mission
++//    starts again (ow_neustart). Drawn in g_openworld_film.inc from OWP_UhrRest.
++//  - Dunkle Seite sichtbar (Joel: KEINE Effekte): citizens near a dark player (moral <= -50) shy away and cower,
++//    near a light one (>= 50) they nod; a short line now and then. Own model for the dark side only if Joel names
++//    one (console ow_dunkel MODELL [HELLMODELL]), because no model name is guessed.
++//  - Macht-Vision: the first time the player crosses -50 or +50 a vision scene plays once (sz_vision_dunkel / _hell).
++// ======================================================================
++
++int OWP_UhrRest = -1; // seconds left on the set-piece clock, -1 = no clock (read by the drawing)
++void OWP_Uhr(int sek);
++void OWP_Frame(gentity_t* player);
++bool OWP_Konsole(const char* cmd);
++extern void OWF_Befehl(const char* w2, const char* w3);
++extern int OWS_GetWert(const char* name);
++extern void OWS_PutWert(const char* name, int v);
++const char* OW_NpcRoleName(int entnum);
++
++namespace
++{
++	int owp_uhr_bis = 0;
++	int owp_letzt = 0;
++	int owp_naechst = 0;
++	int owp_satz_bis = 0;
++	int owp_reakt_bis[MAX_GENTITIES];
++
++	void OWP_Satz(const bool dunkel)
++	{
++		if (level.time < owp_satz_bis)
++		{
++			return;
++		}
++		owp_satz_bis = level.time + Q_irand(70000, 120000);
++		static const char* d[] = { "(Ein Haendler senkt den Blick und tritt zur Seite.)", "(Eine Mutter zieht ihr Kind weg.)",
++			"(Jemand verstummt mitten im Satz, als du vorbeigehst.)", "(Zwei Leute drehen sich weg und gehen schneller.)" };
++		static const char* h[] = { "(Ein alter Mann nickt dir dankbar zu.)", "(Ein Kind zeigt auf dich und laechelt.)",
++			"(Jemand tippt sich gruessend an die Stirn.)", "(Eine Haendlerin winkt dir zu.)" };
++		gi.SendServerCommand(0, va("cp \"^7%s\"", dunkel ? d[Q_irand(0, 3)] : h[Q_irand(0, 3)]));
++	}
++
++	void OWP_Reaktionen(const gentity_t* player, const int moral)
++	{
++		const bool dunkel = moral <= -50;
++		if (!dunkel && moral < 50)
++		{
++			return;
++		}
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			gentity_t* e = &g_entities[i];
++			if (!e->inuse || !e->client || !e->NPC || e->health <= 0 || e->enemy || level.time < owp_reakt_bis[i])
++			{
++				continue;
++			}
++			const char* role = OW_NpcRoleName(i);
++			if (!role || Q_stricmp(role, "buerger"))
++			{
++				continue;
++			}
++			if (Distance(e->currentOrigin, player->currentOrigin) > 230.0f || !OW_PlayerCanSee(player, e->currentOrigin))
++			{
++				continue;
++			}
++			owp_reakt_bis[i] = level.time + 45000;
++			vec3_t d;
++			VectorSubtract(player->currentOrigin, e->currentOrigin, d);
++			e->NPC->desiredYaw = vectoyaw(d); // he looks at you
++			if (dunkel && PM_HasAnimation(e, BOTH_COWER1))
++			{
++				NPC_SetAnim(e, SETANIM_BOTH, BOTH_COWER1, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
++				e->client->ps.legsAnimTimer = e->client->ps.torsoAnimTimer = 1600;
++			}
++			else if (!dunkel && PM_HasAnimation(e, BOTH_TALKGESTURE1))
++			{
++				NPC_SetAnim(e, SETANIM_TORSO, BOTH_TALKGESTURE1, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
++				e->client->ps.torsoAnimTimer = 1200;
++			}
++			OWP_Satz(dunkel);
++			return; // one person at a time
++		}
++	}
++
++	void OWP_Modell(const int moral)
++	{
++		const char* dm = gi.cvar("ow_dunkel_modell", "", CVAR_ARCHIVE)->string;
++		if (!dm[0])
++		{
++			return;
++		}
++		const int an = OWS_GetWert("dunkel_modell_an");
++		if (moral <= -50 && !an)
++		{
++			gi.SendConsoleCommand(va("playerModel %s\n", dm));
++			OWS_PutWert("dunkel_modell_an", 1);
++			gi.SendServerCommand(0, "cp \"^1Die dunkle Seite hat dich veraendert.\"");
++		}
++		else if (moral > -40 && an)
++		{
++			const char* hm = gi.cvar("ow_hell_modell", "", CVAR_ARCHIVE)->string;
++			if (hm[0])
++			{
++				gi.SendConsoleCommand(va("playerModel %s\n", hm));
++			}
++			OWS_PutWert("dunkel_modell_an", 0);
++		}
++	}
++
++	void OWP_Vision(const int moral)
++	{
++		if (OW_DialogOffen() || OWZ_Laeuft())
++		{
++			return;
++		}
++		if (moral <= -50 && !OWS_GetWert("vision_dunkel"))
++		{
++			OWS_PutWert("vision_dunkel", 1);
++			OWZ_Play("sz_vision_dunkel", -1);
++		}
++		else if (moral >= 50 && !OWS_GetWert("vision_hell"))
++		{
++			OWS_PutWert("vision_hell", 1);
++			OWZ_Play("sz_vision_hell", -1);
++		}
++	}
++}
++
++void OWP_Uhr(const int sek)
++{
++	owp_uhr_bis = sek > 0 ? level.time + sek * 1000 : 0;
++	OWP_UhrRest = sek > 0 ? sek : -1;
++}
++
++void OWP_Frame(gentity_t* player)
++{
++	if (level.time < owp_letzt)
++	{
++		owp_uhr_bis = 0; // new map
++		OWP_UhrRest = -1;
++		owp_naechst = 0;
++		owp_satz_bis = 0;
++		memset(owp_reakt_bis, 0, sizeof owp_reakt_bis);
++	}
++	owp_letzt = level.time;
++	if (owp_uhr_bis)
++	{
++		const int rest = (owp_uhr_bis - level.time + 999) / 1000;
++		OWP_UhrRest = rest > 0 ? rest : 0;
++		if (level.time >= owp_uhr_bis && !OWZ_Laeuft())
++		{
++			owp_uhr_bis = 0;
++			OWP_UhrRest = -1;
++			gi.SendServerCommand(0, "cp \"^1ZU SPAET.\"");
++			OWF_Befehl("neustart", "");
++		}
++	}
++	if (!player || !player->client || player->health <= 0 || level.time < owp_naechst)
++	{
++		return;
++	}
++	owp_naechst = level.time + 1000;
++	const int moral = gi.cvar("ow_moral", "0", CVAR_ARCHIVE)->integer;
++	if (!OW_DialogOffen() && !OWZ_Laeuft())
++	{
++		OWP_Reaktionen(player, moral);
++	}
++	OWP_Modell(moral);
++	OWP_Vision(moral);
++}
++
++// ow_dunkel MODELL [HELLMODELL] | ow_dunkel aus | ow_uhr SEK
++bool OWP_Konsole(const char* cmd)
++{
++	if (!Q_stricmp(cmd, "ow_uhr"))
++	{
++		OWP_Uhr(gi.argc() > 1 ? atoi(gi.argv(1)) : 0);
++		return true;
++	}
++	if (Q_stricmp(cmd, "ow_dunkel"))
++	{
++		return false;
++	}
++	if (gi.argc() < 2)
++	{
++		gi.Printf("ow_dunkel MODELL [HELLMODELL]  (Modell fuer die dunkle Seite, ab Moral -50)   ow_dunkel aus\n"
++			"jetzt: dunkel '%s', hell '%s'\n", gi.cvar("ow_dunkel_modell", "", CVAR_ARCHIVE)->string,
++			gi.cvar("ow_hell_modell", "", CVAR_ARCHIVE)->string);
++		return true;
++	}
++	if (!Q_stricmp(gi.argv(1), "aus"))
++	{
++		gi.cvar_set("ow_dunkel_modell", "");
++		return true;
++	}
++	gi.cvar_set("ow_dunkel_modell", gi.argv(1));
++	if (gi.argc() > 2)
++	{
++		gi.cvar_set("ow_hell_modell", gi.argv(2));
++	}
++	OWS_PutWert("dunkel_modell_an", 0);
++	gi.Printf("[OpenWorld] Dunkle Seite: Modell %s ab Moral -50\n", gi.argv(1));
++	return true;
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
@@ -28878,10 +29162,10 @@ index 0000000..e926c94
 +
 diff --git a/code/game/g_openworld_welt.inc b/code/game/g_openworld_welt.inc
 new file mode 100644
-index 0000000..6f256de
+index 0000000..94cc5c7
 --- /dev/null
 +++ b/code/game/g_openworld_welt.inc
-@@ -0,0 +1,1186 @@
+@@ -0,0 +1,1510 @@
 +// ======================================================================
 +// v2.43 (Joel 16.12.2026, Expertenrunde Weltszenen, Baustein A): WELTSZENEN in der offenen Welt (nicht in Missionen).
 +// Included at the end of g_openworld.cpp after g_openworld_szene.inc (same unit: walk net, spawner, scenes).
@@ -28906,7 +29190,7 @@ index 0000000..6f256de
 +
 +namespace
 +{
-+	enum { OWW_KEINE = 0, OWW_FEST, OWW_RAUB, OWW_RUHIG };
++	enum { OWW_KEINE = 0, OWW_FEST, OWW_RAUB, OWW_RUHIG, OWW_DUELL, OWW_KONTROLLE }; // v2.50: honour duel, checkpoint
 +
 +	struct oww_t
 +	{
@@ -29310,6 +29594,80 @@ index 0000000..6f256de
 +		return true;
 +	}
 +
++	// v2.50 (Expertenrunde 14, P2 #9): EHRENDUELL. A lone fighter waits at a fixed place. Who it is depends on the
++	// player's path: a dark player meets a Jedi (or a survivor of the purge), a light one a dark warrior, the grey one a
++	// wandering duellist. He salutes (bow), asks, and fights to the knee. Then the player spares or kills him.
++	bool OWW_StartDuell(const gentity_t* player)
++	{
++		vec3_t at;
++		if (!OWW_Platz(player, at, 4, 9))
++		{
++			return false;
++		}
++		const int moral = gi.cvar("ow_moral", "0", CVAR_ARCHIVE)->integer;
++		const bool kk = gi.cvar("ow_aera", "1", CVAR_ARCHIVE)->integer == 1;
++		const char* typ = "RebornMaster|Reborn";
++		const char* name = "Wandernder Duellant";
++		if (moral <= -30)
++		{
++			typ = "md_jedimaster3_jt|md_jedimaster5_jt|md_jed15|Jedi";
++			name = kk ? "Jedi-Ritter" : "Ueberlebender Jedi";
++		}
++		else if (moral >= 30)
++		{
++			typ = kk ? "md_darkjedi|Reborn" : "md_inquisitor_rebels|inquisitor|Reborn";
++			name = kk ? "Dunkler Akolyth" : "Inquisitor";
++		}
++		gentity_t* d = OWW_Spawn(typ, OW_BUERGER, "keine", at, oww_fix_an ? oww_fix_yaw : Q_flrand(0, 360), 0, 0);
++		if (!d)
++		{
++			return false;
++		}
++		OWW_Add(d);
++		d->fullName = G_NewString(name);
++		if (d->client->ps.weapon == WP_SABER)
++		{
++			d->client->ps.SaberDeactivate();
++		}
++		VectorCopy(at, oww.pos);
++		return true;
++	}
++
++	// v2.50 (P3 #15): KONTROLLE. Two guards of the law of this map block a passage. Papers, a bribe, a mind trick, or the
++	// blade. Who carries Spice is scanned and caught (smuggling run).
++	bool OWW_StartKontrolle(const gentity_t* player)
++	{
++		vec3_t at;
++		const int lt = OW_LawType();
++		if (lt < 0 || !OWW_Platz(player, at, 4, 9))
++		{
++			return false;
++		}
++		const int law = OW_LawSeite();
++		const char* seite = OWW_RufWort(law);
++		const float yaw = oww_fix_an ? oww_fix_yaw : Q_flrand(0, 360);
++		gentity_t* a = OWW_Spawn(ow_types[lt].name, OW_WACHE, seite, at, yaw, 0, -40.0f);
++		gentity_t* b = OWW_Spawn(ow_types[lt].name, OW_WACHE, seite, at, yaw, 0, 40.0f);
++		if (!a)
++		{
++			if (b)
++			{
++				G_FreeEntity(b);
++			}
++			return false;
++		}
++		OWW_Add(a);
++		if (b)
++		{
++			OWW_Add(b);
++		}
++		a->fullName = G_NewString(law == OW_SEITE_REPUBLIK ? "Klon-Wachposten" : law == OW_SEITE_IMPERIUM ? "Kontrollposten"
++			: law == OW_SEITE_SEPARATISTEN ? "Droiden-Kontrolle" : "Hutt-Zoellner");
++		VectorCopy(at, oww.pos);
++		oww.seite = law;
++		return true;
++	}
++
 +	bool OWW_Start(const int art, const gentity_t* player)
 +	{
 +		OWW_Ende(false);
@@ -29319,6 +29677,8 @@ index 0000000..6f256de
 +		case OWW_FEST: ok = OWW_StartFest(player); break;
 +		case OWW_RAUB: ok = OWW_StartRaub(player); break;
 +		case OWW_RUHIG: ok = OWW_StartRuhig(player); break;
++		case OWW_DUELL: ok = OWW_StartDuell(player); break;
++		case OWW_KONTROLLE: ok = OWW_StartKontrolle(player); break;
 +		default: break;
 +		}
 +		if (!ok)
@@ -29329,7 +29689,8 @@ index 0000000..6f256de
 +		oww.art = art;
 +		oww.phase = 1;
 +		oww.t0 = oww.phase_t = level.time;
-+		gi.Printf("[Weltszene] %s bei %.0f %.0f\n", art == OWW_FEST ? "Festnahme" : art == OWW_RAUB ? "Raub" : "Ruhiger Moment",
++		gi.Printf("[Weltszene] %s bei %.0f %.0f\n", art == OWW_FEST ? "Festnahme" : art == OWW_RAUB ? "Raub" : art == OWW_DUELL ? "Ehrenduell" :
++			art == OWW_KONTROLLE ? "Kontrolle" : "Ruhiger Moment",
 +			oww.pos[0], oww.pos[1]);
 +		return true;
 +	}
@@ -29527,7 +29888,8 @@ index 0000000..6f256de
 +				}
 +				owsp_t& sp = owsp[owsp_num];
 +				memset(&sp, 0, sizeof sp);
-+				sp.art = !Q_stricmp(w[2], "raub") ? OWW_RAUB : !Q_stricmp(w[2], "ruhig") ? OWW_RUHIG : OWW_FEST;
++				sp.art = !Q_stricmp(w[2], "raub") ? OWW_RAUB : !Q_stricmp(w[2], "ruhig") ? OWW_RUHIG
++					: !Q_stricmp(w[2], "duell") ? OWW_DUELL : !Q_stricmp(w[2], "kontrolle") ? OWW_KONTROLLE : OWW_FEST;
 +				sp.pos[0] = static_cast<float>(atof(w[3]));
 +				sp.pos[1] = static_cast<float>(atof(w[4]));
 +				sp.pos[2] = static_cast<float>(atof(w[5]));
@@ -29614,6 +29976,135 @@ index 0000000..6f256de
 +		}
 +	}
 +
++	void OWW_Befehl_Schonen(const int a)
++	{
++		if (!OWW_Lebt(a))
++		{
++			return;
++		}
++		gentity_t* ae = &g_entities[a];
++		if (OW_BesiegtEnt() == a)
++		{
++			OW_BesiegtLos();
++		}
++		ae->flags &= ~(FL_GODMODE | FL_NOTARGET | FL_UNDYING);
++		ae->svFlags &= ~SVF_ICARUS_FREEZE;
++		OWW_Halte(a, BOTH_BOW, 1500);
++		OW_SendAway(a);
++		oww.phase = 6;
++		oww.phase_t = level.time;
++	}
++
++	// v2.50: honour duel and checkpoint. Phases: 1 waiting at the place, 2 he walks up / they call out, 3 dialogue,
++	// 4 duel running, 5 duel over (spare or kill), 6 done
++	void OWW_LaufP2(gentity_t* player)
++	{
++		const int a = oww.ent[0];
++		if (!OWW_Lebt(a))
++		{
++			return;
++		}
++		gentity_t* ae = &g_entities[a];
++		const float r = owsp_aktiv >= 0 ? owsp[owsp_aktiv].r : 500.0f;
++		const float d = Distance(player->currentOrigin, ae->currentOrigin);
++		switch (oww.phase)
++		{
++		case 1:
++			if (oww.art == OWW_DUELL)
++			{
++				OWW_Halte(a, BOTH_STAND4, 1200); // he waits, arms crossed (when the model has it)
++			}
++			if (Distance(player->currentOrigin, oww.pos) < r && OW_PlayerCanSee(player, ae->currentOrigin))
++			{
++				OWW_SpotGespielt();
++				oww.phase = 2;
++				oww.phase_t = oww.t0 = level.time;
++				if (oww.art == OWW_KONTROLLE)
++				{
++					gi.SendServerCommand(0, va("cp \"^3%s:^7 Halt! Kontrolle. Stehen bleiben.\"", ae->fullName ? ae->fullName : "Wache"));
++					G_AddVoiceEvent(ae, Q_irand(EV_DETECTED1, EV_DETECTED5), 3000);
++				}
++			}
++			else if (owsp_aktiv >= 0 && Distance(player->currentOrigin, oww.pos) > 1400.0f)
++			{
++				oww.phase_t = level.time;
++			}
++			return;
++		case 2:
++			if (level.time - oww.phase_t > 40000)
++			{
++				OWW_TaktNach(oww.art, false);
++				OWW_Ende(true); // he walked away: nothing happened
++				return;
++			}
++			if (d > 170.0f)
++			{
++				NPC_SetMoveGoal(ae, const_cast<float*>(player->currentOrigin), 96, qfalse);
++				ae->NPC->goalEntity = ae->NPC->tempGoal;
++				ae->NPC->goalRadius = 96;
++				return;
++			}
++			ae->NPC->goalEntity = nullptr;
++			OWW_Blicke(a, player->currentOrigin);
++			if (oww.art == OWW_DUELL)
++			{
++				OWW_Halte(a, BOTH_BOW, 1800); // the salute
++				gi.SendServerCommand(0, va("cp \"^3EHRENDUELL:^7 %s gruesst dich mit der Klinge.\"", ae->fullName ? ae->fullName : "Ein Fremder"));
++			}
++			oww.phase = 3;
++			oww.phase_t = level.time;
++			OWW_TaktNach(oww.art, true);
++			oww.dialog = OW_DialogStartMit(a, oww.art == OWW_DUELL ? "welt_duell" : "welt_kontrolle");
++			return;
++		case 3:
++			if (oww.art == OWW_KONTROLLE && !OW_DialogOffen() && level.time - oww.phase_t > 20000)
++			{
++				// he just walked on: they let him pass with a warning
++				gi.SendServerCommand(0, "cp \"^3Na gut. Weitergehen.\"");
++				oww.phase = 6;
++			}
++			if (oww.art == OWW_DUELL && !OW_DialogOffen() && level.time - oww.phase_t > 60000)
++			{
++				OW_SendAway(a);
++				oww.phase = 6;
++			}
++			return;
++		case 4:
++			if (OW_DuellLaeuft())
++			{
++				return;
++			}
++			if (OW_BesiegtEnt() == a)
++			{
++				oww.phase = 5;
++				oww.phase_t = level.time;
++				OW_DialogStartMit(a, "welt_duell_sieg");
++			}
++			else
++			{
++				// the player is down: the stranger lowers his blade and goes
++				OW_BesiegtLos();
++				ae->flags &= ~(FL_GODMODE | FL_NOTARGET | FL_UNDYING);
++				gi.SendServerCommand(0, va("cp \"^3%s:^7 (senkt die Klinge) Nicht heute. Werde staerker.\"", ae->fullName ? ae->fullName : "Er"));
++				OW_SendAway(a);
++				oww.phase = 6;
++			}
++			return;
++		case 5:
++			if (!OW_DialogOffen() && level.time - oww.phase_t > 90000)
++			{
++				OWW_Befehl_Schonen(a);
++			}
++			return;
++		default:
++			if (level.time - oww.phase_t > 60000 || d > 2600.0f)
++			{
++				OWW_Ende(true);
++			}
++			return;
++		}
++	}
++
 +	void OWW_Lauf(gentity_t* player)
 +	{
 +		const int ttl = level.time - oww.t0;
@@ -29635,6 +30126,11 @@ index 0000000..6f256de
 +				oww_raub_offen = 0;
 +			}
 +			OWW_Ende(true);
++			return;
++		}
++		if (oww.art == OWW_DUELL || oww.art == OWW_KONTROLLE)
++		{
++			OWW_LaufP2(player);
 +			return;
 +		}
 +		switch (oww.phase)
@@ -29887,6 +30383,15 @@ index 0000000..6f256de
 +	{
 +		return "welt_raub";
 +	}
++	if (oww.art == OWW_DUELL && ent == oww.ent[0])
++	{
++		return oww.phase == 5 ? "welt_duell_sieg" : oww.phase <= 3 ? "welt_duell" : nullptr;
++	}
++	if (oww.art == OWW_KONTROLLE && (ent == oww.ent[0] || ent == oww.ent[1]) && oww.phase <= 3)
++	{
++		oww.dialog = true;
++		return "welt_kontrolle";
++	}
 +	return nullptr;
 +}
 +
@@ -29899,6 +30404,107 @@ index 0000000..6f256de
 +		return;
 +	}
 +	const int a = oww.ent[0], c = oww.ent[1], b = oww.ent[2];
++	if (oww.art == OWW_DUELL)
++	{
++		// welt duell_an | duell_ab | schonen | toeten
++		if (!Q_stricmp(w, "duell_an") && OWW_Lebt(a) && oww.phase <= 3)
++		{
++			if (OW_DuellStartEnt(a, 1200, 25, false) >= 0)
++			{
++				OW_DuellKnien();
++				oww.phase = 4;
++				oww.phase_t = oww.t0 = level.time;
++			}
++		}
++		else if (!Q_stricmp(w, "duell_ab") && OWW_Lebt(a))
++		{
++			OWW_Halte(a, BOTH_BOW, 1200);
++			OW_SendAway(a);
++			oww.phase = 6;
++			oww.phase_t = level.time;
++		}
++		else if (!Q_stricmp(w, "schonen"))
++		{
++			OWW_Befehl_Schonen(a);
++		}
++		else if (!Q_stricmp(w, "toeten") && OWW_Lebt(a))
++		{
++			gentity_t* ae = &g_entities[a];
++			if (OW_BesiegtEnt() == a)
++			{
++				OW_BesiegtLos();
++			}
++			ae->flags &= ~(FL_GODMODE | FL_NOTARGET | FL_UNDYING);
++			ae->svFlags &= ~SVF_ICARUS_FREEZE;
++			G_Damage(ae, pl, pl, nullptr, ae->currentOrigin, ae->health + 100, DAMAGE_NO_PROTECTION | DAMAGE_NO_KNOCKBACK, MOD_SABER);
++			oww.phase = 6;
++			oww.phase_t = level.time;
++		}
++		return;
++	}
++	if (oww.art == OWW_KONTROLLE)
++	{
++		// welt k_frei | k_scan | k_trick | k_kampf
++		oww.phase = 6;
++		oww.phase_t = level.time;
++		auto weg = [&]()
++		{
++			for (const int n : { a, c })
++			{
++				if (OWW_Lebt(n))
++				{
++					OW_SendAway(n);
++				}
++			}
++		};
++		auto kampf = [&]()
++		{
++			for (const int n : { a, c })
++			{
++				if (OWW_Lebt(n))
++				{
++					OW_MakeHostile(n);
++					G_SetEnemy(&g_entities[n], pl);
++				}
++			}
++		};
++		if (!Q_stricmp(w, "k_frei"))
++		{
++			weg();
++		}
++		else if (!Q_stricmp(w, "k_scan"))
++		{
++			if (OWS_Ding("Spice") > 0)
++			{
++				gi.SendServerCommand(0, "cp \"^1Der Scanner piept. Spice! Festnehmen!\"");
++				kampf();
++			}
++			else
++			{
++				gi.SendServerCommand(0, "cp \"^3Sauber. Weitergehen.\"");
++				weg();
++			}
++		}
++		else if (!Q_stricmp(w, "k_trick"))
++		{
++			const bool kann = pl->client && pl->client->ps.forcePowerLevel[FP_TELEPATHY] > 0;
++			if (kann)
++			{
++				gi.SendServerCommand(0, "cp \"^3(glasiger Blick) Das sind nicht die... Weitergehen.\"");
++				weg();
++			}
++			else
++			{
++				gi.SendServerCommand(0, "cp \"^1(lacht) Netter Versuch. Haende hoch!\"");
++				kampf();
++			}
++		}
++		else if (!Q_stricmp(w, "k_kampf"))
++		{
++			kampf();
++		}
++		return;
++	}
 +	if (oww.art == OWW_FEST)
 +	{
 +		oww.phase = 4;
@@ -30025,7 +30631,8 @@ index 0000000..6f256de
 +			gi.Printf("[Weltszene] ow_schauplatz fest|raub|ruhig [radius]  (stell dich dorthin, wo die Leute stehen sollen)\n");
 +			return true;
 +		}
-+		const char* art = !Q_stricmp(gi.argv(1), "raub") ? "raub" : !Q_stricmp(gi.argv(1), "ruhig") ? "ruhig" : "fest";
++		const char* art = !Q_stricmp(gi.argv(1), "raub") ? "raub" : !Q_stricmp(gi.argv(1), "ruhig") ? "ruhig"
++			: !Q_stricmp(gi.argv(1), "duell") ? "duell" : !Q_stricmp(gi.argv(1), "kontrolle") ? "kontrolle" : "fest";
 +		const char* line = va("schauplatz %s %s %.0f %.0f %.0f %.0f%s\r\n", level.mapname, art, pl->currentOrigin[0],
 +			pl->currentOrigin[1], pl->currentOrigin[2], pl->client->ps.viewangles[YAW],
 +			gi.argc() > 2 ? va(" radius %d", atoi(gi.argv(2))) : "");
@@ -30053,7 +30660,8 @@ index 0000000..6f256de
 +		OWW_Ende(true);
 +		return true;
 +	}
-+	const int art = !Q_stricmp(w, "raub") ? OWW_RAUB : !Q_stricmp(w, "ruhig") ? OWW_RUHIG : OWW_FEST;
++	const int art = !Q_stricmp(w, "raub") ? OWW_RAUB : !Q_stricmp(w, "ruhig") ? OWW_RUHIG : !Q_stricmp(w, "duell") ? OWW_DUELL
++		: !Q_stricmp(w, "kontrolle") ? OWW_KONTROLLE : OWW_FEST;
 +	if (!pl->inuse || !pl->client)
 +	{
 +		return true;
