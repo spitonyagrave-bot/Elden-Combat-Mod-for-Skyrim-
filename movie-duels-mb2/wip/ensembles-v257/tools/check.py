@@ -26,7 +26,7 @@ for l in txt.split('\n'):
     elif w=='zufall':
         nz+=1
         if nz>6:E('zu viele zufall',cur,node)
-        if len(r)>395:E('text',l)
+        if len(r)>198:E('text',l)
     elif w=='text': pass
     elif w in('antwort','stil','anrede'):
         p=[x.strip() for x in r.split('|')]
