@@ -14,7 +14,9 @@ Pflege: bei jeder Entscheidung von Joel aktualisieren. Kurz halten.
 ## Stand 22.12.2026 (v2.56, geht den aelteren Abschnitten unten vor)
 - Neues Projekt "Open World JKA", Fuehrung ueber Whiteboard 3 (152 Punkte). Baustein 1 (Missionsorte) gebaut, wartet auf Joels Test.
 - Ziel: Missionen spielen dort, wo sie in der Lore hingehoeren. Dichte, glaubwuerdige Inseln, wenige NPCs.
-- Als Naechstes: Baustein 2 (Karten besetzen, stille Szenen, Stimmung), Startkarte Raumhafen.
+- v2.57 (Baustein 2, ungetestet): "Besetzt statt simuliert". Stille Szenen auf den Karten: Bar, Gasse mit Totem, Bettler, Haendler, Mechaniker, Informant. Keine Kamera, kein Zwang, alles ueber Benutzen. Oben Wohlstand und Politik, unten Banden und Arme.
+- Joel stellt Szenen selbst auf (Holonetz-Menue), ohne Konsole.
+- Als Naechstes: Test von v2.56 und v2.57, danach Baustein 3 (Weltszenen, Geruechte, Tagesrhythmus).
 - Bilder von Joel: Kiste mit rotem Kreis = Inventar-Kiste, Werkbank = Werkbank, Gefangener sitzt nur im eigenen Schiff.
 
 ## Regeln
