@@ -65,3 +65,8 @@ Nur angehaengt, nichts oben geaendert. Plan, noch nicht gebaut.
 - Vision: Scheitern kostet keinen Weg und keine Nerven. Der Bildschirm gehoert der Welt, nicht der Anzeige.
 - Kontrollpunkte je Abschnitt, Krankenstation der Fraktion, kleines HUD nach Joels Entwuerfen, Holonetz mit einer Zeile und Ordnern.
 - Naechstes: v2.60 Festung der Inquisitoren als fester Hub (jede Mission der Inquisitor-Fraktion endet dort).
+
+## STAND 22.12. v2.60 Festung und Leben als Inquisitor (in Arbeit, Auswahl von Joel offen)
+- Vision: Jede Jagd beginnt und endet auf Nur. Du steigst auf, und jeder Schritt kostet jemanden etwas.
+- Kreislauf: Spur, Jagd, Duell, Entscheidung, Zelle neun, naechste Spur. Dazu Rang und der Rivale Daro Keth.
+- Noch nicht angefangen: Pruefungsgrab und die anderen grossen Brocken.
