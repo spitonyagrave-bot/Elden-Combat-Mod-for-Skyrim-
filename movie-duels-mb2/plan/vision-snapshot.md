@@ -75,3 +75,7 @@ Nur angehaengt, nichts oben geaendert. Plan, noch nicht gebaut.
 - Vision: Das Schiff ist kein Fahrzeug, sondern ein Zuhause mit fuenf Leuten, die etwas verschweigen. Und es gibt Orte, an die keiner von ihnen mitkommen kann.
 - Kreislauf: finden, mitnehmen, zuhoeren, ihre Mission, Veraenderung. Daneben allein: Echos, Frage, Duell, Holocron, Preis.
 - Naechstes: Imperiale Basen, dann Leben je Rolle.
+
+## STAND 23.12. Zivilisten-Pack v1
+- Vision: Oben Seide, unten Rost. Jeder Besuch zeigt andere Gesichter, und in der Cantina bewegt sich endlich jemand.
+- Naechstes: Imperiale Basen (v2.62), baut auf diesem Stand auf.
