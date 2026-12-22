@@ -3,7 +3,7 @@ dl={};basisknoten={};cur=None;node=None;err=0
 def E(*a):
     global err;err+=1;print('FEHLER',*a)
 base=open(sys.argv[1],encoding='latin-1').read().replace('\r','')
-known=set(re.findall(r'(?:^|[|;])\s*([a-z]+)',"\n".join(l.split('|',2)[2] if l.count('|')>1 else '' for l in base.split('\n') if l.startswith(('antwort','stil'))),re.M))|{'ensemble','ws','warten','wuerfel','pose','hq','einfluss','klinik','mission','hud','festung'}
+known=set(re.findall(r'(?:^|[|;])\s*([a-z]+)',"\n".join(l.split('|',2)[2] if l.count('|')>1 else '' for l in base.split('\n') if l.startswith(('antwort','stil'))),re.M))|{'ensemble','ws','warten','wuerfel','pose','hq','einfluss','klinik','mission','hud','festung','laufbahn'}
 stile=set(x for l in base.split('\n') if l.startswith(('stil ','anrede ')) for x in re.split('[, ]+',l.split('|')[0].split(' ',1)[1].strip()))
 items=set(re.findall(r'(?:nimm|item) ([\w-]+)',base))
 txt=open('dialoge_dienste.txt').read();assert txt.isascii()
@@ -50,7 +50,7 @@ for l in txt.split('\n'):
 for d,k in dl.items():
     if 'start' not in k:E('kein start',d)
     for n,a in k.items():
-        if not a:E('knoten ohne antwort',d,n)
+        if not a and not (n=='start' and d in basisknoten):E('knoten ohne antwort',d,n)
         for z in a:
             if z!='ende' and z not in k and z not in basisknoten.get(d,()):E('ziel fehlt',d,n,z)
 en=open('ensembles.txt').read()+open('ensembles_welt.txt').read();assert en.isascii()

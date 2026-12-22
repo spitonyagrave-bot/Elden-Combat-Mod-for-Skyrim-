@@ -455,10 +455,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..bdb1138
+index 0000000..f629711
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,11960 @@
+@@ -0,0 +1,11969 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -623,6 +623,9 @@ index 0000000..bdb1138
 +void OWC_MapInit();
 +void OWC_Frame(gentity_t* pl);
 +void OWI_MapInit(); // v2.60 g_openworld_festung.inc
++extern void OWLB_MapInit(); // v2.60 g_openworld_laufbahn.inc (in g_openworld_quest.cpp)
++extern void OWLB_Festung();
++extern bool OWLB_RangWartet();
 +void OWI_Frame(gentity_t* pl);
 +bool OWI_FremdMission();
 +bool OWL_Hoehepunkt();
@@ -11936,6 +11939,12 @@ index 0000000..bdb1138
 +	e->client->ps.legsAnimTimer = e->client->ps.torsoAnimTimer = 1500;
 +}
 +
++// v2.60: he gets up again, without his protection
++void OW_BesiegtAufstehen()
++{
++	OW_BesiegtLos();
++}
++
 +// v2.45: the beaten duel enemy (on his knees, alive), or -1
 +int OW_BesiegtEnt()
 +{
@@ -12421,10 +12430,10 @@ index 0000000..bdb1138
 +#include "g_openworld_festung.inc" // v2.60 Festung der Inquisitoren als Hub
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..df8e3bb
+index 0000000..fde47af
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,3740 @@
+@@ -0,0 +1,3756 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -12475,6 +12484,9 @@ index 0000000..df8e3bb
 +extern void OWC_AbschnittNeu();
 +extern void OWI_Befehl(const char* was); // v2.60 g_openworld_festung.inc
 +extern int OWI_Check(const char* was);
++extern void OWLB_Befehl(const char* w, int npc); // v2.60 g_openworld_laufbahn.inc
++extern int OWLB_Check(const char* w, int npc);
++extern const char* OWLB_Knoten(const char* fig, int npc);
 +extern void OWM_Start(const char* wort);
 +extern bool OWL_Stand(int& cur, int& num); // v2.59 g_openworld_level.inc
 +extern int OW_BesiegtEnt(); // v2.45 (g_openworld.cpp)
@@ -13219,6 +13231,10 @@ index 0000000..df8e3bb
 +					{
 +						r = OWI_Check(arg); // v2.60: "braucht festung wartet|an|aus"
 +					}
++					else if (!Q_stricmp(what, "laufbahn"))
++					{
++						r = OWLB_Check(arg, owd_npc); // v2.60: rang N, befN, spurN, zug, ergebnisN ...
++					}
 +					else if (!Q_stricmp(what, "mission") || !Q_stricmp(what, "klinik"))
 +					{
 +						r = OWC_Check(what, arg); // v2.59: "braucht mission laeuft", "braucht klinik zurueck"
@@ -13433,6 +13449,10 @@ index 0000000..df8e3bb
 +			else if (!Q_stricmp(w1, "festung"))
 +			{
 +				OWI_Befehl(w2); // v2.60 bleiben, jetzt, an, aus
++			}
++			else if (!Q_stricmp(w1, "laufbahn"))
++			{
++				OWLB_Befehl(w2, npc_num); // v2.60
 +			}
 +			else if (!Q_stricmp(w1, "mission") && !Q_stricmp(w2, "abschnitt"))
 +			{
@@ -14199,6 +14219,11 @@ index 0000000..df8e3bb
 +			if (z > 0)
 +			{
 +				start = OWD_FindNode(dialog, va("ziel%d", z));
++			}
++			const char* k = start < 0 ? OWLB_Knoten(fig, tr.entityNum) : nullptr; // v2.60
++			if (k)
++			{
++				start = OWD_FindNode(dialog, k);
 +			}
 +		}
 +		if (start < 0)
@@ -18660,10 +18685,10 @@ index 0000000..bc03809
 +}
 diff --git a/code/game/g_openworld_festung.inc b/code/game/g_openworld_festung.inc
 new file mode 100644
-index 0000000..fc39624
+index 0000000..16c9b9c
 --- /dev/null
 +++ b/code/game/g_openworld_festung.inc
-@@ -0,0 +1,373 @@
+@@ -0,0 +1,382 @@
 +// ======================================================================
 +// v2.60 FESTUNG DER INQUISITOREN (map wbsc, moon Nur) = home of the Inquisitorius (Joel 22.12.2026: "jede mission returned zu
 +// dieser hub innerhalb der inquisitor faction", "das feel soll richtig sein, nicht nerven").
@@ -18904,6 +18929,7 @@ index 0000000..fc39624
 +void OWI_MapInit()
 +{
 +	OWI_Loeschen();
++	OWLB_MapInit();
 +	owi_phase = owi_next = owi_wann = 0;
 +	char an[64] = { 0 };
 +	gi.cvar("ow_festung_an", "", 0);
@@ -18933,6 +18959,10 @@ index 0000000..fc39624
 +	{
 +		OW_AddFixedImpl("ImpCommander|ImpOfficer", "geber_verwalter", "Verwalter der Festung", owi_thron, 270, false, "wache",
 +			"imperium", false, -1, -1, -1);
++	}
++	if (inq <= 0 || inq >= 100)
++	{
++		OWLB_Festung(); // the prisoner in cell nine, the rival
 +	}
 +	if (OWQ_BerichtWartet("geber_vader_nur"))
 +	{
@@ -18975,6 +19005,10 @@ index 0000000..fc39624
 +		{
 +			owi_phase = owi_wann = 0;
 +			OWI_Sagen();
++			if (OWLB_RangWartet())
++			{
++				OW_Holonetz("^3FUNKRAUM:^7 Und noch etwas: Man hat in der Halle Euren Namen genannt. Es geht um Euren Rang.");
++			}
 +		}
 +		return;
 +	}
@@ -23088,6 +23122,767 @@ index 0000000..3bdff25
 +	{
 +		OWLD_Stimmen(player);
 +		OWLD_Hitze(player);
++	}
++}
+diff --git a/code/game/g_openworld_laufbahn.inc b/code/game/g_openworld_laufbahn.inc
+new file mode 100644
+index 0000000..f25e11c
+--- /dev/null
++++ b/code/game/g_openworld_laufbahn.inc
+@@ -0,0 +1,755 @@
++// ======================================================================
++// v2.60 LEBEN ALS INQUISITOR: one career out of what was there already (Force trail, interrogation, Jedi hunt, report on Nur).
++//
++// - Rang: Kandidat, Akolyth, Zwoelfter Bruder / Zwoelfte Schwester (the number nobody carries in the canon), Jaeger, Hand der
++//   Festung. Points come from orders and hunts; the rank is given in the hall, one per visit at most.
++// - Jagd: from rank 1 he chooses the planet himself in the hall. 100 % = straight to the hiding place, below that an informant
++//   comes first. The Jedi flees once, then it is a duel that ends on his knees: capture, kill or let him go.
++// - Zelle neun: the captured Jedi is really there. Two steps per visit, the next ones after the next mission. What he says is
++//   the trail to the next Jedi.
++// - Rivale: Daro Keth wanted the same number. He hunts the same Jedi, stands in the fortress, and it ends between the two.
++// Clone Wars: nothing of this. Sentences of the prisoners: openworld/laufbahn.txt.
++// Saved numbers: lauf_* and haft_*. Dialogue: "laufbahn WORT", "braucht laufbahn WORT", $jspur1-3, $jtitel, $jtext, $jstand.
++// Included at the end of g_openworld_quest.cpp.
++// ======================================================================
++
++extern int OW_BesiegtEnt(); // g_openworld.cpp
++extern void OW_KnienJetzt(int n);
++extern void OW_BesiegtAufstehen();
++extern bool OW_DuellLaeuft();
++
++namespace
++{
++	constexpr int OWLB_DUELL_RIVALE = 11; // owe_duell_art
++	constexpr int OWLB_DUELL_JEDI = 12;
++	constexpr int OWLB_RIV_TOT = 8;       // wert lauf_riv: 0 not met, 1 met, 2 lost the number, 8 dead, 9 spared
++	constexpr int OWLB_RIV_VERBUENDET = 9;
++	const int owlb_schwelle[5] = { 0, 2, 5, 9, 14 };
++
++	int owlb_nah = 0;             // how close he felt the Jedi on this map (1 far, 2 near, 3 here)
++	int owlb_seit = 0;            // this map runs since
++	char owlb_duell[32] = { 0 };  // order of the Jedi he fights
++	char owlb_text[420] = { 0 };  // $jtext
++
++	int OWLB_Rang()
++	{
++		const int r = OWS_Wert("lauf_rang");
++		return r < 0 ? 0 : r > 4 ? 4 : r;
++	}
++
++	// orders and missions he came back from (+1, so 0 stays "never"): what waits until "after the next mission" compares this
++	int OWLB_Einsatz()
++	{
++		return OWS_Wert("frang_6") + OWS_Wert("festung_einsaetze") + 1;
++	}
++
++	int OWLB_Punkte()
++	{
++		return OWS_Wert("frang_6") + OWS_Wert("festung_erfolge") + 2 * OWS_Wert("lauf_jagden") + OWS_Wert("lauf_bonus");
++	}
++
++	// the rank he can be given now, 0 = none
++	int OWLB_Naechster()
++	{
++		const int n = OWLB_Rang() + 1;
++		if (!OWLB_Aktiv() || n > 4 || OWLB_Punkte() < owlb_schwelle[n] || OWS_Wert("lauf_rang_wann") == OWLB_Einsatz())
++		{
++			return 0;
++		}
++		if ((n == 2 && OWS_Wert("lauf_jagden") < 1) || (n == 4 && OWS_Wert("lauf_riv") < OWLB_RIV_TOT))
++		{
++			return 0;
++		}
++		return n;
++	}
++
++	const char* OWLB_Titel()
++	{
++		const bool sie = OWS_Wert("lauf_form") == 2;
++		switch (OWLB_Rang())
++		{
++		case 1: return "Akolyth";
++		case 2: return sie ? "Zwoelfte Schwester" : "Zwoelfter Bruder";
++		case 3: return sie ? "Zwoelfte Schwester, Jaegerin" : "Zwoelfter Bruder, Jaeger";
++		case 4: return sie ? "Zwoelfte Schwester, Hand der Festung" : "Zwoelfter Bruder, Hand der Festung";
++		default: return "Kandidat";
++		}
++	}
++
++	// the n-th best trail (1..3) he can follow, -1 = none
++	int OWLB_Spur(const int nr)
++	{
++		const int ab = OWLB_Rang() >= 4 ? 30 : 50;
++		bool weg[OWE_NPLANET] = {};
++		for (int i = 1; i <= nr; i++)
++		{
++			int best = -1;
++			for (int p = 0; p < OWE_NPLANET; p++)
++			{
++				const int v = OWQ_SpurWert(p);
++				if (!weg[p] && v >= ab && OWE_PlanetPasst(p) && (best < 0 || v > OWQ_SpurWert(best)))
++				{
++					best = p;
++				}
++			}
++			if (best < 0 || i == nr)
++			{
++				return best;
++			}
++			weg[best] = true;
++		}
++		return -1;
++	}
++
++	void OWLB_Jagd(const int nr)
++	{
++		const int p = OWLB_Spur(nr);
++		if (p < 0)
++		{
++			return;
++		}
++		const bool voll = OWQ_SpurWert(p) >= 100;
++		owlb_ziel = p;
++		OWF_Neu(OWE_F_FREI | (voll ? OWE_F_TIPP : 0), false);
++		owlb_ziel = -1;
++	}
++
++	// ---- the prisoner in cell nine ----
++	int OWLB_Zuege()
++	{
++		return OWS_Wert("haft_letzt") == OWLB_Einsatz() ? OWS_Wert("haft_zuege") : 2;
++	}
++
++	// laufbahn.txt: "haft ART WORT | Text", ART 1..3 = the character, 0 = any. Among equals chance decides.
++	void OWLB_Satz(const char* wort)
++	{
++		const int art = 1 + OWS_Wert("haft_nr") % 3;
++		owlb_text[0] = 0;
++		char* buf = nullptr;
++		gi.FS_ReadFile("openworld/laufbahn.txt", reinterpret_cast<void**>(&buf));
++		if (!buf)
++		{
++			return;
++		}
++		int n = 0;
++		for (const char* p = buf; *p;)
++		{
++			char z[600];
++			int l = 0;
++			while (*p && *p != '\n')
++			{
++				if (*p != '\r' && l < static_cast<int>(sizeof z) - 1)
++				{
++					z[l++] = *p;
++				}
++				p++;
++			}
++			z[l] = 0;
++			p += *p ? 1 : 0;
++			int a = 0;
++			char w[24];
++			char* b = strchr(z, '|');
++			if (!b || sscanf(z, "haft %d %23s", &a, w) != 2 || (a && a != art) || Q_stricmp(w, wort) || Q_irand(1, ++n) != 1)
++			{
++				continue;
++			}
++			b++;
++			while (*b == ' ')
++			{
++				b++;
++			}
++			Q_strncpyz(owlb_text, b, sizeof owlb_text);
++		}
++		gi.FS_FreeFile(buf);
++	}
++
++	const char* OWLB_HaftName()
++	{
++		constexpr int nn = sizeof owf_namen2 / sizeof owf_namen2[0];
++		const int i = OWS_Wert("haft_wer") - 1;
++		return owf_namen2[i >= 0 && i < nn ? i : 0];
++	}
++
++	void OWLB_HaftHin()
++	{
++		if (Q_stricmp(level.mapname, "wbsc") || !OWS_Wert("haft_wer"))
++		{
++			return;
++		}
++		const vec3_t ort = { -150, -1040, 25 };
++		OW_AddFixedQ(OWQ_Rot("md_jed9|md_jed4|md_jed15|md_jed3|md_jed1|Jedi", OWS_Wert("haft_nr")), va("haft_%d", OWS_Wert("haft_nr")),
++			va("Gefangener: %s", OWLB_HaftName()), ort, 0, false, "wache", "keine", false, -1, -1, -1, nullptr);
++	}
++
++	// he gives a place away
++	void OWLB_HaftSpur(const int n)
++	{
++		const int p = OWS_Wert("haft_ziel") - 1;
++		if (p >= 0)
++		{
++			OWQ_SpurSet(p, OWQ_SpurWert(p) + n);
++		}
++	}
++
++	// ergebnis: 1 he talked, 2 broken, 3 he closed himself for good
++	void OWLB_HaftSchritt(const char* was)
++	{
++		if (!OWS_Wert("haft_wer") || OWS_Wert("haft_ergebnis") || OWLB_Zuege() <= 0)
++		{
++			return;
++		}
++		int wille = OWS_Wert("haft_wille");
++		int band = OWS_Wert("haft_band");
++		int erg = 0;
++		const char* wort = was;
++		OWS_SetWert("haft_zuege", OWLB_Zuege() - 1);
++		OWS_SetWert("haft_letzt", OWLB_Einsatz());
++		if (!Q_stricmp(was, "schmerz"))
++		{
++			wille -= 40;
++			band = 0;
++			if (wille <= 0)
++			{
++				erg = 2;
++				wort = "gebrochen";
++				OWLB_HaftSpur(60);
++			}
++		}
++		else if (!Q_stricmp(was, "macht"))
++		{
++			wille -= 25;
++			if (wille <= 0)
++			{
++				erg = 3;
++				wort = "leer";
++			}
++			else
++			{
++				OWLB_HaftSpur(20);
++			}
++		}
++		else if (!Q_stricmp(was, "reden"))
++		{
++			band++;
++			wort = band == 1 ? "reden1" : band == 2 ? "reden2" : "reden3";
++			if (band >= 3)
++			{
++				erg = 1;
++				OWLB_HaftSpur(100);
++			}
++		}
++		else
++		{
++			// the lie only works on somebody who has begun to trust him, and only once
++			const bool glaubt = band >= 1;
++			wort = glaubt ? "luege_ja" : "luege_nein";
++			band = 0;
++			if (glaubt)
++			{
++				erg = 1;
++				OWLB_HaftSpur(70);
++			}
++			else
++			{
++				wille += 15;
++			}
++		}
++		OWS_SetWert("haft_wille", wille);
++		OWS_SetWert("haft_band", band);
++		OWS_SetWert("haft_ergebnis", erg);
++		OWLB_Satz(wort);
++	}
++
++	void OWLB_HaftLeer()
++	{
++		OWS_SetWert("haft_wer", 0);
++		OWS_Save();
++	}
++
++	void OWLB_RivaleHin()
++	{
++		if (OWS_Wert("lauf_riv") == OWLB_RIV_TOT)
++		{
++			return;
++		}
++		const vec3_t ort = { 128, -500, 25 };
++		OW_AddFixedQ("md_darkjedi|md_darkjedi2|reborn", "lauf_rivale", "Daro Keth", ort, 180, false, "wache", "sith", false, -1, -1, -1,
++			nullptr);
++	}
++
++	bool OWLB_RivaleFordert()
++	{
++		return OWLB_Rang() >= 3 && OWS_Wert("lauf_riv") > 0 && OWS_Wert("lauf_riv") < OWLB_RIV_TOT &&
++			OWS_Wert("lauf_riv_wann") != OWLB_Einsatz();
++	}
++
++	void OWLB_RivaleTot()
++	{
++		OWS_SetWert("lauf_riv", OWLB_RIV_TOT);
++		OWS_SetWert("lauf_bonus", OWS_Wert("lauf_bonus") + 2);
++		OWS_Save();
++	}
++
++	const char* OWLB_Stand()
++	{
++		static char t[420];
++		const int n = OWLB_Rang() + 1;
++		Com_sprintf(t, sizeof t, "Rang: %s. ", OWLB_Titel());
++		if (OWLB_Naechster())
++		{
++			Q_strcat(t, sizeof t, "In der Halle auf Nur wartet man auf dich. ");
++		}
++		else if (n <= 4)
++		{
++			const int rest = owlb_schwelle[n] - OWLB_Punkte();
++			Q_strcat(t, sizeof t, rest > 0 ? va("Zum naechsten Rang fehlen %d Punkte (Einsatz 1, Jedi 3). ", rest)
++				: n == 2 && OWS_Wert("lauf_jagden") < 1 ? "Zum naechsten Rang fehlt ein Jedi. "
++				: n == 4 && OWS_Wert("lauf_riv") < OWLB_RIV_TOT ? "Zwischen dir und dem naechsten Rang steht Daro Keth. "
++				: "Der naechste Rang kommt nach dem naechsten Einsatz. ");
++		}
++		Q_strcat(t, sizeof t, va("Jedi: du %d, Keth %d%s. ", OWS_Wert("lauf_jagden"), OWS_Wert("lauf_riv_p"),
++			OWS_Wert("lauf_riv") == OWLB_RIV_TOT ? " (tot)" : OWS_Wert("lauf_riv") == OWLB_RIV_VERBUENDET ? " (steht in deiner Schuld)" : ""));
++		Q_strcat(t, sizeof t, OWS_Wert("haft_wer") ? va("Zelle neun: %s.", OWLB_HaftName()) : "Zelle neun: leer.");
++		return t;
++	}
++
++	owb_auftrag_t* OWLB_Besiegter(const int npc)
++	{
++		if (npc < 0 || OW_BesiegtEnt() != npc)
++		{
++			return nullptr;
++		}
++		owb_auftrag_t* a = OWE_Auftrag(OW_FixName(npc));
++		return a && a->flags & OWE_F_JAGD && OWQ_Val(a->name) == 3 ? a : nullptr;
++	}
++
++	// what he feels in the Force: only when it gets warmer, with the direction
++	void OWLB_Gespuer(const gentity_t* e)
++	{
++		const gentity_t* pl = &g_entities[0];
++		vec3_t d, w;
++		VectorSubtract(e->currentOrigin, pl->currentOrigin, d);
++		const float weit = VectorLength(d);
++		const int nah = weit < 700 ? 3 : weit < 2200 ? 2 : 1;
++		if (nah <= owlb_nah)
++		{
++			return;
++		}
++		owlb_nah = nah;
++		vectoangles(d, w);
++		const float g = AngleNormalize180(w[YAW] - pl->client->ps.viewangles[YAW]);
++		const char* wo = d[2] > 160 ? "ueber dir" : d[2] < -160 ? "unter dir" : fabs(g) < 50 ? "vor dir" : fabs(g) > 130 ? "hinter dir"
++			: g > 0 ? "links von dir" : "rechts von dir";
++		OW_Holonetz(va("^3DIE MACHT:^7 %s, %s.", nah == 3 ? "Angst. Ganz nah" : nah == 2 ? "Ein zweiter Herzschlag, der nicht deiner ist"
++			: "Etwas Helles, weit weg", wo));
++	}
++}
++
++// the career is only there for an Inquisitor after Order 66
++static bool OWLB_Aktiv()
++{
++	return gi.cvar("ow_fraktion", "0", CVAR_ARCHIVE)->integer == 6 && OWF_EraBit() != 1;
++}
++
++static bool OWLB_KethJagt()
++{
++	return OWS_Wert("lauf_riv") < OWLB_RIV_TOT;
++}
++
++// OWF_Neu: which templates fit a hunt he chose himself
++static bool OWLB_Vorlage(const owe_tpl_t* z)
++{
++	return z->typ == OWE_AUS && (!Q_stricmp(z->types, OWE_JEDI) || (OWLB_Rang() >= 3 && !Q_stricmp(z->titel, "Meister im Versteck")));
++}
++
++// every half second while a hunt of the Inquisitorius is on its last goal and its Jedi stands here.
++// letzte = he cannot flee any more: now it is a duel. true = handled, nothing else for this order now
++static bool OWLB_JagdFrame(owb_auftrag_t& a, const int n, const bool letzte)
++{
++	gentity_t* e = &g_entities[n];
++	if (OW_BesiegtEnt() == n || owe_duell_art == OWLB_DUELL_JEDI)
++	{
++		return true;
++	}
++	if (e->flags & FL_GODMODE && e->svFlags & SVF_ICARUS_FREEZE)
++	{
++		OW_KnienJetzt(n); // a save made while he was on his knees
++		return true;
++	}
++	OWLB_Gespuer(e);
++	const int marke = atoi(a.name + 6) * 2 + (a.flags & OWE_F_FLUCHT ? 1 : 0);
++	if (OWLB_Rang() >= 2 && !OWS_Wert("lauf_allein") && OWS_Wert("lauf_trupp") != marke && level.time > owlb_seit + 8000)
++	{
++		OWS_SetWert("lauf_trupp", marke);
++		if (OW_TruppRuf("purge_trooper|purge_trooper_comm|stormtrooper", OWLB_Rang() >= 3 ? 3 : 2, "imperium"))
++		{
++			OW_Holonetz("^3PURGE TROOPER:^7 Eure Eskorte, Inquisitor. Wir halten Euch den Ruecken frei.");
++		}
++	}
++	const gentity_t* pl = &g_entities[0];
++	if (!letzte || e->enemy != pl || OW_DuellLaeuft() || Distance(e->currentOrigin, pl->currentOrigin) > 700)
++	{
++		return letzte;
++	}
++	const owe_tpl_t* z = OWF_PickA(a);
++	const int hp = 600 + 100 * OWLB_Rang() + (z && Q_stricmp(z->types, OWE_JEDI) ? 300 : 0);
++	if (OW_DuellStart(a.name, nullptr, hp, 20, false) >= 0)
++	{
++		OW_DuellKnien();
++		owe_duell_art = OWLB_DUELL_JEDI;
++		Q_strncpyz(owlb_duell, a.name, sizeof owlb_duell);
++		OW_Holonetz("^3JAGD:^7 Kein Weg mehr hinaus. Der Jedi zuendet seine Klinge und wartet auf dich.");
++	}
++	return true;
++}
++
++// a duel of the career is over: r 1 = the enemy is on his knees, 2 = you are down
++static void OWLB_DuellEnde(const int art, const int r)
++{
++	if (art == OWLB_DUELL_RIVALE)
++	{
++		OWS_SetWert("lauf_riv_wann", OWLB_Einsatz());
++		OW_Holonetz(r == 2 ? "^3DARO KETH:^7 (Er schaltet die Klinge ab.) Steh auf. Ich will, dass sie dich gehen sehen. Komm wieder, wenn du geuebt hast."
++			: "^3FESTUNG:^7 Daro Keth liegt vor dir auf den Knien. Niemand im Gang ruehrt sich. Sprich mit ihm (Benutzen).");
++		return;
++	}
++	owb_auftrag_t* a = OWE_Auftrag(owlb_duell);
++	owq_quest_t* q = OWQ_Find(owlb_duell);
++	if (!a || !q || OWQ_Val(q->name) != 3)
++	{
++		return;
++	}
++	if (r == 1)
++	{
++		OW_Holonetz("^3JAGD:^7 Der Jedi ist geschlagen und lebt. Sprich ihn an (Benutzen) und entscheide.");
++		return;
++	}
++	a->flags |= OWE_F_TOT;
++	OWS_Save();
++	OW_FixFlieht(a->name);
++	OWQ_SpurSet(OWE_FPlanet(a->flags), 50);
++	OW_Holonetz("^3JAGD:^7 Als du wieder aufstehst, ist der Jedi fort. Man wird dich auf Nur danach fragen.");
++	OWE_ToBericht(*q);
++}
++
++// OWE_BerichtCore: a hunt or a capture is reported. Adds to the giver's sentence. true = the prisoner is dealt with
++static bool OWLB_Bericht(owb_auftrag_t* a, const bool lebend, char* extra, const int size)
++{
++	if (a->kind != 6 || !OWLB_Aktiv())
++	{
++		return false;
++	}
++	const int fl = a->flags;
++	const bool fang = !(fl & (OWE_F_TOT | OWE_F_GNADE | OWE_F_RIVALE)) && (lebend || OWS_Wert("lauf_fang") == atoi(a->name + 6));
++	if (fl & OWE_F_JAGD || lebend)
++	{
++		if (fl & OWE_F_RIVALE && OWLB_KethJagt())
++		{
++			OWS_SetWert("lauf_riv_p", OWS_Wert("lauf_riv_p") + 1);
++		}
++		else if (!(fl & (OWE_F_TOT | OWE_F_GNADE | OWE_F_RIVALE)))
++		{
++			OWS_SetWert("lauf_jagden", OWS_Wert("lauf_jagden") + 1);
++		}
++	}
++	else if (OWS_Wert("lauf_riv") == OWLB_RIV_VERBUENDET && OWE_FPlanet(fl) >= 0)
++	{
++		OWQ_SpurSet(OWE_FPlanet(fl), OWQ_SpurWert(OWE_FPlanet(fl)) + 10); // Keth pays his debt: he passes on what he hears
++	}
++	if (!fang)
++	{
++		return false;
++	}
++	if (OWS_Wert("haft_wer"))
++	{
++		Q_strcat(extra, size, " Zelle neun ist belegt. Der Neue kommt nach unten, und von unten hoert man nichts mehr.");
++		return true;
++	}
++	constexpr unsigned nn = sizeof owf_namen2 / sizeof owf_namen2[0];
++	const int ziel = OWE_KapitelPlanet(6, OWE_FPlanet(fl));
++	const int nr = OWS_Wert("haft_nr") + 1;
++	OWS_SetWert("haft_nr", nr);
++	OWS_SetWert("haft_wer", static_cast<int>((OWE_Hash(a->seed, 1) >> 16) % nn) + 1); // the name OWF_Build gave him
++	OWS_SetWert("haft_ziel", ziel + 1);
++	OWS_SetWert("haft_wille", 60 + 10 * (nr % 3));
++	OWS_SetWert("haft_band", 0);
++	OWS_SetWert("haft_ergebnis", 0);
++	OWS_SetWert("haft_letzt", 0);
++	OWLB_HaftHin();
++	Q_strcat(extra, size, " Der Gefangene sitzt in Zelle neun. Er gehoert dir. Bring ihn zum Reden.");
++	return true;
++}
++
++// a figure of a hunt died: was it Keth?
++static void OWLB_Gestorben(const owb_auftrag_t* a, const char* fig)
++{
++	if (a->kind == 6 && a->flags & OWE_F_JAGD && !Q_stricmp(fig, va("r%s", a->name)) && OWLB_KethJagt())
++	{
++		OWLB_RivaleTot();
++		OW_Holonetz(OW_TodDurchSpieler() ? "^3DARO KETH^7 ist tot. Durch deine Hand, fern von Nur. Niemand hat es gesehen. Fast niemand."
++			: "^3DARO KETH^7 ist auf der Jagd gefallen. Auf Nur wird man eine Zeile durchstreichen.");
++	}
++}
++
++void OWLB_MapInit()
++{
++	owlb_nah = 0;
++	owlb_seit = level.time;
++	owlb_duell[0] = 0;
++}
++
++// the fortress is peopled: the prisoner and the rival (few people, and nobody while a mission plays here)
++void OWLB_Festung()
++{
++	if (OWLB_Aktiv())
++	{
++		if (OWLB_KethJagt() && OWS_IsGone("lauf_rivale"))
++		{
++			OWLB_RivaleTot(); // killed in the corridor, without a duel
++		}
++		if (OWS_Wert("haft_wer") && OWS_IsGone(va("haft_%d", OWS_Wert("haft_nr"))))
++		{
++			OWLB_HaftLeer();
++		}
++		OWLB_HaftHin();
++		OWLB_RivaleHin();
++	}
++}
++
++// one sentence with the arrival: only if there is a new rank for him
++bool OWLB_RangWartet()
++{
++	return OWLB_Naechster() > 0;
++}
++
++// the screen a figure of the career begins with, nullptr = "start"
++const char* OWLB_Knoten(const char* fig, const int npc)
++{
++	if (OWLB_Besiegter(npc))
++	{
++		return "besiegt";
++	}
++	if (!Q_stricmpn(fig, "haft_", 5))
++	{
++		if (!OWS_Wert("haft_ergebnis") && OWLB_Zuege() > 0)
++		{
++			OWLB_Satz(OWS_Wert("haft_letzt") ? "wieder" : "neu");
++			return "start";
++		}
++		OWLB_Satz(OWS_Wert("haft_ergebnis") ? "fertig" : "muede");
++		return OWS_Wert("haft_ergebnis") ? "fertig" : "muede";
++	}
++	if (Q_stricmp(fig, "lauf_rivale"))
++	{
++		return nullptr;
++	}
++	const int v = OWS_Wert("lauf_riv");
++	const int du = OWS_Wert("lauf_jagden"), er = OWS_Wert("lauf_riv_p");
++	return npc >= 0 && OW_BesiegtEnt() == npc ? "kniet" : v == 0 ? "neu" : v == OWLB_RIV_VERBUENDET ? "schuld"
++		: v == 1 && OWLB_Rang() >= 2 ? "zwoelf" : OWLB_RivaleFordert() ? "fordert" : du > er ? "vorn" : er > du ? "hinten" : "start";
++}
++
++// $jspur1-3, $jtitel, $jtext, $jstand (l = length of the word)
++const char* OWLB_Platzhalter(const char* p, int* l)
++{
++	if (!Q_stricmpn(p, "$jspur", 6) && p[6] >= '1' && p[6] <= '3')
++	{
++		*l = 7;
++		const int s = OWLB_Spur(p[6] - '0');
++		return s < 0 ? "" : va("%s, %d %%", owe_planeten[s].name, OWQ_SpurWert(s));
++	}
++	if (!Q_stricmpn(p, "$jtitel", 7))
++	{
++		*l = 7;
++		return OWLB_Titel();
++	}
++	if (!Q_stricmpn(p, "$jtext", 6))
++	{
++		*l = 6;
++		return owlb_text;
++	}
++	if (!Q_stricmpn(p, "$jstand", 7))
++	{
++		*l = 7;
++		return OWLB_Stand();
++	}
++	return nullptr;
++}
++
++// "braucht laufbahn WORT"
++int OWLB_Check(const char* w, const int npc)
++{
++	if (!OWLB_Aktiv())
++	{
++		return 0;
++	}
++	if (!Q_stricmpn(w, "bef", 3))
++	{
++		return OWLB_Naechster() == atoi(w + 3) ? 1 : 0;
++	}
++	if (!Q_stricmpn(w, "rang", 4))
++	{
++		return OWLB_Rang() >= atoi(w + 4) ? 1 : 0;
++	}
++	if (!Q_stricmpn(w, "spur", 4))
++	{
++		return OWLB_Spur(atoi(w + 4)) >= 0 ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "jagdfrei"))
++	{
++		return OWLB_Rang() >= 1 && OWF_Active(true) < 0 ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "zug"))
++	{
++		return !OWS_Wert("haft_ergebnis") && OWLB_Zuege() > 0 ? 1 : 0;
++	}
++	if (!Q_stricmpn(w, "ergebnis", 8))
++	{
++		return OWS_Wert("haft_ergebnis") == atoi(w + 8) ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "eskorte"))
++	{
++		return OWLB_Rang() >= 2 && !OWS_Wert("lauf_allein") ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "allein"))
++	{
++		return OWLB_Rang() >= 2 && OWS_Wert("lauf_allein") ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "kethtot"))
++	{
++		return OWS_Wert("lauf_riv") == OWLB_RIV_TOT ? 1 : 0;
++	}
++	return !Q_stricmp(w, "an") ? 1 : 0;
++}
++
++// "laufbahn WORT"
++void OWLB_Befehl(const char* w, const int npc)
++{
++	if (!OWLB_Aktiv())
++	{
++		return;
++	}
++	if (!Q_stricmp(w, "rang") || !Q_stricmp(w, "bruder") || !Q_stricmp(w, "schwester"))
++	{
++		const int n = OWLB_Naechster();
++		if (!n)
++		{
++			return;
++		}
++		if (n == 2)
++		{
++			OWS_SetWert("lauf_form", !Q_stricmp(w, "schwester") ? 2 : 1);
++		}
++		OWS_SetWert("lauf_rang", n);
++		OWS_SetWert("lauf_rang_wann", OWLB_Einsatz());
++		OWS_Save();
++		OW_Holonetz(va("^3INQUISITORIUS, NEUER RANG:^7 %s. %s", OWLB_Titel(),
++			n == 1 ? "Ab jetzt waehlst du deine Jagd selbst (in der Halle, [Jagd])."
++			: n == 2 ? "Auf der Jagd begleiten dich zwei Purge Trooper."
++			: n == 3 ? "Drei Purge Trooper, und die Meister unter den Jedi gehoeren jetzt auch dir."
++			: "Dir genuegt eine schwache Spur, wo andere noch suchen."));
++	}
++	else if (!Q_stricmpn(w, "jagd", 4))
++	{
++		OWLB_Jagd(atoi(w + 4));
++	}
++	else if (!Q_stricmp(w, "eskorte") || !Q_stricmp(w, "allein"))
++	{
++		OWS_SetWert("lauf_allein", !Q_stricmp(w, "allein") ? 1 : 0);
++	}
++	else if (!Q_stricmp(w, "fangen") || !Q_stricmp(w, "toeten") || !Q_stricmp(w, "laufen"))
++	{
++		owb_auftrag_t* a = OWLB_Besiegter(npc);
++		owq_quest_t* q = a ? OWQ_Find(a->name) : nullptr;
++		if (!q)
++		{
++			return;
++		}
++		char wer[64];
++		Q_strncpyz(wer, a->name, sizeof wer);
++		if (!Q_stricmp(w, "fangen"))
++		{
++			OWS_SetWert("lauf_fang", atoi(a->name + 6));
++		}
++		else if (!Q_stricmp(w, "laufen"))
++		{
++			a->flags |= OWE_F_GNADE;
++		}
++		OWS_Save();
++		OWE_ToBericht(*q); // first: the death below must not count as somebody else's
++		if (!Q_stricmp(w, "toeten"))
++		{
++			OW_BesiegtAufstehen();
++			OW_FixStirbt(wer);
++		}
++		else
++		{
++			OW_SendAway(npc);
++		}
++	}
++	else if (!Q_stricmp(w, "schmerz") || !Q_stricmp(w, "macht") || !Q_stricmp(w, "reden") || !Q_stricmp(w, "luege"))
++	{
++		OWLB_HaftSchritt(w);
++	}
++	else if (!Q_stricmp(w, "rekrut"))
++	{
++		OWS_SetWert("lauf_bonus", OWS_Wert("lauf_bonus") + 1);
++		OWLB_HaftLeer();
++		OW_SendAway(npc);
++		OW_Holonetz("^3FESTUNG:^7 Man fuehrt den Gebrochenen hinauf. Morgen traegt er Schwarz. In einem Jahr jagt er seine Freunde.");
++	}
++	else if (!Q_stricmp(w, "hinrichten"))
++	{
++		char wer[64];
++		Q_strncpyz(wer, OW_FixName(npc), sizeof wer);
++		OWLB_HaftLeer();
++		OW_FixStirbt(wer);
++	}
++	else if (!Q_stricmp(w, "verlegen"))
++	{
++		OWLB_HaftLeer();
++		OW_SendAway(npc);
++	}
++	else if (!Q_stricmp(w, "freilassen"))
++	{
++		const int v = OWS_Wert("lauf_verdacht") + 1;
++		OWS_SetWert("lauf_verdacht", v);
++		OWLB_HaftLeer();
++		OW_SendAway(npc);
++		if (v % 3 == 0)
++		{
++			// the third time somebody notices
++			OWS_SetWert("lauf_bonus", OWS_Wert("lauf_bonus") - 2);
++			OW_Holonetz("^3FESTUNG:^7 Drei leere Zellen, dreimal dieselbe Wache. Man kann dir nichts beweisen. Dein Aufstieg dauert jetzt laenger.");
++		}
++		else
++		{
++			OW_Holonetz("^3FESTUNG:^7 Ein Frachtshuttle hebt ab, mit einer Kiste mehr als auf der Liste. Niemand fragt. Noch nicht.");
++		}
++	}
++	else if (!Q_stricmp(w, "rivgetroffen"))
++	{
++		OWS_SetWert("lauf_riv", OWLB_Rang() >= 2 ? 2 : 1);
++		OWS_Save();
++	}
++	else if (!Q_stricmp(w, "rivduell"))
++	{
++		if (OW_DuellStart("lauf_rivale", nullptr, 1400, 20, false) >= 0)
++		{
++			OW_DuellKnien();
++			owe_duell_art = OWLB_DUELL_RIVALE;
++		}
++	}
++	else if (!Q_stricmp(w, "rivtot"))
++	{
++		OWLB_RivaleTot();
++		OW_BesiegtAufstehen();
++		OW_FixStirbt("lauf_rivale");
++	}
++	else if (!Q_stricmp(w, "rivgnade"))
++	{
++		OWS_SetWert("lauf_riv", OWLB_RIV_VERBUENDET);
++		OWS_Save();
++		OW_BesiegtAufstehen();
 +	}
 +}
 diff --git a/code/game/g_openworld_level.h b/code/game/g_openworld_level.h
@@ -28134,10 +28929,10 @@ index 0000000..53dc1e0
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..40991d3
+index 0000000..001678b
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,8019 @@
+@@ -0,0 +1,8072 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -28175,6 +28970,8 @@ index 0000000..40991d3
 +extern void OWI_Fertig(const char* quest, int ende);
 +extern void OWI_Stopp(const char* karte, const char* quest);
 +extern void OWI_Bleiben();
++const char* OWLB_Platzhalter(const char* p, int* l); // v2.60 g_openworld_laufbahn.inc
++static bool OWLB_KethJagt();
 +const char* OWRH_Var(const char* p, int* len); // v2.55 g_openworld_raumhafen.inc
 +extern void OW_AddFixedQ(const char* types, const char* name, const char* show, const vec3_t pos, float yaw, bool autopos,
 +	const char* role, const char* seite, bool einzig, int quest, int ab, int bis, const char* near);
@@ -30920,7 +31717,13 @@ index 0000000..40991d3
 +						w ? nullptr : "Helfer des Jedi", "gegner", reb ? "rebellen" : "bande", qi, 3, last_main, a.name);
 +				}
 +			}
-+			if (fl & OWE_F_JAGD && a.kind == 6 && OWF_EraBit() == 2 && !(fl & OWE_F_RIVALE))
++			if (fl & OWE_F_JAGD && a.kind == 6 && !(fl & (OWE_F_RIVALE | OWE_F_FLUCHT)) && OWLB_KethJagt())
++			{
++				// v2.60: always the same rival. He loses the trail when the Jedi flees, the end belongs to the player
++				OW_AddFixedNear("md_darkjedi|md_darkjedi2|reborn", va("r%s", a.name), "Rivale: Daro Keth", "wache", "sith", qi, 3,
++					last_main, nullptr);
++			}
++			else if (fl & OWE_F_JAGD && a.kind == 6 && OWF_EraBit() == 2 && !(fl & (OWE_F_RIVALE | OWE_F_FLUCHT)))
 +			{
 +				// v2.35 rival inquisitor (round 6): another Inquisitor hunts the same Jedi. Whoever gets him first.
 +				static const char* rt[] = { "md_2ndsister", "md_5thbrother", "md_7thsister", "md_8thbrother", "md_9thsister" };
@@ -31429,6 +32232,7 @@ index 0000000..40991d3
 +	return n >= 0 && g_entities[n].health > 0;
 +}
 +
++static void OWLB_Gestorben(const owb_auftrag_t* a, const char* fig); // v2.60
 +// a figure of an order died: true = handled here
 +bool OWE_FigureDied(owq_quest_t& q, const int v, const char* fig)
 +{
@@ -31437,6 +32241,7 @@ index 0000000..40991d3
 +	{
 +		return false;
 +	}
++	OWLB_Gestorben(a, fig); // v2.60
 +	const owe_tpl_t* z = OWF_PickA(*a);
 +	if (!z)
 +	{
@@ -31523,6 +32328,14 @@ index 0000000..40991d3
 +int OWQ_SpurWert(int planet);
 +void OWQ_SpurSet(int planet, int n);
 +
++// v2.60 the career of an Inquisitor (g_openworld_laufbahn.inc, included at the end of this file)
++static int owlb_ziel = -1; // the planet of a hunt he chose himself, only while OWF_Neu runs
++static bool OWLB_Aktiv();
++static bool OWLB_Vorlage(const owe_tpl_t* z);
++static bool OWLB_JagdFrame(owb_auftrag_t& a, int n, bool letzte);
++static void OWLB_DuellEnde(int art, int r);
++static bool OWLB_Bericht(owb_auftrag_t* a, bool lebend, char* extra, int size);
++
 +// a new order of the player's faction (star map button or the giver). flags: OWE_F_TIPP etc.
 +static owq_quest_t* OWF_Neu(const int flags, const bool quiet)
 +{
@@ -31567,7 +32380,7 @@ index 0000000..40991d3
 +	{
 +		// v2.35c: a free order like before the chapters, but on the planet you are on (no galaxy hopping)
 +		const int hier = OWE_PlanetVon(level.mapname);
-+		planet = OWE_PlanetPasst(hier) ? hier : -1;
++		planet = owlb_ziel >= 0 ? owlb_ziel : OWE_PlanetPasst(hier) ? hier : -1;
 +		nr = 0;
 +	}
 +	else if (kap <= 0 || !OWE_PlanetPasst(planet))
@@ -31589,8 +32402,8 @@ index 0000000..40991d3
 +	}
 +	nr = frei ? 0 : nr < 1 ? 1 : nr > OWE_KAP_LEN ? OWE_KAP_LEN : nr;
 +	// v2.34: the Force trail of this planet is complete: this order leads to the Jedi's hiding place
-+	const bool jagd = !frei && planet >= 0 && (k == 1 || k == 5 || k == 6) && OWF_EraBit() != 1 && OWQ_SpurWert(planet) >= 100 &&
-+		!(nr == OWE_KAP_LEN && OWE_Finale(k, kap));
++	const bool jagd = owlb_ziel >= 0 || (!frei && planet >= 0 && (k == 1 || k == 5 || k == 6) && OWF_EraBit() != 1 &&
++		OWQ_SpurWert(planet) >= 100 && !(nr == OWE_KAP_LEN && OWE_Finale(k, kap)));
 +	{
 +		// v2.40f (Joel 10.12.: always "Kyber bluten lassen"): verified, the old loop rolled seeds over a pool of only 2
 +		// Sith orders after Order 66, one of them needs a hideout map. Now: all orders of the faction, the last two given
@@ -31615,7 +32428,7 @@ index 0000000..40991d3
 +				const int gi_ = static_cast<int>(c[i] - owe_tpl) + 1;
 +				const bool frisch = gi_ != l1 && gi_ != l2;
 +				const bool passt = planet < 0 || OWE_PlanetHatPool(planet, c[i]->pools);
-+				const bool jagd_ok = !jagd || !Q_stricmp(c[i]->types, OWE_JEDI);
++				const bool jagd_ok = owlb_ziel >= 0 ? OWLB_Vorlage(c[i]) : !jagd || !Q_stricmp(c[i]->types, OWE_JEDI);
 +				if ((pass == 0 && frisch && passt && jagd_ok) || (pass == 1 && passt && jagd_ok) || (pass == 2 && jagd_ok) ||
 +					pass == 3)
 +				{
@@ -31629,6 +32442,11 @@ index 0000000..40991d3
 +			OWS_SetWert(va("ftpl2_%d", k), l1);
 +			OWS_SetWert(va("ftpl1_%d", k), static_cast<int>(c[i] - owe_tpl) + 1);
 +			seed = OWF_SEED_NEU | static_cast<unsigned>(i) << 16 | static_cast<unsigned>(Q_irand(0, 0x7fff));
++			// v2.60: a hunt has no random twist (OWF_Build: wendung 0), its end is a duel and a choice
++			for (int t = 0; t < 64 && jagd && (OWE_Hash(seed, 1) >> 4) % 4; t++)
++			{
++				seed = (seed & ~0x7fffu) | static_cast<unsigned>(Q_irand(0, 0x7fff));
++			}
 +		}
 +	}
 +	const int id = OWS_Wert("naechster") + 1;
@@ -31643,9 +32461,10 @@ index 0000000..40991d3
 +	if (jagd)
 +	{
 +		a.flags |= OWE_F_JAGD;
++		const bool voll = OWQ_SpurWert(planet) >= 100;
 +		OWQ_SpurSet(planet, 0);
-+		OW_Holonetz(va("^3MACHTSPUR %s:^7 Die Spur ist vollstaendig. Dieser Befehl fuehrt dich zum Versteck eines Jedi.",
-+			owe_planeten[planet].name));
++		OW_Holonetz(va(voll ? "^3MACHTSPUR %s:^7 Die Spur ist vollstaendig. Dieser Befehl fuehrt dich zum Versteck eines Jedi."
++			: "^3MACHTSPUR %s:^7 Die Spur ist duenn. Jemand dort weiss mehr. Bring ihn zum Reden.", owe_planeten[planet].name));
 +	}
 +	if (planet >= 0)
 +	{
@@ -31668,7 +32487,11 @@ index 0000000..40991d3
 +	}
 +	const owe_tpl_t* zt = OWF_PickA(a);
 +	OWQ_Set(*q, zt && zt->spezial ? 3 : flags & OWE_F_TIPP ? (flags & OWE_F_LUEGE ? 2 : 3) : 1);
-+	if (a.flags & OWE_F_JAGD && k == 6 && OWF_EraBit() == 2)
++	if (a.flags & OWE_F_JAGD && k == 6 && OWLB_KethJagt())
++	{
++		OW_Holonetz("^3INQUISITORIUS:^7 Daro Keth ist schon unterwegs. Er jagt denselben Jedi. Wer zuerst kommt, bekommt den Ruhm.");
++	}
++	else if (a.flags & OWE_F_JAGD && k == 6 && OWF_EraBit() == 2)
 +	{
 +		OW_Holonetz("^3INQUISITORIUS:^7 Du bist nicht der Einzige auf dieser Spur. Ein anderer Inquisitor jagt denselben Jedi. "
 +			"Wer zuerst kommt, bekommt den Ruhm.");
@@ -31678,7 +32501,7 @@ index 0000000..40991d3
 +
 +static int OWE_Lohn(const owb_auftrag_t& a)
 +{
-+	return 250 + 50 * (a.rang > 10 ? 10 : a.rang);
++	return 250 + 50 * (a.rang > 10 ? 10 : a.rang) + (a.kind == 6 ? 75 * OWS_Wert("lauf_rang") : 0);
 +}
 +
 +// v2.33: after a report: the chapter goes on (the finale opens the next chapter on the next planet)
@@ -31723,7 +32546,7 @@ index 0000000..40991d3
 +	int moral = 0;
 +	bool strafe = false;
 +	const char* line;
-+	char extra[200] = { 0 };
++	char extra[300] = { 0 };
 +	if (fl & OWE_F_TOT)
 +	{
 +		line = gb->tadel;
@@ -31761,7 +32584,12 @@ index 0000000..40991d3
 +		Q_strcat(extra, sizeof extra, " Dass der Informant sterben musste, gefaellt mir nicht.");
 +		moral -= 2;
 +	}
-+	if (z->typ == OWE_LEBEND && !Q_stricmp(z->types, OWE_JEDI) && !(fl & (OWE_F_TOT | OWE_F_GNADE)))
++	const bool jedi_lebt = z->typ == OWE_LEBEND && !Q_stricmp(z->types, OWE_JEDI) && !(fl & (OWE_F_TOT | OWE_F_GNADE));
++	if (OWLB_Bericht(a, jedi_lebt, extra, sizeof extra))
++	{
++		// v2.60: he is in cell nine now, the player decides what becomes of him
++	}
++	else if (jedi_lebt)
 +	{
 +		// v2.34: what becomes of the captured Jedi (Lore: some broke and became Inquisitors)
 +		const int was = static_cast<int>(OWE_Hash(a->seed, 9) % 3);
@@ -31994,6 +32822,7 @@ index 0000000..40991d3
 +}
 +
 +// every half second: story duels end, the hunted Jedi flees, the rival inquisitor goes for him
++static void OWE_JagdFrame(owb_auftrag_t& a);
 +static void OWE_StoryFrame()
 +{
 +	const int r = OW_DuellFrame();
@@ -32004,6 +32833,11 @@ index 0000000..40991d3
 +		if (art == 10)
 +		{
 +			OWO_DuellEnde(r);
++			return;
++		}
++		if (art >= 11)
++		{
++			OWLB_DuellEnde(art, r); // v2.60
 +			return;
 +		}
 +		owb_auftrag_t* a = nullptr;
@@ -32035,29 +32869,36 @@ index 0000000..40991d3
 +		}
 +	}
 +	// Jedi hunt (round 6): the rival goes for the Jedi; at half health the Jedi flees to another map of the planet
-+	const int act = OWF_Active();
-+	if (act < 0)
++	for (const bool frei : { false, true }) // v2.60: a hunt can be a free order too
 +	{
-+		return;
++		const int act = OWF_Active(frei);
++		if (act >= 0)
++		{
++			OWE_JagdFrame(owb[act]);
++		}
 +	}
-+	owb_auftrag_t& a = owb[act];
++}
++
++static void OWE_JagdFrame(owb_auftrag_t& a)
++{
 +	if (!(a.flags & OWE_F_JAGD) || OWQ_Val(a.name) != 3)
 +	{
 +		return;
 +	}
-+	OW_FixJagt(va("r%s", a.name), a.name);
-+	if (a.flags & OWE_F_FLUCHT)
-+	{
-+		return;
-+	}
 +	const int n = OW_FixEntPub(a.name);
-+	if (n < 0 || g_entities[n].health <= 0 || g_entities[n].health > g_entities[n].max_health / 2)
-+	{
-+		return;
-+	}
 +	const int planet = OWE_FPlanet(a.flags);
 +	const char* neu = planet >= 0 ? OWE_Karte(a.seed, 7, K_VERSTECK | K_STADT, level.mapname, nullptr, planet) : nullptr;
-+	if (!neu || !Q_stricmp(neu, level.mapname))
++	const bool letzte = a.flags & OWE_F_FLUCHT || !neu || !Q_stricmp(neu, level.mapname);
++	if (n >= 0 && g_entities[n].health > 0 && a.kind == 6 && OWLB_Aktiv() && OWLB_JagdFrame(a, n, letzte))
++	{
++		return; // v2.60: a duel, or he is beaten and waits for the decision
++	}
++	OW_FixJagt(va("r%s", a.name), a.name);
++	if (a.flags & OWE_F_FLUCHT || n < 0 || g_entities[n].health <= 0 || g_entities[n].health > g_entities[n].max_health / 2)
++	{
++		return;
++	}
++	if (letzte)
 +	{
 +		return; // a planet with one map: nowhere to run
 +	}
@@ -33395,7 +34236,12 @@ index 0000000..40991d3
 +		else
 +		{
 +			int l = 0;
-+			if (const char* r2 = OW_SynPlatzhalter(p, &l))
++			if (const char* r3 = OWLB_Platzhalter(p, &l)) // v2.60
++			{
++				rep = r3;
++				skip = l;
++			}
++			else if (const char* r2 = OW_SynPlatzhalter(p, &l))
 +			{
 +				rep = r2;
 +				skip = l;
@@ -36157,6 +37003,8 @@ index 0000000..40991d3
 +	}
 +	return 0;
 +}
++
++#include "g_openworld_laufbahn.inc" // v2.60 Leben als Inquisitor
 diff --git a/code/game/g_openworld_raumhafen.inc b/code/game/g_openworld_raumhafen.inc
 new file mode 100644
 index 0000000..2ca2893
