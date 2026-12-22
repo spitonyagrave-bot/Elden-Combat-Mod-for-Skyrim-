@@ -11,6 +11,12 @@ Pflege: bei jeder Entscheidung von Joel aktualisieren. Kurz halten.
 - Neue Sternkarte M: Holonetz-Look, echte Galaxis (lore), Planeten-Kugeln, Klick -> Karten, Missions-Icon, Kartell-Sektoren.
 - Senatoren muessen wie Senatoren aussehen. Alles lore accurate (Legends ok).
 
+## Stand 22.12.2026 (v2.56, geht den aelteren Abschnitten unten vor)
+- Neues Projekt "Open World JKA", Fuehrung ueber Whiteboard 3 (152 Punkte). Baustein 1 (Missionsorte) gebaut, wartet auf Joels Test.
+- Ziel: Missionen spielen dort, wo sie in der Lore hingehoeren. Dichte, glaubwuerdige Inseln, wenige NPCs.
+- Als Naechstes: Baustein 2 (Karten besetzen, stille Szenen, Stimmung), Startkarte Raumhafen.
+- Bilder von Joel: Kiste mit rotem Kreis = Inventar-Kiste, Werkbank = Werkbank, Gefangener sitzt nur im eigenen Schiff.
+
 ## Regeln
 Vision-First (Referenzen zuerst, Vision spiegeln, 3-5 Fragen, ein Baustein nach dem anderen, 10/10-Check).
 Sicherheit: Bilder Zweierpotenz (tools/pow2check.py), Sicherungs-Bat in jedem Paket, keine harten Resets.

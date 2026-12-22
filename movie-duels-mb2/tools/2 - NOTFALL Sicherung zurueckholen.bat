@@ -28,6 +28,13 @@ set "VOR=%BASE%\_vor-Zurueckholen\%STAMP%"
 mkdir "%VOR%\MD" >nul 2>&1
 robocopy "%DST%" "%VOR%\MD" *.cfg /R:1 /W:1 /NFL /NDL /NJH /NJS >nul
 if exist "%DST%\openworld\" robocopy "%DST%\openworld" "%VOR%\MD\openworld" /E /R:1 /W:1 /NFL /NDL /NJH /NJS >nul
+if exist "%GAME%\MovieDuels-gamex86_64.dll" (
+  mkdir "%VOR%\Spielordner" >nul 2>&1
+  copy /y "%GAME%\MovieDuels-gamex86_64.dll" "%VOR%\Spielordner\" >nul
+  if exist "%GAME%\zzz_OpenWorld.pk3" copy /y "%GAME%\zzz_OpenWorld.pk3" "%VOR%\Spielordner\" >nul
+  if exist "%GAME%\autoexec_sp.cfg" copy /y "%GAME%\autoexec_sp.cfg" "%VOR%\Spielordner\" >nul
+  if exist "%GAME%\openworld\" robocopy "%GAME%\openworld" "%VOR%\Spielordner\openworld" /E /R:1 /W:1 /NFL /NDL /NJH /NJS >nul
+)
 robocopy "%B%\MD" "%DST%" *.cfg /R:1 /W:1 /NFL /NDL /NJH /NJS >nul
 if exist "%B%\MD\openworld\" robocopy "%B%\MD\openworld" "%DST%\openworld" /MIR /R:1 /W:1 /NFL /NDL /NJH /NJS >nul
 if exist "%B%\Spielordner\MovieDuels-gamex86_64.dll" (
