@@ -1,5 +1,5 @@
-# Uebergabe v2.60 Festung der Inquisitoren als Hub (22.12.2026) - IN ARBEIT, NICHT AUSGELIEFERT
-Branch claude/project-thread-p34jw4, Basis v2.59 (jmkl3m). Joel will v2.60 groesser ("groebere Funktionen, neues Feel"), seine Auswahl kommt ueber den Projekt-Chat. Der Hub ist beschlossen. "Leben als Inquisitor" ist unsere ANNAHME (Empfehlung des Koordinators), Joel hat noch nicht gewaehlt.
+# Uebergabe v2.60 Festung der Inquisitoren als Hub (22.12.2026) - AUSGELIEFERT am 22.12.2026
+Branch claude/project-thread-p34jw4, Basis v2.59 (jmkl3m). Joel will v2.60 groesser ("groebere Funktionen, neues Feel"), seine Auswahl kommt ueber den Projekt-Chat. Der Hub ist beschlossen. "Leben als Inquisitor" hat Joel am 22.12. zum Packen freigegeben. Paket: pakete/OpenWorld-v2.60-Leben-als-Inquisitor.zip, Daten: spieldateien/zzz_OpenWorld-v2.60.pk3.
 
 ## Gebaut
 - g_openworld_festung.inc (OWI_): Rueckkehr nach Nur, Ankunft am inneren Tor, Auftraggeber in der Halle, Vader nur bei faelligem Bericht.
@@ -29,5 +29,5 @@ Branch claude/project-thread-p34jw4, Basis v2.59 (jmkl3m). Joel will v2.60 groes
 tools/check60.py 0 Fehler (im Ordner openworld der fertigen Daten starten), Plaetze gegen die BSP, Syntax der drei Dateien, Patch auf saubere Basis.
 
 ## Offen
-- Joels Auswahl der grossen Funktionen (Pruefungsgrab und andere Brocken nicht angefangen), danach Paket mit Sicherungs-.bat, LIESMICH, wbsc.pk3.
+- Pruefungsgrab, Crew, Kopfgeldjaeger-Leben: nicht angefangen.
 - Joels dialoge.txt sagt beim Imperator noch "in Lord Vaders Festung" (knoten k_knien).
