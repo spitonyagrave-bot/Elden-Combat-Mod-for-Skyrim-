@@ -455,10 +455,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..ea73381
+index 0000000..bdb1138
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,11954 @@
+@@ -0,0 +1,11960 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -622,6 +622,9 @@ index 0000000..ea73381
 +void OWC_Loeschen();
 +void OWC_MapInit();
 +void OWC_Frame(gentity_t* pl);
++void OWI_MapInit(); // v2.60 g_openworld_festung.inc
++void OWI_Frame(gentity_t* pl);
++bool OWI_FremdMission();
 +bool OWL_Hoehepunkt();
 +
 +static bool OW_NpcExists(const char* name);
@@ -7665,6 +7668,7 @@ index 0000000..ea73381
 +	OWMP_MapInit(); // v2.51: a trial map (alone)
 +	OWF_MapInit(); // v2.49: arrival title after a hyperspace jump, first steps of a new hero
 +	OWC_MapInit(); // v2.59: the doctor, if he wakes up here
++	OWI_MapInit(); // v2.60: the fortress of the Inquisitors
 +	OW_NpcListeSchreiben(false); // v2.47: openworld/npc_liste.txt once
 +	for (int& st : ow_syn_start_early)
 +	{
@@ -9172,6 +9176,7 @@ index 0000000..ea73381
 +	{
 +		OWQ_Frame(); // quest goals "ort" (works on every map)
 +		OWC_Frame(&g_entities[0]); // v2.59 checkpoints, sick bay
++		OWI_Frame(&g_entities[0]); // v2.60 the way home to Nur
 +		OWMP_Frame(&g_entities[0]); // v2.51 Macht-Pruefungen + abilities (self-throttled)
 +		OWR_Frame(&g_entities[0]); // v2.52 Welt-Regisseur: Vorrang, Ruhefenster, Haken, Folgezeile (self-throttled)
 +		OWSK_Frame(); // v2.54 Sternkarte v29: hooks, marks, wanted line for the galaxy map (self-throttled)
@@ -11287,7 +11292,7 @@ index 0000000..ea73381
 +		OWS_PutWert("moral_f6", m < -100 ? -100 : m);
 +		OWS_PutWert("moral_f6_da", 1);
 +		OWS_PutWert("kaiser_szene", 2);
-+		OW_Holonetz("CORUSCANT: Du kniest. Etwas in dir wird still und kalt. Du bist jetzt Inquisitor. Der Grossinquisitor erwartet dich in Vaders Festung.");
++		OW_Holonetz("CORUSCANT: Du kniest. Etwas in dir wird still und kalt. Du bist jetzt Inquisitor. Der Grossinquisitor erwartet dich in der Festung auf Nur (Holonetz, [Reisen], Hauptquartiere).");
 +	}
 +	else if (!Q_stricmp(what, "gehen"))
 +	{
@@ -12413,12 +12418,13 @@ index 0000000..ea73381
 +#include "g_openworld_ensemble.inc" // v2.57 stille Szenen (Posen-Ensembles)
 +#include "g_openworld_raumhafen.inc" // v2.55 Raumhafen-Reise, Check-in, Garderobe auf der YT-2000
 +#include "g_openworld_kontrollpunkt.inc" // v2.59 Kontrollpunkte, Krankenstation, Einmal-Regel fuer bekannte Figuren
++#include "g_openworld_festung.inc" // v2.60 Festung der Inquisitoren als Hub
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..9fa4755
+index 0000000..df8e3bb
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,3730 @@
+@@ -0,0 +1,3740 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -12467,6 +12473,8 @@ index 0000000..9fa4755
 +extern const char* OWC_Befehl(const char* was); // v2.59 g_openworld_kontrollpunkt.inc
 +extern int OWC_Check(const char* was, const char* arg);
 +extern void OWC_AbschnittNeu();
++extern void OWI_Befehl(const char* was); // v2.60 g_openworld_festung.inc
++extern int OWI_Check(const char* was);
 +extern void OWM_Start(const char* wort);
 +extern bool OWL_Stand(int& cur, int& num); // v2.59 g_openworld_level.inc
 +extern int OW_BesiegtEnt(); // v2.45 (g_openworld.cpp)
@@ -13207,6 +13215,10 @@ index 0000000..9fa4755
 +					{
 +						r = OWU_Ist(arg) ? 1 : 0; // v2.58: "braucht zeit nacht"
 +					}
++					else if (!Q_stricmp(what, "festung"))
++					{
++						r = OWI_Check(arg); // v2.60: "braucht festung wartet|an|aus"
++					}
 +					else if (!Q_stricmp(what, "mission") || !Q_stricmp(what, "klinik"))
 +					{
 +						r = OWC_Check(what, arg); // v2.59: "braucht mission laeuft", "braucht klinik zurueck"
@@ -13417,6 +13429,10 @@ index 0000000..9fa4755
 +				{
 +					OWD_Feedback(r);
 +				}
++			}
++			else if (!Q_stricmp(w1, "festung"))
++			{
++				OWI_Befehl(w2); // v2.60 bleiben, jetzt, an, aus
 +			}
 +			else if (!Q_stricmp(w1, "mission") && !Q_stricmp(w2, "abschnitt"))
 +			{
@@ -16151,7 +16167,7 @@ index 0000000..9fa4755
 +#include "g_openworld_film.inc" // v2.49 (Joel 17.12.): P1 Film-Gefuehl + Stabilitaet
 diff --git a/code/game/g_openworld_ensemble.inc b/code/game/g_openworld_ensemble.inc
 new file mode 100644
-index 0000000..b098bd1
+index 0000000..de15f7c
 --- /dev/null
 +++ b/code/game/g_openworld_ensemble.inc
 @@ -0,0 +1,1799 @@
@@ -17793,7 +17809,7 @@ index 0000000..b098bd1
 +		owes_alt_weg = false;
 +		OWES_AlteWeg();
 +	}
-+	const bool autor = OWL_AutorHier();
++	const bool autor = OWL_AutorHier() || OWI_FremdMission(); // v2.60: the whole mission in the fortress, boss included
 +	const int hoechstens = OWRH_ImHafen() ? 18 : 14;
 +	OWES_WeltFrame(player);
 +	OWES_Aufnahme();
@@ -18642,12 +18658,391 @@ index 0000000..bc03809
 +	OWF_Reise(karte);
 +	return nullptr;
 +}
+diff --git a/code/game/g_openworld_festung.inc b/code/game/g_openworld_festung.inc
+new file mode 100644
+index 0000000..fc39624
+--- /dev/null
++++ b/code/game/g_openworld_festung.inc
+@@ -0,0 +1,373 @@
++// ======================================================================
++// v2.60 FESTUNG DER INQUISITOREN (map wbsc, moon Nur) = home of the Inquisitorius (Joel 22.12.2026: "jede mission returned zu
++// dieser hub innerhalb der inquisitor faction", "das feel soll richtig sein, nicht nerven").
++//
++// - A mission of the Inquisitorius is over (order of the faction, or a quest with the line "heimkehr"): the shuttle comes.
++//   The countdown only runs while nothing else happens (no fight, scene, dialogue, duel), and he can stay with one click.
++// - He arrives at the inner gate, not out on the platform: no landing, no long walk. One or two sentences, then he is free.
++// - The Grand Inquisitor (after Order 66) or the keeper of the fortress (Empire) gives the orders and hears the reports.
++//   Lord Vader is only there while a report is due to him.
++// - "ziel N karte wbsc reise" in a quest file = a stop here in the middle of a mission, same arrival.
++// - Clone Wars: the fortress is not the seat of the Inquisitorius yet, so nobody is taken there.
++// Sentences: openworld/festung.txt. Cvars: ow_festung_rueck (1), ow_festung_an (what he arrives with, set for one journey).
++// Counters for later (career): wert festung_einsaetze, festung_erfolge.
++// Included at the end of g_openworld.cpp.
++// ======================================================================
++
++extern bool OWF_ReistSchon(); // g_openworld_film.inc
++extern bool OWQ_BerichtWartet(const char* geber); // g_openworld_quest.cpp
++extern int OWQ_WertVon(const char* quest);
++
++#define OWI_KARTE "wbsc"
++
++namespace
++{
++	const vec3_t owi_tor = { 0, -560, 25 };      // inner gate, looking up to the hall (measured in the BSP)
++	const vec3_t owi_thron = { 0, 306, 65 };
++	const vec3_t owi_grube = { 0, -250, 25 };    // before the pit: Lord Vader
++	constexpr int OWI_WARTE = 15000;             // quiet milliseconds before the shuttle leaves
++
++	bool owi_wartet = false;
++	bool owi_gesagt = false;
++	int owi_rest = 0;
++	int owi_next = 0;
++	int owi_ab = 0;          // not before this time (the end of the mission is still on the screen)
++	char owi_quest[32];      // what the arrival is about
++	char owi_ende[16];       // hell, dunkel, neutral, bericht, stopp
++
++	int owi_phase = 0;       // arrival: 0 nothing, 1 dark, 2 the sentence is due
++	int owi_wann = 0;
++
++	void OWI_Loeschen()
++	{
++		owi_wartet = owi_gesagt = false;
++		owi_rest = 0;
++	}
++
++	// somebody close fights him right now
++	bool OWI_Kampf(const gentity_t* pl)
++	{
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			const gentity_t* e = &g_entities[i];
++			if (e->inuse && e->client && e->NPC && e->health > 0 && e->enemy == pl && Distance(e->currentOrigin, pl->currentOrigin) < 1200.0f)
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
++	bool OWI_Ruhig(const gentity_t* pl)
++	{
++		return pl->health > 0 && !in_camera && !OWZ_Laeuft() && !OW_DialogOffen() && !OWG_Haft() && !OWC_Aktiv() && !OWMP_Aktiv() &&
++			!OW_DuellLaeuft() && !OWL_AutorHier() && !OWLD_Laeuft() && !OWF_ReistSchon() && !OWI_Kampf(pl);
++	}
++
++	// festung.txt: "bericht AERA QUEST ENDE | Sprecher | Text". AERA order66|imperium|alle. QUEST or ENDE * = any.
++	// Lines for exactly this quest win over the general ones; among equals chance decides.
++	bool OWI_Satz(const char* quest, const char* ende, char* wer, const int ws, char* text, const int ts)
++	{
++		char* buf = nullptr;
++		gi.FS_ReadFile("openworld/festung.txt", reinterpret_cast<void**>(&buf));
++		if (!buf)
++		{
++			return false;
++		}
++		const char* zeit = OW_EraBit() == 4 ? "imperium" : "order66";
++		int gut = 0, n = 0;
++		for (const char* p = buf; *p;)
++		{
++			char z[600];
++			int l = 0;
++			while (*p && *p != '\n')
++			{
++				if (*p != '\r' && l < static_cast<int>(sizeof z) - 1)
++				{
++					z[l++] = *p;
++				}
++				p++;
++			}
++			z[l] = 0;
++			p += *p ? 1 : 0;
++			char a[16], q[32], e[16];
++			char* b1 = strchr(z, '|');
++			char* b2 = b1 ? strchr(b1 + 1, '|') : nullptr;
++			if (!b2 || sscanf(z, "bericht %15s %31s %15s", a, q, e) != 3)
++			{
++				continue;
++			}
++			const bool genau = !Q_stricmp(q, quest);
++			if ((Q_stricmp(a, "alle") && Q_stricmp(a, zeit)) || (!genau && strcmp(q, "*")) || (strcmp(e, "*") && Q_stricmp(e, ende)))
++			{
++				continue;
++			}
++			const int wert = genau ? 2 : 1;
++			if (wert < gut)
++			{
++				continue;
++			}
++			n = wert > gut ? 1 : n + 1;
++			gut = wert;
++			if (Q_irand(1, n) != 1)
++			{
++				continue;
++			}
++			*b2 = 0;
++			b1++;
++			b2++;
++			while (*b1 == ' ')
++			{
++				b1++;
++			}
++			while (*b2 == ' ')
++			{
++				b2++;
++			}
++			Q_strncpyz(wer, b1, ws);
++			for (int i = static_cast<int>(strlen(wer)) - 1; i >= 0 && wer[i] == ' '; i--)
++			{
++				wer[i] = 0;
++			}
++			Q_strncpyz(text, b2, ts);
++		}
++		gi.FS_FreeFile(buf);
++		return gut > 0;
++	}
++
++	void OWI_Sagen()
++	{
++		char wer[48], text[400];
++		if (OWI_Satz(owi_quest, owi_ende, wer, sizeof wer, text, sizeof text))
++		{
++			OW_Holonetz(va("^3%s:^7 %s", wer, text));
++		}
++	}
++
++	void OWI_Los()
++	{
++		OWI_Loeschen();
++		if (OWRH_IstHafenKarte(level.mapname))
++		{
++			OWRH_Leeren(); // a port is only a stop on a journey
++		}
++		gi.cvar_set("ow_festung_an", va("%s %s", owi_quest, owi_ende));
++		OWF_Reise(OWI_KARTE);
++	}
++}
++
++bool OWI_KarteDa()
++{
++	static int da = -1;
++	if (da < 0)
++	{
++		da = gi.FS_ReadFile("maps/" OWI_KARTE ".bsp", nullptr) > 0 ? 1 : 0;
++	}
++	return da == 1;
++}
++
++// a mission that takes the fortress over (its residents and givers stay away until it is done)
++bool OWI_FremdMission()
++{
++	if (Q_stricmp(level.mapname, OWI_KARTE))
++	{
++		return false;
++	}
++	for (const char* q : { "rm_exil5", "rm_schueler8" })
++	{
++		const int v = OWQ_WertVon(q);
++		if (v > 0 && v < 100 && !Q_stricmp(gi.cvar("ow_letzte_mission", "", CVAR_ARCHIVE)->string, q + 3))
++		{
++			return true;
++		}
++	}
++	return false;
++}
++
++// the way home is switched on and makes sense for this player
++bool OWI_An()
++{
++	return gi.cvar("ow_festung_rueck", "1", CVAR_ARCHIVE)->integer && OW_Fraktion() == 6 &&
++		gi.cvar("ow_aera", "1", CVAR_ARCHIVE)->integer != 1 && OWI_KarteDa();
++}
++
++// g_openworld_quest.cpp: a mission of the Inquisitorius is over. ende 0 hell, 1 dunkel, 2 neutral, -1 = a report is due.
++void OWI_Fertig(const char* quest, const int ende)
++{
++	if (OW_Fraktion() != 6)
++	{
++		return;
++	}
++	if (ende >= 0)
++	{
++		OWS_PutWert("festung_einsaetze", OWS_GetWert("festung_einsaetze") + 1);
++		if (ende != 2)
++		{
++			OWS_PutWert("festung_erfolge", OWS_GetWert("festung_erfolge") + 1);
++		}
++	}
++	if (!OWI_An())
++	{
++		return;
++	}
++	Q_strncpyz(owi_quest, quest, sizeof owi_quest);
++	Q_strncpyz(owi_ende, ende < 0 ? "bericht" : ende == 0 ? "hell" : ende == 1 ? "dunkel" : "neutral", sizeof owi_ende);
++	owi_wartet = true;
++	owi_gesagt = false;
++	owi_rest = OWI_WARTE;
++	owi_ab = level.time + 3000;
++}
++
++// he wants to stay, or something new begins
++void OWI_Bleiben()
++{
++	OWI_Loeschen();
++}
++
++// "ziel N karte wbsc reise": the next arrival is a stop in the middle of a mission
++void OWI_Stopp(const char* karte, const char* quest)
++{
++	OWI_Loeschen();
++	if (!Q_stricmp(karte, OWI_KARTE))
++	{
++		gi.cvar_set("ow_festung_an", va("%s stopp", quest));
++	}
++}
++
++// OW_Init, after the quests, before the map's list
++void OWI_MapInit()
++{
++	OWI_Loeschen();
++	owi_phase = owi_next = owi_wann = 0;
++	char an[64] = { 0 };
++	gi.cvar("ow_festung_an", "", 0);
++	gi.Cvar_VariableStringBuffer("ow_festung_an", an, sizeof an);
++	gi.cvar_set("ow_festung_an", "");
++	if (Q_stricmp(level.mapname, OWI_KARTE))
++	{
++		return;
++	}
++	if (sscanf(an, "%31s %15s", owi_quest, owi_ende) == 2)
++	{
++		owi_phase = 1;
++		gi.cvar_set("ow_landung_jetzt", "0"); // the shuttle stands outside already
++	}
++	const int inq = OWQ_WertVon("rm_inq1");
++	const int zeit = inq > 0 && inq < 100 ? 2 : OW_EraBit(); // that mission plays after Order 66
++	if (zeit == 1 || OWL_AutorHier() || OWI_FremdMission())
++	{
++		return; // Clone Wars: nobody here yet. A mission in the fortress brings its own people.
++	}
++	if (zeit == 2 && (OW_Fraktion() == 6 || inq > 0 || OWS_GetWert("inqtot_gi") != 1))
++	{
++		OW_AddFixedImpl("md_inquisitor_rebels|inquisitor", "geber_gi", "Grossinquisitor", owi_thron, 270, false, "wache", "sith",
++			false, -1, -1, -1);
++	}
++	else if (zeit == 4)
++	{
++		OW_AddFixedImpl("ImpCommander|ImpOfficer", "geber_verwalter", "Verwalter der Festung", owi_thron, 270, false, "wache",
++			"imperium", false, -1, -1, -1);
++	}
++	if (OWQ_BerichtWartet("geber_vader_nur"))
++	{
++		OW_AddFixedImpl(zeit == 2 ? "md_vader_ep3|md_vader|vader" : "md_vader|vader", "geber_vader_nur", "Darth Vader", owi_grube, 270,
++			false, "wache", "sith", false, -1, -1, -1);
++	}
++}
++
++// every frame (OW_RunFrame)
++void OWI_Frame(gentity_t* pl)
++{
++	if (!pl->inuse || !pl->client)
++	{
++		return;
++	}
++	if (owi_phase == 1)
++	{
++		// dark while he is set down at the inner gate
++		vec4_t dunkel = { 0, 0, 0, 1 }, klar = { 0, 0, 0, 0 };
++		if (!owi_wann)
++		{
++			owi_wann = level.time + 900;
++			CGCam_Fade(dunkel, dunkel, 1200);
++		}
++		else if (level.time >= owi_wann)
++		{
++			vec3_t ang = { 0, 90, 0 };
++			vec3_t ort;
++			VectorCopy(owi_tor, ort);
++			TeleportPlayer(pl, ort, ang);
++			CGCam_Fade(dunkel, klar, 1200);
++			owi_phase = 2;
++			owi_wann = level.time + 2500;
++		}
++		return;
++	}
++	if (owi_phase == 2)
++	{
++		if (level.time >= owi_wann && !OWZ_Laeuft() && !OW_DialogOffen())
++		{
++			owi_phase = owi_wann = 0;
++			OWI_Sagen();
++		}
++		return;
++	}
++	if (!owi_wartet || level.time < owi_next)
++	{
++		return;
++	}
++	owi_next = level.time + 250;
++	if (level.time < owi_ab || !OWI_Ruhig(pl))
++	{
++		return;
++	}
++	if (!Q_stricmp(level.mapname, OWI_KARTE))
++	{
++		OWI_Loeschen(); // he is home already
++		OWI_Sagen();
++		return;
++	}
++	if (!owi_gesagt)
++	{
++		owi_gesagt = true;
++		OW_Holonetz(va("^3INQUISITORIUS:^7 Dein Shuttle nach Nur ist da. Abflug in %d Sekunden. Noch bleiben? Holonetz (H), "
++			"[Shuttle warten lassen].", OWI_WARTE / 1000));
++		return;
++	}
++	owi_rest -= 250;
++	if (owi_rest <= 0)
++	{
++		OWI_Los();
++	}
++}
++
++// dialogue commands "festung bleiben|jetzt|an|aus"
++void OWI_Befehl(const char* was)
++{
++	if (!Q_stricmp(was, "bleiben"))
++	{
++		OWI_Bleiben();
++		OW_Holonetz("^3INQUISITORIUS:^7 Das Shuttle dreht ab. Nach Nur: Holonetz, [Reisen], Hauptquartiere.");
++	}
++	else if (!Q_stricmp(was, "jetzt") && owi_wartet)
++	{
++		owi_gesagt = true;
++		owi_rest = 0;
++	}
++	else if (!Q_stricmp(was, "an") || !Q_stricmp(was, "aus"))
++	{
++		gi.cvar_set("ow_festung_rueck", !Q_stricmp(was, "an") ? "1" : "0");
++		OWI_Bleiben();
++	}
++}
++
++// "braucht festung wartet|an|aus" (an/aus only for an Inquisitor)
++int OWI_Check(const char* was)
++{
++	if (!Q_stricmp(was, "wartet"))
++	{
++		return owi_wartet ? 1 : 0;
++	}
++	const bool an = gi.cvar("ow_festung_rueck", "1", CVAR_ARCHIVE)->integer != 0;
++	return OW_Fraktion() == 6 && an == !Q_stricmp(was, "an") ? 1 : 0;
++}
 diff --git a/code/game/g_openworld_film.inc b/code/game/g_openworld_film.inc
 new file mode 100644
-index 0000000..f67392e
+index 0000000..743a6d6
 --- /dev/null
 +++ b/code/game/g_openworld_film.inc
-@@ -0,0 +1,566 @@
+@@ -0,0 +1,571 @@
 +// ======================================================================
 +// v2.49 (Joel 17.12.2026, Expertenrunde 14/15, P1): FILM-GEFUEHL + STABILITAET
 +// Included at the end of g_openworld_dialog.cpp (game + cgame are one module in single player).
@@ -18817,6 +19212,11 @@ index 0000000..f67392e
 +	owf_hyper_start = -1;
 +	owf_hyper_sprung = level.time + 2600;
 +	gi.cvar_set("ow_reise_ankunft", "1");
++}
++
++bool OWF_ReistSchon() // v2.60
++{
++	return owf_hyper;
 +}
 +
 +void OWF_MapInit()
@@ -27734,10 +28134,10 @@ index 0000000..53dc1e0
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..1c66389
+index 0000000..40991d3
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,7993 @@
+@@ -0,0 +1,8019 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -27771,6 +28171,10 @@ index 0000000..1c66389
 +extern void OW_RunCommandString(const char* cmds, int npc);
 +void OWM_Anmelden(const char* wort, const char* quest, const char* karte); // v2.44, defined further down
 +void OWF_Reise(const char* karte); // v2.49 g_openworld_film.inc
++extern bool OWI_An(); // v2.60 g_openworld_festung.inc
++extern void OWI_Fertig(const char* quest, int ende);
++extern void OWI_Stopp(const char* karte, const char* quest);
++extern void OWI_Bleiben();
 +const char* OWRH_Var(const char* p, int* len); // v2.55 g_openworld_raumhafen.inc
 +extern void OW_AddFixedQ(const char* types, const char* name, const char* show, const vec3_t pos, float yaw, bool autopos,
 +	const char* role, const char* seite, bool einzig, int quest, int ab, int bis, const char* near);
@@ -28101,6 +28505,7 @@ index 0000000..1c66389
 +		int maera;     // v2.44 "missionsaera klonkriege|imperium|order66": the era its map's people come from (ow_aera 1|2|3)
 +		bool contract; // generated bounty board contract
 +		int frist;     // contract: travels left when accepted (0 = no deadline)
++		bool heim;     // v2.60 "heimkehr": an Inquisitor goes back to the fortress afterwards
 +		int start;
 +	};
 +
@@ -28423,6 +28828,10 @@ index 0000000..1c66389
 +		s->val = 100 + k;
 +		OWS_Save();
 +		OWQ_Notify(va("Quest erledigt: %s - %s", q.title, q.end_text[k]));
++		if (q.heim)
++		{
++			OWI_Fertig(q.name, k); // v2.60
++		}
 +		if (q.end_cmds[k][0])
 +		{
 +			OW_RunCommandString(q.end_cmds[k], -1);
@@ -28631,6 +29040,10 @@ index 0000000..1c66389
 +				q->maera = !Q_stricmp(rest, "imperium") ? 2 : !Q_stricmp(rest, "order66") ? 3 : !Q_stricmp(rest, "klonkriege") ? 1
 +					: !Q_stricmp(rest, "eigene") ? gi.cvar("ow_aera", "1", CVAR_ARCHIVE)->integer : 0; // v2.59 "eigene" = today's
 +			}
++			else if (!Q_stricmp(word, "heimkehr")) // v2.60
++			{
++				q->heim = true;
++			}
 +			else if (!Q_stricmp(word, "mission")) // v2.44: "mission WORT KARTE" = ow_mission WORT starts this quest on KARTE
 +			{
 +				char mw[32] = { 0 }, mk[48] = { 0 };
@@ -28756,6 +29169,10 @@ index 0000000..1c66389
 +					else if (!Q_stricmp(tok[i], "einzig"))
 +					{
 +						einzig = true;
++					}
++					else if (!Q_stricmp(tok[i], "nurort"))
++					{
++						wert_ok = false; // v2.60: only tells where he is, the map or the game puts him there
 +					}
 +					else if (!Q_stricmp(tok[i], "nahe") && i + 1 < nt)
 +					{
@@ -29460,13 +29877,16 @@ index 0000000..1c66389
 +		{ 5, 1, "mp/sith_vessel_mp", "geber_dooku", "Graf Dooku",
 +			"Ausgezeichnet. Mein Meister wird erfreut sein.", "Enttaeuschend. Ich erwarte mehr von meinem Schueler.",
 +			"Gnade? Das ist der Weg der Jedi, nicht unserer. Lerne daraus.", true },
-+		{ 6, 2, "duel_vad_castle", "geber_gi", "Grossinquisitor",
++		{ 6, 2, "wbsc", "geber_gi", "Grossinquisitor", // v2.60: the fortress on Nur
 +			"Hervorragend. Lord Vader wird von deinem Eifer hoeren.", "Schlampig. Das Inquisitorius duldet keine Fehler.",
 +			"Du laesst Verraeter laufen? Das wird Folgen haben.", true },
 +		{ 5, 6, "duel_vad_castle", "geber_vader", "Darth Vader",
 +			"Sehr gut. Der Imperator wird davon erfahren.", "Du hast versagt. Versage nicht noch einmal.",
 +			"Mitleid ist Schwaeche. Ich dulde keine Schwaeche.", true },
-+		{ 6, 4, "duel_vad_castle", "geber_vader", "Darth Vader",
++		{ 6, 4, "wbsc", "geber_verwalter", "Verwalter der Festung", // v2.60: the Grand Inquisitor is dead by then
++			"Einwandfrei. Ich leite es an Lord Vader weiter. Mit Eurem Namen. Ganz oben.", "Das steht so nicht im Befehl. Lord Vader liest meine Berichte, Inquisitor.",
++			"Laufen gelassen. Ich schreibe: entkommen. Das ist weniger ungesund. Fuer uns beide.", true },
++		{ 60, 6, "wbsc", "geber_vader_nur", "Darth Vader", // v2.60: found by name only (OWE_GeberA), he comes for a finale
 +			"Sehr gut. Der Imperator wird davon erfahren.", "Du hast versagt. Versage nicht noch einmal.",
 +			"Mitleid ist Schwaeche. Ich dulde keine Schwaeche.", true },
 +		{ 1, 6, "mp_ImpClass1_SD", "geber_tarkin", "Grossmoff Tarkin",
@@ -29670,17 +30090,6 @@ index 0000000..1c66389
 +				}
 +			}
 +		}
-+		if (fraktion == 6 && era == 2 && rang % 3 == 2)
-+		{
-+			// every third order of the Inquisitorius: the report goes to Lord Vader himself (plan round 5)
-+			for (const auto& g : owe_geber)
-+			{
-+				if (!Q_stricmp(g.name, "geber_vader"))
-+				{
-+					return &g;
-+				}
-+			}
-+		}
 +		for (const auto& g : owe_geber)
 +		{
 +			if (g.fraktion == fraktion && g.eras & era)
@@ -29713,6 +30122,10 @@ index 0000000..1c66389
 +	{
 +		if (OWE_FKap(a.flags) <= 0)
 +		{
++			if (a.kind == 6 && a.rang % 3 == 2)
++			{
++				return OWE_GeberByName("geber_vader_nur"); // every third order of the Inquisitorius (plan round 5)
++			}
 +			return OWE_Geber(a.kind, a.rang);
 +		}
 +		const int era = OWF_EraBit();
@@ -29722,9 +30135,9 @@ index 0000000..1c66389
 +			{
 +				return OWE_GeberByName("geber_dooku");
 +			}
-+			if (a.kind == 6 && era == 2 && OWE_FKap(a.flags) % 2 == 0)
++			if (a.kind == 6 && (era == 4 || OWE_FKap(a.flags) % 2 == 0))
 +			{
-+				return OWE_GeberByName("geber_vader");
++				return OWE_GeberByName("geber_vader_nur"); // v2.60: he comes to Nur
 +			}
 +		}
 +		for (const auto& g : owe_geber)
@@ -30329,7 +30742,8 @@ index 0000000..1c66389
 +		const owe_geber_t* gb = OWE_GeberA(a);
 +		// v2.33: in a chapter only the finale is reported in person, the others by holo right away.
 +		// v2.35: Die Schattenhand (Mustafar) has no report: Dooku is dead, the choice ends the story.
-+		const bool persoenlich = (kap <= 0 || fl & OWE_F_FINALE) && sp != 3;
++		// v2.60: an Inquisitor reports in the fortress (OWE_ToBericht: by holo if he switched the way home off)
++		const bool persoenlich = (kap <= 0 || fl & OWE_F_FINALE || a.kind == 6) && sp != 3;
 +		owq_quest_t* q = &owq[owq_num++];
 +		memset(q, 0, sizeof * q);
 +		Q_strncpyz(q->name, a.name, sizeof q->name);
@@ -30979,12 +31393,17 @@ index 0000000..1c66389
 +static void OWE_HoloMerken(const owb_auftrag_t& a);
 +static void OWE_ToBericht(owq_quest_t& q)
 +{
-+	if (OWQ_Goal(q, 9))
++	const owb_auftrag_t* a = OWE_Auftrag(q.name);
++	const bool holo = a && a->kind == 6 && OWE_FKap(a->flags) > 0 && !(a->flags & OWE_F_FINALE) && !OWI_An();
++	if (OWQ_Goal(q, 9) && !holo)
 +	{
 +		OWQ_Set(q, 9);
++		if (a && a->kind == 6)
++		{
++			OWI_Fertig(q.name, -1); // v2.60: the shuttle to Nur, the report is due there
++		}
 +		return;
 +	}
-+	const owb_auftrag_t* a = OWE_Auftrag(q.name);
 +	if (a && OWE_FKap(a->flags) > 0)
 +	{
 +		OWE_HoloMerken(*a); // v2.33: chapter order, the holo report follows in a moment
@@ -31094,6 +31513,11 @@ index 0000000..1c66389
 +		}
 +	}
 +	return nullptr;
++}
++
++bool OWQ_BerichtWartet(const char* geber) // v2.60
++{
++	return OWE_Waiting(geber) != nullptr;
 +}
 +
 +int OWQ_SpurWert(int planet);
@@ -31377,7 +31801,7 @@ index 0000000..1c66389
 +	{
 +		OWQ_SpurSet(OWE_FPlanet(fl), OWQ_SpurWert(OWE_FPlanet(fl)) + 10); // every order on the planet: more traces
 +	}
-+	if (strafe && !holo && !Q_stricmp(gb->name, "geber_vader"))
++	if (strafe && !holo && !Q_stricmpn(gb->name, "geber_vader", 11))
 +	{
 +		// plan round 5: Vader punishes failure (half your health)
 +		gentity_t* pl = &g_entities[0];
@@ -35121,6 +35545,7 @@ index 0000000..1c66389
 +				owo_gesetzt_q == i && owo_gesetzt_zeit >= owo_ankunft && !owo_reise[0])
 +			{
 +				owo_gesetzt_q = -1; // once: the scene takes you there
++				OWI_Stopp(g->map, q.name); // v2.60: a stop in the fortress
 +				OWO_Reise(g->map, 4000);
 +			}
 +			else if (g->type == OWQ_SCHLUSS)
@@ -35539,6 +35964,7 @@ index 0000000..1c66389
 +		return;
 +	}
 +	OWC_Loeschen(); // v2.59: from its beginning
++	OWI_Bleiben(); // v2.60: a new mission, no shuttle
 +	OWO_Ungone(*q);
 +	// its scenes may play again
 +	for (int i = 0; i < owq_num_sz; i++)
