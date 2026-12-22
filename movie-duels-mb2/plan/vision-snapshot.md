@@ -70,3 +70,8 @@ Nur angehaengt, nichts oben geaendert. Plan, noch nicht gebaut.
 - Vision: Jede Jagd beginnt und endet auf Nur. Du steigst auf, und jeder Schritt kostet jemanden etwas.
 - Kreislauf: Spur, Jagd, Duell, Entscheidung, Zelle neun, naechste Spur. Dazu Rang und der Rivale Daro Keth.
 - Noch nicht angefangen: Pruefungsgrab und die anderen grossen Brocken.
+
+## STAND 23.12. v2.61 Crew und Weg der Macht
+- Vision: Das Schiff ist kein Fahrzeug, sondern ein Zuhause mit fuenf Leuten, die etwas verschweigen. Und es gibt Orte, an die keiner von ihnen mitkommen kann.
+- Kreislauf: finden, mitnehmen, zuhoeren, ihre Mission, Veraenderung. Daneben allein: Echos, Frage, Duell, Holocron, Preis.
+- Naechstes: Imperiale Basen, dann Leben je Rolle.
