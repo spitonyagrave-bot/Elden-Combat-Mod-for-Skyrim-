@@ -22,6 +22,7 @@ mkdir "%DEST%\MD" >nul 2>&1
 robocopy "%SRC%" "%DEST%\MD" *.cfg /R:1 /W:1 /NFL /NDL /NJH /NJS >nul
 if exist "%SRC%\openworld\" robocopy "%SRC%\openworld" "%DEST%\MD\openworld" /E /R:1 /W:1 /NFL /NDL /NJH /NJS >nul
 set "GAME=C:\Games\Star Wars Jedi Knight - Jedi Academy Single Player\GameData\MD"
+if exist "C:\Games\SW GAME\Star Wars Jedi Knight - Jedi Academy Single Player\GameData\MD\MovieDuels-gamex86_64.dll" set "GAME=C:\Games\SW GAME\Star Wars Jedi Knight - Jedi Academy Single Player\GameData\MD"
 if exist "%GAME%\MovieDuels-gamex86_64.dll" (
   mkdir "%DEST%\Spielordner" >nul 2>&1
   copy /y "%GAME%\MovieDuels-gamex86_64.dll" "%DEST%\Spielordner\" >nul
