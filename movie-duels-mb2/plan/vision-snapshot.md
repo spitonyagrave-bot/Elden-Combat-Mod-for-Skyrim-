@@ -60,3 +60,8 @@ Nur angehaengt, nichts oben geaendert. Plan, noch nicht gebaut.
 - Vision: Eine Welt, die ohne den Spieler weiterlebt und sich an ihn erinnert. Zusehen ist auch eine Entscheidung.
 - Tag 15 Minuten, Warten im Holonetz, Szenen mit Folge beim naechsten Besuch, Hauptquartiere, eigene Posen, Schiff als Zuhause.
 - Naechstes: Paket 2 aus dem Gesamtplan (v2.59 Bessere Missionen und Bedienung). Joels neue Notiz hat Vorrang.
+
+## STAND 22.12. v2.59 Bessere Missionen und Bedienung
+- Vision: Scheitern kostet keinen Weg und keine Nerven. Der Bildschirm gehoert der Welt, nicht der Anzeige.
+- Kontrollpunkte je Abschnitt, Krankenstation der Fraktion, kleines HUD nach Joels Entwuerfen, Holonetz mit einer Zeile und Ordnern.
+- Naechstes: v2.60 Festung der Inquisitoren als fester Hub (jede Mission der Inquisitor-Fraktion endet dort).
