@@ -24,7 +24,7 @@ index 855d1a4..27c3475 100644
  
  /*
 diff --git a/code/cgame/cg_players.cpp b/code/cgame/cg_players.cpp
-index 8bab9fb..3ea33b9 100644
+index 8bab9fb..83d7760 100644
 --- a/code/cgame/cg_players.cpp
 +++ b/code/cgame/cg_players.cpp
 @@ -37,6 +37,44 @@ constexpr auto LOOK_SWING_SCALE = 0.5f;
@@ -72,7 +72,115 @@ index 8bab9fb..3ea33b9 100644
  #include <cmath>
  #include <qcommon/q_platform.h>
  #include <qcommon/q_shared.h>
-@@ -5859,6 +5897,15 @@ void CG_AddRefEntityWithPowerups(refEntity_t* ent, int powerups, centity_t* cent
+@@ -2865,8 +2903,107 @@ Handles seperate torso motion
+ extern int PM_TurnAnimForLegsAnim(const gentity_t* gent, int anim);
+ extern float pm_get_time_scale_mod(const gentity_t* gent);
+ 
++// Open World, civilians pack: the dancers of the cantinas and of Jabba's palace. The game has no dance animation, so the
++// movement is laid over the standing pose bone by bone. It fades in and out (a talk, a fight), then the bones are free again.
++extern int OWES_Tanzt(int n); // g_openworld_ensemble.inc
++
++static qboolean CG_OwTanz(centity_t* cent, vec3_t legs[], vec3_t angles)
++{
++	static float staerke[MAX_GENTITIES];
++	static int zuletzt[MAX_GENTITIES];
++	static int stil[MAX_GENTITIES];
++	static float drehung[MAX_GENTITIES];
++	gentity_t* e = cent->gent;
++	if (!e || !e->client || e->playerModel < 0 || e->playerModel >= e->ghoul2.size())
++	{
++		return qfalse;
++	}
++	const int n = e->s.number;
++	const int tanzt = OWES_Tanzt(n);
++	if (!tanzt && staerke[n] <= 0.0f)
++	{
++		return qfalse;
++	}
++	const int dt = cg.time - zuletzt[n];
++	zuletzt[n] = cg.time;
++	if (dt < 0 || dt > 1000)
++	{
++		staerke[n] = 0.0f; // somebody else had this number before, or she was out of sight
++	}
++	if (tanzt)
++	{
++		stil[n] = tanzt - 1;
++	}
++	const float schritt = (dt < 0 || dt > 200 ? 50 : dt) / 700.0f;
++	staerke[n] = e->health <= 0 ? 0.0f : Com_Clamp(0.0f, 1.0f, staerke[n] + (tanzt ? schritt : -schritt));
++
++	const float k = staerke[n] * staerke[n] * (3.0f - 2.0f * staerke[n]);
++	const int st = stil[n];
++	constexpr float pi = static_cast<float>(M_PI);
++	static const int runde[4] = { 2400, 2000, 2800, 2200 };
++	const float t = static_cast<float>(cg.time % (runde[st] * 4)) / static_cast<float>(runde[st]);
++	const float a = 2.0f * pi * t + st * 1.7f; // 4 rounds are one full wave of the arms, so nothing jumps
++	const float s = sinf(a), c = cosf(a), s2 = sinf(2.0f * a), c2 = cosf(2.0f * a);
++	const float huefte = 9.0f * s;
++	const float kr = s > 0.0f ? 16.0f * s : 0.0f, kl = s < 0.0f ? -16.0f * s : 0.0f; // the free side bends its knee
++	const float arm = (a - st * 1.7f) / 4.0f + st;
++	const float u = 0.5f + 0.5f * sinf(arm), v = 0.5f + 0.5f * sinf(arm + (st & 1 ? pi : 0.9f));
++
++	const struct
++	{
++		const char* knochen;
++		vec3_t w;
++	} teile[] = {
++		{ "pelvis", { 4.0f * c2, 9.0f * c, huefte } },
++		{ "rfemurYZ", { -kr - 4.0f * c2, 9.0f * c, huefte } },
++		{ "lfemurYZ", { -kl - 4.0f * c2, 9.0f * c, huefte } },
++		{ "rtibia", { 1.9f * kr, 0.0f, 0.0f } },
++		{ "ltibia", { 1.9f * kl, 0.0f, 0.0f } },
++		{ "lower_lumbar", { -3.0f * c2, -6.0f * c, -1.1f * huefte } },
++		{ "upper_lumbar", { 0.0f, -6.0f * c, -0.5f * huefte } },
++		{ "thoracic", { -3.0f, -5.0f * c, 0.5f * huefte } },
++		{ "cervical", { 0.0f, 3.0f * c, 3.0f * s } },
++		{ "cranium", { -3.0f, 6.0f * sinf(a * 0.5f), 4.0f * s } },
++		{ "rhumerus", { 0.0f, -10.0f * s, 62.0f + 72.0f * u + 6.0f * s } },
++		{ "lhumerus", { 0.0f, -10.0f * s, -62.0f - 72.0f * v + 6.0f * s } },
++		{ "rradius", { -12.0f * (1.0f - u), 0.0f, 18.0f + 42.0f * u + 8.0f * s2 } },
++		{ "lradius", { -12.0f * (1.0f - v), 0.0f, -18.0f - 42.0f * v + 8.0f * s2 } },
++		{ "rhand", { 0.0f, 18.0f * s2, 10.0f * s } },
++		{ "lhand", { 0.0f, -18.0f * s2, 10.0f * s } },
++	};
++	for (const auto& teil : teile)
++	{
++		vec3_t w;
++		VectorScale(teil.w, k, w);
++		gi.G2API_SetBoneAngles(&e->ghoul2[e->playerModel], teil.knochen, w, BONE_ANGLES_POSTMULT, POSITIVE_X, NEGATIVE_Y,
++			NEGATIVE_Z, cgs.model_draw, 0, 0);
++	}
++	if (staerke[n] <= 0.0f)
++	{
++		return qfalse; // all bones are back at zero
++	}
++
++	if (tanzt)
++	{
++		const int p = (cg.time + st * 3000) % 13000; // now and then a full turn
++		const float x = p < 2600 ? p / 2600.0f : 0.0f;
++		drehung[n] = AngleNormalize180(360.0f * x * x * (3.0f - 2.0f * x));
++	}
++	cent->lerpAngles[PITCH] = cent->lerpAngles[ROLL] = 0;
++	VectorSet(angles, 0.0f, AngleNormalize360(cent->lerpAngles[YAW] + drehung[n] * (tanzt ? 1.0f : k)), 0.0f); // out of a turn she goes the short way back
++	cent->pe.torso.pitchAngle = cent->pe.torso.yawAngle = cent->pe.legs.pitchAngle = 0;
++	cent->pe.legs.yawAngle = angles[YAW];
++	e->client->renderInfo.legsYaw = angles[YAW];
++	AnglesToAxis(angles, legs);
++	return qtrue;
++}
++
+ static void CG_G2PlayerAngles(centity_t* cent, vec3_t legs[], vec3_t angles)
+ {
++	if (CG_OwTanz(cent, legs, angles))
++	{
++		return;
++	}
+ 	vec3_t thoracic_angles = { 0, 0, 0 };
+ 	vec3_t look_angles, view_angles;
+ 	float look_angle_speed = LOOK_TALKING_SPEED; //shut up the compiler
+@@ -5859,6 +5996,15 @@ void CG_AddRefEntityWithPowerups(refEntity_t* ent, int powerups, centity_t* cent
  		cgi_R_AddRefEntityToScene(ent);
  		return;
  	}
@@ -88,7 +196,7 @@ index 8bab9fb..3ea33b9 100644
  	if (gent->client->ps.powerups[PW_DISRUPTION] < cg.time)
  	{
  		//disruptor
-@@ -15835,6 +15882,17 @@ void CG_Player(centity_t* cent)
+@@ -15835,6 +15981,17 @@ void CG_Player(centity_t* cent)
  	{
  		return;
  	}
@@ -106,7 +214,7 @@ index 8bab9fb..3ea33b9 100644
  
  	//make sure this thing has a gent and client
  	if (!cent->gent)
-@@ -15858,7 +15916,8 @@ void CG_Player(centity_t* cent)
+@@ -15858,7 +16015,8 @@ void CG_Player(centity_t* cent)
  	//Get the player's light level for stealth calculations
  	CG_GetPlayerLightLevel(cent);
  
@@ -116,7 +224,7 @@ index 8bab9fb..3ea33b9 100644
  	{
  		return;
  	}
-@@ -17260,7 +17319,9 @@ void CG_Player(centity_t* cent)
+@@ -17260,7 +17418,9 @@ void CG_Player(centity_t* cent)
  				CG_ForceElectrocution(cent, ent.origin, tempAngles, cgs.media.drainShader, qtrue);
  			}
  
@@ -455,10 +563,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..3552655
+index 0000000..b2181f9
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,12148 @@
+@@ -0,0 +1,12222 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -1116,6 +1224,7 @@ index 0000000..3552655
 +		}
 +
 +		int section_era = OW_ERA_ALLE;
++		int zuf_n = 0, zuf_ab = 0, zuf_da = 0; // civilians pack: "zufall N" = N random ones of the npc lines that follow
 +		const char* p = buf;
 +		while (*p)
 +		{
@@ -1439,6 +1548,12 @@ index 0000000..3552655
 +				}
 +				ow_num_kampfe++;
 +			}
++			else if (!Q_stricmp(word, "zufall") && got >= 2)
++			{
++				zuf_n = atoi(name);
++				zuf_ab = ow_num_types;
++				zuf_da = 0;
++			}
 +			else if (!Q_stricmp(word, "npc") && got >= 2 && ow_num_types < OW_MAX_TYPES)
 +			{
 +				ow_type_t& t = ow_types[ow_num_types];
@@ -1502,6 +1617,17 @@ index 0000000..3552655
 +				if (!OW_EraMatches(t.era))
 +				{
 +					continue; // other era: not used on this run
++				}
++				if (zuf_n > 0 && ++zuf_da > zuf_n)
++				{
++					// the block is full: the new one takes the place of a random one, or drops out (all equally likely)
++					const int k = Q_irand(0, zuf_da - 1);
++					if (k < zuf_n)
++					{
++						ow_total_weight += t.weight - ow_types[zuf_ab + k].weight;
++						ow_types[zuf_ab + k] = t;
++					}
++					continue;
 +				}
 +				ow_total_weight += t.weight;
 +				ow_num_types++;
@@ -7801,6 +7927,10 @@ index 0000000..3552655
 +		OW_SynSetup(); // story can move a syndicate onto a map without a list: no people, but the value counts
 +		return;
 +	}
++	if (!rh_liste[0] && !hq_liste[0])
++	{
++		OW_LoadListFile(va("openworld/zivil/%s.txt", level.mapname)); // civilians pack (own pk3): more faces for this map
++	}
 +	OWRH_Figuren(); // v2.55 check-in, security, wardrobe (before the saved places: ow_platz moves them)
 +	OW_LoadListFile(OW_OrteFile()); // places Joel marked in game with ow_hier (only "ort" lines)
 +	OW_LoadListFile(OW_PlaetzeFile()); // fixed NPCs and figure places set in game with ow_platz
@@ -8446,6 +8576,58 @@ index 0000000..3552655
 +// ---- the player keeps his character over map loads (Joel: the game always started as Kyle) ----
 +
 +extern char NPCParms[];
++// civilians pack: its people wear parts of Movie Duels' own figures. A missing model or skin would be a white shape,
++// so such a name only counts when every file is there (otherwise the fallback of "A|B" is used).
++static bool OW_ZivilDa(const char* p)
++{
++	char modell[MAX_QPATH] = {}, skin[MAX_QPATH] = {};
++	COM_BeginParseSession();
++	const char* token = COM_ParseExt(&p, qtrue); // {
++	while (p && token[0] && token[0] != '}')
++	{
++		token = COM_ParseExt(&p, qtrue);
++		char* ziel = !Q_stricmp(token, "playerModel") ? modell : !Q_stricmp(token, "customSkin") ? skin : nullptr;
++		if (ziel)
++		{
++			Q_strncpyz(ziel, COM_ParseExt(&p, qfalse), MAX_QPATH);
++			token = "-";
++		}
++	}
++	COM_EndParseSession();
++	const auto da = [](const char* datei)
++	{
++		fileHandle_t f = 0;
++		gi.FS_FOpenFile(datei, &f, FS_READ);
++		if (f)
++		{
++			gi.FS_FCloseFile(f);
++		}
++		return f != 0;
++	};
++	if (!modell[0] || !da(va("models/players/%s/model.glm", modell)))
++	{
++		return false;
++	}
++	if (!strchr(skin, '|'))
++	{
++		return da(va("models/players/%s/model_%s.skin", modell, skin[0] ? skin : "default"));
++	}
++	for (char* teil = skin; teil;)
++	{
++		char* ende = strchr(teil, '|');
++		if (ende)
++		{
++			*ende++ = 0;
++		}
++		if (teil[0] && !da(va("models/players/%s/%s.skin", modell, teil)))
++		{
++			return false;
++		}
++		teil = ende;
++	}
++	return true;
++}
++
 +static bool OW_NpcExists(const char* name)
 +{
 +	const char* p = NPCParms;
@@ -8460,7 +8642,7 @@ index 0000000..3552655
 +		if (!Q_stricmp(token, name))
 +		{
 +			COM_EndParseSession();
-+			return true;
++			return Q_stricmpn(name, "ow_z_", 5) != 0 || OW_ZivilDa(p);
 +		}
 +		SkipBracedSection(&p);
 +	}
@@ -13476,10 +13658,10 @@ index 0000000..212d099
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..b00b8de
+index 0000000..aac0c58
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,3782 @@
+@@ -0,0 +1,3783 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -14056,6 +14238,7 @@ index 0000000..b00b8de
 +				OWD_Zeile(line);
 +			}
 +		});
++		OWD_Datei("openworld/dialoge_zivil.txt", [](char* line) { OWD_Zeile(line); }); // civilians pack (own pk3)
 +		owd_sp_first = -1;
 +		if (owd_num_answers + OWD_SP_RES <= OWD_MAX_ANSWERS)
 +		{
@@ -17264,10 +17447,10 @@ index 0000000..b00b8de
 +#include "g_openworld_film.inc" // v2.49 (Joel 17.12.): P1 Film-Gefuehl + Stabilitaet
 diff --git a/code/game/g_openworld_ensemble.inc b/code/game/g_openworld_ensemble.inc
 new file mode 100644
-index 0000000..de15f7c
+index 0000000..34a8bd5
 --- /dev/null
 +++ b/code/game/g_openworld_ensemble.inc
-@@ -0,0 +1,1799 @@
+@@ -0,0 +1,1821 @@
 +// v2.57 STILLE SZENEN ("Posen-Ensembles", whiteboard 3 groups 3, 4 and 7)
 +//
 +// Occupied instead of simulated: groups of one to four people who are already doing something when the player arrives.
@@ -17320,7 +17503,7 @@ index 0000000..de15f7c
 +	constexpr int OWES_DING = 3;
 +	constexpr int OWES_RUFE = 5;
 +	constexpr int OWES_MAXP = 176; // prefabs
-+	constexpr int OWES_MAXT = 64;  // type groups
++	constexpr int OWES_MAXT = 128; // type groups (was 64)
 +	constexpr int OWES_MAXS = 32;  // scenes on one map
 +	constexpr float OWES_NAH = 1800.0f;
 +	constexpr float OWES_FERN = 2600.0f;
@@ -17700,6 +17883,7 @@ index 0000000..de15f7c
 +		{ "comm_talk", 0, { BOTH_STAND1, 0 }, { BOTH_TALKCOMM1, 0 } },
 +		{ "beg", OWES_P_ANWAND | OWES_P_FLACH, { BOTH_SIT2, BOTH_CROUCH1IDLE, 0 }, { 0 } },
 +		{ "sleep_floor", OWES_P_SITZT | OWES_P_FLACH, { BOTH_SLEEP1, BOTH_SIT3, 0 }, { 0 } },
++		{ "tanz", 0, { BOTH_STAND1, 0 }, { 0 } }, // civilians pack: the movement itself comes from CG_OwTanz (cg_players.cpp)
 +		{ "body_floor_dead", OWES_P_FLACH | OWES_P_TOT, { BOTH_DEAD1, BOTH_DEADBACKWARD1, BOTH_DEAD2, 0 }, { 0 } },
 +	};
 +	constexpr int OWES_NPOSEN = sizeof owes_posen / sizeof owes_posen[0];
@@ -17738,14 +17922,15 @@ index 0000000..de15f7c
 +		{
 +			return t;
 +		}
-+		for (int i = 0; i < owes_nt; i++)
++		int treffer[16], n = 0; // several lines with one name (civilians pack): one of them by chance
++		for (int i = 0; i < owes_nt && n < 16; i++)
 +		{
 +			if (owes_t[i].aera & OWES_Aera() && !Q_stricmp(owes_t[i].name, t + 1))
 +			{
-+				return owes_t[i].liste;
++				treffer[n++] = i;
 +			}
 +		}
-+		return "";
++		return n == 0 ? "" : owes_t[treffer[n > 1 ? OWES_Zufall(n) : 0]].liste;
 +	}
 +
 +	void OWES_Prot(const char* text) // openworld/ensemble_protokoll.txt: what stands where on this map, and what did not fit
@@ -17823,7 +18008,8 @@ index 0000000..de15f7c
 +
 +	const char* OWES_Datei(const int k)
 +	{
-+		return k == 0 ? "openworld/ensembles.txt" : k == 1 ? "openworld/ensembles_welt.txt" : "openworld/ensemble_eigene.txt";
++		return k == 0 ? "openworld/ensembles.txt" : k == 1 ? "openworld/ensembles_welt.txt" : k == 2 ? "openworld/ensemble_eigene.txt" :
++			"openworld/ensembles_zivil.txt"; // civilians pack
 +	}
 +
 +	void OWES_LadeDatei(const char* datei, const bool eigen)
@@ -17968,7 +18154,7 @@ index 0000000..de15f7c
 +	void OWES_Lade()
 +	{
 +		owes_np = owes_nt = 0;
-+		for (int k = 0; k < 3; k++)
++		for (int k = 0; k < 4; k++)
 +		{
 +			OWES_LadeDatei(OWES_Datei(k), k == 2);
 +		}
@@ -18006,7 +18192,7 @@ index 0000000..de15f7c
 +			Q_strncpyz(owes_gruppe[owes_ngruppe++], "pyke", sizeof owes_gruppe[0]);
 +			return;
 +		}
-+		for (int k = 0; k < 2; k++)
++		for (const int k : { 0, 1, 3 })
 +		{
 +			OWES_Zeilen(OWES_Datei(k), [&](char* s)
 +			{
@@ -18325,7 +18511,7 @@ index 0000000..de15f7c
 +
 +	void OWES_Plan()
 +	{
-+		for (int datei = 0; datei < 2; datei++)
++		for (const int datei : { 3, 0, 1 }) // the few dance scenes choose first
 +		OWES_Zeilen(OWES_Datei(datei), [&](char* s)
 +		{
 +			if (Q_stricmpn(s, "plan ", 5))
@@ -18791,6 +18977,25 @@ index 0000000..de15f7c
 +			}
 +		}
 +	}
++}
++
++// civilians pack: does this figure dance right now? (0 = no, otherwise 1 to 4 = her style)
++int OWES_Tanzt(const int n)
++{
++	if (n < MAX_CLIENTS || n >= MAX_GENTITIES || !owes_von[n] || owes_von[n] > owes_ns || !g_entities[n].inuse || g_entities[n].health <= 0)
++	{
++		return 0;
++	}
++	const owes_szene_t& s = owes_s[owes_von[n] - 1];
++	if (s.stand != OWES_DA || s.laeuft || Q_stricmp(owes_posen[owes_p[s.prefab].fig[owes_fig[n]].pose].name, "tanz"))
++	{
++		return 0;
++	}
++	if (OW_DialogOffen() && Distance(g_entities[0].currentOrigin, g_entities[n].currentOrigin) < 150.0f)
++	{
++		return 0; // she stands still while somebody talks to her
++	}
++	return 1 + n % 4;
 +}
 +
 +#include "g_openworld_ensemble_welt.inc" // v2.58 camera scenes, consequences, practice, pose recorder
