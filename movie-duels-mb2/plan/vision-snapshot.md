@@ -55,3 +55,8 @@ Nur angehaengt, nichts oben geaendert. Plan, noch nicht gebaut.
 - Weltszenen: Entscheidung Joel = NUR feste Schauplätze auf den Karten, Leute schon vor Ort, Szene beim Betreten. 20 Plätze, 7 Karten; eigene per ow_schauplatz.
 - Offen: Stimmen (Tageslimit), Sternkarte-Knopf Missionen, Missionen 2/3.
 - NÄCHSTES (neuer Thread): 5 Kampagnen x 5 Missionen (Klonkriege Jedi, Klonkriege Sith, Jedi im Exil, Klon, Sith im Imperium) -> Recherche -> Expertenrunde -> ein Paket.
+
+## STAND 22.12. v2.58 Lebendige Welt
+- Vision: Eine Welt, die ohne den Spieler weiterlebt und sich an ihn erinnert. Zusehen ist auch eine Entscheidung.
+- Tag 15 Minuten, Warten im Holonetz, Szenen mit Folge beim naechsten Besuch, Hauptquartiere, eigene Posen, Schiff als Zuhause.
+- Naechstes: Paket 2 aus dem Gesamtplan (v2.59 Bessere Missionen und Bedienung). Joels neue Notiz hat Vorrang.

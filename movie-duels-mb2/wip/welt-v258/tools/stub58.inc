@@ -1,0 +1,4 @@
+static int OWS_GetWert(const char*k){const char*e=getenv("WERT");return e?atoi(e):0;}static void OWS_PutWert(const char*,int){}
+static int OWU_Phase(){const char*e=getenv("PHASE");return e?atoi(e):1;}static int OWU_Gesamt(){return 0;}static int Q_irand(int a,int b){return a+rand()%(b-a+1);}
+static bool ow_film_da;static bool OW_SeiteIs(const char*){return true;}static bool OW_FraktionIs(const char*){return true;}
+enum{BOTH_CONSOLE1=1,BOTH_CROUCH1IDLE=2,BOTH_CROUCH2IDLE=3,BOTH_DEAD1=4,BOTH_DEAD2=5,BOTH_DEADBACKWARD1=6,BOTH_EXAMINE1=7,BOTH_GUARD_IDLE1=8,BOTH_GUARD_LOOKAROUND1=9,BOTH_INJURED1=10,BOTH_LEANRIGHT3=11,BOTH_SIT1=12,BOTH_SIT2=13,BOTH_SIT3=14,BOTH_SITWALL1=15,BOTH_SLEEP1=16,BOTH_STAND1=17,BOTH_STAND1IDLE1=18,BOTH_STAND4=19,BOTH_STAND8=20,BOTH_TALK1=21,BOTH_TALK2=22,BOTH_TALKCOMM1=23,BOTH_TALKGESTURE1=24,BOTH_TALKGESTURE16=25,BOTH_TALKGESTURE17=26,BOTH_TALKGESTURE18=27,BOTH_TALKGESTURE2=28,BOTH_TALKGESTURE3=29,BOTH_TALKGESTURE9=30};
