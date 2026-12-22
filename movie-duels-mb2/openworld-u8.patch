@@ -476,7 +476,7 @@ index 88dfa63..46ee019 100644
  	else if (Q_stricmp(cmd, "reload") == 0)
  	{
 diff --git a/code/game/g_combat.cpp b/code/game/g_combat.cpp
-index 2c2d5e2..dcd4415 100644
+index 2c2d5e2..f366f7d 100644
 --- a/code/game/g_combat.cpp
 +++ b/code/game/g_combat.cpp
 @@ -7982,6 +7982,16 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const
@@ -496,7 +496,19 @@ index 2c2d5e2..dcd4415 100644
  
  	if (targ->client && targ->client->ps.repulseChargeStart && mod != MOD_TRIGGER_HURT && mod != MOD_SUICIDE
  		&& mod != MOD_CRUSH)
-@@ -9336,6 +9346,53 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const
+@@ -8766,6 +8776,11 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const
+ 	}
+ 
+ 	take = damage;
++	if (client && targ->client->NPC_class == CLASS_VEHICLE)
++	{
++		extern int OWRS_Schaden(const gentity_t* targ, const gentity_t* attacker, int take); // open world space battle
++		take = OWRS_Schaden(targ, attacker, take);
++	}
+ 
+ 	//FIXME: Do not use this method of difficulty changing
+ 	// Scale the amount of damage given to the player based on the skill setting
+@@ -9336,6 +9351,53 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const
  		G_SetOnFire(targ, attacker);
  	}
  
@@ -574,10 +586,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..b2181f9
+index 0000000..1f6f345
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,12222 @@
+@@ -0,0 +1,12246 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -754,6 +766,9 @@ index 0000000..b2181f9
 +extern void OWLB_Festung();
 +extern bool OWLB_RangWartet();
 +void OWI_Frame(gentity_t* pl);
++void OWRS_MapInit(); // v2.62 g_openworld_raumschlacht.inc
++void OWRS_Frame(gentity_t* pl);
++bool OWRS_Konsole(const char* cmd);
 +bool OWI_FremdMission();
 +bool OWL_Hoehepunkt();
 +
@@ -1235,6 +1250,7 @@ index 0000000..b2181f9
 +		}
 +
 +		int section_era = OW_ERA_ALLE;
++		bool wenn = true;
 +		int zuf_n = 0, zuf_ab = 0, zuf_da = 0; // civilians pack: "zufall N" = N random ones of the npc lines that follow
 +		const char* p = buf;
 +		while (*p)
@@ -1266,6 +1282,18 @@ index 0000000..b2181f9
 +			int group = 1;
 +			const int got = sscanf(s, "%63s %63s %d %63s %d", word, name, &weight, role, &group);
 +
++			if (!Q_stricmp(word, "wenn"))
++			{
++				// v2.62: a base changes after its mission: "wenn NAME N" / "wenn nicht NAME N" (OWS value), until "wenn alle"
++				char w2[48] = { 0 }, w3[48] = { 0 }, w4[16] = { 0 };
++				sscanf(s, "%*s %47s %47s %15s", w2, w3, w4);
++				wenn = !Q_stricmp(w2, "nicht") ? OWS_GetWert(w3) != atoi(w4) : !Q_stricmp(w2, "alle") || OWS_GetWert(w2) == atoi(w3);
++				continue;
++			}
++			if (!wenn)
++			{
++				continue;
++			}
 +			if (!Q_stricmp(word, "aera") && got >= 2)
 +			{
 +				section_era = !Q_stricmp(name, "klon") ? OW_ERA_KLON
@@ -7922,6 +7950,7 @@ index 0000000..b2181f9
 +	OWF_MapInit(); // v2.49: arrival title after a hyperspace jump, first steps of a new hero
 +	OWC_MapInit(); // v2.59: the doctor, if he wakes up here
 +	OWI_MapInit(); // v2.60: the fortress of the Inquisitors
++	OWRS_MapInit(); // v2.62: Venator, space battle, Moff
 +	OW_NpcListeSchreiben(false); // v2.47: openworld/npc_liste.txt once
 +	for (int& st : ow_syn_start_early)
 +	{
@@ -9543,6 +9572,7 @@ index 0000000..b2181f9
 +		OWQ_Frame(); // quest goals "ort" (works on every map)
 +		OWC_Frame(&g_entities[0]); // v2.59 checkpoints, sick bay
 +		OWI_Frame(&g_entities[0]); // v2.60 the way home to Nur
++		OWRS_Frame(&g_entities[0]); // v2.62 Venator, space battle
 +		OWMP_Frame(&g_entities[0]); // v2.51 Macht-Pruefungen + abilities (self-throttled)
 +		OWGR_Frame(&g_entities[0]); // v2.61 tombs: echoes, riddle, duel with the spirit, holocron (self-throttled)
 +		OWR_Frame(&g_entities[0]); // v2.52 Welt-Regisseur: Vorrang, Ruhefenster, Haken, Folgezeile (self-throttled)
@@ -10082,6 +10112,10 @@ index 0000000..b2181f9
 +		return true;
 +	}
 +	if (OWF_Konsole(cmd))
++	{
++		return true;
++	}
++	if (OWRS_Konsole(cmd)) // v2.62: ow_ort, ow_schlacht
 +	{
 +		return true;
 +	}
@@ -12797,9 +12831,199 @@ index 0000000..b2181f9
 +#include "g_openworld_zeit.inc" // v2.58 Uhr, Warten, Lebenslinien
 +#include "g_openworld_ensemble.inc" // v2.57 stille Szenen (Posen-Ensembles)
 +#include "g_openworld_raumhafen.inc" // v2.55 Raumhafen-Reise, Check-in, Garderobe auf der YT-2000
++#include "g_openworld_bacta.inc" // v2.62 Bacta-Tank in jeder Krankenstation
 +#include "g_openworld_kontrollpunkt.inc" // v2.59 Kontrollpunkte, Krankenstation, Einmal-Regel fuer bekannte Figuren
 +#include "g_openworld_festung.inc" // v2.60 Festung der Inquisitoren als Hub
 +#include "g_openworld_crew.inc" // v2.61 die Crew auf der YT-2000
++#include "g_openworld_raumschlacht.inc" // v2.62 Venator, Bruecke, Raumschlacht, Moff
+diff --git a/code/game/g_openworld_bacta.inc b/code/game/g_openworld_bacta.inc
+new file mode 100644
+index 0000000..2fe3f87
+--- /dev/null
++++ b/code/game/g_openworld_bacta.inc
+@@ -0,0 +1,182 @@
++// ======================================================================
++// v2.62 BACTA (Joel 23.12.2026: "im Jaeger abgeschossen kommst du auf eine Station im Venator, wo du mit Bacta versorgt wirst,
++// so auch im Hospital machen"). Whoever wakes up in a sick bay floats in a tank for a few seconds, his health comes back,
++// then he stands in front of it. The tank is the kolto tank of the map bacrana (models/map_objects/kotor); without that
++// map there is only the blue light. The camera is on during it, so he cannot walk out through the glass.
++// Off: ow_bacta 0. Included in g_openworld.cpp before g_openworld_kontrollpunkt.inc.
++// ======================================================================
++
++namespace
++{
++	constexpr int OWBK_DAUER = 8000;
++	constexpr const char* OWBK_TANK = "models/map_objects/kotor/koltotank.md3";
++
++	struct
++	{
++		bool an, blau;
++		int ab, bis, tank, von;
++		vec3_t pos, raus;
++		float yaw;
++	} owbk;
++
++	// how far a standing person can go from here in this direction
++	float OWBK_Platz(const vec3_t pos, const float yaw, const float weit)
++	{
++		const vec3_t mins = { -16, -16, -20 }, maxs = { 16, 16, 40 }, ang = { 0, yaw, 0 };
++		vec3_t fwd, ende;
++		AngleVectors(ang, fwd, nullptr, nullptr);
++		VectorMA(pos, weit, fwd, ende);
++		trace_t tr;
++		gi.trace(&tr, pos, mins, maxs, ende, 0, MASK_PLAYERSOLID, static_cast<EG2_Collision>(0), 0);
++		return tr.startsolid ? 0.0f : tr.fraction * weit;
++	}
++
++	int OWBK_TankSetzen(const vec3_t pos, const float yaw)
++	{
++		vec3_t mins, maxs;
++		if (!OWLD_Md3Groesse(OWBK_TANK, mins, maxs))
++		{
++			return 0;
++		}
++		vec3_t ort, unten;
++		VectorCopy(pos, unten);
++		unten[2] -= 100.0f;
++		trace_t tr;
++		gi.trace(&tr, pos, nullptr, nullptr, unten, ENTITYNUM_NONE, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
++		VectorCopy(tr.endpos, ort);
++		gentity_t* e = G_Spawn();
++		if (!e)
++		{
++			return 0;
++		}
++		e->classname = G_NewString("owbk_tank");
++		e->s.eType = ET_GENERAL;
++		e->s.modelindex = G_ModelIndex(OWBK_TANK);
++		e->contents = 0;
++		// the model reaches further back than forward: its glass stands over the origin
++		const vec3_t ang = { 0, yaw, 0 };
++		G_SetOrigin(e, ort);
++		G_SetAngles(e, ang);
++		e->s.constantLight = 60 | 170 << 8 | 210 << 16 | 45 << 24;
++		gi.linkentity(e);
++		return e->s.number;
++	}
++
++	void OWBK_Stellen(gentity_t* pl, const vec3_t pos, const float yaw)
++	{
++		vec3_t hin, ang = { 0, yaw, 0 };
++		VectorCopy(pos, hin);
++		TeleportPlayer(pl, hin, ang);
++		VectorClear(pl->client->ps.velocity);
++	}
++}
++
++bool OWBK_Laeuft()
++{
++	return owbk.an;
++}
++
++// begins where the player stands. false = switched off or no room: heal him at once
++bool OWBK_Start(gentity_t* pl)
++{
++	if (owbk.an || in_camera || !gi.cvar("ow_bacta", "1", CVAR_ARCHIVE)->integer)
++	{
++		return false;
++	}
++	float beste = 0.0f;
++	for (int i = 0; i < 8; i++)
++	{
++		const float yaw = AngleNormalize360(pl->client->ps.viewangles[YAW] + 45.0f * i);
++		const float w = OWBK_Platz(pl->currentOrigin, yaw, 230.0f);
++		if (w > beste + 1.0f)
++		{
++			beste = w;
++			owbk.yaw = yaw;
++		}
++	}
++	if (beste < 90.0f)
++	{
++		return false;
++	}
++	const vec3_t ang = { 0, owbk.yaw, 0 };
++	vec3_t fwd, rechts, kam, kam2, blick;
++	AngleVectors(ang, fwd, rechts, nullptr);
++	VectorCopy(pl->currentOrigin, owbk.pos);
++	VectorMA(owbk.pos, 80.0f, fwd, owbk.raus);
++	owbk.tank = OWBK_TankSetzen(owbk.pos, owbk.yaw);
++	owbk.pos[2] += owbk.tank ? 14.0f : 0.0f; // floating, not standing
++	OWBK_Stellen(pl, owbk.pos, owbk.yaw);
++	NPC_SetAnim(pl, SETANIM_BOTH, PM_HasAnimation(pl, BOTH_FLOAT1) ? BOTH_FLOAT1 : BOTH_STAND1,
++		SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD, 0);
++	pl->client->ps.legsAnimTimer = pl->client->ps.torsoAnimTimer = OWBK_DAUER + 500;
++	VectorMA(owbk.pos, beste - 20.0f, fwd, kam);
++	kam[2] += 26.0f;
++	VectorMA(owbk.pos, beste * 0.62f, fwd, kam2);
++	kam2[2] += 16.0f;
++	VectorSubtract(owbk.pos, kam, blick);
++	vec3_t kang;
++	blick[2] += 14.0f;
++	vectoangles(blick, kang);
++	CGCam_Enable();
++	CGCam_SetPosition(kam);
++	CGCam_SetAngles(kang);
++	CGCam_Move(kam2, static_cast<float>(OWBK_DAUER));
++	owbk.an = true;
++	owbk.blau = false;
++	owbk.ab = level.time;
++	owbk.bis = level.time + OWBK_DAUER;
++	owbk.von = pl->client->ps.stats[STAT_MAX_HEALTH] / 5;
++	owbk.von = owbk.von < 10 ? 10 : owbk.von;
++	pl->health = pl->client->ps.stats[STAT_HEALTH] = owbk.von;
++	vec4_t dunkel = { 0, 0, 0, 1 }, bacta = { 0.05f, 0.45f, 0.55f, 0.45f };
++	CGCam_Fade(dunkel, bacta, 1400.0f);
++	G_Sound(pl, G_SoundIndex("sound/items/use_bacta2.wav"));
++	return true;
++}
++
++// a map change or a loaded game in the middle of it
++void OWBK_MapInit()
++{
++	memset(&owbk, 0, sizeof owbk);
++}
++
++// every frame. true = the moment it ends
++bool OWBK_Frame(gentity_t* pl)
++{
++	if (!owbk.an)
++	{
++		return false;
++	}
++	const int max = pl->client->ps.stats[STAT_MAX_HEALTH] > 0 ? pl->client->ps.stats[STAT_MAX_HEALTH] : 100;
++	if (level.time < owbk.bis && in_camera)
++	{
++		const float t = static_cast<float>(level.time - owbk.ab) / OWBK_DAUER;
++		pl->health = pl->client->ps.stats[STAT_HEALTH] = owbk.von + static_cast<int>((max - owbk.von) * t);
++		vec3_t p;
++		VectorCopy(owbk.pos, p);
++		p[2] += owbk.tank ? 3.0f * sinf(level.time * 0.0016f) : 0.0f;
++		G_SetOrigin(pl, p);
++		VectorCopy(p, pl->client->ps.origin);
++		VectorClear(pl->client->ps.velocity);
++		gi.linkentity(pl);
++		if (!owbk.blau && t > 0.75f)
++		{
++			owbk.blau = true;
++			vec4_t bacta = { 0.05f, 0.45f, 0.55f, 0.45f }, klar = { 0, 0, 0, 0 };
++			CGCam_Fade(bacta, klar, 1700.0f);
++		}
++		return false;
++	}
++	owbk.an = false;
++	if (in_camera)
++	{
++		CGCam_Disable();
++	}
++	pl->client->ps.legsAnimTimer = pl->client->ps.torsoAnimTimer = 0;
++	OWBK_Stellen(pl, owbk.raus, owbk.yaw);
++	pl->health = pl->client->ps.stats[STAT_HEALTH] = max;
++	pl->client->ps.forcePower = pl->client->ps.forcePowerMax;
++	vec4_t klar = { 0, 0, 0, 0 };
++	CGCam_Fade(klar, klar, 100.0f);
++	return true;
++}
 diff --git a/code/game/g_openworld_crew.inc b/code/game/g_openworld_crew.inc
 new file mode 100644
 index 0000000..212d099
@@ -13669,10 +13893,10 @@ index 0000000..212d099
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..aac0c58
+index 0000000..655de29
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,3783 @@
+@@ -0,0 +1,3793 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -13723,6 +13947,8 @@ index 0000000..aac0c58
 +extern void OWC_AbschnittNeu();
 +extern void OWI_Befehl(const char* was); // v2.60 g_openworld_festung.inc
 +extern int OWI_Check(const char* was);
++extern bool OWRS_Befehl(const char* w1, const char* w2); // v2.62 g_openworld_raumschlacht.inc
++extern int OWRS_Check(const char* was);
 +extern void OWLB_Befehl(const char* w, int npc); // v2.60 g_openworld_laufbahn.inc
 +extern int OWLB_Check(const char* w, int npc);
 +extern const char* OWLB_Knoten(const char* fig, int npc);
@@ -14476,6 +14702,10 @@ index 0000000..aac0c58
 +					{
 +						r = OWI_Check(arg); // v2.60: "braucht festung wartet|an|aus"
 +					}
++					else if (!Q_stricmp(what, "flug"))
++					{
++						r = OWRS_Check(arg); // v2.62: frei, laeuft, moff, siege, verluste
++					}
 +					else if (!Q_stricmp(what, "crew"))
 +					{
 +						r = OWCR_Check(arg, owd_npc); // v2.61
@@ -14698,6 +14928,10 @@ index 0000000..aac0c58
 +				{
 +					OWD_Feedback(r);
 +				}
++			}
++			else if (OWRS_Befehl(w1, w2))
++			{
++				// v2.62: ort, schlacht, schiffe
 +			}
 +			else if (!Q_stricmp(w1, "festung"))
 +			{
@@ -15255,7 +15489,7 @@ index 0000000..aac0c58
 +		{
 +			// v2.37 (Joel 9.12.): after Order 66 the same people speak darker; Coruscant celebrates the Empire.
 +			// "anrede o66_STIL" (how they treat you), "anrede o66cor" (Coruscant), "anrede o66" (everywhere else).
-+			static const char* cor[] = { "corheights2", "2010_16", "2010_16a", "CoruscantStreets", "dex_club",
++			static const char* cor[] = { "corheights2", "spice", "bacrana", "2010_16", "2010_16a", "CoruscantStreets", "dex_club",
 +				"EpIIIPalpatineRooftopFinalMap2", "md_ch_palp", "duel_coruscantcity", "duel_coruscantlp", "duel_senate",
 +				"duel_office", "duel_jeditemple", "duel_jt_garden", "duel_jt_outside", "duel_jt_training", "duel_jt_tfu" };
 +			bool coruscant = false;
@@ -20361,10 +20595,10 @@ index 0000000..16c9b9c
 +}
 diff --git a/code/game/g_openworld_film.inc b/code/game/g_openworld_film.inc
 new file mode 100644
-index 0000000..743a6d6
+index 0000000..c0de128
 --- /dev/null
 +++ b/code/game/g_openworld_film.inc
-@@ -0,0 +1,571 @@
+@@ -0,0 +1,587 @@
 +// ======================================================================
 +// v2.49 (Joel 17.12.2026, Expertenrunde 14/15, P1): FILM-GEFUEHL + STABILITAET
 +// Included at the end of g_openworld_dialog.cpp (game + cgame are one module in single player).
@@ -20522,6 +20756,22 @@ index 0000000..743a6d6
 +	if (!karte || !karte[0])
 +	{
 +		return;
++	}
++	const auto da = [](const char* k)
++	{
++		return gi.FS_ReadFile(va("maps/%s.bsp", k), nullptr) > 0;
++	};
++	if (!Q_stricmp(karte, "corheights2") && da("spice"))
++	{
++		karte = "spice"; // v2.62: Coruscant Heights moved
++	}
++	for (const char* k : { "spice", "venator", "acclamator_bridge", "ffa_45", "chasm", "bacrana", "ffa_44", "carrack" })
++	{
++		if (!Q_stricmp(k, karte) && !da(k))
++		{
++			OW_Holonetz(va("^3NAVICOMPUTER:^7 Die Karte %s ist nicht installiert. Sie liegt im Karten-Paket zu v2.62.", karte));
++			return; // the map change would end in the main menu
++		}
 +	}
 +	gi.cvar_set("ow_landung_jetzt", "1"); // v2.53: the ship lands on the next map (g_openworld_landung.inc)
 +	if (!OWF_Cvar("ow_hyperraum", "1")->integer || owf_hyper)
@@ -23698,10 +23948,10 @@ index 0000000..6c1e4a7
 +}
 diff --git a/code/game/g_openworld_kontrollpunkt.inc b/code/game/g_openworld_kontrollpunkt.inc
 new file mode 100644
-index 0000000..240ad57
+index 0000000..9299571
 --- /dev/null
 +++ b/code/game/g_openworld_kontrollpunkt.inc
-@@ -0,0 +1,819 @@
+@@ -0,0 +1,828 @@
 +// ======================================================================
 +// v2.59 (Joel 22.12.2026): KONTROLLPUNKTE + KRANKENSTATION + EINMAL-REGEL.
 +// Included at the end of g_openworld.cpp (same unit: level, fixed figures, scenes, prison).
@@ -24320,6 +24570,7 @@ index 0000000..240ad57
 +// OW_Init, after the map's lists
 +void OWC_MapInit()
 +{
++	OWBK_MapInit();
 +	owc_da = owc_merken = owc_fest_da = owc_god = false;
 +	owc_phase = OWC_AUS;
 +	owc_next = owc_um = owc_schutz_bis = owc_schon_bis = owc_freunde_um = 0;
@@ -24368,6 +24619,10 @@ index 0000000..240ad57
 +	if (!pl->inuse || !pl->client)
 +	{
 +		return;
++	}
++	if (OWBK_Frame(pl) && owc_klinik_hier)
++	{
++		OW_Holonetz("KRANKENSTATION: Du lebst. Der Sanitaeter bringt dich zurueck, wenn du willst.");
 +	}
 +	if (owc_phase == OWC_FAELLT && level.time >= owc_um)
 +	{
@@ -24430,9 +24685,13 @@ index 0000000..240ad57
 +			TeleportPlayer(pl, owc_klinik_pos, ang);
 +		}
 +		OWC_Heilen(pl);
-+		OWC_Blende(false, 1500);
 +		owc_schon_bis = level.time + 60000;
 +		OWO_TitelPub(va("^3%s", owc_klinik_name));
++		if (OWBK_Start(pl)) // v2.62: first the tank
++		{
++			return;
++		}
++		OWC_Blende(false, 1500);
 +		OW_Holonetz("KRANKENSTATION: Du lebst. Der Sanitaeter bringt dich zurueck, wenn du willst.");
 +		return;
 +	}
@@ -31163,10 +31422,10 @@ index 0000000..de8bc6b
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..7022df9
+index 0000000..39398bd
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,8073 @@
+@@ -0,0 +1,8090 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -31630,7 +31889,13 @@ index 0000000..7022df9
 +		} names[] = {
 +			{ "ffa_ns_streets", "Nar Shaddaa: Strassen [Sternkarte 3: Unterwelt]" },
 +			{ "ffa_ns_hideout", "Nar Shaddaa: Versteck [Sternkarte 3: Unterwelt]" },
-+			{ "corheights2", "Coruscant Heights [Sternkarte 1: Kernwelten]" },
++			{ "spice", "Coruscant Heights [Sternkarte 1: Kernwelten]" }, // v2.62: the new Heights (was corheights2)
++			{ "bacrana", "Coruscant Heights: Nightlife [Sternkarte 1: Kernwelten]" },
++			{ "corheights2", "Coruscant: Alte Hoehenstadt [Sternkarte 1: Kernwelten]" },
++			{ "venator", "Venator [Sternkarte: Flotte]" },
++			{ "acclamator_bridge", "Einsatzbruecke [Sternkarte: Flotte]" },
++			{ "ffa_45", "Star Trap [Sternkarte: Flotte]" },
++			{ "chasm", "Gulf of Souls [Sternkarte: Aeusserer Rand]" },
 +			{ "2010_16", "Coruscant: Unterwelt (Nacht) [Sternkarte 1: Kernwelten]" },
 +			{ "2010_16a", "Coruscant: Unterwelt (Tag) [Sternkarte 1: Kernwelten]" },
 +			{ "tatooine_rpg", "Tatooine RPG [Sternkarte 2: Tatooine]" },
@@ -31689,8 +31954,7 @@ index 0000000..7022df9
 +			{ "(x-sith)TEMPLE_v4", "Korriban: Sith-Tempel [Sternkarte 4: Jedi und Sith]" },
 +			{ "korriban_holdout", "Korriban: Verlassene Festung [Sternkarte 4: Jedi und Sith]" },
 +			{ "duel_korriban_sith_academy", "Korriban: Akademie (Movie Duels) [Sternkarte 4: Jedi und Sith]" },
-+			{ "bacrana", "Bacrana [Sternkarte 3: Unterwelt]" },
-+			{ "ffa_44", "Dark Spiral [Sternkarte 3: Unterwelt]" },
++			{ "ffa_44", "Dark Spiral [Sternkarte: Flotte]" },
 +			{ "yt2000e", "YT-2000 [Sternkarte 3: Unterwelt]" },
 +			{ "duel_geonosis_battle", "Geonosis: Schlachtfeld [Sternkarte 5: Klonkriege]" },
 +			{ "duel_geonosis_arena", "Geonosis: Arena [Sternkarte 5: Klonkriege]" },
@@ -31994,6 +32258,14 @@ index 0000000..7022df9
 +		if (len <= 0 || !buf)
 +		{
 +			return;
++		}
++		// v2.62: Coruscant Heights moved to the map spice. Joel's own quests.txt still names the old one and stays untouched
++		if (gi.FS_ReadFile("maps/spice.bsp", nullptr) > 0)
++		{
++			for (char* a = strstr(buf, "corheights2"); a; a = strstr(a, "corheights2"))
++			{
++				memcpy(a, "spice      ", 11);
++			}
 +		}
 +		owq_quest_t* q = nullptr;
 +		const char* p = buf;
@@ -32354,6 +32626,7 @@ index 0000000..7022df9
 +		OWQ_LoadFile("openworld/quests_raven.txt"); // v2.42 authored missions (in the pk3)
 +		OWQ_LoadFile("openworld/quests_kartelle.txt"); // v2.46 Unterwelt: 10 cartels x (10 ranks + boss)
 +		OWQ_LoadFile("openworld/quests_crew.txt"); // v2.61 the crew
++		OWQ_LoadFile("openworld/quests_basen.txt"); // v2.62 Imperiale Basen
 +		OWQ_LoadFile("openworld/quests_abschnitte.txt"); // v2.59 sections for the quests of quests.txt
 +		OWQ_LevelAnmelden(); // v2.39
 +		gi.Printf("[OpenWorld] Quests: %d geladen, %d Einsaetze, %d Szenen\n", owq_num, owq_num_lvl, owq_num_sz);
@@ -32394,7 +32667,7 @@ index 0000000..7022df9
 +	const char* owb_taten[] = { "Gewuerzschmuggler", "Schuldner der Hutten", "Waffenschieber", "Dieb", "Betrueger",
 +		"Verraeter", "Swoop-Bandit", "Wettbetrueger", "Fluechtiger Pilot", "Erpresser" };
 +	const char* owb_karten[] = { "ffa_ns_streets", "ffa_ns_hideout", "duel_mos_espa", "tatooine_rpg", "2010_16", "2010_16a",
-+		"corheights2", "duel_tatooine_outpost" };
++		"spice", "duel_tatooine_outpost" };
 +	const int owb_karten_ab_rang[] = { 0, 0, 1, 1, 2, 2, 3, 3 };
 +
 +	struct owb_info_t
@@ -32517,7 +32790,7 @@ index 0000000..7022df9
 +		int pools, eras;
 +	};
 +	const owe_karte_t owe_karten[] = {
-+		{ "ffa_ns_streets", K_STADT, 7 }, { "ffa_ns_hideout", K_STADT | K_VERSTECK, 7 }, { "corheights2", K_STADT, 7 },
++		{ "ffa_ns_streets", K_STADT, 7 }, { "ffa_ns_hideout", K_STADT | K_VERSTECK, 7 }, { "spice", K_STADT, 7 },
 +		{ "2010_16", K_STADT | K_VERSTECK, 7 }, { "2010_16a", K_STADT | K_VERSTECK, 7 }, { "CoruscantStreets", K_STADT, 7 },
 +		{ "dex_club", K_STADT, 7 }, { "bridgestreet_tcl", K_STADT, 7 }, { "cwtp", K_STADT | K_VERSTECK, 7 },
 +		{ "alzoc3", K_STADT, 7 }, { "tatooine_rpg", K_STADT, 7 }, { "duel_mos_espa", K_STADT, 7 },
@@ -32527,7 +32800,7 @@ index 0000000..7022df9
 +		{ "jedhacity", K_STADT | K_VERSTECK, 6 }, { "duel_jedhacity", K_STADT | K_VERSTECK, 6 }, { "duel_mandalore", K_STADT, 7 },
 +		{ "duel_mandalore_night", K_STADT, 7 }, { "duel_theed", K_STADT, 7 }, { "cavrilhu", K_STADT | K_REB, 7 },
 +		{ "Taris_RP", K_STADT, 7 }, { "duel_tatooine_outpost", K_WILD, 7 }, { "JKG_Jawa_Fortress", K_WILD, 7 },
-+		{ "duel_tusken", K_WILD, 7 }, { "duel_lars_homestead_day", K_WILD | K_VERSTECK, 6 }, { "bacrana", K_WILD | K_VERSTECK, 7 },
++		{ "duel_tusken", K_WILD, 7 }, { "duel_lars_homestead_day", K_WILD | K_VERSTECK, 6 }, { "bacrana", K_STADT | K_VERSTECK, 7 },
 +		{ "mp/ffa_ilum", K_WILD, 7 }, { "JKG_Mos_Eisley_Arena", K_STADT, 7 },
 +		{ "duel_geonosis_battle", K_KK, 1 }, { "duel_geonosis_hangar", K_KK, 1 }, { "duel_kamino", K_KK, 1 },
 +		{ "duel_tradefed", K_KK, 1 }, { "duel_onderon_palace", K_KK | K_STADT, 1 },
@@ -32547,7 +32820,7 @@ index 0000000..7022df9
 +	enum { P_NS = 0, P_COR, P_CRL, P_TAT, P_BES, P_JED, P_MAN, P_GEO, P_IMPF, P_KOR, P_HOTH };
 +	const owe_planet_t owe_planeten[] = {
 +		{ "Nar Shaddaa", "Der Schmugglermond", "ffa_ns_streets|ffa_ns_hideout" },
-+		{ "Coruscant", "Die Stadt ohne Himmel", "CoruscantStreets|dex_club|corheights2|2010_16|2010_16a" },
++		{ "Coruscant", "Die Stadt ohne Himmel", "CoruscantStreets|dex_club|spice|bacrana|2010_16|2010_16a" },
 +		{ "Corellia", "Werften und Gassen", "bridgestreet_tcl|cwtp|alzoc3" },
 +		{ "Tatooine", "Sand und Schatten", "tatooine_rpg|duel_mos_espa|mos_eisley_trap_v1|SJC_JKG_PREVIEW|tatooine_nights_v2|"
 +			"ff_tatooine_v1|duel_tatooine_outpost|JKG_Jawa_Fortress|duel_tusken|duel_lars_homestead_day|JKG_Mos_Eisley_Arena" },
@@ -32656,7 +32929,7 @@ index 0000000..7022df9
 +		{
 +			return types;
 +		}
-+		static const char* const cor[] = { "CoruscantStreets", "dex_club", "corheights2", "2010_16", "2010_16a",
++		static const char* const cor[] = { "CoruscantStreets", "dex_club", "corheights2", "spice", "bacrana", "2010_16", "2010_16a",
 +			"EpIIIPalpatineRooftopFinalMap2", "md_ch_palp", "duel_office", "duel_senate", "duel_coruscantcity",
 +			"duel_coruscantlp", "duel_jeditemple", "duel_jt_garden", "duel_jt_outside", "duel_jt_training", "duel_jt_tfu" };
 +		for (const char* m : cor)
@@ -32755,7 +33028,7 @@ index 0000000..7022df9
 +		owe_tpl_t tpl;
 +	};
 +	const owe_finale_t owe_finale[] = {
-+		{ 7, 1, "corheights2", { 7, 1, OWE_FALLE, "Der Senator auf der Gehaltsliste",
++		{ 7, 1, "spice", { 7, 1, OWE_FALLE, "Der Senator auf der Gehaltsliste",
 +			"Vizekoenig Gunray laesst ausrichten: Ein Senator der Republik steht auf unserer Gehaltsliste. Bring ihm das Geld "
 +			"persoenlich, in Coruscant Heights. Kein Klon darf dich sehen. *hust*",
 +			"Bestechlicher Senator", "$senator|human_merc_key|Merchant", "keine", "md_clo_red_player", "republik", 3, K_STADT, nullptr } },
@@ -32813,7 +33086,7 @@ index 0000000..7022df9
 +		{ 5, 2, "duel_korriban_sith_academy", { 5, 1, OWE_BERGEN, "Die Holocron-Jagd",
 +			"Grabraeuber haben in der Akademie von Korriban ein Sith-Holocron gefunden. Nimm es ihnen ab.",
 +			"Grabraeuber", "Weequay|Trandoshan|human_merc", "bande", OWE_SCHLAEGER, "bande", 3, K_SITH, "Sith-Holocron" } },
-+		{ 5, 3, "corheights2", { 5, 1, OWE_AUS, "Der Jedi-Beschuetzer",
++		{ 5, 3, "spice", { 5, 1, OWE_AUS, "Der Jedi-Beschuetzer",
 +			"Ein Jedi-Ritter bewacht einen Senator, der zu viel ueber meine Plaene weiss. Der Jedi muss fallen.",
 +			"Jedi-Ritter", OWE_JEDI, "jedi", "md_clo_red_player", "republik", 2, K_STADT, nullptr } },
 +		{ 5, 1, "jedhacity", { 5, 6, OWE_AUS, "Der Ueberlebende von Jedha",
@@ -39232,7 +39505,10 @@ index 0000000..7022df9
 +			if (!Q_stricmp(owq[i].figs[f].name, fig))
 +			{
 +				const int v = OWQ_Val(owq[i].name);
-+				return v > 0 && v < 100 ? v : 0;
++				if (v > 0 && v < 100)
++				{
++					return v; // v2.62: he may stand in several quests, the running one counts
++				}
 +			}
 +		}
 +	}
@@ -40036,6 +40312,1038 @@ index 0000000..2ca2893
 +		OW_Holonetz("^3RAUMHAFEN:^7 Du kaperst eine Faehre. Die Sicherheit hat dein Gesicht.");
 +		OWRH_Fahre("Durchbruch");
 +	}
++}
+diff --git a/code/game/g_openworld_raumschlacht.inc b/code/game/g_openworld_raumschlacht.inc
+new file mode 100644
+index 0000000..05ed675
+--- /dev/null
++++ b/code/game/g_openworld_raumschlacht.inc
+@@ -0,0 +1,1026 @@
++// ======================================================================
++// v2.62 IMPERIALE BASEN: the Venator as a station, its bridge, and flying in a space battle (Joel 23.12.2026: "eine mit
++// Fliegern", "venator als raumstation fuer jedi und klone", "Bruecke als Hub"; the carrack is his ship once he is a Moff).
++//
++// - Places: "ort WORT" in a dialogue takes him there (dark, set down, light), on another map with the hyperspace jump.
++//   venator is several decks joined by scripted lifts, so nobody has to look for the hangar.
++// - Battle: openworld/raumschlacht.txt. It waits until he sits in a fighter and is out of the hangar, then the waves come
++//   (never more than 5 enemies in the air). The MP map's ships have no side ("teamuser"), so its own droid fighters never
++//   got pilots; the ones made here have a side and AI_Fighter.cpp flies them along shiproutes/venator.route.
++// - Shot down: he does not die (killRiderOnDeath in the .veh files), he floats in the bacta tank of the sick bay (g_openworld_bacta.inc) and can start again.
++// - The map's turrets take the player for the enemy (MP team 2 is the Venator's): put right here, by their place.
++// - Moff: enough orders of the Empire make him one, then the carrack is his.
++// Cvars: ow_ort_an (where he arrives, one journey), ow_moff (for the star map), ow_flug_haerte (damage his ship takes, percent).
++// Included at the end of g_openworld.cpp.
++// ======================================================================
++
++extern int OWQ_WertVon(const char* quest);
++extern bool OWF_ReistSchon();
++extern int BG_VehicleGetIndex(const char* vehicle_name);
++extern void G_FighterAI_VehicleSpawned(const gentity_t* spawner, gentity_t* veh);
++extern void NPC_VehicleSpawnUse(gentity_t* self, gentity_t* other, gentity_t* activator);
++
++#define OWRS_KARTE "venator"
++
++namespace
++{
++	struct owrs_ort_t
++	{
++		const char* wort;
++		const char* karte;
++		vec3_t pos;
++		float yaw;
++		const char* titel;
++	};
++	// measured in the BSPs (player box 15/40, free on all sides)
++	const owrs_ort_t owrs_orte[] = {
++		{ "venator", OWRS_KARTE, { -32, 36, 9 }, 90, "Venator, Bruecke" },
++		{ "hangar", OWRS_KARTE, { -3000, 3600, -7423 }, 180, "Venator, Haupthangar" },
++		{ "messe", OWRS_KARTE, { -3500, 700, -7310 }, 180, "Venator, Messe" },
++		{ "klinik", OWRS_KARTE, { -1838, 1683, -7309 }, 90, "Venator, Krankenstation" }, // the closed room off the main corridor
++		{ "deck", OWRS_KARTE, { -100, -1100, -7334 }, 180, "Venator, Mannschaftsdeck" },
++		{ "lage", "acclamator_bridge", { 8, -48, 61 }, 90, "Einsatzbruecke" },
++		{ "carrack", "carrack", { 176, 277, 33 }, 270, "Dein Carrack-Kreuzer" },
++	};
++
++	// the ships he can take: the map's own spawners (count -1: they can make another one)
++	const char* const owrs_schiffe[] = { "t8", "t37", "t26", "t38" };
++
++	constexpr int OWRS_PUNKTE = 48;
++	constexpr int OWRS_FEINDE = 5;
++	constexpr int OWRS_SAETZE = 24;
++	constexpr int OWRS_MOFF_AB = 12; // orders and missions for the Empire
++
++	enum { RS_AUS, RS_WARTET, RS_KAMPF, RS_PAUSE, RS_SIEG };
++
++	struct
++	{
++		int phase;
++		char name[32], titel[64], typ[160], fluegel_typ[96], quest[32];
++		int q_ab, q_zu;          // runs while the quest is at q_ab, sets it to q_zu
++		int wellen[8], n_wellen, welle;
++		int fluegel, lohn;
++		int um;                  // next step
++		int zu_starten;          // enemies of this wave still to come
++		int feind[OWRS_FEINDE];
++		int abschuesse, versuche;
++		bool endlos, gesagt;
++	} owrs;
++
++	struct owrs_satz_t
++	{
++		char wann[16], wer[40], text[240];
++	};
++	owrs_satz_t owrs_saetze[OWRS_SAETZE];
++	int owrs_n_saetze = 0;
++
++	vec3_t owrs_punkt[OWRS_PUNKTE];
++	int owrs_n_punkte = 0;
++
++	int owrs_next = 0;
++	int owrs_reise = -1;         // place he is being taken to (index), and when
++	int owrs_reise_um = 0;
++	bool owrs_dunkel = false;
++	bool owrs_abgeschossen = false;
++	bool owrs_bacta = false;     // the next place is the tank
++	bool owrs_schutz = false;    // takedamage switched off by us
++	int owrs_schutz_bis = 0;
++	int owrs_auto_um = 0;        // look for a battle of a running quest
++
++	void OWRS_Titel(const char* text)
++	{
++		gi.SendServerCommand(0, va("cp \"%s\"", text));
++	}
++
++	bool OWRS_Hier()
++	{
++		return !Q_stricmp(level.mapname, OWRS_KARTE);
++	}
++
++	gentity_t* OWRS_Schiff(const gentity_t* pl)
++	{
++		const int n = pl->client->ps.m_iVehicleNum;
++		if (n <= 0 || n >= ENTITYNUM_WORLD)
++		{
++			return nullptr;
++		}
++		gentity_t* v = &g_entities[n];
++		return v->inuse && v->client && v->m_pVehicle && v->m_pVehicle->m_pVehicleInfo &&
++			v->m_pVehicle->m_pVehicleInfo->type == VH_FIGHTER ? v : nullptr;
++	}
++
++	// out of the hangar: past its opening, or clearly above or below the ship's belly
++	bool OWRS_Draussen(const vec3_t p)
++	{
++		return p[0] < -5600.0f || p[0] > 7500.0f || p[2] > -5000.0f || p[1] > 12000.0f || p[1] < -9500.0f;
++	}
++
++	void OWRS_Text(char* aus, const int groesse, const char* von)
++	{
++		while (*von == ' ' || *von == '\t')
++		{
++			von++;
++		}
++		Q_strncpyz(aus, von, groesse);
++		for (int i = static_cast<int>(strlen(aus)) - 1; i >= 0 && (aus[i] == ' ' || aus[i] == '\t'); i--)
++		{
++			aus[i] = 0;
++		}
++	}
++
++	// says one of the lines for this moment. false = there is none
++	bool OWRS_Sagen(const char* wann)
++	{
++		int n = 0, wahl = -1;
++		for (int i = 0; i < owrs_n_saetze; i++)
++		{
++			if (!Q_stricmp(owrs_saetze[i].wann, wann) && Q_irand(1, ++n) == 1)
++			{
++				wahl = i;
++			}
++		}
++		if (wahl < 0)
++		{
++			return false;
++		}
++		OW_Holonetz(va("^3%s:^7 %s", owrs_saetze[wahl].wer, owrs_saetze[wahl].text));
++		return true;
++	}
++
++	// raumschlacht.txt: the block "schlacht NAME". Without a name: the block whose quest is at its goal now.
++	bool OWRS_Lesen(const char* name)
++	{
++		char* buf = nullptr;
++		gi.FS_ReadFile("openworld/raumschlacht.txt", reinterpret_cast<void**>(&buf));
++		if (!buf)
++		{
++			return false;
++		}
++		const char* zeit = OW_EraBit() == 1 ? "klonkriege" : OW_EraBit() == 2 ? "order66" : "imperium";
++		bool gefunden = false, fertig = false;
++		memset(&owrs, 0, sizeof owrs);
++		owrs_n_saetze = 0;
++		const auto passt = [&]()
++		{
++			if (!owrs.name[0])
++			{
++				return false;
++			}
++			if (name && name[0])
++			{
++				return !Q_stricmp(name, owrs.name);
++			}
++			return owrs.quest[0] && OWQ_WertVon(owrs.quest) == owrs.q_ab;
++		};
++		for (const char* p = buf; *p && !fertig;)
++		{
++			char z[400];
++			int l = 0;
++			while (*p && *p != '\n')
++			{
++				if (*p != '\r' && l < static_cast<int>(sizeof z) - 1)
++				{
++					z[l++] = *p;
++				}
++				p++;
++			}
++			z[l] = 0;
++			p += *p ? 1 : 0;
++			char w1[24] = { 0 }, w2[160] = { 0 };
++			if (z[0] == '#' || sscanf(z, "%23s %159s", w1, w2) < 1)
++			{
++				continue;
++			}
++			if (!Q_stricmp(w1, "schlacht"))
++			{
++				if (passt())
++				{
++					fertig = true;
++					break;
++				}
++				memset(&owrs, 0, sizeof owrs);
++				owrs_n_saetze = 0;
++				Q_strncpyz(owrs.name, w2, sizeof owrs.name);
++			}
++			else if (!Q_stricmp(w1, "titel"))
++			{
++				OWRS_Text(owrs.titel, sizeof owrs.titel, z + 5);
++			}
++			else if (!Q_stricmp(w1, "wellen"))
++			{
++				owrs.n_wellen = 0;
++				int a[8] = { 0 };
++				const int n = sscanf(z, "%*s %d %d %d %d %d %d %d %d", &a[0], &a[1], &a[2], &a[3], &a[4], &a[5], &a[6], &a[7]);
++				for (int i = 0; i < n; i++)
++				{
++					owrs.wellen[owrs.n_wellen++] = a[i] < 1 ? 1 : a[i] > 8 ? 8 : a[i];
++				}
++			}
++			else if (!Q_stricmp(w1, "endlos"))
++			{
++				owrs.endlos = true;
++			}
++			else if (!Q_stricmp(w1, "typ"))
++			{
++				Q_strncpyz(owrs.typ, w2, sizeof owrs.typ);
++			}
++			else if (!Q_stricmp(w1, "fluegel"))
++			{
++				sscanf(z, "%*s %d %95s", &owrs.fluegel, owrs.fluegel_typ);
++			}
++			else if (!Q_stricmp(w1, "lohn"))
++			{
++				owrs.lohn = atoi(w2);
++			}
++			else if (!Q_stricmp(w1, "quest"))
++			{
++				sscanf(z, "%*s %31s %d %d", owrs.quest, &owrs.q_ab, &owrs.q_zu);
++			}
++			else if (!Q_stricmp(w1, "sag") && owrs_n_saetze < OWRS_SAETZE)
++			{
++				// sag WANN [AERA] | SPRECHER | TEXT
++				char aera[16] = { 0 };
++				char* b1 = strchr(z, '|');
++				char* b2 = b1 ? strchr(b1 + 1, '|') : nullptr;
++				if (!b2)
++				{
++					continue;
++				}
++				*b1++ = 0;
++				*b2++ = 0;
++				if (sscanf(z, "%*s %*s %15s", aera) == 1 && Q_stricmp(aera, zeit) &&
++					(Q_stricmp(aera, "spaeter") || OW_EraBit() == 1))
++				{
++					continue;
++				}
++				owrs_satz_t& s = owrs_saetze[owrs_n_saetze++];
++				Q_strncpyz(s.wann, w2, sizeof s.wann);
++				OWRS_Text(s.wer, sizeof s.wer, b1);
++				OWRS_Text(s.text, sizeof s.text, b2);
++			}
++		}
++		gi.FS_FreeFile(buf);
++		gefunden = fertig || passt();
++		if (!gefunden || !owrs.n_wellen || !owrs.typ[0])
++		{
++			memset(&owrs, 0, sizeof owrs);
++			owrs_n_saetze = 0;
++			return false;
++		}
++		for (int& f : owrs.feind)
++		{
++			f = -1;
++		}
++		return true;
++	}
++
++	void OWRS_PunkteLesen()
++	{
++		owrs_n_punkte = 0;
++		char* buf = nullptr;
++		gi.FS_ReadFile("shiproutes/" OWRS_KARTE ".route", reinterpret_cast<void**>(&buf));
++		if (!buf)
++		{
++			return;
++		}
++		for (const char* p = buf; p && *p && owrs_n_punkte < OWRS_PUNKTE;)
++		{
++			vec3_t v;
++			if (p[0] != '/' && sscanf(p, "%f %f %f", &v[0], &v[1], &v[2]) == 3)
++			{
++				VectorCopy(v, owrs_punkt[owrs_n_punkte]);
++				owrs_n_punkte++;
++			}
++			p = strchr(p, '\n');
++			p += p ? 1 : 0;
++		}
++		gi.FS_FreeFile(buf);
++	}
++
++	// the type to use out of "a|b|c"
++	const char* OWRS_Typ(const char* alts)
++	{
++		static char t[8][64];
++		int n = 0;
++		char copy[160];
++		Q_strncpyz(copy, alts, sizeof copy);
++		for (char* s = copy; s && *s && n < 8;)
++		{
++			char* b = strchr(s, '|');
++			if (b)
++			{
++				*b++ = 0;
++			}
++			if (OW_NpcExists(s))
++			{
++				Q_strncpyz(t[n++], s, sizeof t[0]);
++			}
++			s = b;
++		}
++		return n ? t[Q_irand(0, n - 1)] : "";
++	}
++
++	bool OWRS_Frei(const vec3_t p)
++	{
++		const vec3_t mins = { -200, -200, -120 }, maxs = { 200, 200, 120 };
++		trace_t tr;
++		gi.trace(&tr, p, mins, maxs, p, ENTITYNUM_NONE, MASK_SOLID | CONTENTS_BODY, static_cast<EG2_Collision>(0), 0);
++		return !tr.startsolid && !tr.allsolid;
++	}
++
++	// a fighter in the air with a pilot of this side
++	int OWRS_Jaeger(const char* typ, const team_t team, const vec3_t pos, const vec3_t blick_auf)
++	{
++		if (!typ[0] || !OWRS_Frei(pos))
++		{
++			return -1;
++		}
++		gentity_t* s = G_Spawn();
++		if (!s)
++		{
++			return -1;
++		}
++		vec3_t dir, ang;
++		VectorSubtract(blick_auf, pos, dir);
++		vectoangles(dir, ang);
++		s->classname = "NPC_Vehicle";
++		s->NPC_type = G_NewString(typ);
++		s->count = -1;
++		s->noDamageTeam = team;
++		VectorCopy(pos, s->s.origin);
++		G_SetOrigin(s, pos);
++		s->s.angles[YAW] = ang[YAW];
++		G_SetAngles(s, s->s.angles);
++		gi.linkentity(s);
++		gentity_t* v = NPC_Spawn_Do(s, qtrue);
++		if (!v || !v->client || !v->m_pVehicle || !v->NPC)
++		{
++			G_FreeEntity(s);
++			return -1;
++		}
++		v->s.angles[YAW] = ang[YAW];
++		v->NPC->behaviorState = BS_CINEMATIC;
++		G_FighterAI_VehicleSpawned(s, v);
++		G_FreeEntity(s);
++		if (team == TEAM_ENEMY)
++		{
++			// the .veh values are for a match of players: 3000 points and more. Here about three good bursts
++			const int k = g_spskill ? g_spskill->integer : 1;
++			v->m_pVehicle->m_iArmor = 800 + 250 * k;
++			v->health = v->client->ps.stats[STAT_HEALTH] = v->m_pVehicle->m_iArmor;
++			v->m_pVehicle->m_iShields = v->client->ps.stats[STAT_ARMOR] = 200 + 100 * k;
++		}
++		if (!v->m_pVehicle->m_pPilot)
++		{
++			// nobody to fly it (g_spaceBattle 0, too many already): it would only hang there
++			G_FreeEntity(v);
++			return -1;
++		}
++		return v->s.number;
++	}
++
++	bool OWRS_Fliegt(const int n)
++	{
++		return n > 0 && g_entities[n].inuse && g_entities[n].client && g_entities[n].m_pVehicle && g_entities[n].health > 0 &&
++			g_entities[n].m_pVehicle->m_iArmor > 0 && g_entities[n].m_pVehicle->m_pPilot && g_entities[n].m_pVehicle->m_pPilot->health > 0;
++	}
++
++	int OWRS_FeindeDa()
++	{
++		int n = 0;
++		for (const int f : owrs.feind)
++		{
++			n += OWRS_Fliegt(f) ? 1 : 0;
++		}
++		return n;
++	}
++
++	int OWRS_FluegelDa()
++	{
++		int n = 0;
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			if (OWRS_Fliegt(i) && g_entities[i].m_pVehicle->m_pPilot->s.number > 0 &&
++				g_entities[i].m_pVehicle->m_pPilot->client->playerTeam == TEAM_PLAYER)
++			{
++				n++;
++			}
++		}
++		return n;
++	}
++
++	// one enemy of the wave: at a route point not too near and not too far, best in front of him
++	bool OWRS_FeindKommt(const gentity_t* schiff)
++	{
++		int frei = -1;
++		for (int i = 0; i < OWRS_FEINDE; i++)
++		{
++			if (!OWRS_Fliegt(owrs.feind[i]))
++			{
++				frei = i;
++			}
++		}
++		if (frei < 0)
++		{
++			return false;
++		}
++		vec3_t vorn;
++		AngleVectors(schiff->m_pVehicle->m_vOrientation, vorn, nullptr, nullptr);
++		int best = -1;
++		float wert = -1.0e30f;
++		for (int i = 0; i < owrs_n_punkte; i++)
++		{
++			vec3_t d;
++			VectorSubtract(owrs_punkt[i], schiff->currentOrigin, d);
++			const float w = VectorNormalize(d);
++			if (w < 6000.0f || w > 19000.0f)
++			{
++				continue;
++			}
++			const float g = DotProduct(d, vorn) * 4000.0f - w * 0.3f + Q_flrand(0.0f, 3000.0f);
++			if (g > wert)
++			{
++				wert = g;
++				best = i;
++			}
++		}
++		if (best < 0)
++		{
++			return false;
++		}
++		vec3_t pos;
++		VectorCopy(owrs_punkt[best], pos);
++		pos[1] += Q_flrand(-500.0f, 500.0f);
++		pos[2] += Q_flrand(-300.0f, 300.0f);
++		const int n = OWRS_Jaeger(OWRS_Typ(owrs.typ), TEAM_ENEMY, pos, schiff->currentOrigin);
++		if (n < 0)
++		{
++			return false;
++		}
++		owrs.feind[frei] = n;
++		return true;
++	}
++
++	// ships in the hangar: where the map's button would make one, if the place is empty
++	void OWRS_SchiffeBereit()
++	{
++		for (const char* t : owrs_schiffe)
++		{
++			gentity_t* s = G_Find(nullptr, FOFS(targetname), t);
++			while (s && (!s->classname || Q_stricmp(s->classname, "NPC_Vehicle")))
++			{
++				s = G_Find(s, FOFS(targetname), t);
++			}
++			if (!s || !s->NPC_type || !OW_NpcExists(s->NPC_type))
++			{
++				continue;
++			}
++			bool belegt = false;
++			for (int i = MAX_CLIENTS; i < globals.num_entities && !belegt; i++)
++			{
++				const gentity_t* v = &g_entities[i];
++				belegt = v->inuse && v->client && v->m_pVehicle && v->health > 0 && Distance(v->currentOrigin, s->currentOrigin) < 400.0f;
++			}
++			if (!belegt)
++			{
++				NPC_VehicleSpawnUse(s, s, s);
++			}
++		}
++	}
++
++	void OWRS_AllesWeg(const bool auch_fluegel)
++	{
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			gentity_t* v = &g_entities[i];
++			if (!v->inuse || !v->client || !v->m_pVehicle || !v->m_pVehicle->m_pPilot || v->m_pVehicle->m_pPilot->s.number == 0)
++			{
++				continue;
++			}
++			const gentity_t* p = v->m_pVehicle->m_pPilot;
++			if (!p->classname || Q_stricmp(p->classname, "fighter_pilot") ||
++				(!auch_fluegel && p->client && p->client->playerTeam == TEAM_PLAYER))
++			{
++				continue;
++			}
++			gentity_t* pilot = v->m_pVehicle->m_pPilot;
++			gentity_t* droide = v->m_pVehicle->m_pDroidUnit;
++			v->m_pVehicle->m_pPilot = nullptr;
++			v->m_pVehicle->m_pDroidUnit = nullptr;
++			G_FreeEntity(pilot);
++			if (droide && droide->inuse && droide->s.number > 0)
++			{
++				G_FreeEntity(droide);
++			}
++			G_FreeEntity(v);
++		}
++		for (int& f : owrs.feind)
++		{
++			f = -1;
++		}
++	}
++
++	void OWRS_Ende()
++	{
++		memset(&owrs, 0, sizeof owrs);
++		for (int& f : owrs.feind)
++		{
++			f = -1;
++		}
++	}
++
++	// the droid mends the ship between two waves
++	void OWRS_Flicken(gentity_t* v, const float anteil)
++	{
++		Vehicle_t* p = v->m_pVehicle;
++		const int max = p->m_pVehicleInfo->armor;
++		int neu = p->m_iArmor + static_cast<int>(static_cast<float>(max) * anteil);
++		neu = neu > max ? max : neu;
++		p->m_iArmor = neu;
++		v->health = v->client->ps.stats[STAT_HEALTH] = neu;
++		p->m_iShields = v->client->ps.stats[STAT_ARMOR] = p->m_pVehicleInfo->shields;
++	}
++
++	int OWRS_OrtVon(const char* wort)
++	{
++		for (int i = 0; i < static_cast<int>(sizeof owrs_orte / sizeof owrs_orte[0]); i++)
++		{
++			if (!Q_stricmp(owrs_orte[i].wort, wort))
++			{
++				return i;
++			}
++		}
++		return -1;
++	}
++
++	void OWRS_Blende(const bool zu, const int ms)
++	{
++		vec4_t dunkel = { 0, 0, 0, 1 }, klar = { 0, 0, 0, 0 };
++		if (zu)
++		{
++			CGCam_Fade(klar, dunkel, static_cast<float>(ms));
++		}
++		else
++		{
++			CGCam_Fade(dunkel, klar, static_cast<float>(ms));
++		}
++	}
++
++	void OWRS_Bringen(const int ort, const int ms)
++	{
++		owrs_reise = ort;
++		owrs_reise_um = level.time + ms;
++		owrs_dunkel = ms < 200;
++		if (!owrs_dunkel)
++		{
++			OWRS_Blende(true, ms - 100);
++		}
++	}
++
++	// the turrets: MP team 2 is the Venator's, and the player stands on its deck
++	void OWRS_Tuerme()
++	{
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			gentity_t* e = &g_entities[i];
++			if (e->inuse && e->classname && !Q_stricmp(e->classname, "misc_turretG2"))
++			{
++				e->noDamageTeam = e->currentOrigin[2] > 6000.0f ? TEAM_ENEMY : TEAM_PLAYER;
++			}
++		}
++	}
++
++	void OWRS_SchlachtFrame(gentity_t* pl)
++	{
++		gentity_t* schiff = OWRS_Schiff(pl);
++		if (owrs.quest[0] && owrs.phase != RS_SIEG && OWQ_WertVon(owrs.quest) != owrs.q_ab)
++		{
++			OWRS_AllesWeg(true);
++			OWRS_Ende(); // the quest went somewhere else
++			return;
++		}
++		switch (owrs.phase)
++		{
++		case RS_WARTET:
++			if (!owrs.gesagt && !OWZ_Laeuft() && !OW_DialogOffen())
++			{
++				owrs.gesagt = true;
++				if (!OWRS_Sagen("bereit"))
++				{
++					OW_Holonetz("^3HANGARLEITUNG:^7 Die Jaeger stehen bereit. Einsteigen mit der Benutzen-Taste, Springen hebt ab.");
++				}
++			}
++			if (!schiff || !OWRS_Draussen(schiff->currentOrigin))
++			{
++				return;
++			}
++			OWRS_Titel(owrs.titel);
++			OWRS_Sagen("start");
++			{
++				vec3_t blick;
++				VectorCopy(schiff->currentOrigin, blick);
++				blick[0] -= 8000.0f;
++				const int da = OWRS_FluegelDa();
++				for (int i = 0; i < owrs.fluegel - da; i++)
++				{
++					vec3_t pos;
++					VectorCopy(schiff->currentOrigin, pos);
++					pos[0] = pos[0] > -8000.0f ? pos[0] - 900.0f : pos[0] + 1200.0f;
++					pos[1] += i % 2 ? -900.0f - 300.0f * i : 900.0f + 300.0f * i;
++					pos[2] += 350.0f;
++					OWRS_Jaeger(OWRS_Typ(owrs.fluegel_typ), TEAM_PLAYER, pos, blick);
++				}
++			}
++			owrs.welle = 0;
++			owrs.phase = RS_PAUSE;
++			owrs.um = level.time + 5000;
++			return;
++		case RS_PAUSE:
++			if (!schiff)
++			{
++				if (owrs.endlos && pl->client->ps.groundEntityNum != ENTITYNUM_NONE)
++				{
++					OW_Holonetz(va("^3HANGARLEITUNG:^7 Willkommen zurueck. Abschuesse heute: %d.", owrs.abschuesse));
++					OWRS_AllesWeg(true);
++					OWRS_Ende();
++				}
++				return;
++			}
++			if (level.time < owrs.um)
++			{
++				return;
++			}
++			owrs.zu_starten = owrs.wellen[owrs.welle < owrs.n_wellen ? owrs.welle : owrs.n_wellen - 1];
++			owrs.phase = RS_KAMPF;
++			owrs.um = level.time;
++			OWRS_Sagen(va("welle%d", owrs.welle + 1));
++			OWRS_Titel(owrs.endlos ? va("^3Welle %d", owrs.welle + 1) : va("^3Welle %d von %d", owrs.welle + 1, owrs.n_wellen));
++			return;
++		case RS_KAMPF:
++		{
++			for (int& f : owrs.feind)
++			{
++				if (f > 0 && !OWRS_Fliegt(f))
++				{
++					f = -1;
++					owrs.abschuesse++;
++					const int rest = OWRS_FeindeDa() + owrs.zu_starten;
++					if (rest > 0)
++					{
++						OWRS_Titel(va("^3Noch %d Jaeger", rest));
++					}
++				}
++			}
++			if (!schiff)
++			{
++				return; // he sits in the hangar or on the wing: they wait, his side holds them
++			}
++			if (owrs.zu_starten > 0 && level.time >= owrs.um)
++			{
++				const bool da = OWRS_FeindKommt(schiff);
++				owrs.um = level.time + (da ? 900 : 1500);
++				if (da)
++				{
++					owrs.zu_starten--;
++					owrs.versuche = 0;
++				}
++				else if (OWRS_FeindeDa() == 0 && ++owrs.versuche >= 12)
++				{
++					owrs.zu_starten = owrs.versuche = 0; // none can be made (ships not installed): never wait for nobody
++				}
++				return;
++			}
++			if (owrs.zu_starten > 0 || OWRS_FeindeDa() > 0)
++			{
++				return;
++			}
++			owrs.welle++;
++			if (owrs.lohn)
++			{
++				gi.cvar_set("ow_credits", va("%d", gi.cvar("ow_credits", "0", CVAR_ARCHIVE)->integer + owrs.lohn));
++			}
++			OWS_PutWert("flug_wellen", OWS_GetWert("flug_wellen") + 1);
++			if (owrs.endlos || owrs.welle < owrs.n_wellen)
++			{
++				OWRS_Flicken(schiff, 0.5f);
++				OW_Holonetz("^3ASTROMECH:^7 Tuuut. (Schilde voll, Huelle geflickt.)");
++				owrs.phase = RS_PAUSE;
++				owrs.um = level.time + (owrs.endlos ? 14000 : 8000);
++				return;
++			}
++			owrs.phase = RS_SIEG;
++			owrs.um = level.time + 9000;
++			OWS_PutWert("flug_siege", OWS_GetWert("flug_siege") + 1);
++			OWRS_Titel("^2Der Raum ist frei");
++			OWRS_Sagen("sieg");
++			return;
++		}
++		case RS_SIEG:
++			if (level.time < owrs.um)
++			{
++				return;
++			}
++			{
++				char q[32];
++				Q_strncpyz(q, owrs.quest, sizeof q);
++				const int zu = owrs.q_zu;
++				OWRS_AllesWeg(true);
++				OWRS_Ende();
++				if (schiff)
++				{
++					OW_Holonetz("^3HANGARLEITUNG:^7 Autopilot uebernimmt. Haende weg vom Knueppel.");
++					OWRS_Bringen(OWRS_OrtVon("hangar"), 1600);
++				}
++				if (q[0] && zu > 0)
++				{
++					OWQ_Command(q, va("%d", zu), "");
++				}
++			}
++			return;
++		default:
++			return;
++		}
++	}
++}
++
++// AI/vehicle code asks: his ship blew up. true = do not kill him, he is brought to the hangar
++bool OWRS_Rettung(gentity_t* pilot)
++{
++	if (!pilot || pilot->s.number != 0 || !ow_aktiv || !ow_aktiv->integer || !OWRS_Hier() || pilot->health <= 0)
++	{
++		return false;
++	}
++	owrs_abgeschossen = true;
++	pilot->takedamage = qfalse;
++	owrs_schutz = true;
++	owrs_schutz_bis = level.time + 12000;
++	return true;
++}
++
++// G_Damage: what his ship takes. The lasers of these packs do 100 to 200 points a bolt, 20 bolts a second
++int OWRS_Schaden(const gentity_t* targ, const gentity_t* attacker, const int take)
++{
++	if (take <= 1 || !OWRS_Hier() || !targ->client || !targ->m_pVehicle || !targ->m_pVehicle->m_pPilot || !attacker || attacker == targ || attacker->s.number == ENTITYNUM_WORLD ||
++		!ow_aktiv || !ow_aktiv->integer)
++	{
++		return take;
++	}
++	const gentity_t* p = targ->m_pVehicle->m_pPilot;
++	if (!p->client || p->client->playerTeam != TEAM_PLAYER || p == attacker)
++	{
++		return take;
++	}
++	const int prozent = gi.cvar("ow_flug_haerte", "15", CVAR_ARCHIVE)->integer;
++	const int neu = take * (p->s.number == 0 ? prozent : prozent * 2) / 100;
++	return neu < 1 ? 1 : neu;
++}
++
++bool OWRS_Kampf()
++{
++	return owrs.phase == RS_KAMPF || owrs.phase == RS_PAUSE;
++}
++
++// ---- the Moff ----
++bool OWRS_Moff()
++{
++	return OW_Fraktion() == 1 && OW_EraBit() != 1 &&
++		(OWS_GetWert("moff") > 0 || OWS_GetWert("frang_1") + OWS_GetWert("basen_imp") * 2 >= OWRS_MOFF_AB);
++}
++
++// OW_Init, after the quests
++void OWRS_MapInit()
++{
++	OWRS_Ende();
++	owrs_next = owrs_auto_um = owrs_reise_um = owrs_schutz_bis = 0;
++	owrs_reise = -1;
++	owrs_dunkel = owrs_abgeschossen = owrs_schutz = owrs_bacta = false;
++	gi.cvar("ow_flug_haerte", "15", CVAR_ARCHIVE);
++	gi.cvar("ow_moff", "0", CVAR_ARCHIVE);
++	gi.cvar_set("ow_moff", OWRS_Moff() ? "1" : "0");
++	char an[32] = { 0 };
++	gi.cvar("ow_ort_an", "", 0);
++	gi.Cvar_VariableStringBuffer("ow_ort_an", an, sizeof an);
++	gi.cvar_set("ow_ort_an", "");
++	if (OWRS_Hier())
++	{
++		OWRS_PunkteLesen();
++		OWRS_Tuerme();
++		for (const char* t : { "droidfighter2", "droidfighter3", "v-wing", "v-19" })
++		{
++			if (OW_NpcExists(t))
++			{
++				BG_VehicleGetIndex(t);
++			}
++		}
++	}
++	int ort = an[0] ? OWRS_OrtVon(an) : -1;
++	if (ort < 0 && OWRS_Hier() && !OWL_AutorHier())
++	{
++		ort = OWRS_OrtVon("venator"); // the MP map's start points are all over both ships
++	}
++	if (ort >= 0 && !Q_stricmp(owrs_orte[ort].karte, level.mapname))
++	{
++		owrs_reise = ort;
++		owrs_reise_um = 0; // the first frame sets the time (level.time is not running yet)
++		gi.cvar_set("ow_landung_jetzt", "0");
++	}
++}
++
++// every frame (OW_RunFrame)
++void OWRS_Frame(gentity_t* pl)
++{
++	if (!pl->inuse || !pl->client)
++	{
++		return;
++	}
++	if (owrs_abgeschossen)
++	{
++		owrs_abgeschossen = false;
++		OWS_PutWert("flug_verluste", OWS_GetWert("flug_verluste") + 1);
++		OWRS_AllesWeg(true);
++		if (!OWRS_Sagen("abschuss"))
++		{
++			OW_Holonetz("^3RETTUNGSBOOT:^7 Wir haben Euch. Der Jaeger ist hin, Ihr nicht. Zurueck zum Hangar.");
++		}
++		if (owrs.phase != RS_AUS)
++		{
++			owrs.phase = RS_WARTET; // from the first wave, as soon as he is out again
++			owrs.gesagt = true;
++			owrs.welle = 0;
++			owrs.zu_starten = 0;
++		}
++		OWRS_Bringen(OWRS_OrtVon("klinik"), 100); // Joel: into the tank first
++		owrs_bacta = true;
++		vec4_t dunkel = { 0, 0, 0, 1 };
++		CGCam_Fade(dunkel, dunkel, 1500);
++	}
++	if (owrs_reise >= 0)
++	{
++		if (!owrs_reise_um)
++		{
++			owrs_reise_um = level.time + 500;
++			owrs_dunkel = true;
++			vec4_t dunkel = { 0, 0, 0, 1 };
++			CGCam_Fade(dunkel, dunkel, 900);
++		}
++		if (level.time >= owrs_reise_um)
++		{
++			const owrs_ort_t& o = owrs_orte[owrs_reise];
++			owrs_reise = -1;
++			if (gentity_t* v = OWRS_Schiff(pl))
++			{
++				v->m_pVehicle->m_pVehicleInfo->Eject(v->m_pVehicle, pl, qtrue);
++				G_FreeEntity(v);
++			}
++			vec3_t pos, ang = { 0, o.yaw, 0 };
++			VectorCopy(o.pos, pos);
++			VectorClear(pl->client->ps.velocity);
++			pl->client->inSpaceIndex = ENTITYNUM_NONE;
++			pl->client->inSpaceSuffocation = 0;
++			TeleportPlayer(pl, pos, ang);
++			VectorClear(pl->client->ps.velocity);
++			const bool tank = owrs_bacta;
++			owrs_bacta = false;
++			if (tank)
++			{
++				OWRS_SchiffeBereit();
++				if (OWBK_Start(pl))
++				{
++					return;
++				}
++			}
++			if (pl->health < pl->client->ps.stats[STAT_MAX_HEALTH])
++			{
++				pl->health = pl->client->ps.stats[STAT_HEALTH] = pl->client->ps.stats[STAT_MAX_HEALTH];
++			}
++			OWRS_Blende(false, 1200);
++			if (!Q_stricmp(o.wort, "hangar"))
++			{
++				OWRS_SchiffeBereit();
++			}
++		}
++		return;
++	}
++	if (owrs_schutz && level.time >= owrs_schutz_bis)
++	{
++		owrs_schutz = false;
++		pl->takedamage = qtrue;
++	}
++	if (level.time < owrs_next)
++	{
++		return;
++	}
++	owrs_next = level.time + 200;
++	if (!OWS_GetWert("moff") && OWRS_Moff() && !in_camera && !OWZ_Laeuft() && !OW_DialogOffen() && !OW_DuellLaeuft() && level.time > 20000)
++	{
++		OWS_PutWert("moff", 1);
++		gi.cvar_set("ow_moff", "1");
++		OW_Holonetz("^3GROSSMOFF TARKIN:^7 Ich habe Ihre Akte gelesen. Zweimal. Ab heute steht Moff davor. Dazu gehoert ein Schiff: "
++			"ein Carrack-Kreuzer, samt Besatzung. Machen Sie mir keine Schramme hinein.");
++		OWRS_Titel("^3Du bist jetzt Moff");
++	}
++	if (!OWRS_Hier())
++	{
++		return;
++	}
++	if (owrs.phase == RS_AUS && level.time >= owrs_auto_um)
++	{
++		owrs_auto_um = level.time + 2000;
++		if (OWRS_Lesen("")) // a running quest is at its battle
++		{
++			owrs.phase = RS_WARTET;
++			OWRS_SchiffeBereit();
++		}
++		else
++		{
++			OWRS_Ende();
++		}
++	}
++	if (owrs.phase != RS_AUS)
++	{
++		OWRS_SchlachtFrame(pl);
++	}
++}
++
++// dialogue: "ort WORT" (a place on these ships), "schlacht NAME|ende", "schiffe"
++bool OWRS_Befehl(const char* w1, const char* w2)
++{
++	if (!Q_stricmp(w1, "schiffe"))
++	{
++		OWRS_SchiffeBereit();
++		return true;
++	}
++	if (!Q_stricmp(w1, "schlacht"))
++	{
++		if (!Q_stricmp(w2, "ende"))
++		{
++			OWRS_AllesWeg(true);
++			OWRS_Ende();
++		}
++		else if (OWRS_Hier() && OWRS_Lesen(w2))
++		{
++			owrs.phase = RS_WARTET;
++			OWRS_SchiffeBereit();
++		}
++		return true;
++	}
++	if (!Q_stricmp(w1, "ort"))
++	{
++		const int o = OWRS_OrtVon(w2);
++		if (o < 0)
++		{
++			return true;
++		}
++		if (!Q_stricmp(owrs_orte[o].karte, level.mapname))
++		{
++			OWRS_Bringen(o, 900);
++		}
++		else if (!OWF_ReistSchon())
++		{
++			gi.cvar_set("ow_ort_an", w2);
++			OWI_Bleiben();
++			OWF_Reise(owrs_orte[o].karte);
++		}
++		return true;
++	}
++	return false;
++}
++
++// "braucht flug frei|laeuft|schiff|moff|siege|verluste"
++int OWRS_Check(const char* was)
++{
++	if (!Q_stricmp(was, "frei"))
++	{
++		return owrs.phase == RS_AUS ? 1 : 0;
++	}
++	if (!Q_stricmp(was, "laeuft"))
++	{
++		return owrs.phase != RS_AUS ? 1 : 0;
++	}
++	if (!Q_stricmp(was, "moff"))
++	{
++		return OWRS_Moff() ? 1 : 0;
++	}
++	if (!Q_stricmp(was, "siege"))
++	{
++		return OWS_GetWert("flug_siege") > 0 ? 1 : 0;
++	}
++	if (!Q_stricmp(was, "verluste"))
++	{
++		return OWS_GetWert("flug_verluste") > 0 ? 1 : 0;
++	}
++	return -1;
++}
++
++// console: ow_ort WORT, ow_schlacht NAME
++bool OWRS_Konsole(const char* cmd)
++{
++	if (!Q_stricmp(cmd, "ow_ort") || !Q_stricmp(cmd, "ow_schlacht"))
++	{
++		char w[32] = { 0 };
++		Q_strncpyz(w, gi.argc() > 1 ? gi.argv(1) : "", sizeof w);
++		OWRS_Befehl(cmd + 3, w);
++		return true;
++	}
++	return false;
 +}
 diff --git a/code/game/g_openworld_regie.inc b/code/game/g_openworld_regie.inc
 new file mode 100644
@@ -41418,10 +42726,10 @@ index 0000000..d97242e
 +}
 diff --git a/code/game/g_openworld_sternkarte.inc b/code/game/g_openworld_sternkarte.inc
 new file mode 100644
-index 0000000..b35c719
+index 0000000..ddf57fa
 --- /dev/null
 +++ b/code/game/g_openworld_sternkarte.inc
-@@ -0,0 +1,179 @@
+@@ -0,0 +1,180 @@
 +// ======================================================================
 +// v2.54 Sternkarte v29 (Joel 17.12., Vorlage-Bild): the galaxy map (menu "sternkarte") reads these cvars.
 +// The menu can only test cvars, and the game pauses while it is open, so everything is ready before it opens:
@@ -41432,31 +42740,32 @@ index 0000000..b35c719
 +//   ow_sk_fahndung           your wanted level as text
 +//   ow_sk_wahl               the selected planet + era digit ("tatooine2"); set to your planet on each new map
 +// ======================================================================
-+// erzeugt von wip/sternkarte-v29/mach_v29.py (daten.py): Karte -> Planet der Sternkarte v29
++// erzeugt von wip/sternkarte-v31/mach_v31.py (daten.py): Karte -> Planet der Sternkarte
 +static const char* const owsk_planeten[] = { "coruscant", "byss", "corellia", "garnison", "onderon", "jedha", "naboo", "taris", "malachor", "dantooine", "mygeeto", "yavin", "korriban", "mandalore", "narshaddaa", "geonosis", "tatooine", "mustafar", "utapau", "scarif", "kamino", "hoth", "bespin", "ilum", "rand", "flotte", "todesstern" };
 +static const char* const owsk_karten[][2] = {
-+	{ "corheights2", "coruscant" }, { "2010_16", "coruscant" }, { "2010_16a", "coruscant" }, { "CoruscantStreets", "coruscant" },
-+	{ "dex_club", "coruscant" }, { "EpIIIPalpatineRooftopFinalMap2", "coruscant" }, { "md_ch_palp", "coruscant" }, { "duel_jeditemple", "coruscant" },
-+	{ "duel_jt_garden", "coruscant" }, { "duel_jt_outside", "coruscant" }, { "duel_jt_training", "coruscant" }, { "duel_jt_tfu", "coruscant" },
-+	{ "duel_coruscantlp", "coruscant" }, { "duel_office", "coruscant" }, { "duel_senate", "coruscant" }, { "duel_coruscantcity", "coruscant" },
-+	{ "impfact", "coruscant" }, { "byss_outpost", "byss" }, { "bridgestreet_tcl", "corellia" }, { "cwtp", "corellia" },
-+	{ "alzoc3", "corellia" }, { "ISF", "garnison" }, { "JKG_ImperialBase", "garnison" }, { "mp/siege_imperial_b4", "garnison" },
-+	{ "mp/siege_imperial_facility", "garnison" }, { "duel_onderon_palace", "onderon" }, { "jedhacity", "jedha" }, { "duel_jedhacity", "jedha" },
-+	{ "duel_theed", "naboo" }, { "duel_taris_horizons", "taris" }, { "Taris_RP", "taris" }, { "duel_malachor_trayus_academy", "malachor" },
-+	{ "duel_dantooine_enclave", "dantooine" }, { "duel_mygeeto", "mygeeto" }, { "the_academy_v3", "yavin" }, { "duel_yavin", "yavin" },
-+	{ "mp/ffa_korac", "korriban" }, { "(x-sith)TEMPLE_v4", "korriban" }, { "korriban_holdout", "korriban" }, { "duel_korriban_sith_academy", "korriban" },
-+	{ "duel_mandalore", "mandalore" }, { "duel_mandalore_night", "mandalore" }, { "ffa_ns_streets", "narshaddaa" }, { "ffa_ns_hideout", "narshaddaa" },
-+	{ "duel_geonosis_battle", "geonosis" }, { "duel_geonosis_arena", "geonosis" }, { "duel_geonosis_hangar", "geonosis" }, { "tatooine_rpg", "tatooine" },
-+	{ "duel_mos_espa", "tatooine" }, { "mos_eisley_trap_v1", "tatooine" }, { "SJC_JKG_PREVIEW", "tatooine" }, { "tatooine_nights_v2", "tatooine" },
-+	{ "ff_tatooine_v1", "tatooine" }, { "duel_jabba", "tatooine" }, { "JKG_Jawa_Fortress", "tatooine" }, { "JKG_Mos_Eisley_Arena", "tatooine" },
-+	{ "duel_tusken", "tatooine" }, { "duel_lars_homestead_day", "tatooine" }, { "duel_tatooine_outpost", "tatooine" }, { "duel_mustafar", "mustafar" },
-+	{ "duel_mus_both", "mustafar" }, { "duel_vad_castle", "mustafar" }, { "duel_utapau", "utapau" }, { "duel_utapau_lp", "utapau" },
-+	{ "duel_scarif", "scarif" }, { "duel_kamino", "kamino" }, { "the_citadel", "kamino" }, { "hoth_assault", "hoth" },
-+	{ "duel_hoth", "hoth" }, { "duel_cloudcity", "bespin" }, { "ffa_bespin_city", "bespin" }, { "FFA_New_bespin", "bespin" },
-+	{ "mp/ffa_ilum", "ilum" }, { "rpg_yalara_2_5", "rand" }, { "cavrilhu", "rand" }, { "rpg_rift", "rand" },
-+	{ "bacrana", "rand" }, { "duel_telos_citadel_station", "rand" }, { "duel_tradefed", "flotte" }, { "mp/sith_vessel_mp", "flotte" },
-+	{ "ROisd1sp", "flotte" }, { "mp_ImpClass1_SD", "flotte" }, { "carrack", "flotte" }, { "mp_Imp_Exec", "flotte" },
-+	{ "duel_executor", "flotte" }, { "duel_profundity", "flotte" }, { "duel_tantiveiv", "flotte" }, { "ffa_44", "flotte" },
++	{ "spice", "coruscant" }, { "bacrana", "coruscant" }, { "2010_16", "coruscant" }, { "2010_16a", "coruscant" },
++	{ "CoruscantStreets", "coruscant" }, { "dex_club", "coruscant" }, { "EpIIIPalpatineRooftopFinalMap2", "coruscant" }, { "md_ch_palp", "coruscant" },
++	{ "duel_jeditemple", "coruscant" }, { "duel_jt_garden", "coruscant" }, { "duel_jt_outside", "coruscant" }, { "duel_jt_training", "coruscant" },
++	{ "duel_jt_tfu", "coruscant" }, { "duel_coruscantlp", "coruscant" }, { "duel_office", "coruscant" }, { "duel_senate", "coruscant" },
++	{ "duel_coruscantcity", "coruscant" }, { "impfact", "coruscant" }, { "byss_outpost", "byss" }, { "bridgestreet_tcl", "corellia" },
++	{ "cwtp", "corellia" }, { "alzoc3", "corellia" }, { "ISF", "garnison" }, { "JKG_ImperialBase", "garnison" },
++	{ "mp/siege_imperial_b4", "garnison" }, { "mp/siege_imperial_facility", "garnison" }, { "duel_onderon_palace", "onderon" }, { "jedhacity", "jedha" },
++	{ "duel_jedhacity", "jedha" }, { "duel_theed", "naboo" }, { "duel_taris_horizons", "taris" }, { "Taris_RP", "taris" },
++	{ "duel_malachor_trayus_academy", "malachor" }, { "duel_dantooine_enclave", "dantooine" }, { "duel_mygeeto", "mygeeto" }, { "the_academy_v3", "yavin" },
++	{ "duel_yavin", "yavin" }, { "mp/ffa_korac", "korriban" }, { "(x-sith)TEMPLE_v4", "korriban" }, { "korriban_holdout", "korriban" },
++	{ "duel_korriban_sith_academy", "korriban" }, { "duel_mandalore", "mandalore" }, { "duel_mandalore_night", "mandalore" }, { "ffa_ns_streets", "narshaddaa" },
++	{ "ffa_ns_hideout", "narshaddaa" }, { "duel_geonosis_battle", "geonosis" }, { "duel_geonosis_arena", "geonosis" }, { "duel_geonosis_hangar", "geonosis" },
++	{ "tatooine_rpg", "tatooine" }, { "duel_mos_espa", "tatooine" }, { "mos_eisley_trap_v1", "tatooine" }, { "SJC_JKG_PREVIEW", "tatooine" },
++	{ "tatooine_nights_v2", "tatooine" }, { "ff_tatooine_v1", "tatooine" }, { "duel_jabba", "tatooine" }, { "JKG_Jawa_Fortress", "tatooine" },
++	{ "JKG_Mos_Eisley_Arena", "tatooine" }, { "duel_tusken", "tatooine" }, { "duel_lars_homestead_day", "tatooine" }, { "duel_tatooine_outpost", "tatooine" },
++	{ "duel_mustafar", "mustafar" }, { "duel_mus_both", "mustafar" }, { "duel_vad_castle", "mustafar" }, { "duel_utapau", "utapau" },
++	{ "duel_utapau_lp", "utapau" }, { "duel_scarif", "scarif" }, { "duel_kamino", "kamino" }, { "the_citadel", "kamino" },
++	{ "hoth_assault", "hoth" }, { "duel_hoth", "hoth" }, { "duel_cloudcity", "bespin" }, { "ffa_bespin_city", "bespin" },
++	{ "FFA_New_bespin", "bespin" }, { "mp/ffa_ilum", "ilum" }, { "rpg_yalara_2_5", "rand" }, { "cavrilhu", "rand" },
++	{ "rpg_rift", "rand" }, { "chasm", "rand" }, { "duel_telos_citadel_station", "rand" }, { "duel_tradefed", "flotte" },
++	{ "mp/sith_vessel_mp", "flotte" }, { "ROisd1sp", "flotte" }, { "mp_ImpClass1_SD", "flotte" }, { "venator", "flotte" },
++	{ "acclamator_bridge", "flotte" }, { "carrack", "flotte" }, { "mp_Imp_Exec", "flotte" }, { "duel_executor", "flotte" },
++	{ "duel_profundity", "flotte" }, { "duel_tantiveiv", "flotte" }, { "ffa_44", "flotte" }, { "ffa_45", "flotte" },
 +	{ "yt2000e", "flotte" }, { "ffa_sdstar", "todesstern" }, { "duel_deathstar", "todesstern" }, { "duel_emperor", "todesstern" },
 +	{ "ffa_deathstar", "todesstern" }, { "duel_deathstar_tfu", "todesstern" },
 +};
@@ -44781,6 +46090,37 @@ index 44cfb60..65c68bd 100644
  	const auto command = static_cast<const svcmd_t*>(
  		Q_LinearSearch(cmd, svcmds, numsvcmds, sizeof svcmds[0], svcmdcmp));
  
+diff --git a/code/game/g_vehicles.cpp b/code/game/g_vehicles.cpp
+index 85788a4..6a85b2b 100644
+--- a/code/game/g_vehicles.cpp
++++ b/code/game/g_vehicles.cpp
+@@ -1225,6 +1225,8 @@ static bool Eject(Vehicle_t* p_veh, bgEntity_t* pEnt, const qboolean force_eject
+ 	return true;
+ }
+ 
++extern bool OWRS_Rettung(gentity_t* pilot); // open world: shot down over the Venator he is picked up
++
+ // Eject all the inhabitants of this vehicle.
+ static bool EjectAll(Vehicle_t* p_veh)
+ {
+@@ -1242,7 +1244,7 @@ static bool EjectAll(Vehicle_t* p_veh)
+ 		// so SP ignored the setting. No attacker (as MP), so the player doesn't get the kill credit.
+ 		gentity_t* pilot = p_veh->m_pPilot;
+ 		p_veh->m_pVehicleInfo->Eject(p_veh, p_veh->m_pPilot, qtrue);
+-		if (p_veh->m_pVehicleInfo->killRiderOnDeath && pilot)
++		if (p_veh->m_pVehicleInfo->killRiderOnDeath && pilot && !OWRS_Rettung(pilot))
+ 		{//Kill them, too
+ 			G_Damage(pilot, nullptr, nullptr, nullptr, pilot->s.origin, 10000, 0, MOD_SUICIDE);
+ 		}
+@@ -1251,7 +1253,7 @@ static bool EjectAll(Vehicle_t* p_veh)
+ 	{
+ 		gentity_t* pilot = p_veh->m_pOldPilot;
+ 		p_veh->m_pVehicleInfo->Eject(p_veh, p_veh->m_pOldPilot, qtrue);
+-		if (p_veh->m_pVehicleInfo->killRiderOnDeath && pilot)
++		if (p_veh->m_pVehicleInfo->killRiderOnDeath && pilot && !OWRS_Rettung(pilot))
+ 		{//Kill them, too
+ 			G_Damage(pilot, nullptr, nullptr, nullptr, pilot->s.origin, 10000, 0, MOD_SUICIDE);
+ 		}
 diff --git a/code/game/wp_saber.cpp b/code/game/wp_saber.cpp
 index 8058d78..3f57244 100644
 --- a/code/game/wp_saber.cpp
