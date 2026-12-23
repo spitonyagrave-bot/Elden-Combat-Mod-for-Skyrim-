@@ -135,11 +135,12 @@ for qb in qc.split('\nquest ')[1:]:
             else:
                 ab,bis=map(int,re.search(r'ab (\d+) bis (\d+)',f).groups())
                 if not ab<=int(w[1])<=bis:E('figur nicht da',l)
-            if 'ziel'+w[1] not in kn(w[3]):E('dialog fehlt',qn,l)
+            if 'ziel'+w[1] not in kn(w[3]) and not(qn.startswith('tatort') and 'start' in kn(w[3])):E('dialog fehlt',qn,l)
         if w[0]=='ende' and len(l.split('|')[1])>198:E('ende lang',l)
         if w[0]=='mission' and w[2].split('/')[-1].lower() not in maps|{m[:-4].lower() for m in os.listdir('mp')}:E('karte',l)
     for z in re.findall(r'quest '+qn+r' (\d+)',txt):
         if int(z) not in ziele:E('ziel gibt es nicht',qn,z)
+    if qn.startswith('tatort'):continue # v2.62b: a hunt without a mission map, started in a dialogue
     if not re.search('quest '+qn+' ende',szt):E('kein ende',qn)
     m=re.search(r'^mission (\S+)',qb,re.M).group(1)
     if not re.search(r'(mission|story) '+m+r'\b',txt):E('mission nicht erreichbar',m)

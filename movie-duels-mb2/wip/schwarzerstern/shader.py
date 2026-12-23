@@ -1,0 +1,59 @@
+# writes shaders/ow_ss.shader. The light map comes first, then the picture, then the mirror (dst * env + dst), then the glow.
+import os, glob
+P = 'textures/ow_ss/'
+
+def bauen(base):
+    T = {os.path.basename(f)[:-4] for f in glob.glob(f'{base}/{P}*.tga')} | {os.path.basename(f)[:-4] for f in glob.glob(f'{base}/{P}*.jpg')}
+    G = {t[:-2] for t in T if t.endswith('_g')}; o = []
+    def sh(n, *z, bild=None): o.append(f'{P}{n}\n{{\n\tqer_editorimage {P}{bild or n}\n' + ''.join('\t' + x + '\n' for x in z) + '}\n')
+    def st(*z): return '{\n' + ''.join('\t\t' + x + '\n' for x in z) + '\t}'
+    LM = st('map $lightmap', 'rgbGen identity'); hart = {'f_auge': .62, 'f_ring': .62, 'f_archiv': .6, 'f_gang': .55, 'w_auge': .5, 'w_archiv': .42, 'm_bronze': .8, 'm_stahl': .5, 'm_kyber': .8, 'f_labor': .32, 'w_schacht_a': .22, 'w_schacht_b': .22, 'm_schwarz': .5, 'm_rohr': .3, 'p_kokon': .4, 'f_schacht': .25, 'w_rippe': .25}
+    warm = {'f_auge', 'f_ring', 'f_archiv', 'w_auge', 'w_archiv', 'm_bronze'}
+    LICHT = {'c_gang': 900}
+    for n in sorted(T):
+        if n.endswith('_g') or n[:2] in ('x_', 's_', 'z_'): continue
+        z = []; S = []
+        if n[0] in 'fgt' or n.startswith('m_'): z.append('surfaceparm metalsteps') if n not in ('f_stein', 'm_leder', 'm_stoff') else None
+        if n in ('f_loch', 'g_gitter'):
+            z += ['cull none', 'surfaceparm trans', 'surfaceparm nonopaque', 'q3map_alphashadow']; a = 'alphaFunc GE128'
+            S = [st(f'map {P}{n}', a, 'depthWrite', 'rgbGen identity'), st('map $lightmap', 'blendFunc GL_ONE GL_ZERO', 'depthFunc equal', 'rgbGen identity'), st(f'map {P}{n}', 'blendFunc GL_DST_COLOR GL_ZERO', 'depthFunc equal', 'rgbGen identity')]  # light first, so that more light styles can be added
+        else:
+            S = [LM, st(f'map {P}{n}', 'blendFunc GL_DST_COLOR GL_ZERO', 'rgbGen identity')]
+            if n in hart: h = hart[n]; S.append(st(f"map {P}{'x_spiegel_warm' if n in warm else 'x_spiegel'}", 'tcGen environment', 'blendFunc GL_DST_COLOR GL_ONE', f'rgbGen const ( {h} {h} {h} )'))
+        if n == 'm_kyber': S.append(st(f'map {P}x_energie', 'tcMod scale .4 .4', 'tcMod scroll .05 .11', 'blendFunc GL_ONE GL_ONE', 'rgbGen wave sin .5 .22 0 .35', 'glow') if False else st('map $whiteimage', 'blendFunc GL_ONE GL_ONE', 'rgbGen const ( .10 .34 .42 )', 'glow'))
+        if n in G: S.append(st(f'map {P}{n}_g', 'blendFunc GL_ONE GL_ONE', 'rgbGen identity', 'glow'))
+        if n in LICHT: z += [f'q3map_lightimage {P}{n}_g.jpg', f'q3map_surfacelight {LICHT[n]}']
+        z.append('q3map_nonplanar') if n.startswith('fels') else None
+        sh(n, *[x for x in z if x], *S)
+    # screens: own light, a slow line runs down
+    for n in sorted(T):
+        if n[:2] == 's_' and not n.endswith('_g'):
+            sh(n, 'surfaceparm nomarks', 'surfaceparm nolightmap', st(f'map {P}{n}_g', 'rgbGen wave noise 0.93 0.09 0 6', 'glow'), st(f'map {P}x_dunst', 'blendFunc GL_DST_COLOR GL_ONE', 'rgbGen const ( .8 .8 .8 )', 'tcMod scale 1 .4', 'tcMod scroll 0 -.35'))
+    for n in ('z_rad', 'z_nr0', 'z_nr1', 'z_nr2', 'z_nr3'):
+        sh(n, 'polygonOffset', 'surfaceparm trans', 'surfaceparm nonsolid', 'surfaceparm nomarks', st(f'map {P}{n}', 'blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA', 'rgbGen exactVertex'))
+    durch = ['surfaceparm trans', 'surfaceparm nonopaque', 'surfaceparm nonsolid', 'surfaceparm nomarks', 'surfaceparm nolightmap', 'cull none']
+    for f, c in (('rot', '.36 .035 .02'), ('blau', '.06 .15 .33'), ('gold', '.42 .22 .06')):
+        sh('x_feld_' + f, *durch, 'surfaceparm forcefield', st(f'map {P}x_feld', 'blendFunc GL_ONE GL_ONE', f'rgbGen const ( {c} )', 'tcMod scroll 0 .07'), st(f'map {P}x_dunst', 'blendFunc GL_ONE GL_ONE', f'rgbGen const ( {c} )', 'tcMod scroll .11 -.17', 'tcMod turb 0 .1 0 .3'), bild='x_feld')
+    for n, c in (('x_strahl', '.55 .55 .6'), ('x_strahl_warm', '1 1 1')):
+        sh(n, *durch, 'q3map_notjunc', st(f'clampmap {P}{n}', 'blendFunc GL_ONE GL_ONE', f'rgbGen const ( {c} )'))
+    sh('x_strahl_rot', *durch, st(f'clampmap {P}x_strahl', 'blendFunc GL_ONE GL_ONE', 'rgbGen const ( .9 .12 .06 )'), bild='x_strahl')
+    sh('x_dunst', *durch, st(f'map {P}x_dunst', 'blendFunc GL_ONE GL_ONE', 'rgbGen const ( .5 .4 .3 )', 'tcMod scroll .013 .008'), st(f'map {P}x_dunst', 'blendFunc GL_ONE GL_ONE', 'rgbGen const ( .3 .3 .4 )', 'tcMod scale .7 .7', 'tcMod scroll -.009 .017'))
+    # lamps: one shader per colour, bright in themselves
+    for f, c, k in (('weiss', '1 1 1', ''), ('kalt', '.72 .88 1', ''), ('bern', '1 .66 .27', ''), ('rot', '1 .16 .09', ''), ('gruen', '.4 1 .5', ''), ('alarm', '1 .1 .05', 'w'), ('energie', '1 .75 .4', 'w')):
+        sh('l_' + f, 'cull none', 'surfaceparm nomarks', 'surfaceparm nolightmap', st('map $whiteimage', f'rgbGen const ( {c} )' if not k else 'rgbGen wave sin .72 .28 0 .9', 'glow'), *([st('map $whiteimage', 'blendFunc GL_DST_COLOR GL_ZERO', f'rgbGen const ( {c} )')] if k else []), bild='x_schein')
+        sh('h_' + f, *durch, st(f'clampmap {P}x_schein', 'blendFunc GL_ONE GL_ONE', f"rgbGen const ( {' '.join('%g' % (float(x or 0) * .42) for x in c.split())} )"), bild='x_schein')
+    sh('x_glas', 'surfaceparm trans', 'surfaceparm nonopaque', 'surfaceparm nolightmap', 'cull none', st(f'map {P}x_spiegel', 'tcGen environment', 'blendFunc GL_ONE GL_ONE', 'rgbGen const ( .035 .04 .05 )'), bild='x_spiegel')
+    sh('x_stern', 'surfaceparm nolightmap', st('map $whiteimage', 'rgbGen const ( .05 .03 .02 )'), st(f'map {P}x_energie', 'blendFunc GL_ONE GL_ONE', 'tcMod scroll .05 .02', 'tcMod turb 0 .06 0 .2', 'glow'), st(f'map {P}x_energie', 'blendFunc GL_ONE GL_ONE', 'tcMod scale 1.7 1.7', 'tcMod scroll -.07 .04', 'rgbGen const ( .8 .5 .3 )', 'glow'), st(f'map {P}x_spiegel_warm', 'tcGen environment', 'blendFunc GL_ONE GL_ONE', 'rgbGen const ( .3 .3 .3 )'), bild='x_energie')
+    sh('x_energie', *durch, st(f'map {P}x_energie', 'blendFunc GL_ONE GL_ONE', 'tcMod scale 1 2', 'tcMod scroll .1 -1.1', 'glow'), st(f'map {P}x_energie', 'blendFunc GL_ONE GL_ONE', 'tcMod scale 2 1', 'tcMod scroll -.2 -.7', 'rgbGen const ( .6 .4 .3 )'))
+    sh('x_energie_boden', 'surfaceparm nolightmap', st(f'map {P}x_energie', 'tcMod scale .5 .5', 'tcMod scroll .02 .05', 'tcMod turb 0 .05 0 .15'), st(f'map {P}x_energie', 'blendFunc GL_ONE GL_ONE', 'tcMod scale .23 .23', 'tcMod scroll -.03 .02', 'rgbGen const ( .8 .4 .2 )'), bild='x_energie')
+    sh('x_holo', *durch, st(f'map {P}x_feld', 'blendFunc GL_ONE GL_ONE', 'rgbGen wave noise .5 .12 0 8', 'tcMod scale 1 4', 'tcMod scroll 0 .3', 'glow'), st('map $whiteimage', 'blendFunc GL_DST_COLOR GL_ZERO', 'rgbGen const ( .35 .75 1 )'), bild='x_feld')
+    sh('x_holo_linie', *durch, st('map $whiteimage', 'blendFunc GL_ONE GL_ONE', 'rgbGen const ( .16 .42 .62 )', 'glow'), bild='x_schein')
+    sh('himmel', 'surfaceparm sky', 'surfaceparm noimpact', 'surfaceparm nomarks', 'surfaceparm nolightmap', 'q3map_noFog', 'q3map_globaltexture', 'q3map_sunExt 1 .66 .36 130 90 7 5 14', 'q3map_skylight 26 2', 'skyParms textures/ow_ss_himmel/schlund 1024 -', bild='x_energie')
+    for n, z in (('x_caulk', ['nodraw', 'nomarks']), ('x_clip', ['nodraw', 'nonsolid', 'trans', 'nonopaque', 'playerclip', 'monsterclip', 'nomarks', 'noimpact']), ('x_trigger', ['nodraw', 'nonsolid', 'trans', 'nonopaque', 'trigger', 'nomarks', 'noimpact']), ('x_origin', ['nodraw', 'nonsolid', 'trans', 'origin']), ('x_nichts', ['nodraw', 'nonsolid', 'trans', 'nonopaque', 'nomarks', 'noimpact']), ('x_portal', ['nodraw', 'nonsolid', 'trans', 'areaportal', 'structural']), ('x_hint', ['nodraw', 'nonsolid', 'trans', 'structural', 'hint', 'noimpact']), ('x_skip', ['nodraw', 'nonsolid', 'trans', 'structural', 'skip', 'noimpact'])):
+        sh(n, *['surfaceparm ' + x for x in z], bild='x_schein')
+    for n, c, d in (('x_nebel_tief', '.20 .125 .07', 1500), ('x_nebel_stein', '.10 .075 .055', 2600)):
+        sh(n, 'surfaceparm trans', 'surfaceparm nonsolid', 'surfaceparm nonopaque', 'surfaceparm fog', 'surfaceparm nolightmap', f'fogParms ( {c} ) {d}', bild='x_dunst')
+    os.makedirs(f'{base}/shaders', exist_ok=True); open(f'{base}/shaders/ow_ss.shader', 'w').write('// Projekt Schwarzer Stern\n' + '\n'.join(o))
+    return len(o)
+if __name__ == '__main__':
+    import sys; print(bauen(sys.argv[1]))

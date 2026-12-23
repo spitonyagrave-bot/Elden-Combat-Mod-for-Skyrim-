@@ -1,0 +1,1 @@
+cd /home/user/work/md/code; for f in "$@"; do (g++ -std=c++17 -fsyntax-only -w -DARCH_STRING=\"x86_64\" -DSP_GAME -D_GAME -I. -Igame -I../shared -I../shared/qcommon -I../lib -I../lib/gsl-lite/include game/$f 2>&1 | grep -E "error" | head -30; echo "$f done") & done; wait
