@@ -2,6 +2,23 @@
 import os, glob
 P = 'textures/ow_ss/'
 
+# The game puts all shader files of all mods into one text. One file somewhere before ours with a missing } or " or */ swallows everything
+# after it (Joel, 23.12.: grid pattern on every glass and lamp). These lines close whatever is still open; if nothing is, they do nothing.
+# The second renderer (rend2) checks every file by itself and refuses this one, there the plain ow_ss.shader counts.
+SCHUTZ = '//"\n//*/\n' + '}\n' * 8
+
+def ersatz(base):   # pictures under the names that only exist as shaders: should the rules be missing all the same, nothing shows the grid
+    from PIL import Image
+    d = f'{base}/textures/ow_ss/'
+    farbe = dict(weiss=(235, 242, 255), kalt=(150, 200, 255), bern=(255, 170, 70), rot=(255, 50, 35), gruen=(80, 235, 130), alarm=(120, 20, 15), energie=(255, 190, 90))
+    for n, c in farbe.items():
+        Image.new('RGB', (16, 16), c).save(d + f'l_{n}.tga'); Image.new('RGB', (16, 16), tuple(x // 14 for x in c)).save(d + f'h_{n}.tga')
+    feld = Image.open(d + 'x_feld.tga').convert('L')
+    for n, c in (('x_feld_rot', (190, 30, 20)), ('x_feld_blau', (30, 80, 190)), ('x_feld_gold', (190, 120, 40)), ('x_holo', (40, 110, 160))):
+        feld.point(lambda v: v).convert('RGB').point([min(255, int(18 * k / 255 + v * k / 255)) for k in c for v in range(256)]).save(d + n + '.tga')
+    for n, c in (('x_glas', (14, 18, 26)), ('x_holo_linie', (90, 190, 255)), ('x_strahl_rot', (60, 10, 8)), ('himmel', (6, 8, 18)), ('x_nebel_tief', (20, 13, 8)), ('x_nebel_stein', (12, 9, 7))): Image.new('RGB', (16, 16), c).save(d + n + '.tga')
+    Image.open(d + 'x_energie.tga').convert('RGB').save(d + 'x_energie_boden.tga'); Image.open(d + 'x_energie.tga').convert('RGB').save(d + 'x_stern.tga')
+
 def bauen(base):
     T = {os.path.basename(f)[:-4] for f in glob.glob(f'{base}/{P}*.tga')} | {os.path.basename(f)[:-4] for f in glob.glob(f'{base}/{P}*.jpg')}
     G = {t[:-2] for t in T if t.endswith('_g')}; o = []
@@ -54,6 +71,8 @@ def bauen(base):
     for n, c, d in (('x_nebel_tief', '.20 .125 .07', 1500), ('x_nebel_stein', '.10 .075 .055', 2600)):
         sh(n, 'surfaceparm trans', 'surfaceparm nonsolid', 'surfaceparm nonopaque', 'surfaceparm fog', 'surfaceparm nolightmap', f'fogParms ( {c} ) {d}', bild='x_dunst')
     os.makedirs(f'{base}/shaders', exist_ok=True); open(f'{base}/shaders/ow_ss.shader', 'w').write('// Projekt Schwarzer Stern\n' + '\n'.join(o))
+    open(f'{base}/shaders/ow_ss_schutz.shader', 'w').write(SCHUTZ + '\n'.join(o))
+    ersatz(base)
     return len(o)
 if __name__ == '__main__':
     import sys; print(bauen(sys.argv[1]))

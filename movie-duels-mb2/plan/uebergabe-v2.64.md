@@ -1,5 +1,5 @@
 # Übergabe v2.64 "Leben je Rolle" (23.12.2026)
-Branch claude/project-thread-4159ic, enthält v2.63 samt Schwarzer Stern. Neue Arbeit davon abzweigen, Branch in md-mb2.yml eintragen. Paket: pakete/OpenWorld-v2.64-Leben-je-Rolle.zip. Daten: spieldateien/zzz_OpenWorld-v2.64.pk3 (Zivilisten, Schwarzer Stern, wbsc, Sternkarte v33 unverändert aus v2.63).
+Branch claude/project-thread-4159ic, enthält v2.63 samt Schwarzer Stern und Stations-Reparatur 1 (89fw9t). shaders/ow_schutz.shader liegt als letzte Datei im pk3, das muss so bleiben. Neue Arbeit davon abzweigen, Branch in md-mb2.yml eintragen. Paket: pakete/OpenWorld-v2.64-Leben-je-Rolle.zip. Daten: spieldateien/zzz_OpenWorld-v2.64.pk3 (Schwarzer Stern aus Reparatur 1; Zivilisten, wbsc, Sternkarte v33 aus v2.63).
 
 ## Neu im Code
 - g_openworld_rollen.inc (OWRL_): Rolle aus Fraktion und Klasse (jedi, exil, klon, jaeger, sith, inq), Tagesplan mit vier Punkten, Ränge 0 bis 4, Verdacht (Exil), Trupp (Klon), Akte und Schulden (Jäger), Fäden, Gunst und Geheimnis (Sith), Besuche der Bewohner. Werte in lb_*.
