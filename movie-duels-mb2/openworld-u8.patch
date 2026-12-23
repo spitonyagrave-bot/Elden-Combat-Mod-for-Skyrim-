@@ -851,10 +851,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..f9739b6
+index 0000000..ef8acb8
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,12355 @@
+@@ -0,0 +1,12421 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -928,6 +928,9 @@ index 0000000..f9739b6
 +extern int OWQ_FigurZurueck(int quest, const char* fig, bool tot); // v2.56 g_openworld_quest.cpp
 +extern bool OWQ_FigurBraucht(int quest, const char* fig);
 +extern bool OWQ_FigurTod(int quest, const char* fig);
++extern int OWE_FigurSchutz(int quest, const char* fig); // v2.62b 1 = goes on his knees, 2 = the rival, withdraws
++void OW_FixFlieht(const char* name);
++static int ow_kein_knie = -1; // v2.62b "no mercy" was chosen for this one: he fights to the end now
 +void OW_SzeneStehen(); // v2.56 the player stands still in a cutscene
 +bool OWZ_Kino();
 +bool OWZ_HaltSpieler();
@@ -11564,6 +11567,7 @@ index 0000000..f9739b6
 +		if (entnum == ow_besiegt_ent)
 +		{
 +			// v2.56: the talk ended in a fight after all: he gets up and fights with half his strength
++			ow_kein_knie = entnum;
 +			OW_BesiegtLos();
 +			if (e->health > 0 && e->health < e->max_health / 2)
 +			{
@@ -12593,6 +12597,7 @@ index 0000000..f9739b6
 +{
 +	ow_duell_ent = -1;
 +	ow_besiegt_ent = -1;
++	ow_kein_knie = -1;
 +	OW_DuellSchutz(false);
 +}
 +
@@ -12688,6 +12693,34 @@ index 0000000..f9739b6
 +	ow_besiegt_ent = -1;
 +}
 +
++// v2.62b: a late hit (escort, crew, rival) must not make the beaten one an enemy again, and nobody goes on fighting him
++void OW_BesiegtRuhig(const int n)
++{
++	if (n < MAX_CLIENTS || n != ow_besiegt_ent || !g_entities[n].client)
++	{
++		return;
++	}
++	gentity_t* e = &g_entities[n];
++	ow_hostile_until[n] = 0;
++	ow_player_hurt[n] = 0;
++	if (e->enemy)
++	{
++		G_ClearEnemy(e);
++	}
++	if (e->client->playerTeam != TEAM_NEUTRAL)
++	{
++		OW_SetTeam(e, TEAM_NEUTRAL, false);
++	}
++	for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++	{
++		gentity_t* o = &g_entities[i];
++		if (o->inuse && o->client && o->NPC && o->health > 0 && o->enemy == e)
++		{
++			G_ClearEnemy(o);
++		}
++	}
++}
++
 +// the beaten enemy stays on his knees (every half second, from OW_DuellFrame)
 +static void OW_BesiegtFrame()
 +{
@@ -12696,11 +12729,21 @@ index 0000000..f9739b6
 +		return;
 +	}
 +	gentity_t* e = &g_entities[ow_besiegt_ent];
++	if (level.time > ow_besiegt_bis - 60000)
++	{
++		// v2.62b: as long as a mission waits for the talk with him he does not get up on his own
++		const int fi = ow_fix_of[ow_besiegt_ent];
++		if (fi >= 0 && fi < ow_num_fix && ow_fix[fi].quest >= 0 && OWQ_FigureWanted(ow_fix[fi].quest, ow_fix[fi].ab, ow_fix[fi].bis))
++		{
++			ow_besiegt_bis = level.time + 300000;
++		}
++	}
 +	if (!e->inuse || !e->client || e->health <= 0 || level.time > ow_besiegt_bis)
 +	{
 +		OW_BesiegtLos();
 +		return;
 +	}
++	OW_BesiegtRuhig(ow_besiegt_ent);
 +	if (e->client->ps.weapon == WP_SABER)
 +	{
 +		e->client->ps.SaberDeactivate();
@@ -12772,8 +12815,13 @@ index 0000000..f9739b6
 +		return true;
 +	}
 +	const int fi = ow_fix_of[n];
-+	return fi >= 0 && fi < ow_num_fix && ow_fix[fi].name[0] && ow_fix[fi].quest >= 0 && !ow_leaving[n] &&
-+		OWQ_FigurBraucht(ow_fix[fi].quest, ow_fix[fi].name);
++	if (fi < 0 || fi >= ow_num_fix || !ow_fix[fi].name[0] || ow_fix[fi].quest < 0)
++	{
++		return false;
++	}
++	// v2.62b: orders too (hunt, capture, mercy), not only the authored missions. The rival even while he withdraws
++	const int schutz = n == ow_kein_knie ? 0 : OWE_FigurSchutz(ow_fix[fi].quest, ow_fix[fi].name);
++	return schutz == 2 || (!ow_leaving[n] && (schutz == 1 || OWQ_FigurBraucht(ow_fix[fi].quest, ow_fix[fi].name)));
 +}
 +
 +// v2.56 (Joel, 1.5: "nach ein paar Schlaegen am Boden"): one blow takes at most 8 percent of a story duel enemy, so the
@@ -12819,6 +12867,24 @@ index 0000000..f9739b6
 +		if (!e->inuse || !e->client || e->health <= 0 || e->health > e->max_health / 4 || !OW_FigurGeschuetzt(e))
 +		{
 +			continue;
++		}
++		if (ow_leaving[n])
++		{
++			continue;
++		}
++		const int schutz = OWE_FigurSchutz(ow_fix[i].quest, ow_fix[i].name);
++		if (schutz == 2)
++		{
++			// v2.62b: the rival belongs to the career, he does not end in somebody else's hunt
++			OW_FixFlieht(ow_fix[i].name);
++			e->health = e->client->ps.stats[STAT_HEALTH] = e->max_health / 2;
++			OW_Holonetz(va("^3%s:^7 (Haelt sich die Seite und weicht zurueck.) Nimm ihn dir. Diesmal. Wir sehen uns auf Nur.",
++				!Q_stricmpn(ow_fix[i].show, "Rivale: ", 8) ? ow_fix[i].show + 8 : ow_fix[i].show));
++			continue;
++		}
++		if (ow_besiegt_ent >= MAX_CLIENTS)
++		{
++			continue; // one after the other: he keeps his last point until the first talk is over
 +		}
 +		OWQ_FigurZurueck(ow_fix[i].quest, ow_fix[i].name, false);
 +		OW_KnienJetzt(n);
@@ -12980,7 +13046,7 @@ index 0000000..f9739b6
 +{
 +	const int a = OW_FixEnt(jaeger);
 +	const int b = OW_FixEnt(ziel);
-+	if (a < 0 || b < 0 || g_entities[b].health <= 0)
++	if (a < 0 || b < 0 || g_entities[b].health <= 0 || b == ow_besiegt_ent || ow_leaving[a])
 +	{
 +		return;
 +	}
@@ -14271,10 +14337,10 @@ index 0000000..9164998
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..13cd567
+index 0000000..ef76140
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,4013 @@
+@@ -0,0 +1,4042 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -14333,6 +14399,8 @@ index 0000000..13cd567
 +extern void OWM_Start(const char* wort);
 +extern bool OWL_Stand(int& cur, int& num); // v2.59 g_openworld_level.inc
 +extern int OW_BesiegtEnt(); // v2.45 (g_openworld.cpp)
++extern void OW_BesiegtRuhig(int n); // v2.62b
++extern void OWL_Beruhigen(int n);   // v2.62b (g_openworld_level.inc)
 +extern bool OW_HoloIs(int entnum);
 +
 +extern void G_SetWeapon(gentity_t* self, int wp);
@@ -15997,6 +16065,31 @@ index 0000000..13cd567
 +		eye[2] += player->client->ps.viewheight;
 +		AngleVectors(player->client->ps.viewangles, fwd, nullptr, nullptr);
 +		VectorMA(eye, 170.0f, fwd, end); // v2.32: a bit further, so a running (panicking) citizen can be reached
++		{
++			// v2.62b (Joel: Corin Dax lies beaten and cannot be spoken to): the beaten one always wins. Before, a body or a
++			// trooper beside him caught the line of sight, and a body has no dialogue.
++			const int b = OW_BesiegtEnt();
++			if (b >= 0 && g_entities[b].client && g_entities[b].health > 0)
++			{
++				vec3_t d, flach;
++				VectorSet(flach, fwd[0], fwd[1], 0);
++				VectorNormalize(flach);
++				VectorSubtract(g_entities[b].currentOrigin, player->currentOrigin, d);
++				const float hoch = fabs(d[2]);
++				d[2] = 0;
++				const float weit = VectorNormalize(d);
++				if (weit < 170.0f && hoch < 80.0f && (weit < 40.0f || DotProduct(d, flach) > 0.5f))
++				{
++					trace_t t;
++					gi.trace(&t, eye, nullptr, nullptr, g_entities[b].currentOrigin, player->s.number, MASK_SOLID,
++						static_cast<EG2_Collision>(0), 0);
++					if (t.fraction >= 0.9f)
++					{
++						return b;
++					}
++				}
++			}
++		}
 +		trace_t tr;
 +		gi.trace(&tr, eye, nullptr, nullptr, end, player->s.number, MASK_SHOT, static_cast<EG2_Collision>(0), 0);
 +		if (tr.entityNum <= 0 || tr.entityNum >= ENTITYNUM_WORLD || !g_entities[tr.entityNum].client)
@@ -16078,6 +16171,8 @@ index 0000000..13cd567
 +			return false;
 +		}
 +		const gentity_t* npc = &g_entities[tr.entityNum];
++		OW_BesiegtRuhig(tr.entityNum); // v2.62b: whoever was beaten has no enemy any more
++		OWL_Beruhigen(tr.entityNum);   // v2.62b: a witness or prisoner of the running goal neither
 +		{
 +			// v2.43: a person of a world scene (arrest, robbery) has its own dialogue
 +			const char* welt = OWW_DialogName(tr.entityNum);
@@ -17980,7 +18075,7 @@ index 0000000..13cd567
 +			CG_FillRect(x + 6, cy - 1, w - 12, hoch, sel_bg);
 +			CG_FillRect(x + 6, cy - 1, 1.5f, hoch, border);
 +		}
-+		const vec4_t& farbe = z.ok ? (dran ? gold : white) : grey;
++		const float* farbe = z.ok ? (dran ? gold : white) : grey;
 +		cgi_R_Font_DrawString(static_cast<int>(x + 12), static_cast<int>(cy), va("%d", owd_first + i + 1), dran ? gold : grey, font, -1, scale * 0.9f);
 +		for (int k = 0; k < z.n; k++)
 +		{
@@ -27605,10 +27700,10 @@ index 0000000..b92e5bf
 +}
 diff --git a/code/game/g_openworld_laufbahn.inc b/code/game/g_openworld_laufbahn.inc
 new file mode 100644
-index 0000000..f25e11c
+index 0000000..e127780
 --- /dev/null
 +++ b/code/game/g_openworld_laufbahn.inc
-@@ -0,0 +1,755 @@
+@@ -0,0 +1,774 @@
 +// ======================================================================
 +// v2.60 LEBEN ALS INQUISITOR: one career out of what was there already (Force trail, interrogation, Jedi hunt, report on Nur).
 +//
@@ -28114,6 +28209,14 @@ index 0000000..f25e11c
 +{
 +	if (OWLB_Aktiv())
 +	{
++		if (OWS_Wert("lauf_riv") == OWLB_RIV_TOT && !OWS_Wert("lauf_riv_wann") && !OWS_IsGone("lauf_rivale"))
++		{
++			// v2.62b: he fell in a hunt before v2.62b, never in a duel with the player. He was only left for dead
++			OWS_SetWert("lauf_riv", 0);
++			OWS_SetWert("lauf_bonus", OWS_Wert("lauf_bonus") - 2);
++			OWS_Save();
++			OW_Holonetz("^3FESTUNG:^7 Am Ende des Gangs steht Daro Keth. Eine frische Narbe, derselbe Blick. Man hatte ihn zu frueh gestrichen.");
++		}
 +		if (OWLB_KethJagt() && OWS_IsGone("lauf_rivale"))
 +		{
 +			OWLB_RivaleTot(); // killed in the corridor, without a duel
@@ -28139,6 +28242,16 @@ index 0000000..f25e11c
 +	if (OWLB_Besiegter(npc))
 +	{
 +		return "besiegt";
++	}
++	if (npc >= 0 && OW_BesiegtEnt() == npc)
++	{
++		// v2.62b: the beaten target of a capture gives up, the one of a mercy order begs
++		const owb_auftrag_t* a = OWE_Auftrag(fig);
++		const owe_tpl_t* z = a && a->kind > 0 && a->kind < 10 && OWQ_Val(a->name) == 3 ? OWF_PickA(*a) : nullptr;
++		if (z && !z->spezial)
++		{
++			return z->typ == OWE_LEBEND ? "gefangen" : "gnade";
++		}
 +	}
 +	if (!Q_stricmpn(fig, "haft_", 5))
 +	{
@@ -28236,7 +28349,8 @@ index 0000000..f25e11c
 +// "laufbahn WORT"
 +void OWLB_Befehl(const char* w, const int npc)
 +{
-+	if (!OWLB_Aktiv())
++	// v2.62b: the decision over a beaten Jedi must always work, else the hunt never ends
++	if (!OWLB_Aktiv() && Q_stricmp(w, "fangen") && Q_stricmp(w, "toeten") && Q_stricmp(w, "laufen"))
 +	{
 +		return;
 +	}
@@ -28424,10 +28538,10 @@ index 0000000..5b35d3d
 +void OWL_Plan(const owl_req_t& r);
 diff --git a/code/game/g_openworld_level.inc b/code/game/g_openworld_level.inc
 new file mode 100644
-index 0000000..dc9c311
+index 0000000..1f0c136
 --- /dev/null
 +++ b/code/game/g_openworld_level.inc
-@@ -0,0 +1,2860 @@
+@@ -0,0 +1,2895 @@
 +// ======================================================================
 +// v2.39 (Joel 10.12.2026, Expertenrunde 9): missions as Raven levels. Included at the end of g_openworld.cpp
 +// (same unit: uses the walk net, the spawner and the arrays of the open world directly).
@@ -31035,6 +31149,41 @@ index 0000000..dc9c311
 +	return false;
 +}
 +
++// v2.62b: a witness, prisoner or escort of a running goal is there to talk, never to fight
++static bool OWL_RedeFigur(const int n)
++{
++	if (n < MAX_CLIENTS || n >= MAX_GENTITIES || !owl_mine[n])
++	{
++		return false;
++	}
++	for (int k = 0; k < owl.num; k++)
++	{
++		const owl_st_t& s = owl.st[k];
++		if (s.fig == n && s.state == 1 && !s.durch && (s.block == OWL_ZEUGE || s.block == OWL_GEFANGENER || s.block == OWL_ESKORTE))
++		{
++			return true;
++		}
++	}
++	return false;
++}
++
++// a stray hit made him an enemy of the player: he lets it go, so the goal can go on
++void OWL_Beruhigen(const int n)
++{
++	if (!OWL_RedeFigur(n) || g_entities[n].health <= 0)
++	{
++		return;
++	}
++	gentity_t* e = &g_entities[n];
++	if (e->enemy == &g_entities[0] || e->client->playerTeam == TEAM_ENEMY)
++	{
++		ow_hostile_until[n] = 0;
++		ow_player_hurt[n] = 0;
++		OW_SetTeam(e, TEAM_NEUTRAL, false);
++		G_ClearEnemy(e);
++	}
++}
++
 +int OWL_FigurVorn(const gentity_t* player, const float* fwd, const int getroffen)
 +{
 +	vec3_t flat;
@@ -31045,7 +31194,7 @@ index 0000000..dc9c311
 +	for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
 +	{
 +		const gentity_t* e = &g_entities[i];
-+		if (!e->inuse || !e->client || !e->NPC || e->health <= 0 || e->enemy == player)
++		if (!e->inuse || !e->client || !e->NPC || e->health <= 0 || (e->enemy == player && !OWL_RedeFigur(i)))
 +		{
 +			continue;
 +		}
@@ -33540,10 +33689,10 @@ index 0000000..4b536cf
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..cec7283
+index 0000000..5e93d2d
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,8161 @@
+@@ -0,0 +1,8188 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -36859,6 +37008,33 @@ index 0000000..cec7283
 +}
 +
 +static void OWLB_Gestorben(const owb_auftrag_t* a, const char* fig); // v2.60
++// v2.62b (Joel: the beaten Jedi could not be spoken to, "not only Corin Dax"): the figure of an order whose fate the
++// player decides does not die in the fight, whoever hits him. 1 = goes on his knees, 2 = the rival, withdraws, 0 = none
++int OWE_FigurSchutz(const int quest, const char* fig)
++{
++	if (quest < 0 || quest >= owq_num || !fig || !fig[0])
++	{
++		return 0;
++	}
++	const owq_quest_t& q = owq[quest];
++	const owb_auftrag_t* a = OWE_Auftrag(q.name);
++	if (!a || a->kind <= 0 || a->kind >= 10 || OWQ_Val(q.name) != 3)
++	{
++		return 0;
++	}
++	const bool jagd = a->flags & OWE_F_JAGD && a->kind == 6;
++	if (jagd && !Q_stricmp(fig, va("r%s", q.name)))
++	{
++		return 2;
++	}
++	const owe_tpl_t* z = OWF_PickA(*a);
++	if (!z || z->spezial || Q_stricmp(fig, q.name))
++	{
++		return 0;
++	}
++	return jagd || z->typ == OWE_LEBEND || (z->typ == OWE_AUS && (OWE_Hash(a->seed, 1) >> 4) % 4 == 3) ? 1 : 0;
++}
++
 +// a figure of an order died: true = handled here
 +bool OWE_FigureDied(owq_quest_t& q, const int v, const char* fig)
 +{
@@ -38934,7 +39110,7 @@ index 0000000..cec7283
 +// ---- v2.56: who still has to talk in an authored mission (rm_...) is never lost ----
 +static bool OWQ_Autor(const owq_quest_t& q)
 +{
-+	return !Q_stricmpn(q.name, "rm_", 3);
++	return !OWE_Auftrag(q.name); // v2.62b: every written quest, before only "rm_". Orders have OWE_FigurSchutz
 +}
 +
 +// the talk this figure still owes the quest from goal v on. geschlagen: the figure was beaten, so a fight against it is
@@ -41124,7 +41300,7 @@ index 0000000..cec7283
 +	{
 +		return;
 +	}
-+	if (r == 2 && OWQ_Autor(*q))
++	if (r == 2 && !Q_stricmpn(q->name, "rm_", 3))
 +	{
 +		// v2.56: a lost duel does not end an authored mission. The goal stays, the enemy waits, you try again.
 +		const owq_goal_t* g = OWQ_Goal(*q, OWQ_Val(q->name));
