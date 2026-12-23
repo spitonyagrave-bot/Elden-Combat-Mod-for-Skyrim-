@@ -8,7 +8,7 @@ cp -r $B/textures/ow_ss $B/textures/ow_ss_himmel $S/pk/textures/; cp $D/daten/op
 (cd $S/pk; zip -q -9 -r $S/$N/zzz_OpenWorld_SchwarzerStern.pk3 .)
 cp $DLL $S/$N/MovieDuels-gamex86_64.dll; cp $DATEN $S/$N/zzz_OpenWorld.pk3
 cp $T/*.bat $S/$N/; sed 's/\r*$/\r/' $D/paket/LIESMICH.txt > $S/$N/LIESMICH.txt
-A=/mnt/project-files/pakete/OpenWorld-v2.62-Imperiale-Basen.zip; unzip -q $A '*/Sternkarte-v31/*' -d $S/alt; cp -r $S/alt/*/Sternkarte-v31/. $S/$N/Sternkarte-v33/
+A=/mnt/project-files/pakete/OpenWorld-v2.62b-Testnotizen.zip; unzip -q $A '*/Sternkarte-v32/*' '*/zzz_OpenWorld_Zivilisten.pk3' -d $S/alt; cp -r $S/alt/*/Sternkarte-v32/. $S/$N/Sternkarte-v33/; cp $S/alt/*/zzz_OpenWorld_Zivilisten.pk3 $S/$N/
 cp $D/../sternkarte-v33/sternkarte.menu $S/$N/Sternkarte-v33/dateien/; python3 $D/../sternkarte-v33/bilder.py $S/sk >/dev/null
 cp $S/sk/gfx/ow/sk/p_schlund.tga $S/$N/Sternkarte-v33/dateien/gfx/ow/sk/
 printf "STERNKARTE v33 = v32 (aus v2.62b) mit dem Ort DER SCHLUND.\r\nInstallieren: \"Sternkarte-Installieren.bat\" doppelklicken (baut zzz_Sternkarte.pk3 neu).\r\n" > $S/$N/Sternkarte-v33/LIESMICH.txt

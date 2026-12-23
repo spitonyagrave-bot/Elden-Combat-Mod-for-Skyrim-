@@ -85,3 +85,8 @@ Nur angehaengt, nichts oben geaendert. Plan, noch nicht gebaut.
 - Kreislauf: Bruecke, Hangar, Raumschlacht, eine Entscheidung zu viel, zurueck in die Messe. Wer faellt, wacht im Bacta auf.
 - Vier Basen, vier Gefuehle: Venator = Kameradschaft, Star Trap = falsche Hilfe, Dunkle Spirale = Papier, Velan Core = Stille.
 - Naechstes: v2.63 Leben je Rolle. Joels neue Notiz hat Vorrang.
+
+## STAND 23.12. Projekt Schwarzer Stern (Probe Opus 5.6)
+- Vision: Ein Ort, den es auf keiner Karte gibt. Dunkel, wenige starke Lichter, jeder Raum erzaehlt, wer hier gerade noch sass. Und alles, was der Mod schon kann, greift hier ineinander.
+- Drei Wege (schleichen, reden, kaempfen), und die Welt draussen merkt sich, was du getan hast.
+- Naechstes: Joels Eindruck. Danach entscheiden, ob weitere eigene Karten so gebaut werden.
