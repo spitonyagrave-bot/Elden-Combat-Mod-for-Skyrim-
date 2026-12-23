@@ -1086,6 +1086,25 @@ index 0000000..c42a09c
 +	OWE_KopfAus(cent);
 +	return true;
 +}
+diff --git a/code/cgame/cg_ents.cpp b/code/cgame/cg_ents.cpp
+index 5f5abc1..8488129 100644
+--- a/code/cgame/cg_ents.cpp
++++ b/code/cgame/cg_ents.cpp
+@@ -931,6 +931,14 @@ static void CG_General(centity_t* cent)
+ 		//FIXME: if I'm a rather large model, this will look kind of stupid...
+ 		CG_ForcePushBlur(cent->lerpOrigin);
+ 	}
++	{
++		extern int OWVS_Farbe(int n); // open world v2.66b: a thing of a scene that is being placed
++		if (const int farbe = OWVS_Farbe(cent->currentState.number))
++		{
++			ent.customShader = cgi_R_RegisterShader(farbe == 2 ? "gfx/ow/vorschau_rot" : "gfx/ow/vorschau_blau");
++			ent.renderfx |= RF_NOSHADOW;
++		}
++	}
+ 	CG_AddRefEntWithTransportEffect(cent, &ent);
+ 
+ 	if (cent->gent && cent->gent->health <= 0
 diff --git a/code/cgame/cg_players.cpp b/code/cgame/cg_players.cpp
 index 8bab9fb..33d5c1c 100644
 --- a/code/cgame/cg_players.cpp
@@ -1914,7 +1933,7 @@ index a9fa1dd..d92bcf8 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..77acd21
+index 0000000..d3c4ede
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
 @@ -0,0 +1,12637 @@
@@ -2162,7 +2181,7 @@ index 0000000..77acd21
 +void OW_NpcListeSchreiben(bool immer);
 +namespace
 +{
-+	constexpr int OW_MAX_TYPES = 160;
++	constexpr int OW_MAX_TYPES = 320; // was 160 (v2.66b)
 +	constexpr int OW_MAX_SPOTS = 4096;
 +	constexpr const char* OW_TAG = "ow_npc";
 +
@@ -17060,10 +17079,10 @@ index 0000000..2dff5ae
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..c27648a
+index 0000000..aeef9f3
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,4458 @@
+@@ -0,0 +1,4469 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -20399,6 +20418,15 @@ index 0000000..c27648a
 +		OWMP_Input(buttons, ucmd->upmove, owd_active); // v2.51 altars (hold Use), meditation (kneel still)
 +		OWX_Input(buttons, owd_active); // Projekt Schwarzer Stern: consoles, cells, lift (hold Use)
 +	}
++	{
++		extern bool OWVS_Eingabe(gentity_t * pl, usercmd_t * ucmd, bool dialog);
++		if (OWVS_Eingabe(ent, ucmd, owd_active)) // v2.66b: a scene is being placed, the clicks belong to it
++		{
++			owd_prev_buttons = buttons;
++			owd_eat_buttons = true;
++			return;
++		}
++	}
 +	// v2.64c: with "always run" off, W and S only give 64: the lists did not hear them at all
 +	int fwd = ucmd->forwardmove > 20 ? 1 : ucmd->forwardmove < -20 ? -1 : 0;
 +	if (!owd_active || fwd != owd_prev_fwd)
@@ -20855,6 +20883,7 @@ index 0000000..c27648a
 +	if (!(owd_active && owd_journal))
 +	{
 +		OW_FeedDraw();
++		OWHUD_Vorschau(); // v2.66b
 +	}
 +	{
 +		const int fnt = cgs.media.qhFontMedium;
@@ -21235,7 +21264,8 @@ index 0000000..c27648a
 +{
 +	if (!owd_active)
 +	{
-+		return false;
++		extern bool OWVS_Rad(int richtung);
++		return OWVS_Rad(richtung); // v2.66b: turns the scene that is being placed
 +	}
 +	owd_rad = richtung;
 +	return true;
@@ -22217,10 +22247,10 @@ index 0000000..9a1dfeb
 +}
 diff --git a/code/game/g_openworld_ensemble.inc b/code/game/g_openworld_ensemble.inc
 new file mode 100644
-index 0000000..2dcdeac
+index 0000000..9ef2150
 --- /dev/null
 +++ b/code/game/g_openworld_ensemble.inc
-@@ -0,0 +1,2249 @@
+@@ -0,0 +1,2651 @@
 +// v2.57 STILLE SZENEN ("Posen-Ensembles", whiteboard 3 groups 3, 4 and 7)
 +//
 +// Occupied instead of simulated: groups of one to four people who are already doing something when the player arrives.
@@ -22272,18 +22302,19 @@ index 0000000..2dcdeac
 +namespace
 +{
 +	enum { OWES_KK = 1, OWES_IMP = 2, OWES_O66 = 4, OWES_ALLE = 7 };
-+	constexpr int OWES_FIG = 4;    // Joel's rule 4.18: at most four per scene
++	constexpr int OWES_FIG = 8;    // was 4 (Joel 4.18); v2.66b: a queue at a counter needs more ("es sind zu wenige")
 +	constexpr int OWES_DING = 3;
 +	constexpr int OWES_RUFE = 5;
-+	constexpr int OWES_MAXP = 320; // prefabs
++	constexpr int OWES_MAXP = 400; // prefabs
 +	constexpr int OWES_MAXT = 128; // type groups (was 64)
 +	constexpr int OWES_MAXS = 192; // scenes on one map (was 32; v2.63 Joel: "ohne limits" for those he puts himself)
-+	constexpr int OWES_MAXS_AUTO = 32; // scenes the game chooses itself
++	constexpr int OWES_MAXS_AUTO = 40; // scenes the game chooses itself
 +	constexpr int OWES_NAH_MAX = 60;   // living people of scenes around the player, the last safety for the engine
 +	constexpr float OWES_NAH = 1800.0f;
 +	constexpr float OWES_FERN = 2600.0f;
 +
-+	enum { OWES_WAND = 1, OWES_INNEN = 2, OWES_AUSSEN = 4, OWES_AUFGENOMMEN = 8, OWES_EXAKT = 16 }; // 8: recorded in the game
++	enum { OWES_WAND = 1, OWES_INNEN = 2, OWES_AUSSEN = 4, OWES_AUFGENOMMEN = 8, OWES_EXAKT = 16, // 8: recorded in the game
++		OWES_THEKE = 32, OWES_BAR = 64, OWES_LADEN = 128, OWES_MARKT = 256 }; // v2.66b scenes at a counter (g_openworld_theken.inc)
 +	enum { OWES_TAETER = 1, OWES_OPFER = 2 };
 +	enum { OWES_B_FEST = 0, OWES_B_SPIELER, OWES_B_SPRECHER };
 +
@@ -22293,6 +22324,7 @@ index 0000000..2dcdeac
 +		float x, y, yaw;
 +		int pose, blick;
 +		bool wache;
++		bool wirt;        // v2.66b: stands behind the counter
 +		char seite[16], dialog[32], heisst[48];
 +		int amt;          // v2.58 culprit / victim
 +		char danach[32];
@@ -22357,6 +22389,9 @@ index 0000000..2dcdeac
 +		int sprecher, sprecher_bis;
 +		int ruf_wann, ruf_letzter;
 +		// v2.58
++		int theke;                // v2.66b: number of the counter + 1, 0 = none
++		int band_seit;            // v2.66b: a musician's place is taken by a passer-by since then, the band waits as a whole
++		bool spiegel, schon;      // mirrored; stood here before (the next time somebody else does)
 +		bool gespielt, laeuft, entschieden, gesehen;
 +		int blick_seit;
 +		int ton_wann;
@@ -22368,6 +22403,7 @@ index 0000000..2dcdeac
 +	int owes_nt = 0;
 +	owes_szene_t owes_s[OWES_MAXS];
 +	int owes_ns = 0;
++	int owes_start = -999999; // first frame of this map or of a loaded game
 +	short owes_von[MAX_GENTITIES];           // scene index + 1, 0 = not part of a scene
 +	unsigned char owes_fig[MAX_GENTITIES];   // which figure of it
 +	int owes_geste_bis[MAX_GENTITIES];
@@ -22414,7 +22450,7 @@ index 0000000..2dcdeac
 +	bool OWES_Frei(const vec3_t von, const vec3_t bis)
 +	{
 +		trace_t tr;
-+		gi.trace(&tr, von, nullptr, nullptr, bis, ENTITYNUM_NONE, MASK_NPCSOLID, static_cast<EG2_Collision>(0), 0);
++		gi.trace(&tr, von, nullptr, nullptr, bis, ENTITYNUM_NONE, MASK_NPCSOLID & ~CONTENTS_BODY, static_cast<EG2_Collision>(0), 0);
 +		return !tr.startsolid && tr.fraction >= 1.0f;
 +	}
 +
@@ -22439,6 +22475,277 @@ index 0000000..2dcdeac
 +	bool OWES_BrauchtWand(int pose);
 +	bool OWES_Sitzt(int pose);
 +
++	const char* OWES_PoseName(int pose);
++
++	// v2.66b (Joel 23.12.: "npcs haben kein boden oft, sind zu weit vom platz, dann sind es zu wenige"). Measured in the test game:
++	// the old check dropped a big box on anything that stops an NPC, invisible clip as well (24 units of air under the feet), and it
++	// left out every figure that did not fit, without a word (a band of three was one or two). Now: feet on a floor one can see,
++	// and all of them or nobody.
++	bool OWES_Stand(const vec3_t q, const float hoehe, const float maxdz, vec3_t out, const char*& grund)
++	{
++		constexpr int maske = MASK_NPCSOLID & ~CONTENTS_BODY; // people walk away, walls do not
++		grund = "kein Platz fuer alle";
++		for (int h = 0; h < 4; h++)
++		{
++			vec3_t von, bis;
++			VectorSet(von, q[0], q[1], hoehe + 2.0f + h * 12.0f);
++			VectorCopy(von, bis);
++			bis[2] = hoehe - maxdz - 8.0f;
++			trace_t tr;
++			gi.trace(&tr, von, ow_mins, ow_maxs, bis, 0, maske, static_cast<EG2_Collision>(0), 0);
++			if (tr.startsolid || tr.allsolid)
++			{
++				continue;
++			}
++			if (tr.fraction >= 1.0f || tr.plane.normal[2] < 0.7f || tr.surfaceFlags & SURF_SKY || fabs(tr.endpos[2] - hoehe) > maxdz)
++			{
++				grund = "kein ebener Boden";
++				return false;
++			}
++			VectorCopy(tr.endpos, out);
++			const float sohle = out[2] + ow_mins[2];
++			int fuss = 0;
++			float mitte = 99.0f;
++			for (int k = 0; k < 5; k++)
++			{
++				vec3_t a, b;
++				VectorSet(a, out[0] + (k == 1 ? 9.0f : k == 2 ? -9.0f : 0.0f), out[1] + (k == 3 ? 9.0f : k == 4 ? -9.0f : 0.0f), sohle + 16.0f);
++				VectorCopy(a, b);
++				b[2] = sohle - 20.0f;
++				trace_t t;
++				gi.trace(&t, a, nullptr, nullptr, b, 0, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
++				if (t.startsolid || t.fraction >= 1.0f || t.surfaceFlags & (SURF_SKY | SURF_NODRAW))
++				{
++					continue;
++				}
++				const float luft = sohle - t.endpos[2];
++				mitte = k == 0 ? luft : mitte;
++				fuss += luft < 9.0f ? 1 : 0;
++			}
++			if (mitte > 5.0f || fuss < 4)
++			{
++				grund = "kein sichtbarer Boden unter den Fuessen";
++				return false;
++			}
++			out[2] += 1.0f;
++			// round stools and counters are curved surfaces without an inside: a box can begin in the middle of one. The engine
++			// finds out when the figure appears and lifts it on top (Tatooine outpost: guests on the bar). So: look from inside
++			{
++				const vec3_t halb = { ow_mins[0], ow_mins[1], 0.0f };
++				vec3_t fuesse;
++				VectorCopy(out, fuesse);
++				fuesse[2] += ow_mins[2];
++				trace_t t;
++				gi.trace(&t, out, halb, ow_maxs, fuesse, 0, maske, static_cast<EG2_Collision>(0), 0);
++				bool frei = !t.startsolid && t.fraction >= 0.999f;
++				for (int k = 0; k < 12 && frei; k++)
++				{
++					vec3_t a, b;
++					VectorCopy(out, a);
++					a[2] += k < 4 ? -15.0f : k < 8 ? 2.0f : 22.0f;
++					VectorCopy(a, b);
++					b[k % 4 / 2] += k % 2 ? 15.0f : -15.0f;
++					gi.trace(&t, a, nullptr, nullptr, b, 0, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
++					frei = !t.startsolid && t.fraction >= 1.0f;
++				}
++				if (!frei)
++				{
++					grund = "ein Moebelstueck steht im Weg";
++					return false;
++				}
++			}
++			if (OW_InKillZone(out) || gi.pointcontents(out, ENTITYNUM_NONE) & (CONTENTS_WATER | CONTENTS_SLIME | CONTENTS_LAVA))
++			{
++				grund = "gefaehrlicher Boden";
++				return false;
++			}
++			return true;
++		}
++		return false;
++	}
++
++	// models of the map (stools, tables) may have become solid after the places were chosen: is it still a floor?
++	bool OWES_NochGut(const owes_szene_t& s, const owes_prefab_t& p)
++	{
++		for (int i = 0; i < p.nfig; i++)
++		{
++			vec3_t b;
++			const char* g = "";
++			if (s.fok[i] && (!OWES_Stand(s.fpos[i], s.fpos[i][2], 12.0f, b, g) || fabs(b[2] - s.fpos[i][2]) > 4.0f))
++			{
++				return false;
++			}
++		}
++		return true;
++	}
++
++	bool owes_verdraengt = false; // the player is placing something himself: the scenes of the map give way to him
++
++	bool OWES_Belegt(const owes_szene_t& s, const int nf, const vec3_t p) // somebody of this or another scene stands there
++	{
++		for (int i = 0; i < nf; i++)
++		{
++			const float dx = s.fpos[i][0] - p[0], dy = s.fpos[i][1] - p[1];
++			if (s.fok[i] && dx * dx + dy * dy < 34.0f * 34.0f)
++			{
++				return true;
++			}
++		}
++		for (int o = 0; o < owes_ns; o++)
++		{
++			for (int i = 0; i < owes_p[owes_s[o].prefab].nfig && &owes_s[o] != &s && owes_s[o].ort[2] > -90000.0f && !(owes_verdraengt && !owes_s[o].eigen); i++)
++			{
++				const float dx = owes_s[o].fpos[i][0] - p[0], dy = owes_s[o].fpos[i][1] - p[1];
++				if (owes_s[o].fok[i] && fabs(owes_s[o].fpos[i][2] - p[2]) < 60.0f && dx * dx + dy * dy < 36.0f * 36.0f)
++				{
++					return true;
++				}
++			}
++		}
++		return false;
++	}
++
++	// the keeper: floor behind the counter, and the guests can see his face
++	void OWES_Wirt(const owes_figdef_t& f, const int i, const vec3_t ort, const float yaw, owes_szene_t& s)
++	{
++		for (int k = 0; k < 7; k++)
++		{
++			const float y = f.y + (k == 0 ? 0.0f : (k % 2 ? 1.0f : -1.0f) * 24.0f * ((k + 1) / 2));
++			for (float d = 26.0f; d < 112.0f; d += 6.0f)
++			{
++				vec3_t q, boden, kopf, gast;
++				const char* g = "";
++				OWES_Lokal(ort, yaw, -d, y, q);
++				if (!OWES_Stand(q, ort[2], 24.0f, boden, g) || OWES_Belegt(s, i, boden))
++				{
++					continue;
++				}
++				VectorCopy(boden, kopf);
++				kopf[2] = ort[2] + 32.0f;
++				OWES_Lokal(ort, yaw, 22.0f, y, gast);
++				gast[2] += 32.0f;
++				if (!OWES_Frei(gast, kopf))
++				{
++					continue;
++				}
++				VectorCopy(boden, s.fpos[i]);
++				s.fok[i] = true;
++				return;
++			}
++		}
++	}
++
++	// all figures of a prefab, or false. rutschen: a figure may step aside a little (up to 30), never a band in its row
++	bool OWES_RechneAlle(const owes_prefab_t& p, const vec3_t ort, const float yaw, owes_szene_t& s, const bool rutschen, const char*& grund)
++	{
++		VectorCopy(ort, s.ort);
++		s.yaw = yaw;
++		vec3_t anker;
++		OWES_Lokal(ort, yaw, p.art & OWES_WAND ? 56.0f : p.art & OWES_THEKE ? 40.0f : 0.0f, 0, anker);
++		anker[2] += 12.0f;
++		VectorCopy(anker, s.mitte);
++		if (rutschen && !(p.art & (OWES_WAND | OWES_THEKE)))
++		{
++			vec3_t mitte;
++			if (!OWES_Stand(ort, ort[2], p.art & OWES_THEKE ? 20.0f : 40.0f, mitte, grund) && p.nfig > 1)
++			{
++				// the middle may be a table, but the anchor must be open
++				if (gi.pointcontents(anker, ENTITYNUM_NONE) & CONTENTS_SOLID)
++				{
++					return false;
++				}
++			}
++		}
++		for (int i = 0; i < p.nfig; i++)
++		{
++			const owes_figdef_t& f = p.fig[i];
++			s.fok[i] = false;
++			if (f.wirt)
++			{
++				OWES_Wirt(f, i, ort, yaw, s);
++				continue; // without him the guests still wait
++			}
++			const bool reihe = !Q_stricmp(OWES_PoseName(f.pose), "musik");
++			bool ok = false;
++			for (int k = 0; k < (rutschen && !reihe ? 25 : 1) && !ok; k++)
++			{
++				vec3_t q, blick, boden;
++				const float r = k == 0 ? 0.0f : k < 9 ? 10.0f : k < 17 ? 20.0f : 30.0f;
++				const float a = (k - 1) * static_cast<float>(M_PI) / 4.0f;
++				OWES_Lokal(ort, yaw, f.x + (k ? cosf(a) * r : 0.0f), f.y + (k ? sinf(a) * r : 0.0f), q);
++				const char* g = "";
++				if (!OWES_Stand(q, ort[2], p.art & OWES_THEKE ? 20.0f : rutschen ? 40.0f : 26.0f, boden, g))
++				{
++					grund = k == 0 ? g : grund;
++					continue;
++				}
++				VectorCopy(boden, blick);
++				blick[2] += 12.0f;
++				vec3_t hoch;
++				VectorCopy(anker, hoch);
++				hoch[2] += 18.0f; // over a table or a stool
++				vec3_t kopf;
++				VectorCopy(boden, kopf);
++				kopf[2] += 30.0f;
++				if (!OWES_Frei(anker, blick) && !(rutschen && OWES_Frei(hoch, kopf)))
++				{
++					grund = "eine Wand steht dazwischen";
++					continue;
++				}
++				if (OWES_BrauchtWand(f.pose) && !OWES_Ruecken(boden, yaw + f.yaw, OWES_Sitzt(f.pose)))
++				{
++					grund = "keine Wand zum Anlehnen";
++					continue;
++				}
++				if (rutschen && OWES_Belegt(s, i, boden))
++				{
++					grund = "da steht schon jemand";
++					continue;
++				}
++				VectorCopy(boden, s.fpos[i]);
++				ok = true;
++			}
++			if (!ok)
++			{
++				return false;
++			}
++			s.fok[i] = true;
++		}
++		for (int i = 0; i < p.nding; i++)
++		{
++			const owes_dingdef_t& d = p.ding[i];
++			vec3_t q;
++			OWES_Lokal(ort, yaw, d.x, d.y, q);
++			const char* g = "";
++			s.dok[i] = OWES_Stand(q, ort[2], 26.0f, s.dpos[i], g);
++			if (!s.dok[i])
++			{
++				grund = "kein Platz fuer die Einrichtung";
++				return false;
++			}
++		}
++		return true;
++	}
++
++	// room to walk past it: nobody plugs a corridor
++	bool OWES_Vorbei(const owes_prefab_t& p, const vec3_t ort, const float yaw, const char*& grund)
++	{
++		float vorne = 0;
++		for (int i = 0; i < p.nfig; i++) vorne = p.fig[i].x > vorne ? p.fig[i].x : vorne;
++		for (int i = 0; i < p.nding; i++) vorne = p.ding[i].x > vorne ? p.ding[i].x : vorne;
++		vec3_t a, b;
++		OWES_Lokal(ort, yaw, vorne + 34.0f, 0, a);
++		OWES_Lokal(ort, yaw, vorne + 110.0f, 0, b);
++		a[2] += 10.0f;
++		b[2] += 10.0f;
++		if (!OWES_Frei(a, b))
++		{
++			grund = "zu eng zum Vorbeigehen";
++			return false;
++		}
++		return true;
++	}
++
 +	// where every figure and thing of a prefab would stand. false = the place is no good (reason in "grund")
 +	bool OWES_Rechne(const owes_prefab_t& p, const vec3_t ort, const float yaw, owes_szene_t& s, const bool streng, const char*& grund)
 +	{
@@ -22458,6 +22765,18 @@ index 0000000..2dcdeac
 +			}
 +			VectorCopy(p.nfig ? s.fpos[0] : ort, s.mitte);
 +			s.mitte[2] += 30.0f;
++			return true;
++		}
++		if (!(p.art & OWES_AUFGENOMMEN) && (streng || owes_locker)) // v2.66b; the measured places of ensemble_plaetze.txt keep the old way
++		{
++			if (!OWES_RechneAlle(p, ort, yaw, s, !streng, grund))
++			{
++				return false;
++			}
++			if (streng)
++			{
++				return OWES_Vorbei(p, ort, yaw, grund);
++			}
 +			return true;
 +		}
 +		vec3_t anker;
@@ -22524,24 +22843,7 @@ index 0000000..2dcdeac
 +		{
 +			return false;
 +		}
-+		// room to walk past it: nobody plugs a corridor
-+		if (streng)
-+		{
-+			float vorne = 0;
-+			for (int i = 0; i < p.nfig; i++) vorne = p.fig[i].x > vorne ? p.fig[i].x : vorne;
-+			for (int i = 0; i < p.nding; i++) vorne = p.ding[i].x > vorne ? p.ding[i].x : vorne;
-+			vec3_t a, b;
-+			OWES_Lokal(ort, yaw, vorne + 34.0f, 0, a);
-+			OWES_Lokal(ort, yaw, vorne + 110.0f, 0, b);
-+			a[2] += 10.0f;
-+			b[2] += 10.0f;
-+			if (!OWES_Frei(a, b))
-+			{
-+				grund = "zu eng zum Vorbeigehen";
-+				return false;
-+			}
-+		}
-+		return true;
++		return !streng || OWES_Vorbei(p, ort, yaw, grund);
 +	}
 +
 +	// the flat wall next to a spot: its foot point and the way it looks
@@ -22709,6 +23011,7 @@ index 0000000..2dcdeac
 +	};
 +	constexpr int OWES_NPOSEN = sizeof owes_posen / sizeof owes_posen[0];
 +
++	const char* OWES_PoseName(const int pose) { return owes_posen[pose].name; }
 +	bool OWES_BrauchtWand(const int pose) { return (owes_posen[pose].flags & OWES_P_ANWAND) != 0; }
 +	bool OWES_Sitzt(const int pose) { return (owes_posen[pose].flags & (OWES_P_SITZT | OWES_P_FLACH)) != 0; }
 +
@@ -22830,7 +23133,8 @@ index 0000000..2dcdeac
 +	const char* OWES_Datei(const int k)
 +	{
 +		return k == 0 ? "openworld/ensembles.txt" : k == 1 ? "openworld/ensembles_welt.txt" : k == 2 ? "openworld/ensemble_eigene.txt" :
-+			k == 3 ? "openworld/ensembles_zivil.txt" : "openworld/ensembles_laden.txt"; // civilians pack, v2.65 shops
++			k == 3 ? "openworld/ensembles_zivil.txt" : k == 4 ? "openworld/ensembles_laden.txt" // civilians pack, v2.65 shops
++			: "openworld/ensembles_theken.txt"; // v2.66b counters
 +	}
 +
 +	void OWES_LadeDatei(const char* datei, const bool eigen)
@@ -22862,6 +23166,8 @@ index 0000000..2dcdeac
 +					cur->art |= !Q_stricmp(w[i], "wand") ? OWES_WAND : !Q_stricmp(w[i], "innen") ? OWES_INNEN
 +						: !Q_stricmp(w[i], "aussen") ? OWES_AUSSEN : 0;
 +					cur->art |= !Q_stricmp(w[i], "exakt") ? OWES_EXAKT : 0;
++					cur->art |= !Q_stricmp(w[i], "theke") ? OWES_THEKE : !Q_stricmp(w[i], "bar") ? OWES_BAR : !Q_stricmp(w[i], "laden") ? OWES_LADEN
++						: !Q_stricmp(w[i], "markt") ? OWES_MARKT : 0; // v2.66b
 +					cur->einmal = cur->einmal || !Q_stricmp(w[i], "einmal");
 +					cur->aera |= OWES_AeraWort(w[i]);
 +				}
@@ -22896,6 +23202,7 @@ index 0000000..2dcdeac
 +				f.blick = !Q_stricmp(v, "spieler") ? OWES_B_SPIELER : !Q_stricmp(v, "sprecher") ? OWES_B_SPRECHER : OWES_B_FEST;
 +				OWES_Wert(s, "rolle", v, sizeof v);
 +				f.wache = !Q_stricmp(v, "wache");
++				f.wirt = !Q_stricmp(v, "wirt");
 +				OWES_Wert(s, "seite", f.seite, sizeof f.seite);
 +				OWES_Wert(s, "dialog", f.dialog, sizeof f.dialog);
 +				OWES_Wert(s, "heisst", f.heisst, sizeof f.heisst);
@@ -22983,7 +23290,7 @@ index 0000000..2dcdeac
 +	void OWES_Lade()
 +	{
 +		owes_np = owes_nt = 0;
-+		for (int k = 0; k < 5; k++)
++		for (int k = 0; k < 6; k++)
 +		{
 +			OWES_LadeDatei(OWES_Datei(k), k == 2);
 +		}
@@ -23102,15 +23409,34 @@ index 0000000..2dcdeac
 +	{
 +		const owes_prefab_t& p = owes_p[s.prefab];
 +		int gut = 0;
++		bool alle = true;
++		char schon[OWES_FIG][48] = {};
 +		for (int i = 0; i < p.nfig; i++)
 +		{
 +			s.typ[i] = -1;
 +			char nm[48];
-+			if (!s.fok[i] || !OWL_Pick(OWES_Typen(p.fig[i].typen), OWES_Zufall(16), nm, sizeof nm))
++			if (!s.fok[i])
 +			{
-+				s.fok[i] = false;
 +				continue;
 +			}
++			const bool gruppe = p.fig[i].typen[0] == '@' && Q_stricmpn(p.fig[i].typen, "@z_", 3); // a band without Bith is no band
++			bool da = false;
++			for (int v = 0; v < 6; v++) // v2.66b: a missing kind of guest is replaced by another guest, and no twins side by side
++			{
++				da = OWL_Pick(OWES_Typen(gruppe && v == 5 && !da ? "@gast" : p.fig[i].typen), OWES_Zufall(16), nm, sizeof nm);
++				bool zwilling = false;
++				for (int k = 0; k < i && da && gruppe && !p.fig[i].wache; k++) zwilling = zwilling || !Q_stricmp(schon[k], nm);
++				if (da && !zwilling)
++				{
++					break;
++				}
++			}
++			if (!da)
++			{
++				s.fok[i] = alle = false;
++				continue;
++			}
++			Q_strncpyz(schon[i], nm, sizeof schon[i]);
 +			if (!Q_stricmpn(nm, "ow_z_tanz_", 10) && strlen(nm) == 11) // v2.62b: the outfit chosen by the player (ow_zivil.npc)
 +			{
 +				const int kleid = OWS_GetWert("tanz_kleid");
@@ -23126,7 +23452,12 @@ index 0000000..2dcdeac
 +			}
 +			s.typ[i] = OWL_Type(nm, p.fig[i].wache ? OW_WACHE : OW_BUERGER, seite > 0 ? seite : OW_SEITE_KEINE);
 +			s.fok[i] = s.typ[i] >= 0;
++			alle = alle && s.fok[i];
 +			gut += s.fok[i] ? 1 : 0;
++		}
++		if (!alle)
++		{
++			OWES_Prot(va("%s: nicht alle Figuren gibt es hier (%d von %d)", p.name, gut, p.nfig));
 +		}
 +		return gut > 0;
 +	}
@@ -23168,7 +23499,14 @@ index 0000000..2dcdeac
 +		const vec3_t ort = { x, y, z };
 +		const char* grund = "";
 +		owes_locker = eigen;
-+		const bool ok = OWES_Rechne(owes_p[pi], ort, yaw, *s, false, grund);
++		bool ok = OWES_Rechne(owes_p[pi], ort, yaw, *s, false, grund);
++		for (int k = 0; k < 24 && eigen && !ok; k++) // v2.66b: a place saved by an older version may be a bad one: the nearest good one
++		{
++			const float a = k * static_cast<float>(M_PI) / 4.0f, r = 32.0f * (1 + k / 8);
++			const vec3_t neben = { x + cosf(a) * r, y + sinf(a) * r, z };
++			ok = !(owes_p[pi].art & OWES_WAND) && OWES_Rechne(owes_p[pi], neben, yaw, *s, false, grund);
++		}
++		VectorCopy(ort, s->ort); // the place as it is written in the file ("remove" looks for it)
 +		owes_locker = false;
 +		if (grund[0])
 +		{
@@ -23293,7 +23631,7 @@ index 0000000..2dcdeac
 +		{
 +			return -1;
 +		}
-+		for (int i = 0; owes_p[pi].film[0] && i < owes_p[pi].nfig; i++)
++		for (int i = 0; !(owes_p[pi].art & OWES_EXAKT) && i < owes_p[pi].nfig; i++)
 +		{
 +			if (!neu->fok[i])
 +			{
@@ -23454,6 +23792,12 @@ index 0000000..2dcdeac
 +	}
 +
 +	// ---- figures ----
++	float OWES_FigYaw(const owes_szene_t& s, const int i) // v2.66b: a scene at a counter may be mirrored
++	{
++		const float y = owes_p[s.prefab].fig[i].yaw;
++		return s.yaw + (s.spiegel ? -y : y);
++	}
++
 +	void OWES_Weg(gentity_t* e)
 +	{
 +		if (e->NPC && e->NPC->tempGoal)
@@ -23536,7 +23880,7 @@ index 0000000..2dcdeac
 +		if (owes_p[s.prefab].art & OWES_EXAKT && OWES_Sitzt(owes_p[s.prefab].fig[i].pose))
 +		{
 +			vec3_t weg; // v2.63: up from the chair, onto the free floor behind it
-+			OWES_Lokal(s.fpos[i], s.yaw + owes_p[s.prefab].fig[i].yaw, -46.0f, 0, weg);
++			OWES_Lokal(s.fpos[i], OWES_FigYaw(s, i), -46.0f, 0, weg);
 +			weg[2] += 6.0f;
 +			G_SetOrigin(e, weg);
 +			gi.linkentity(e);
@@ -23643,7 +23987,7 @@ index 0000000..2dcdeac
 +				e->classname = G_NewString("owes_ding");
 +				e->s.eType = ET_GENERAL;
 +				e->s.modelindex = G_ModelIndex(pfad);
-+				const float yaw = s.yaw + p.ding[i].yaw;
++				const float yaw = s.yaw + (s.spiegel ? -p.ding[i].yaw : p.ding[i].yaw);
 +				vec3_t ort, unten;
 +				VectorCopy(s.dpos[i], ort);
 +				VectorCopy(ort, unten);
@@ -23687,6 +24031,64 @@ index 0000000..2dcdeac
 +
 +	// one figure of a scene appears. v2.63: if somebody stands in the way (the player himself, who has just said "here"), she is
 +	// marked and comes as soon as the place is free. Before, she stayed away for the whole visit: that was Joel's missing Jabba.
++	bool OWES_Jemand(const vec3_t p) // a living person stands on this spot
++	{
++		for (int k = 0; k < globals.num_entities; k++)
++		{
++			const gentity_t* o = &g_entities[k];
++			if (o->inuse && o->client && o->health > 0 && fabs(o->currentOrigin[0] - p[0]) < 34.0f && fabs(o->currentOrigin[1] - p[1]) < 34.0f &&
++				fabs(o->currentOrigin[2] - p[2]) < 70.0f)
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
++	// v2.66b: a band is complete or not there yet. Waits up to 20 s for passers-by to move on
++	bool OWES_BandWartet(owes_szene_t& s)
++	{
++		const owes_prefab_t& p = owes_p[s.prefab];
++		for (int i = 0; i < p.nfig; i++)
++		{
++			if (s.fok[i] && !Q_stricmp(OWES_PoseName(p.fig[i].pose), "musik") && OWES_Jemand(s.fpos[i]))
++			{
++				s.band_seit = s.band_seit ? s.band_seit : level.time;
++				return level.time - s.band_seit < 20000;
++			}
++		}
++		s.band_seit = 0;
++		return false;
++	}
++
++	// v2.66b: a passer-by stands where a figure belongs (measured: the reason for every missing guest). She takes one step aside then
++	void OWES_Ausweichen(owes_szene_t& s, const int i)
++	{
++		const owes_prefab_t& p = owes_p[s.prefab];
++		if (p.art & OWES_EXAKT || p.fig[i].wirt || !Q_stricmp(OWES_PoseName(p.fig[i].pose), "musik") || !OWES_Jemand(s.fpos[i]))
++		{
++			return;
++		}
++		for (int k = 0; k < 16; k++)
++		{
++			const float w = k * static_cast<float>(M_PI) / 4.0f, r = k < 8 ? 38.0f : 56.0f;
++			vec3_t q, boden;
++			VectorSet(q, s.fpos[i][0] + cosf(w) * r, s.fpos[i][1] + sinf(w) * r, s.fpos[i][2]);
++			const char* g;
++			trace_t t;
++			if (!OWES_Stand(q, q[2], 12.0f, boden, g) || OWES_Jemand(boden) || OWES_Belegt(s, p.nfig, boden))
++			{
++				continue;
++			}
++			gi.trace(&t, s.fpos[i], nullptr, nullptr, boden, 0, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
++			if (t.fraction >= 1.0f) // not on the other side of the counter
++			{
++				VectorCopy(boden, s.fpos[i]);
++				return;
++			}
++		}
++	}
++
 +	void OWES_Figur(owes_szene_t& s, const int i)
 +	{
 +		const int si = static_cast<int>(&s - owes_s);
@@ -23697,21 +24099,43 @@ index 0000000..2dcdeac
 +			const owes_pose_t& pose = owes_posen[f.pose];
 +			const ow_spawn_als_t als(1); // v2.59 (known characters once per map)
 +			const bool stuhl = p.art & OWES_EXAKT && OWES_Sitzt(f.pose);
++			OWES_Ausweichen(s, i);
 +			vec3_t wo;
-+			OWES_Lokal(s.fpos[i], s.yaw + f.yaw, stuhl ? -46.0f : 0.0f, 0, wo); // v2.63: appears behind his chair, then sits down
++			OWES_Lokal(s.fpos[i], OWES_FigYaw(s, i), stuhl ? -46.0f : 0.0f, 0, wo); // v2.63: appears behind his chair, then sits down
 +			wo[2] += stuhl ? 6.0f : 0.0f;
 +			const gentity_t* pl = &g_entities[0];
 +			const bool im_weg = pl->inuse && fabs(pl->currentOrigin[2] - wo[2]) < 100.0f && fabs(pl->currentOrigin[0] - wo[0]) < 44.0f &&
 +				fabs(pl->currentOrigin[1] - wo[1]) < 44.0f;
 +			const bool vorrang = ow_spawn_vorrang;
 +			ow_spawn_vorrang = vorrang || s.eigen; // a place chosen by the player is never "full"
-+			gentity_t* e = im_weg ? nullptr : OW_SpawnAt(&ow_types[s.typ[i]], wo, AngleNormalize360(s.yaw + f.yaw));
++			gentity_t* e = im_weg ? nullptr : OW_SpawnAt(&ow_types[s.typ[i]], wo, AngleNormalize360(OWES_FigYaw(s, i)));
 +			ow_spawn_vorrang = vorrang;
 +			if (!e)
 +			{
 +				s.fehlt |= 1 << i;
-+				s.fehlt_um = level.time + 1200;
++				s.fehlt_um = level.time + (s.fehlt_n > 12 ? 4000 : 1200);
 +				s.fehlt_n += im_weg ? 0 : 1;
++				if (s.fehlt_n < 4)
++				{
++					char wer[64] = "";
++					int leute = 0;
++					for (int k = 0; k < globals.num_entities; k++)
++					{
++						const gentity_t* o = &g_entities[k];
++						if (!o->inuse || !o->client || o->health <= 0)
++						{
++							continue;
++						}
++						leute++;
++						if (fabs(o->currentOrigin[0] - wo[0]) < 34.0f && fabs(o->currentOrigin[1] - wo[1]) < 34.0f && fabs(o->currentOrigin[2] - wo[2]) < 70.0f)
++						{
++							Q_strncpyz(wer, o->NPC_type ? o->NPC_type : "Spieler", sizeof wer);
++						}
++					}
++					OW_Debug("Szene %s: %s fehlt (%s%s, %d Leute, Grenze %d)", p.name, ow_types[s.typ[i]].name,
++						!OWN_Erlaubt(ow_types[s.typ[i]].name, 1) ? "schon da oder falsche Zeit " : "", wer[0] ? va("im Weg: %s", wer) : "niemand im Weg",
++						leute, ow_hartmax);
++				}
 +				return;
 +			}
 +			const int n = e->s.number;
@@ -23727,7 +24151,7 @@ index 0000000..2dcdeac
 +			ow_next_roam[n] = 0x7fffffff;
 +			ow_szene_until[n] = 0x7fffffff;
 +			e->NPC_target = G_NewString("owes");
-+			e->NPC->desiredYaw = s.yaw + f.yaw;
++			e->NPC->desiredYaw = OWES_FigYaw(s, i);
 +			e->svFlags |= SVF_ICARUS_FREEZE;
 +			if (f.heisst[0])
 +			{
@@ -23757,11 +24181,11 @@ index 0000000..2dcdeac
 +	// the figures that could not come at first
 +	void OWES_Nachholen(owes_szene_t& s)
 +	{
-+		if (!s.fehlt || s.fehlt_n > 12 || level.time < s.fehlt_um)
++		if (!s.fehlt || s.fehlt_n > (s.eigen ? 60 : 12) || level.time < s.fehlt_um)
 +		{
 +			return;
 +		}
-+		s.fehlt_um = level.time + 1200;
++		s.fehlt_um = level.time + (s.fehlt_n > 12 ? 4000 : 1200);
 +		for (int i = 0; i < owes_p[s.prefab].nfig; i++)
 +		{
 +			if (s.fehlt & 1 << i)
@@ -23791,6 +24215,10 @@ index 0000000..2dcdeac
 +			{
 +				return true;
 +			}
++		}
++		if (s.eigen)
++		{
++			return false; // v2.66b: what the player has put up only breaks when one of them is really hurt
 +		}
 +		// a shot or a blow of the player close by
 +		if (player->client->ps.weaponTime > 0 && player->client->ps.weapon != WP_NONE && Distance(player->currentOrigin, s.ort) < 420.0f &&
@@ -23869,7 +24297,7 @@ index 0000000..2dcdeac
 +			{
 +				continue; // v2.58: the camera scene moves him
 +			}
-+			const float grund = s.yaw + f.yaw;
++			const float grund = OWES_FigYaw(s, i);
 +			const float d = Distance(player->currentOrigin, e->currentOrigin);
 +			if (level.time < owes_achtung_bis && p.art & OWES_EXAKT && !(pose.flags & (OWES_P_SITZT | OWES_P_FLACH)) && d < 1100.0f)
 +			{
@@ -23945,7 +24373,15 @@ index 0000000..2dcdeac
 +			{
 +				continue;
 +			}
-+			if (OW_IsOurs(e) && e->NPC_target && !Q_stricmp(e->NPC_target, "owes"))
++			if (e->NPC && e->NPC_target && !Q_stricmp(e->NPC_target, "ow_vorschau"))
++			{
++				OWES_Weg(e); // v2.66b: a hologram in a saved game
++			}
++			else if (e->classname && !Q_stricmp(e->classname, "ow_vorschau"))
++			{
++				G_FreeEntity(e);
++			}
++			else if (OW_IsOurs(e) && e->NPC_target && !Q_stricmp(e->NPC_target, "owes"))
 +			{
 +				OWES_Weg(e);
 +			}
@@ -24082,6 +24518,9 @@ index 0000000..2dcdeac
 +	return OWES_HqHier("pyke") ? "openworld/hq_pyke.txt" : "";
 +}
 +
++#include "g_openworld_theken.inc"   // v2.66b counters
++#include "g_openworld_vorschau.inc" // v2.66b hologram preview
++
 +void OWES_Reset() // every map, also those without a list
 +{
 +	memset(owes_von, 0, sizeof owes_von);
@@ -24101,6 +24540,8 @@ index 0000000..2dcdeac
 +	owes_kampf_phase = 0;
 +	owes_na = 0;
 +	ow_film_da = false;
++	owth_n = 0;
++	OWVS_Reset();
 +}
 +
 +void OWES_MapInit()
@@ -24130,6 +24571,7 @@ index 0000000..2dcdeac
 +	}
 +	OWES_Zeilen("openworld/ensemble_eigene.txt", [](char* s) { OWES_Setze(s, true); }); // Joel's own places come first
 +	OWES_Zeilen("openworld/ensemble_plaetze.txt", [](char* s) { OWES_Setze(s, false); });
++	OWTH_MapInit(); // v2.66b: the counters, before all scenes that look for a place
 +	if (ow_num_spots > 0)
 +	{
 +		OWES_Welt(); // v2.58: the world scenes choose first
@@ -24152,10 +24594,11 @@ index 0000000..2dcdeac
 +	if (owes_alt_weg)
 +	{
 +		owes_alt_weg = false;
++		owes_start = level.time;
 +		OWES_AlteWeg();
 +	}
 +	const bool autor = OWL_AutorHier() || OWI_FremdMission(); // v2.60: the whole mission in the fortress, boss included
-+	const int hoechstens = OWRH_ImHafen() ? 18 : OWES_InGruppe("bruecke") || OWES_InGruppe("z_jabba") ? 22 : 14;
++	const int hoechstens = OWRH_ImHafen() ? 18 : OWES_InGruppe("bruecke") || OWES_InGruppe("z_jabba") ? 22 : owth_n > 0 ? 26 : 16; // v2.66b: more people where there is a counter
 +	OWES_WeltFrame(player);
 +	OWES_Aufnahme();
 +	const bool brueckenmission = OWES_InGruppe("bruecke"); // v2.63: the crew of the bridge works on, whatever mission runs
@@ -24172,7 +24615,7 @@ index 0000000..2dcdeac
 +	{
 +		owes_szene_t& s = owes_s[i];
 +		const float d = Distance(player->currentOrigin, s.ort);
-+		const bool anfang = level.time - ow_level_start < 6000;
++		const bool anfang = level.time - ow_level_start < 6000 || (level.time >= owes_start && level.time - owes_start < 6000); // also after loading a saved game
 +		const bool sieht = !dunkel && d < 3500.0f && OW_PlayerCanSee(player, s.mitte);
 +		const bool zeit = s.eigen || OWES_ZeitOk(owes_p[s.prefab]); // v2.63: what the player has put stands day and night
 +		const bool autor_hier = autor && !(brueckenmission && owes_p[s.prefab].art & OWES_EXAKT);
@@ -24199,7 +24642,7 @@ index 0000000..2dcdeac
 +			continue;
 +		}
 +		if (s.stand == OWES_LEER && zeit && !autor_hier && !OWZ_Laeuft() && d < (anfang ? 3200.0f : OWES_NAH) && (s.eigen || da + owes_p[s.prefab].nfig <= hoechstens) &&
-+			(!sieht || anfang || s.warte < 0 || (s.eigen && d > 700.0f)))
++			(!sieht || anfang || s.warte < 0 || (s.eigen && d > 700.0f) || (s.theke && d > 1100.0f))) // v2.66b: a bar on an open square is seen from afar
 +		{
 +			if (da + owes_p[s.prefab].nfig > OWES_NAH_MAX || globals.num_entities > MAX_GENTITIES - 160)
 +			{
@@ -24211,7 +24654,13 @@ index 0000000..2dcdeac
 +				continue;
 +			}
 +			OWES_Raeume(s); // v2.58: nobody of the last time is left
++			OWTH_Wechsel(s);
++			if (OWES_BandWartet(s))
++			{
++				continue;
++			}
 +			OWES_Stelle(s);
++			s.schon = true;
 +			s.warte = 0;
 +			return; // one scene per step
 +		}
@@ -24356,6 +24805,10 @@ index 0000000..2dcdeac
 +		{
 +			Q_strncpyz(zuletzt, owes_p[pi].name, sizeof zuletzt);
 +		}
++		if (!owvs.setzt)
++		{
++			return OWVS_Start(pi, platz); // v2.66b: first the hologram, the click comes back here
++		}
 +		for (int i = 0; platz && i < owes_ns; i++)
 +		{
 +			if (owes_s[i].prefab == pi || (owes_p[pi].einmal && owes_p[owes_s[i].prefab].einmal &&
@@ -24380,49 +24833,28 @@ index 0000000..2dcdeac
 +		{
 +			return "Auf dieser Karte stehen schon zu viele Szenen.";
 +		}
-+		const float blick = pl->client->ps.viewangles[YAW];
-+		vec3_t ort;
-+		float yaw = AngleNormalize360(blick + 180.0f);
-+		if (owes_p[pi].art & OWES_WAND)
++		*s = owvs.s; // the very people and places of the hologram
++		for (int o = 0; o < owes_ns; o++)
 +		{
-+			vec3_t von, bis;
-+			VectorCopy(pl->currentOrigin, von);
-+			const float a = blick * static_cast<float>(M_PI) / 180.0f;
-+			VectorSet(bis, von[0] + cosf(a) * 400.0f, von[1] + sinf(a) * 400.0f, von[2]);
-+			trace_t tr;
-+			gi.trace(&tr, von, nullptr, nullptr, bis, 0, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
-+			if (tr.fraction >= 1.0f || fabs(tr.plane.normal[2]) > 0.3f)
++			owes_szene_t& a = owes_s[o];
++			bool eng = false;
++			for (int i = 0; i < owes_p[a.prefab].nfig && !a.eigen && a.ort[2] > -90000.0f; i++)
 +			{
-+				return "Diese Szene braucht eine Wand: Schau aus der Naehe gerade auf eine Wand.";
++				for (int j = 0; j < owes_p[pi].nfig; j++)
++				{
++					eng = eng || (a.fok[i] && s->fok[j] && Distance(a.fpos[i], s->fpos[j]) < 44.0f);
++				}
 +			}
-+			VectorCopy(tr.endpos, ort);
-+			yaw = AngleNormalize360(vectoyaw(tr.plane.normal));
++			if (eng) // a scene of the map stood there: his own takes its place
++			{
++				OWES_Raeume(a);
++				VectorSet(a.ort, 0, 0, -99999.0f);
++				VectorCopy(a.ort, a.mitte);
++			}
 +		}
-+		else if (platz)
-+		{
-+			VectorCopy(pl->currentOrigin, ort);
-+			yaw = AngleNormalize360(blick);
-+		}
-+		else
-+		{
-+			OWES_Lokal(pl->currentOrigin, blick, 170.0f, 0, ort);
-+		}
-+		const char* grund = "";
-+		// v2.63: the proven cause of the missing Jabba. The player stands on the very spot he names, and his own body made the
-+		// place "taken". For the measuring he is air.
-+		gentity_t* ich = &g_entities[0];
-+		const int koerper = ich->contents;
-+		ich->contents = 0;
-+		gi.linkentity(ich);
-+		owes_locker = true;
-+		const bool passt = OWES_Rechne(owes_p[pi], ort, yaw, *s, false, grund);
-+		owes_locker = false;
-+		ich->contents = koerper;
-+		gi.linkentity(ich);
-+		if (!passt || !OWES_TypenFertig(*s))
-+		{
-+			return va("Hier geht es nicht: %s.", grund[0] ? grund : "keine passenden Figuren in dieser Zeit");
-+		}
++		const float yaw = s->yaw;
++		vec3_t ort;
++		VectorCopy(s->ort, ort);
 +		s->eigen = true;
 +		s->warte = -1; // may appear in front of the player
 +		owes_ns++;
@@ -24467,7 +24899,7 @@ index 0000000..2dcdeac
 +		gi.FS_Write(alt.c_str(), static_cast<int>(alt.size()), f);
 +	}
 +	gi.FS_FCloseFile(f);
-+	return platz ? "Platz gemerkt. Geh ein paar Schritte zur Seite, dann erscheint er." : hier ? "Szene steht und bleibt fuer immer. Nicht zufrieden? [Vorherige Szene loeschen]."
++	return platz ? "Platz gemerkt." : hier ? "Szene steht und bleibt fuer immer. Nicht zufrieden? [Vorherige Szene loeschen]."
 +		: zurueck ? "Vorherige Szene geloescht. Noch einmal druecken loescht die davor." : "Szene entfernt.";
 +}
 diff --git a/code/game/g_openworld_ensemble_welt.inc b/code/game/g_openworld_ensemble_welt.inc
@@ -29962,10 +30394,10 @@ index 0000000..5fb1dc3
 +}
 diff --git a/code/game/g_openworld_holo.inc b/code/game/g_openworld_holo.inc
 new file mode 100644
-index 0000000..fc75e88
+index 0000000..360cae7
 --- /dev/null
 +++ b/code/game/g_openworld_holo.inc
-@@ -0,0 +1,763 @@
+@@ -0,0 +1,771 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: Prototyp Runde 10 (15.12.2026), included at the end of g_openworld_dialog.cpp
@@ -30436,7 +30868,15 @@ index 0000000..fc75e88
 +	{
 +		// v2.51 Macht-Pruefungen: spirits, echoes and the gatekeeper are holograms (blue light side, red dark side)
 +		extern int OWMP_GeistFarbe(int ent);
-+		const int farbe = OWMP_GeistFarbe(n);
++		extern int OWVS_Farbe(int n);
++		const int farbe = OWVS_Farbe(n) ? OWVS_Farbe(n) : OWMP_GeistFarbe(n); // v2.66b: the preview of a scene
++		if (OWVS_Farbe(n))
++		{
++			ent->customShader = cgi_R_RegisterShader(farbe == 2 ? "gfx/ow/vorschau_rot" : "gfx/ow/vorschau_blau"); // stays blue on a bright map as well
++			ent->renderfx |= RF_NOSHADOW;
++			cgi_R_AddRefEntityToScene(ent);
++			return true;
++		}
 +		if (farbe)
 +		{
 +			static qhandle_t rot = 0;
@@ -30731,10 +31171,10 @@ index 0000000..fc75e88
 +}
 diff --git a/code/game/g_openworld_hud.inc b/code/game/g_openworld_hud.inc
 new file mode 100644
-index 0000000..160a43d
+index 0000000..3c997e1
 --- /dev/null
 +++ b/code/game/g_openworld_hud.inc
-@@ -0,0 +1,794 @@
+@@ -0,0 +1,812 @@
 +// ======================================================================
 +// v2.59 HUD (Joel's designs of 22.12.2026, "ja nicht zu gross, ich will keine screentaker").
 +// Included by g_openworld_dialog.cpp in front of the holo quest log. Everything small and at the edge; what does not
@@ -31473,6 +31913,24 @@ index 0000000..160a43d
 +}
 +
 +// ---------------- left: messages (Info // Transmission) ----------------
++// v2.66b: while a scene is being placed, the line at the bottom
++int OWVS_Zeile(const char** text);
++static void OWHUD_Vorschau()
++{
++	const char* t = nullptr;
++	const int art = OWVS_Zeile(&t);
++	if (!art || !t)
++	{
++		return;
++	}
++	const float sc = 0.45f * OWHUD_K();
++	const float b = static_cast<float>(cgi_R_Font_StrLenPixels(t, cgs.media.qhFontMedium, sc));
++	const float h = static_cast<float>(cgi_R_Font_HeightPixels(cgs.media.qhFontMedium, sc));
++	const vec4_t blau = { 0.45f, 0.85f, 1.0f, 1.0f }, rot = { 1.0f, 0.45f, 0.35f, 1.0f }, dunkel = { 0.02f, 0.05f, 0.08f, 0.72f };
++	OWHUD_Feld(320.0f - b * 0.5f - 10.0f, 428.0f, b + 20.0f, h + 8.0f, 4.0f, dunkel, art == 1 ? blau : rot);
++	OWHUD_Text(320.0f - b * 0.5f, 432.0f, t, art == 1 ? blau : rot, sc);
++}
++
 +static void OW_FeedDraw()
 +{
 +	const int fnt = cgs.media.qhFontMedium;
@@ -62009,6 +62467,756 @@ index 0000000..a4f5c1d
 +	return owz_kamera || OWLD_Kamera();
 +}
 +
+diff --git a/code/game/g_openworld_theken.inc b/code/game/g_openworld_theken.inc
+new file mode 100644
+index 0000000..10f67ac
+--- /dev/null
++++ b/code/game/g_openworld_theken.inc
+@@ -0,0 +1,297 @@
++/*
++===========================================================================
++Open-World mod for Movie Duels SP: v2.66b (23.12.2026) life at the counters, included at the end of g_openworld_ensemble.inc
++
++Joel (23.12.): "baue mir vor jeder bar und cantina laden etc. solche szenen ein welche random als event kommen, nicht bei jedem
++mal laden kommt das gleiche ... mit richtig viel leben".
++
++openworld/theken.txt        where the counters of the maps are, measured in the BSP and looked at in the test game:
++	theke KARTE X Y Z YAW LAENGE bar|laden       X Y Z = middle of the front edge at the floor, YAW = towards the guests
++	markt GRUPPE ANZAHL                          maps without a counter: so many stalls at a wall (groups of ensembles.txt)
++openworld/ensembles_theken.txt   the scenes ("prefab NAME theke bar" ...): x = away from the counter, y = along it.
++	"rolle=wirt" stands behind the counter; if there is no floor behind it he stays away, everybody else is a must.
++
++At every start of a map each counter draws another scene, also mirrored, never one of the last twelve. When the player goes far
++away and comes back, the people have changed as well. People hold still and do not shoot, as in all silent scenes.
++===========================================================================
++*/
++
++namespace
++{
++	constexpr int OWTH_MAX = 40;
++	constexpr int OWTH_ALT = 12;     // scenes that do not come again so soon
++	constexpr int OWTH_JE_KARTE = 5; // counters with people at one visit
++
++	struct owth_theke_t
++	{
++		vec3_t ort; // front edge, height of a standing figure
++		float yaw, len;
++		int art;
++	};
++	owth_theke_t owth_t[OWTH_MAX];
++	int owth_n = 0;
++
++	void OWTH_Saat()
++	{
++		owes_saat = static_cast<unsigned>(time(nullptr)) * 2654435761u ^ static_cast<unsigned>(gi.Milliseconds()) * 977u ^
++			static_cast<unsigned>(Q_irand(1, 0x7ffffff));
++	}
++
++	bool OWTH_Neulich(const char* name)
++	{
++		return Q_stristr(gi.cvar("ow_theken_alt", "", CVAR_ARCHIVE)->string, va(" %s ", name)) != nullptr;
++	}
++
++	void OWTH_Merke(const char* name)
++	{
++		char alt[512], neu[512];
++		Q_strncpyz(alt, gi.cvar("ow_theken_alt", "", CVAR_ARCHIVE)->string, sizeof alt);
++		Com_sprintf(neu, sizeof neu, " %s ", name);
++		int n = 1;
++		for (const char* t = strtok(alt, " "); t && n < OWTH_ALT; t = strtok(nullptr, " "))
++		{
++			if (Q_stricmp(t, name))
++			{
++				Q_strcat(neu, sizeof neu, va("%s ", t));
++				n++;
++			}
++		}
++		gi.cvar_set("ow_theken_alt", neu);
++	}
++
++	// the real front edge: from the guests' side at the height of the hips
++	void OWTH_Kante(owth_theke_t& t)
++	{
++		for (const float weit : { 90.0f, 60.0f, 36.0f })
++		{
++			vec3_t von, bis;
++			OWES_Lokal(t.ort, t.yaw, weit, 0, von);
++			OWES_Lokal(t.ort, t.yaw, -70.0f, 0, bis);
++			von[2] += 6.0f;
++			bis[2] += 6.0f;
++			trace_t tr;
++			gi.trace(&tr, von, nullptr, nullptr, bis, ENTITYNUM_NONE, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
++			if (tr.startsolid || tr.fraction >= 1.0f || fabs(tr.plane.normal[2]) > 0.3f)
++			{
++				continue;
++			}
++			t.ort[0] = tr.endpos[0];
++			t.ort[1] = tr.endpos[1];
++			return;
++		}
++	}
++
++	void OWTH_Lade()
++	{
++		owth_n = 0;
++		OWES_Zeilen("openworld/theken.txt", [](char* s)
++		{
++			char k[64], a[16];
++			float x, y, z, yaw, len;
++			if (sscanf(s, "theke %63s %f %f %f %f %f %15s", k, &x, &y, &z, &yaw, &len, a) != 7 || Q_stricmp(k, level.mapname))
++			{
++				return;
++			}
++			const int teile = len >= 250.0f ? 2 : 1; // a long one has room for two groups
++			for (int i = 0; i < teile && owth_n < OWTH_MAX; i++)
++			{
++				owth_theke_t& t = owth_t[owth_n];
++				const vec3_t m = { x, y, z + 25.0f };
++				OWES_Lokal(m, yaw, 0.0f, teile == 1 ? 0.0f : i ? len * 0.25f : -len * 0.25f, t.ort);
++				t.yaw = yaw;
++				t.len = len / teile;
++				t.art = !Q_stricmp(a, "bar") ? OWES_BAR : OWES_LADEN;
++				OWTH_Kante(t);
++				owth_n++;
++			}
++		});
++	}
++
++	// one scene at one counter, on the left, on the right or in the middle
++	bool OWTH_Passt(const int pi, const owth_theke_t& t, owes_szene_t& s)
++	{
++		static owes_prefab_t bild;
++		const int m = OWES_Zufall(2);
++		const float schritt = t.len > 150.0f ? 44.0f : 24.0f;
++		for (int v = 0; v < 10; v++)
++		{
++			const bool spiegel = (v + m) % 2 != 0;
++			const float seite = (v / 2 == 0 ? 0.0f : v / 2 == 1 ? 1.0f : v / 2 == 2 ? -1.0f : v / 2 == 3 ? 2.0f : -2.0f) * schritt;
++			if (fabs(seite) > t.len * 0.5f)
++			{
++				continue;
++			}
++			bild = owes_p[pi];
++			for (int i = 0; i < bild.nfig && spiegel; i++)
++			{
++				bild.fig[i].y = -bild.fig[i].y;
++				bild.fig[i].yaw = -bild.fig[i].yaw;
++			}
++			for (int i = 0; i < bild.nding && spiegel; i++)
++			{
++				bild.ding[i].y = -bild.ding[i].y;
++				bild.ding[i].yaw = -bild.ding[i].yaw;
++			}
++			vec3_t ort;
++			OWES_Lokal(t.ort, t.yaw, 0, seite, ort);
++			const char* grund = "";
++			if (OWES_RechneAlle(bild, ort, t.yaw, s, true, grund))
++			{
++				s.spiegel = spiegel;
++				return true;
++			}
++		}
++		return false;
++	}
++
++	bool OWTH_SchonDa(const int pi, const owes_szene_t* ausser)
++	{
++		for (int i = 0; i < owes_ns; i++)
++		{
++			if (&owes_s[i] != ausser && owes_s[i].prefab == pi)
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
++	bool OWTH_Vollzaehlig(const owes_szene_t& s) // everybody but the keeper is a must
++	{
++		const owes_prefab_t& p = owes_p[s.prefab];
++		for (int i = 0; i < p.nfig; i++)
++		{
++			if (!s.fok[i] && !p.fig[i].wirt)
++			{
++				return false;
++			}
++		}
++		return true;
++	}
++
++	// draws a scene for counter k into s (s already belongs to nobody). false = nothing fits
++	bool OWTH_Waehle(const int k, owes_szene_t& s, const owes_szene_t* ausser)
++	{
++		const owth_theke_t& t = owth_t[k];
++		static short liste[OWES_MAXP];
++		for (int runde = 0; runde < 2; runde++) // first those one has not seen lately
++		{
++			int n = 0;
++			for (int i = 0; i < owes_np; i++)
++			{
++				const owes_prefab_t& p = owes_p[i];
++				if (!(p.art & OWES_THEKE) || !(p.art & t.art) || !OWES_Darf(p) || !OWES_ZeitOk(p) || OWTH_SchonDa(i, ausser) ||
++					OWTH_Neulich(p.name) != (runde == 1))
++				{
++					continue;
++				}
++				liste[n++] = static_cast<short>(i);
++			}
++			while (n > 0)
++			{
++				const int j = OWES_Zufall(n);
++				const int pi = liste[j];
++				liste[j] = liste[--n];
++				memset(&s, 0, sizeof s);
++				s.prefab = pi;
++				s.ruf_letzter = -1;
++				for (int& e : s.ent) e = -1;
++				for (int& e : s.ding) e = -1;
++				if (OWTH_Passt(pi, t, s) && OWES_TypenFertig(s) && OWTH_Vollzaehlig(s))
++				{
++					s.theke = k + 1;
++					OWTH_Merke(owes_p[pi].name);
++					OWES_Prot(va("Theke %d: %s bei %.0f %.0f %.0f", k + 1, owes_p[pi].name, s.ort[0], s.ort[1], s.ort[2]));
++					return true;
++				}
++			}
++		}
++		return false;
++	}
++
++	void OWTH_Markt() // a map without a counter: stalls along the walls
++	{
++		int anzahl = 0;
++		OWES_Zeilen("openworld/theken.txt", [&anzahl](char* s)
++		{
++			char g[32];
++			int n;
++			if (sscanf(s, "markt %31s %d", g, &n) == 2 && OWES_InGruppe(g))
++			{
++				anzahl = n > anzahl ? n : anzahl;
++			}
++		});
++		static short liste[OWES_MAXP];
++		int versuche = 0;
++		for (int runde = 0; runde < 2 && anzahl > 0; runde++)
++		{
++			int n = 0;
++			for (int i = 0; i < owes_np; i++)
++			{
++				if (owes_p[i].art & OWES_MARKT && OWES_Darf(owes_p[i]) && !OWTH_SchonDa(i, nullptr) && OWTH_Neulich(owes_p[i].name) == (runde == 1))
++				{
++					liste[n++] = static_cast<short>(i);
++				}
++			}
++			while (n > 0 && anzahl > 0 && versuche++ < 8)
++			{
++				const int j = OWES_Zufall(n);
++				const int pi = liste[j];
++				liste[j] = liste[--n];
++				const int slot = OWES_Dazu(pi);
++				if (slot >= 0)
++				{
++					OWTH_Merke(owes_p[pi].name);
++					anzahl--;
++				}
++			}
++		}
++	}
++
++	void OWTH_MapInit()
++	{
++		const unsigned saat = owes_saat; // the other scenes keep their places from visit to visit
++		OWTH_Saat();
++		OWTH_Lade();
++		int reihe[OWTH_MAX];
++		for (int i = 0; i < owth_n; i++) reihe[i] = i;
++		int da = 0;
++		for (int n = owth_n; n > 0 && da < OWTH_JE_KARTE && owes_ns < OWES_MAXS;)
++		{
++			const int j = OWES_Zufall(n);
++			const int k = reihe[j];
++			reihe[j] = reihe[--n];
++			if (OWTH_Waehle(k, owes_s[owes_ns], nullptr))
++			{
++				owes_ns++;
++				da++;
++			}
++			else
++			{
++				OWES_Prot(va("Theke %d bei %.0f %.0f %.0f: keine Szene passt", k + 1, owth_t[k].ort[0], owth_t[k].ort[1], owth_t[k].ort[2]));
++			}
++		}
++		if (!owth_n && ow_num_spots > 0)
++		{
++			OWTH_Markt();
++		}
++		owes_saat = saat;
++	}
++
++	// the player comes back: other people stand there now
++	void OWTH_Wechsel(owes_szene_t& s)
++	{
++		if (s.theke <= 0 || (!s.schon && OWES_NochGut(s, owes_p[s.prefab])))
++		{
++			return;
++		}
++		static owes_szene_t neu;
++		OWTH_Saat();
++		if (OWTH_Waehle(s.theke - 1, neu, &s))
++		{
++			neu.warte = s.warte;
++			s = neu;
++		}
++		s.schon = false;
++	}
++}
+diff --git a/code/game/g_openworld_vorschau.inc b/code/game/g_openworld_vorschau.inc
+new file mode 100644
+index 0000000..e5e599c
+--- /dev/null
++++ b/code/game/g_openworld_vorschau.inc
+@@ -0,0 +1,441 @@
++/*
++===========================================================================
++Open-World mod for Movie Duels SP: v2.66b (23.12.2026) placing a scene by hand, included after g_openworld_theken.inc
++
++Joel (23.12.): "man sollte am besten eine vorschau haben in hologram sicht und kann diese auf der overworld wie hoovern und
++platzieren mit links click".
++
++Holonet menu, [Szenen aufstellen], any scene: the very people of the scene appear as blue holograms where the player looks and follow
++his view. Mouse wheel or Use turns them, left click puts the scene there, right click cancels. Red = it does not fit there, the
++line at the bottom says why. The player can walk about meanwhile. Nothing is saved before the click.
++Wall scenes snap to the wall, counter scenes to the counter one looks at.
++===========================================================================
++*/
++
++extern bool OW_RechteMaus();
++extern void OW_Holonetz(const char* text);
++extern void SetClientViewAngle(gentity_t* ent, vec3_t angle);
++const char* OWES_Befehl(const char* was, const char* arg);
++
++namespace
++{
++	struct owvs_t
++	{
++		bool an, platz, ok, setzt;
++		bool scharf;           // the click that chose the menu line is over
++		int pi;
++		owes_szene_t s;
++		char grund[64];
++		float dreh;
++		int seit, naechst;
++		int ent[OWES_FIG], ding[OWES_DING];
++		bool versucht[OWES_FIG];
++		int vorher;
++		bool rechts;
++	};
++	owvs_t owvs;
++
++	void OWVS_Weg()
++	{
++		for (int& n : owvs.ent)
++		{
++			if (n >= MAX_CLIENTS && g_entities[n].inuse && g_entities[n].NPC_target && !Q_stricmp(g_entities[n].NPC_target, "ow_vorschau"))
++			{
++				OWES_Weg(&g_entities[n]);
++			}
++			n = -1;
++		}
++		for (int& n : owvs.ding)
++		{
++			if (n > 0 && g_entities[n].inuse && g_entities[n].classname && !Q_stricmp(g_entities[n].classname, "ow_vorschau"))
++			{
++				G_FreeEntity(&g_entities[n]);
++			}
++			n = -1;
++		}
++		owvs.an = false;
++	}
++
++	gentity_t* OWVS_Figur(const char* typ, const gentity_t* pl)
++	{
++		gentity_t* sp = G_Spawn();
++		if (!sp)
++		{
++			return nullptr;
++		}
++		G_SetOrigin(sp, pl->currentOrigin);
++		VectorCopy(pl->currentOrigin, sp->s.origin);
++		sp->NPC_type = G_NewString(typ);
++		sp->NPC_targetname = G_NewString("ow_vorschau");
++		sp->count = 1;
++		sp->wait = 500;
++		sp->NPC_overrideTeam = TEAM_NEUTRAL;
++		sp->spawnflags |= 64; // not solid: no waiting for a free place
++		gentity_t* e = NPC_Spawn_Do(sp, qtrue);
++		if (!e)
++		{
++			if (sp->inuse)
++			{
++				G_FreeEntity(sp);
++			}
++			return nullptr;
++		}
++		if (!e->client || !e->NPC || e->health <= 0 || e->e_ThinkFunc == thinkF_NPC_Begin)
++		{
++			OWES_Weg(e);
++			return nullptr;
++		}
++		e->svFlags |= SVF_ICARUS_FREEZE;
++		e->flags |= FL_NOTARGET | FL_GODMODE;
++		e->takedamage = qfalse;
++		e->contents = 0;
++		e->s.eFlags2 &= ~EF2_RADAROBJECT;
++		e->NPC_target = G_NewString("ow_vorschau");
++		if (e->client->ps.weapon == WP_SABER)
++		{
++			e->client->ps.SaberDeactivate();
++		}
++		gi.linkentity(e);
++		return e;
++	}
++
++	// where the player points. false = no floor, wall or counter there
++	bool OWVS_Ziel(const gentity_t* pl, const owes_prefab_t& p, vec3_t ort, float& yaw)
++	{
++		vec3_t auge, vor, bis;
++		VectorCopy(pl->currentOrigin, auge);
++		auge[2] += pl->client->ps.viewheight;
++		AngleVectors(pl->client->ps.viewangles, vor, nullptr, nullptr);
++		VectorMA(auge, 560.0f, vor, bis);
++		trace_t tr;
++		gi.trace(&tr, auge, nullptr, nullptr, bis, 0, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
++		vec3_t p0;
++		VectorCopy(tr.endpos, p0);
++		const bool boden = tr.fraction < 1.0f && tr.plane.normal[2] > 0.7f;
++		const bool wand = tr.fraction < 1.0f && fabs(tr.plane.normal[2]) < 0.3f;
++		if (!boden)
++		{
++			for (int k = 0; k < 2; k++) p0[k] += (wand ? tr.plane.normal[k] : -vor[k]) * 28.0f;
++		}
++		vec3_t unten;
++		VectorCopy(p0, unten);
++		p0[2] += 4.0f;
++		unten[2] -= 500.0f;
++		trace_t tb;
++		gi.trace(&tb, p0, nullptr, nullptr, unten, 0, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
++		if (tb.startsolid || tb.fraction >= 1.0f || tb.plane.normal[2] < 0.7f)
++		{
++			VectorSet(ort, p0[0], p0[1], pl->currentOrigin[2]);
++			yaw = AngleNormalize360(pl->client->ps.viewangles[YAW] + 180.0f + owvs.dreh);
++			Q_strncpyz(owvs.grund, "kein Boden", sizeof owvs.grund);
++			return false;
++		}
++		VectorSet(ort, tb.endpos[0], tb.endpos[1], tb.endpos[2] + 25.0f);
++		yaw = AngleNormalize360(pl->client->ps.viewangles[YAW] + 180.0f + owvs.dreh);
++		if (p.art & OWES_THEKE)
++		{
++			// from the feet of the player towards the counter, at the height of the hips
++			vec3_t von, zu;
++			VectorCopy(pl->currentOrigin, von);
++			von[2] += 6.0f;
++			const float a = pl->client->ps.viewangles[YAW] * static_cast<float>(M_PI) / 180.0f;
++			VectorSet(zu, von[0] + cosf(a) * 420.0f, von[1] + sinf(a) * 420.0f, von[2]);
++			gi.trace(&tr, von, nullptr, nullptr, zu, 0, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
++			if (tr.startsolid || tr.fraction >= 1.0f || fabs(tr.plane.normal[2]) > 0.3f)
++			{
++				Q_strncpyz(owvs.grund, "schau auf eine Theke", sizeof owvs.grund);
++				return false;
++			}
++			VectorSet(ort, tr.endpos[0], tr.endpos[1], pl->currentOrigin[2]);
++			yaw = AngleNormalize360(vectoyaw(tr.plane.normal));
++			return true;
++		}
++		if (p.art & OWES_WAND)
++		{
++			if (wand)
++			{
++				ort[0] = tr.endpos[0];
++				ort[1] = tr.endpos[1];
++				yaw = AngleNormalize360(vectoyaw(tr.plane.normal));
++				return true;
++			}
++			vec3_t w, best = {};
++			float y, bd = 1.0e9f;
++			for (int d = 0; d < 8; d++) // he looks at the floor: the wall next to it
++			{
++				if (OWES_WandBei(ort, d, w, y) && Distance(w, ort) < bd)
++				{
++					bd = Distance(w, ort);
++					VectorCopy(w, best);
++					yaw = AngleNormalize360(y);
++				}
++			}
++			if (bd > 1000.0f)
++			{
++				Q_strncpyz(owvs.grund, "diese Szene braucht eine Wand", sizeof owvs.grund);
++				return false;
++			}
++			VectorCopy(best, ort);
++		}
++		return true;
++	}
++
++	const char* OWVS_Start(const int pi, const bool platz)
++	{
++		OWVS_Weg();
++		if (owes_ns >= OWES_MAXS)
++		{
++			return "Auf dieser Karte stehen schon zu viele Szenen.";
++		}
++		memset(&owvs, 0, sizeof owvs);
++		for (int& n : owvs.ent) n = -1;
++		for (int& n : owvs.ding) n = -1;
++		owvs.pi = pi;
++		owvs.platz = platz;
++		owvs.s.prefab = pi;
++		const owes_prefab_t& p = owes_p[pi];
++		for (int i = 0; i < p.nfig; i++) owvs.s.fok[i] = true;
++		const unsigned saat = owes_saat;
++		OWTH_Saat(); // other faces every time
++		const bool gut = OWES_TypenFertig(owvs.s) || !p.nfig;
++		owes_saat = saat;
++		for (int i = 0; i < p.nfig; i++)
++		{
++			if (!gut || !owvs.s.fok[i])
++			{
++				return "Diese Szene geht hier nicht: Eine ihrer Figuren gibt es in dieser Zeit nicht.";
++			}
++		}
++		owvs.an = true;
++		owvs.seit = level.time;
++		return "Vorschau: Schau dorthin, wo die Szene stehen soll. Linksklick setzt sie.";
++	}
++
++	void OWVS_Bewege(gentity_t* pl)
++	{
++		const owes_prefab_t& p = owes_p[owvs.pi];
++		vec3_t ort;
++		float yaw;
++		owvs.ok = OWVS_Ziel(pl, p, ort, yaw);
++		for (int k = 0; k < 3; k++) ort[k] = floorf(ort[k] + 0.5f); // as it is written into the file
++		yaw = floorf(yaw + 0.5f);
++		owes_szene_t& s = owvs.s;
++		if (owvs.ok)
++		{
++			const char* grund = "";
++			const int koerper = pl->contents;
++			pl->contents = 0;
++			gi.linkentity(pl);
++			owes_locker = owes_verdraengt = true;
++			owvs.ok = OWES_Rechne(p, ort, yaw, s, false, grund);
++			owes_locker = owes_verdraengt = false;
++			pl->contents = koerper;
++			gi.linkentity(pl);
++			Q_strncpyz(owvs.grund, grund, sizeof owvs.grund);
++		}
++		VectorCopy(ort, s.ort);
++		s.yaw = yaw;
++		int neu = 0;
++		for (int i = 0; i < p.nfig; i++)
++		{
++			vec3_t wo;
++			OWES_Lokal(ort, yaw, p.fig[i].x, p.fig[i].y, wo);
++			if (s.fok[i] && owvs.ok)
++			{
++				VectorCopy(s.fpos[i], wo);
++			}
++			if (owvs.ent[i] < 0)
++			{
++				if (owvs.versucht[i] || neu)
++				{
++					continue; // one per step
++				}
++				neu++;
++				owvs.versucht[i] = true;
++				if (s.typ[i] < 0)
++				{
++					continue;
++				}
++				if (const gentity_t* e = OWVS_Figur(ow_types[s.typ[i]].name, pl))
++				{
++					owvs.ent[i] = e->s.number;
++				}
++				continue;
++			}
++			gentity_t* e = &g_entities[owvs.ent[i]];
++			if (!e->inuse || !e->client || !e->NPC)
++			{
++				owvs.ent[i] = -1;
++				continue;
++			}
++			const bool da = !owvs.ok || s.fok[i]; // no floor behind the counter: the keeper stays away
++			e->s.eFlags = da ? e->s.eFlags & ~EF_NODRAW : e->s.eFlags | EF_NODRAW;
++			e->client->ps.eFlags = da ? e->client->ps.eFlags & ~EF_NODRAW : e->client->ps.eFlags | EF_NODRAW;
++			G_SetOrigin(e, wo);
++			VectorCopy(wo, e->client->ps.origin);
++			VectorClear(e->client->ps.velocity);
++			vec3_t ang = { 0, AngleNormalize360(yaw + p.fig[i].yaw), 0 };
++			SetClientViewAngle(e, ang);
++			e->NPC->desiredYaw = ang[YAW];
++			OWES_Halte(e, owes_posen[p.fig[i].pose]);
++			gi.linkentity(e);
++		}
++		for (int i = 0; i < p.nding; i++)
++		{
++			vec3_t wo;
++			OWES_Lokal(ort, yaw, p.ding[i].x, p.ding[i].y, wo);
++			if (s.dok[i] && owvs.ok)
++			{
++				VectorCopy(s.dpos[i], wo);
++			}
++			if (owvs.ding[i] < 0)
++			{
++				char liste[160];
++				Q_strncpyz(liste, p.ding[i].modell, sizeof liste);
++				vec3_t mins, maxs;
++				for (char* m = strtok(liste, "|"); m; m = strtok(nullptr, "|"))
++				{
++					char pfad[MAX_QPATH];
++					Q_strncpyz(pfad, va("models/map_objects/%s.md3", m), sizeof pfad);
++					if (!OWLD_Md3Groesse(pfad, mins, maxs) || maxs[2] - mins[2] > 130.0f || maxs[0] - mins[0] > 180.0f || maxs[1] - mins[1] > 180.0f)
++					{
++						continue;
++					}
++					gentity_t* e = G_Spawn();
++					if (!e)
++					{
++						break;
++					}
++					e->classname = G_NewString("ow_vorschau");
++					e->s.eType = ET_GENERAL;
++					e->s.modelindex = G_ModelIndex(pfad);
++					e->count = static_cast<int>(mins[2]);
++					owvs.ding[i] = e->s.number;
++					break;
++				}
++				if (owvs.ding[i] < 0)
++				{
++					owvs.ding[i] = 0; // no such model here
++				}
++			}
++			if (owvs.ding[i] > 0 && g_entities[owvs.ding[i]].inuse)
++			{
++				gentity_t* e = &g_entities[owvs.ding[i]];
++				wo[2] -= 24.0f + e->count;
++				const vec3_t ang = { 0, yaw + p.ding[i].yaw, 0 };
++				G_SetOrigin(e, wo);
++				G_SetAngles(e, ang);
++				gi.linkentity(e);
++			}
++		}
++	}
++}
++
++bool OWVS_An()
++{
++	return owvs.an;
++}
++
++// 0 = no preview figure, 1 = blue, 2 = red
++int OWVS_Farbe(const int n)
++{
++	if (!owvs.an || n < MAX_CLIENTS)
++	{
++		return 0;
++	}
++	for (const int e : owvs.ent)
++	{
++		if (e == n) return owvs.ok ? 1 : 2;
++	}
++	for (const int e : owvs.ding)
++	{
++		if (e == n) return owvs.ok ? 1 : 2;
++	}
++	return 0;
++}
++
++bool OWVS_Rad(const int richtung) // the mouse wheel turns the scene
++{
++	if (!owvs.an)
++	{
++		return false;
++	}
++	owvs.dreh = AngleNormalize360(owvs.dreh + richtung * 15.0f);
++	return true;
++}
++
++void OWVS_Reset()
++{
++	memset(&owvs, 0, sizeof owvs);
++	for (int& n : owvs.ent) n = -1;
++	for (int& n : owvs.ding) n = -1;
++}
++
++// before the player's command is used. true = the clicks belong to the preview
++bool OWVS_Eingabe(gentity_t* pl, usercmd_t* ucmd, const bool dialog)
++{
++	if (!owvs.an)
++	{
++		return false;
++	}
++	if (pl->health <= 0 || OWZ_Laeuft() || (dialog && level.time - owvs.seit > 1500))
++	{
++		OWVS_Weg(); // dead, a film, somebody talks to him
++		return false;
++	}
++	if (dialog)
++	{
++		return false; // the menu is just closing
++	}
++	const int b = ucmd->buttons & (BUTTON_ATTACK | BUTTON_ALT_ATTACK | BUTTON_USE);
++	const bool maus = OW_RechteMaus();
++	const int neu = owvs.scharf ? b & ~owvs.vorher : 0;
++	const bool rechts = owvs.scharf && ((maus && !owvs.rechts) || neu & BUTTON_ALT_ATTACK);
++	owvs.scharf = owvs.scharf || (!b && !maus);
++	owvs.vorher = b;
++	owvs.rechts = maus;
++	ucmd->buttons &= ~(BUTTON_ATTACK | BUTTON_ALT_ATTACK | BUTTON_USE);
++	if (level.time >= owvs.naechst)
++	{
++		owvs.naechst = level.time + 40;
++		OWVS_Bewege(pl);
++	}
++	if (neu & BUTTON_USE)
++	{
++		owvs.dreh = AngleNormalize360(owvs.dreh + 45.0f);
++	}
++	if (rechts)
++	{
++		OWVS_Weg();
++		OW_Holonetz("SZENEN: Abgebrochen, nichts wurde gesetzt.");
++	}
++	else if (neu & BUTTON_ATTACK)
++	{
++		if (!owvs.ok)
++		{
++			G_SoundOnEnt(pl, CHAN_AUTO, "sound/interface/button1.wav");
++			return true;
++		}
++		OWVS_Weg();
++		owvs.setzt = true;
++		const char* t = OWES_Befehl(owvs.platz ? "platz" : "hier", owes_p[owvs.pi].name);
++		owvs.setzt = false;
++		OW_Holonetz(va("SZENEN: %s", t));
++	}
++	return true;
++}
++
++// the line at the bottom, cgame
++int OWVS_Zeile(const char** text)
++{
++	if (!owvs.an)
++	{
++		return 0;
++	}
++	const owes_prefab_t& p = owes_p[owvs.pi];
++	const bool fest = (p.art & (OWES_WAND | OWES_THEKE)) != 0;
++	*text = !owvs.ok ? va("Hier geht es nicht: %s.   Rechtsklick: abbrechen", owvs.grund[0] ? owvs.grund : "kein Platz")
++		: fest ? "Linksklick: Szene setzen   Rechtsklick: abbrechen"
++		: "Linksklick: Szene setzen   Mausrad oder Benutzen: drehen   Rechtsklick: abbrechen";
++	return owvs.ok ? 1 : 2;
++}
 diff --git a/code/game/g_openworld_wachen.inc b/code/game/g_openworld_wachen.inc
 new file mode 100644
 index 0000000..b43a6cd
