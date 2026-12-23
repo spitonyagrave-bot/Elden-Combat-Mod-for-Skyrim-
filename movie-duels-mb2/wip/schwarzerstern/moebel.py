@@ -1,0 +1,142 @@
+# furniture and fittings (meshes), all built around their own origin, front = -y (south). Collision = clip brushes.
+import math, random
+import numpy as np
+from bau import norm
+
+def clip(b, *q): b.box(*q, 'x_clip')
+
+def gelaender(b, p0, p1, h=40, sh='m_dunkel', licht=None, feld=True, clipp=True):
+    """railing from p0 to p1 (floor height), posts, two bars, plates"""
+    p0, p1 = np.array(p0, float), np.array(p1, float); d = p1 - p0; L = math.hypot(d[0], d[1]); yaw = math.degrees(math.atan2(d[1], d[0])); st = math.degrees(math.atan2(d[2], L)); n = max(1, round(L / 80))
+    with b.an(*p0, yaw):
+        z = lambda x: d[2] * x / L
+        for i in range(n + 1):
+            x = min(max(L * i / n, 2.5), L - 2.5); b.kasten(sh, x - 2.5, -3, z(x) - 2, x + 2.5, 3, z(x) + h, 0.8)
+        for zz, r in ((h, 2.6), (h * .52, 1.4)): b.rohr('m_stahl' if zz == h else sh, [(0, 0, zz), (L, 0, zz + d[2])], r, 8)
+        b.quad('m_warn', (0, -3.2, 1), (L, -3.2, 1 + d[2]), (L, -3.2, 9 + d[2]), (0, -3.2, 9), (0, 0, L / 64, 1)); b.quad('m_warn', (L, 3.2, 1 + d[2]), (0, 3.2, 1), (0, 3.2, 9), (L, 3.2, 9 + d[2]), (0, 0, L / 64, 1))
+        if feld:
+            for i in range(n):
+                a, e = L * i / n + 9, L * (i + 1) / n - 9; zz = z(a); b.kasten(sh, a, -1, zz + 12, e, 1, zz + h * .45, 0) if abs(d[2]) < 1 else None
+        if clipp and abs(d[2]) < 1: b.box(0, -3, 0, L, 3, h + 4, 'x_clip')
+
+def kiste(b, x, y, z=0, yaw=0, s=48, art='p_kiste', h=None):
+    h = h or s
+    with b.an(x, y, z, yaw):
+        q = s / 2; b.kasten(art, -q, -q, 0, q, q, h, 2.2, gr=(s, h), uv=(0, 0, 1, 1)); clip(b, -q, -q, 0, q, q, h)
+
+def kiste_lang(b, x, y, z=0, yaw=0, l=110, t=40, h=36, art='p_kiste_rot'):
+    with b.an(x, y, z, yaw):
+        b.kasten(art, -l / 2, -t / 2, 4, l / 2, t / 2, h, 3, uv=(0, 0, 1, 1), flaechen={'w': ('m_dunkel', None), 'e': ('m_dunkel', None)})
+        for s in (-1, 1): b.kasten('m_schwarz', s * l * .33 - 5, -t / 2 - 1.5, 0, s * l * .33 + 5, t / 2 + 1.5, h + 1.5, 1)
+        clip(b, -l / 2, -t / 2, 0, l / 2, t / 2, h)
+
+def fass(b, x, y, z=0, sh='m_rot', r=14, h=46):
+    with b.an(x, y, z, (x * 7 + y * 3) % 360):
+        b.dreh(sh, [(0, 0), (r, 0), (r + 1, 2), (r + 1, 5), (r, 7), (r, h * .5 - 3), (r + 1.2, h * .5), (r, h * .5 + 3), (r, h - 7), (r + 1, h - 5), (r + 1, h - 1), (r - 2, h), (r - 3, h - 2), (0, h - 2)], 16); b.dreh('m_stahl', [(3, h - 2), (3, h + 1), (0, h + 1)], 8)
+        clip(b, -r * .8, -r * .8, 0, r * .8, r * .8, h)
+
+def konsole(b, x, y, z=0, yaw=0, w=96, schirme=('s_gruen1', 's_gruen2'), hoch=True, licht='l_gruen', farbe=(.45, 1, .55), stark=60, style=None, koerper='m_dunkel'):
+    """desk with sloped keys and screens above it"""
+    with b.an(x, y, z, yaw):
+        q = w / 2; F = koerper
+        b.kasten(F, -q, -2, 0, q, 22, 30, 1.5); b.kasten('m_schwarz', -q + 3, -8, 4, q - 3, -2, 24, 1)
+        for s in (-1, 1):  # side cheeks
+            pr = [(-20, 27), (-20, 32), (6, 43), (22, 47), (22, 0), (-2, 0), (-2, 24)]
+            for k, o in ((s * q, 1), (s * (q - 4), -1)):
+                p = [(k, a, c) for a, c in pr]; m = (k, 8, 24)
+                for i in range(len(p)): t = (m, p[i], p[(i + 1) % len(p)]); b.tri(F, t if s * o > 0 else (t[0], t[2], t[1]), ((0, 0), (.2, 0), (.2, .2)))
+        b.quad('p_konsole', (-q + 2, -19, 30), (q - 2, -19, 30), (q - 2, 6, 41), (-q + 2, 6, 41), (0, 0, max(1, round(w / 64)), 1)); b.quad(F, (-q + 2, -2, 22), (q - 2, -2, 22), (q - 2, -19, 28.5), (-q + 2, -19, 28.5)); b.quad(F, (-q + 2, -19, 28.5), (q - 2, -19, 28.5), (q - 2, -19, 30), (-q + 2, -19, 30))
+        if hoch:
+            b.kasten(F, -q + 2, 8, 30, q - 2, 24, 92, 2); n = len(schirme); ww = (w - 12) / n
+            for i, s in enumerate(schirme):
+                a = -q + 6 + i * ww; b.kasten('m_schwarz', a, 4, 47, a + ww - 3, 9, 88, 1.2); b.quad(s, (a + 3, 3.8, 50), (a + ww - 6, 3.8, 50), (a + ww - 6, 3.8, 85), (a + 3, 3.8, 85), (0, 0, 1, 1))
+            b.kasten(licht, -q + 8, 10, 92, q - 8, 13, 93.5, 0)
+        clip(b, -q, -14, 0, q, 24, 92 if hoch else 40)
+        if stark: b.licht((0, -26, 64), stark, farbe, style)
+
+def stuhl(b, x, y, z=0, yaw=0):
+    with b.an(x, y, z, yaw):
+        L = 'm_leder'; b.dreh('m_schwarz', [(0, 0), (13, 0), (13, 1.5), (4, 4), (2.6, 6), (2.6, 17), (0, 17)], 10)
+        b.kasten(L, -11, -11, 17, 11, 10, 22, 1.8); b.kasten('m_schwarz', -12, -10, 15, 12, 11, 17.2, .8)
+        with b.an(0, 9, 21, 0, 0, -9): b.kasten(L, -11, 0, 0, 11, 4.5, 36, 1.8); b.kasten('m_schwarz', -12, 4, -4, 12, 7, 37, 1.2); b.kasten(L, -8, -1.5, 27, 8, 2, 35, 1)
+        for s in (-1, 1): b.kasten('m_schwarz', s * 13 - 1.5, -8, 28, s * 13 + 1.5, 9, 31, .7); b.kasten('m_schwarz', s * 13 - 1, 4, 17, s * 13 + 1, 8, 29, 0)
+        clip(b, -11, -10, 0, 11, 14, 24)
+
+def monitor(b, x, y, z, yaw=0, s='s_gruen1', w=52, h=36, neig=14, arm=40):
+    with b.an(x, y, z, yaw):
+        if arm: b.rohr('m_dunkel', [(0, 0, 0), (0, 0, arm)], 2, 8)
+        with b.an(0, 0, 0, 0, 0, neig):
+            b.kasten('m_schwarz', -w / 2 - 3, -2, -h - 3, w / 2 + 3, 5, 3, 1.5); b.quad(s, (-w / 2, -2.3, -h), (w / 2, -2.3, -h), (w / 2, -2.3, 0), (-w / 2, -2.3, 0), (0, 0, 1, 1)); b.kasten('m_dunkel', -w / 4, 5, -h * .8, w / 4, 10, -h * .2, 1.5)
+
+def lampe(b, p0, p1, sh='l_weiss', breit=7, tief=5, rahmen='m_dunkel', richtung=(0, 0, -1), schein=None):
+    """long lamp between two points, looking to 'richtung'"""
+    p0, p1, r = np.array(p0, float), np.array(p1, float), norm(richtung); a = norm(p1 - p0); q = np.cross(a, r) * breit
+    A, B, C, D = p0 - q + r * tief, p1 - q + r * tief, p1 + q + r * tief, p0 + q + r * tief; g = 1.35
+    n = np.cross(B - A, C - A); f = (A, B, C, D) if np.dot(n, r) > 0 else (D, C, B, A); b.quad(sh, *f, (0, 0, 1, 1))
+    o = [p0 - q * g, p1 - q * g, p1 + q * g, p0 + q * g]
+    for i in range(4):
+        u, v = o[i], o[(i + 1) % 4]; w = [u, v, f0(v, r, tief + .8), f0(u, r, tief + .8)]; m = np.cross(np.subtract(w[1], w[0]), np.subtract(w[2], w[0])); aus = (u + v) / 2 - (p0 + p1) / 2
+        w = w if np.dot(m, aus) > 0 else w[::-1]; b.quad(rahmen, *w); i2 = f[0]
+    # frame lip
+    I, O = [A, B, C, D], [f0(x, r, tief + .8) for x in o]
+    for i in range(4):
+        w = [O[i], O[(i + 1) % 4], f0(I[(i + 1) % 4], r, .8), f0(I[i], r, .8)]; m = np.cross(np.subtract(w[1], w[0]), np.subtract(w[2], w[0])); b.quad(rahmen, *(w if np.dot(m, r) > 0 else w[::-1]))
+    if schein:
+        m = (p0 + p1) / 2 + r * (tief + 2); L = np.linalg.norm(p1 - p0) * .5 + breit * 5; k = breit * 6; w = [m - a * L - norm(q) * k, m + a * L - norm(q) * k, m + a * L + norm(q) * k, m - a * L + norm(q) * k]; b.quad(schein, *w, (0, 0, 1, 1), fein=9999)
+def f0(p, r, t): return np.asarray(p, float) + r * t
+
+def strahl(b, oben, r0, unten, r1, sh='x_strahl', n=2):
+    """beam of light: crossed soft planes from top to bottom"""
+    o, u = np.array(oben, float), np.array(unten, float); a = norm(u - o); s = np.cross(a, [0, 0, 1.0]); s = np.array([1., 0, 0]) if np.linalg.norm(s) < .1 else norm(s); t = np.cross(a, s)
+    for i in range(n):
+        w = math.pi * i / n + .4; q = s * math.cos(w) + t * math.sin(w); b.quad(sh, u - q * r1, u + q * r1, o + q * r0, o - q * r0, (0, 0, 1, 1), fein=9999)
+
+def rohrbuendel(b, a, e, liste, halter=128):
+    """parallel pipes along x or y; liste: (offset across, height, radius, shader)"""
+    a, e = np.array(a, float), np.array(e, float); d = norm(e - a); q = np.array([-d[1], d[0], 0]); L = np.linalg.norm(e - a)
+    for o, h, r, sh in liste:
+        v = q * o + np.array([0, 0, h]); b.rohr(sh, [a + v + d * t for t in np.linspace(0, L, max(2, int(L / 96) + 1))], r, 14 if r > 8 else 8, (128, 64 if r > 8 else 32))
+        for t in np.arange(halter * .5, L, halter):  # clamps
+            b.rohr('m_dunkel', [a + v + d * (t - 5), a + v + d * (t + 5)], r + 1.8, 14 if r > 8 else 8, (32, 32), True)
+
+def schild(b, x, y, z, yaw, s, w=48, h=None):
+    h = h or w
+    with b.an(x, y, z, yaw): b.quad(s, (-w / 2, -.4, -h / 2), (w / 2, -.4, -h / 2), (w / 2, -.4, h / 2), (-w / 2, -.4, h / 2), (0, 0, 1, 1), fein=40)
+
+def warnlampe(b, x, y, z, yaw=0):
+    with b.an(x, y, z, yaw): b.kasten('m_dunkel', -16, -3, -5, 16, 0, 5, 1); b.kasten('l_rot', -13, -6, -3, 13, -3, 3, .8); b.quad('h_rot', (-40, -7, -26), (40, -7, -26), (40, -7, 26), (-40, -7, 26), (0, 0, 1, 1), fein=999)
+
+def kokon(b, x, y, z=0, yaw=0, liegt=True, offen=False):
+    """transport pod for one prisoner"""
+    with b.an(x, y, z, yaw):
+        with b.an(0, 0, 34 if liegt else 0, 0, 0, 90 if liegt else 0):
+            b.kasten('m_dunkel', -21, 0, 0, 21, 26, 92, 6, flaechen={'s': (None, None)} if offen else {'s': ('p_kokon', (0, 0, 1, 1))})
+            if offen:
+                b.kasten('m_leder', -14, 16, 6, 14, 24, 84, 2)
+                for zz in (28, 52, 70): b.kasten('m_leder', 6, -2, zz, 22, 1, zz + 5, .5)
+            for s in (-1, 1): b.rohr('m_kabel', [(s * 21, 12, 86), (s * 27, 10, 70), (s * 26, 12, 40), (s * 21, 14, 26)], 2, 6)
+        if liegt: b.kasten('m_schwarz', -17, -84, 0, 17, -8, 8, 1.5); clip(b, -21, -92, 0, 21, 0, 36)
+        else: clip(b, -21, 0, 0, 21, 26, 92)
+
+def spind(b, x, y, z=0, yaw=0, n=2):
+    for i in range(n):
+        with b.an(x, y, z, yaw):
+            a = (i - n / 2) * 44; b.kasten('m_dunkel', a, 0, 0, a + 43, 24, 88, 1, flaechen={'s': ('p_spind', (0, 0, 1, 1))})
+    with b.an(x, y, z, yaw): clip(b, -n * 22, 0, 0, n * 22, 24, 88)
+
+def tisch(b, x, y, z=0, yaw=0, l=110, t=56, h=32, sh='m_dunkel', fuss='m_schwarz'):
+    with b.an(x, y, z, yaw):
+        b.kasten(sh, -l / 2, -t / 2, h - 5, l / 2, t / 2, h, 1.6); b.kasten('m_kante', -l / 2 - 1, -t / 2 - 1, h - 4, l / 2 + 1, t / 2 + 1, h - 1.5, 0)
+        for s in (-1, 1): b.kasten(fuss, s * l * .32 - 5, -t * .3, 0, s * l * .32 + 5, t * .3, h - 5, 1.5)
+        clip(b, -l / 2, -t / 2, 0, l / 2, t / 2, h)
+
+def becher(b, x, y, z, sh='m_stahl', r=2.6, h=6.5, um=False):
+    with b.an(x, y, z + (r if um else 0), 40, 0, 90 if um else 0): b.dreh(sh, [(0, 0), (r * .8, 0), (r, h), (r * .8, h), (r * .7, 1), (0, 1)], 10, (16, 16))
+
+def hilt(b, x, y, z, yaw=0, art=0, steht=False, sh=None):
+    """lightsaber hilt, five kinds"""
+    A = [('m_stahl', 'm_schwarz'), ('m_bronze', 'm_schwarz'), ('m_schwarz', 'm_stahl'), ('m_stahl', 'm_bronze'), ('m_dunkel', 'm_bronze')][art % 5]; pr = [(0, 0), (1.5, 0), (1.7, .8), (1.3, 1.4), (1.3, 6), (1.6, 6.3), (1.6, 7.4), (1.2, 7.8), (1.2, 9), (1.8, 10), (1.8, 10.8), (.9, 10.6), (0, 10)]
+    with b.an(x, y, z, yaw, 0 if steht else 90): b.dreh(A[0], pr, 10, (16, 16)); [b.dreh(A[1], [(1.55, 1.8 + k * 1.1), (1.75, 2.2 + k * 1.1), (1.55, 2.6 + k * 1.1)], 10, (16, 16)) for k in range(3 + art % 2)]; b.kasten('m_rot', 1.2, -.5, 6.4, 2, .5, 7.2)
+
+def kristall(b, x, y, z, h=10, r=2.4, yaw=0, neig=0, sh='m_kyber'):
+    with b.an(x, y, z, yaw, neig): b.dreh(sh, [(0, 0), (r, h * .2), (r * .85, h * .75), (0, h)], 6, (32, 32), False)
