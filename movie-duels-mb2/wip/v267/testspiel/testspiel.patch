@@ -104,10 +104,17 @@ index c24b6f8..398769e 100644
  
  /*
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
-index a5e4a8d..0788c14 100644
+index a5e4a8d..49fd8c6 100644
 --- a/code/game/g_openworld.cpp
 +++ b/code/game/g_openworld.cpp
-@@ -19,6 +19,7 @@ Cvars: ow_aktiv (1/0), ow_max (overrides the list's max when > 0),
+@@ -1,3 +1,6 @@
++#include <array>
++#include <map>
++#include <vector>
+ /*
+ ===========================================================================
+ Open-World mod for Movie Duels SP: living cities (phase 2, v1)
+@@ -19,6 +22,7 @@ Cvars: ow_aktiv (1/0), ow_max (overrides the list's max when > 0),
  ===========================================================================
  */
  
@@ -115,7 +122,7 @@ index a5e4a8d..0788c14 100644
  #include "g_local.h"
  #include "b_local.h"
  #include "g_functions.h"
-@@ -178,6 +179,8 @@ extern void OWLB_MapInit(); // v2.60 g_openworld_laufbahn.inc (in g_openworld_qu
+@@ -178,6 +182,8 @@ extern void OWLB_MapInit(); // v2.60 g_openworld_laufbahn.inc (in g_openworld_qu
  extern void OWLB_Festung();
  extern bool OWLB_RangWartet();
  void OWI_Frame(gentity_t* pl);
@@ -124,7 +131,7 @@ index a5e4a8d..0788c14 100644
  void OWRS_MapInit(); // v2.62 g_openworld_raumschlacht.inc
  void OWAB_Spur(const char* text); // v2.64c g_openworld_absturz.cpp
  void OWAB_Jetzt(const char* text);
-@@ -259,7 +262,7 @@ const char* OW_Aufloesen(const char* types); // v2.47 "~teil" names
+@@ -259,7 +265,7 @@ const char* OW_Aufloesen(const char* types); // v2.47 "~teil" names
  void OW_NpcListeSchreiben(bool immer);
  namespace
  {
@@ -133,7 +140,7 @@ index a5e4a8d..0788c14 100644
  	constexpr int OW_MAX_SPOTS = 4096;
  	constexpr const char* OW_TAG = "ow_npc";
  
-@@ -9259,6 +9262,13 @@ static void OW_Entklemmen(const gentity_t* pl)
+@@ -9259,6 +9265,13 @@ static void OW_Entklemmen(const gentity_t* pl)
  	}
  }
  
@@ -147,7 +154,7 @@ index a5e4a8d..0788c14 100644
  void OW_RunFrame()
  {
  	OWZ_Frame(); // v2.42 scenes: every frame (camera cuts, lines)
-@@ -9888,6 +9898,7 @@ bool OW_ConsoleCommand(const char* cmd)
+@@ -9888,6 +9901,7 @@ bool OW_ConsoleCommand(const char* cmd)
  	{
  		return true;
  	}
@@ -155,7 +162,7 @@ index a5e4a8d..0788c14 100644
  	if (!Q_stricmp(cmd, "ow_hier"))
  	{
  		const gentity_t* player = &g_entities[0];
-@@ -12693,6 +12704,126 @@ int OW_TruppRuf(const char* types, int anzahl, const char* seite_wort)
+@@ -12693,6 +12707,202 @@ int OW_TruppRuf(const char* types, int anzahl, const char* seite_wort)
  #include "g_openworld_laden.inc" // v2.65 Laeden, Dienste, Gegenstaende
  #include "g_openworld_crush.inc" // v2.65b Force Crush
  #include "g_openworld_schwarzerstern.inc" // Projekt Schwarzer Stern (own map and pk3)
@@ -164,6 +171,82 @@ index a5e4a8d..0788c14 100644
 +
 +bool OWT_Test(const char* cmd)
 +{
++	if (!Q_stricmp(cmd, "ow_tblick")) // test: x y z yaw pitch, flying, HUD off
++	{
++		gentity_t* pl = &g_entities[0];
++		vec3_t o, w = { static_cast<float>(atof(gi.argv(5))), static_cast<float>(atof(gi.argv(4))), 0 };
++		for (int i = 0; i < 3; i++) o[i] = atof(gi.argv(i + 1));
++		o[2] -= pl->client->ps.viewheight;
++		pl->client->noclip = qtrue;
++		pl->flags |= FL_NOTARGET | FL_GODMODE;
++		TeleportPlayer(pl, o, w);
++		VectorClear(pl->client->ps.velocity);
++		gi.cvar_set("cg_drawHUD", "0"); gi.cvar_set("cg_draw2D", "0"); gi.cvar_set("cg_drawGun", "0"); gi.cvar_set("cg_thirdPerson", "0"); gi.cvar_set("cg_thirdPersonRange", "1"); gi.cvar_set("cg_thirdPersonCameraDamp", "1"); gi.cvar_set("cg_thirdPersonTargetDamp", "1"); gi.cvar_set("cg_thirdPersonVertOffset", "0"); gi.cvar_set("cg_thirdPersonPitchOffset", "0"); gi.cvar_set("cg_thirdPersonHorzOffset", "0");
++		pl->s.eFlags |= EF_NODRAW; pl->client->ps.eFlags |= EF_NODRAW;
++		return qtrue;
++	}
++	if (!Q_stricmp(cmd, "ow_twalk")) // test: every place one can walk to from here, steps of 24, into openworld/walk.txt
++	{
++		static byte da[256][256][64];
++		memset(da, 0, sizeof da);
++		static vec3_t q[60000];
++		int a0 = 0, n = 1;
++		VectorCopy(g_entities[0].currentOrigin, q[0]);
++		q[0][0] = floorf(q[0][0] / 24) * 24 + 12; q[0][1] = floorf(q[0][1] / 24) * 24 + 12;
++		const vec3_t mn = { -14, -14, -24 }, mx = { 14, 14, 36 };
++		std::string aus;
++		std::vector<std::array<float, 3>> punkte;
++		for (int k = 1; k + 2 < gi.argc(); k += 3) // more starting places (behind doors)
++			if (n < 60000) { VectorSet(q[n], floorf(atof(gi.argv(k)) / 24) * 24 + 12, floorf(atof(gi.argv(k + 1)) / 24) * 24 + 12, atof(gi.argv(k + 2))); n++; }
++		while (a0 < n)
++		{
++			vec3_t p; VectorCopy(q[a0], p); a0++;
++			trace_t t; vec3_t u = { p[0], p[1], p[2] - 60 }, h = { p[0], p[1], p[2] + 2 };
++			gi.trace(&t, h, mn, mx, u, 0, MASK_PLAYERSOLID & ~CONTENTS_BODY, static_cast<EG2_Collision>(0), 0);
++			if (t.startsolid || t.fraction >= 1.0f || t.plane.normal[2] < 0.7f) continue;
++			VectorCopy(t.endpos, p);
++			byte& d = da[(static_cast<int>(p[0]) + 3072) / 24][(static_cast<int>(p[1]) + 3072) / 24][(static_cast<int>(p[2]) + 1200) / 32];
++			if (d) continue;
++			d = 1;
++			punkte.push_back({ p[0], p[1], p[2] });
++			static const int R[4][2] = { { 24, 0 }, { -24, 0 }, { 0, 24 }, { 0, -24 } };
++			for (const auto& r : R)
++			{
++				vec3_t s = { p[0], p[1], p[2] + 18 }, z = { p[0] + r[0], p[1] + r[1], p[2] + 18 };
++				gi.trace(&t, p, mn, mx, s, 0, MASK_PLAYERSOLID & ~CONTENTS_BODY, static_cast<EG2_Collision>(0), 0);
++				VectorCopy(t.endpos, s); z[2] = s[2];
++				gi.trace(&t, s, mn, mx, z, 0, MASK_PLAYERSOLID & ~CONTENTS_BODY, static_cast<EG2_Collision>(0), 0);
++				if (!t.startsolid && t.fraction >= 1.0f && n < 60000) { VectorCopy(z, q[n]); n++; }
++			}
++		}
++		// 4th column: does the box of the navigation fit; 5th: bits for the eight neighbours it reaches in a straight line
++		std::map<std::pair<int, int>, std::vector<int>> zelle;
++		for (size_t i = 0; i < punkte.size(); i++) zelle[{ static_cast<int>(floorf(punkte[i][0] / 24)), static_cast<int>(floorf(punkte[i][1] / 24)) }].push_back(static_cast<int>(i));
++		const vec3_t nmn = { -20, -20, 0 }, nmx = { 20, 20, 60 };
++		for (const auto& a : punkte)
++		{
++			trace_t t; const vec3_t p = { a[0], a[1], a[2] + 1 }, hoch = { a[0], a[1], a[2] + 6 };
++			gi.trace(&t, p, nmn, nmx, hoch, 0, MASK_NPCSOLID | CONTENTS_BOTCLIP, static_cast<EG2_Collision>(0), 0);
++			const bool fit = !t.startsolid && !t.allsolid && t.fraction >= 1.0f; int bits = 0;
++			for (int b = 0; fit && b < 9; b++)
++			{
++				const auto z = zelle.find({ static_cast<int>(floorf(a[0] / 24)) + b % 3 - 1, static_cast<int>(floorf(a[1] / 24)) + b / 3 - 1 });
++				if (b == 4 || z == zelle.end()) continue;
++				for (const int k : z->second)
++				{
++					if (fabsf(punkte[k][2] - a[2]) > 34) continue;
++					const vec3_t q2 = { punkte[k][0], punkte[k][1], punkte[k][2] + 1 };
++					gi.trace(&t, p, nmn, nmx, q2, 0, MASK_NPCSOLID | CONTENTS_BOTCLIP, static_cast<EG2_Collision>(0), 0);
++					if (!t.startsolid && !t.allsolid && t.fraction >= 1.0f) bits |= 1 << b;
++				}
++			}
++			aus += va("%d %d %d %d %d\n", static_cast<int>(a[0]), static_cast<int>(a[1]), static_cast<int>(a[2]), fit, bits);
++		}
++		fileHandle_t f; gi.FS_FOpenFile("openworld/walk.txt", &f, FS_WRITE);
++		if (f) { gi.FS_Write(aus.c_str(), static_cast<int>(aus.size()), f); gi.FS_FCloseFile(f); }
++		gi.Printf("[T] walk %d Stellen\n", static_cast<int>(std::count(aus.begin(), aus.end(), '\n')));
++		return qtrue;
++	}
 +	if (!Q_stricmp(cmd, "ow_tens"))
 +	{
 +		char a[64], b[64]; Q_strncpyz(a, gi.argv(1), 64); Q_strncpyz(b, gi.argv(2), 64);
@@ -283,10 +366,10 @@ index a5e4a8d..0788c14 100644
  #include "g_openworld_reise.inc" // v2.66 Zwischen den Sternen, Raumhafen-Szenen
  #include "g_openworld_beute.inc" // v2.66 Gefangene, Kopfgeld auf dich
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
-index 6bde1b2..2b17dfc 100644
+index fb29351..e641b28 100644
 --- a/code/game/g_openworld_dialog.cpp
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -4516,3 +4516,45 @@ bool OW_BenutzbarVorn()
+@@ -4526,3 +4526,45 @@ bool OW_BenutzbarVorn()
  	}
  	return da;
  }
