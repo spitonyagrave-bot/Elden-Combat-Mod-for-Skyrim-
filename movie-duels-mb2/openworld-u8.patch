@@ -802,10 +802,10 @@ index 88dfa63..46ee019 100644
  	else if (Q_stricmp(cmd, "reload") == 0)
  	{
 diff --git a/code/game/g_combat.cpp b/code/game/g_combat.cpp
-index 2c2d5e2..c5065c4 100644
+index 2c2d5e2..30b65a2 100644
 --- a/code/game/g_combat.cpp
 +++ b/code/game/g_combat.cpp
-@@ -7982,6 +7982,18 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const
+@@ -7982,6 +7982,20 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const
  	{
  		return; // targ is used unchecked below (targ->takedamage)
  	}
@@ -816,6 +816,8 @@ index 2c2d5e2..c5065c4 100644
 +		damage = OWMP_Schaden(targ, attacker, damage, mod);
 +		extern int OWX_Schaden(gentity_t* targ, gentity_t* attacker, int damage, int mod);
 +		damage = OWX_Schaden(targ, attacker, damage, mod); // Projekt Schwarzer Stern
++		extern int OWLA_Schaden(const gentity_t* targ, const gentity_t* attacker, int damage);
++		damage = OWLA_Schaden(targ, attacker, damage); // v2.65 learned: thick skin
 +		if (vorher > 0 && damage <= 0)
 +		{
 +			return; // a spirit of a trial (only the power breaks it), Spiegelschild
@@ -824,7 +826,7 @@ index 2c2d5e2..c5065c4 100644
  
  	if (targ->client && targ->client->ps.repulseChargeStart && mod != MOD_TRIGGER_HURT && mod != MOD_SUICIDE
  		&& mod != MOD_CRUSH)
-@@ -8766,6 +8778,11 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const
+@@ -8766,6 +8780,11 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const
  	}
  
  	take = damage;
@@ -836,7 +838,7 @@ index 2c2d5e2..c5065c4 100644
  
  	//FIXME: Do not use this method of difficulty changing
  	// Scale the amount of damage given to the player based on the skill setting
-@@ -9336,6 +9353,54 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const
+@@ -9336,6 +9355,54 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const
  		G_SetOnFire(targ, attacker);
  	}
  
@@ -928,10 +930,10 @@ index a9fa1dd..d92bcf8 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..8478802
+index 0000000..770aaff
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,12572 @@
+@@ -0,0 +1,12581 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -1128,6 +1130,12 @@ index 0000000..8478802
 +void OWRL_MapInit(); // v2.64 a life for every role (g_openworld_rollen.inc)
 +void OWRL_Frame(gentity_t* pl);
 +bool OWRL_Konsole(const char* cmd);
++void OWLA_MapInit(); // v2.65 shops, services, things (g_openworld_laden.inc)
++void OWLA_Frame(gentity_t* pl);
++bool OWLA_Konsole(const char* cmd);
++int OWLA_Hitze(int chance);
++bool OWLA_ZweiterAtem(gentity_t* pl);
++void OWLA_Gefallen();
 +void OWGD_Frame(gentity_t* pl); // v2.63 characters and thoughts (g_openworld_gedanken.inc)
 +void OWGD_MapInit();
 +void OWCH_Neu(int n);
@@ -8380,6 +8388,7 @@ index 0000000..8478802
 +	OWGR_MapInit(); // v2.61: a tomb (alone)
 +	OWCR_MapInit(); // v2.61: the crew
 +	OWRL_MapInit(); // v2.64: a life for every role
++	OWLA_MapInit(); // v2.65: shops, services, things
 +	OWGD_MapInit(); // v2.63: characters, thoughts
 +	OWF_MapInit(); // v2.49: arrival title after a hyperspace jump, first steps of a new hero
 +	OWC_MapInit(); // v2.59: the doctor, if he wakes up here
@@ -10173,6 +10182,7 @@ index 0000000..8478802
 +			OWSch_Frame(&g_entities[0]); // v2.47 Schueler (self-throttled)
 +			OWCR_Frame(&g_entities[0]); // v2.61 the crew
 +			OWRL_Frame(&g_entities[0]); // v2.64 a life for every role
++			OWLA_Frame(&g_entities[0]); // v2.65 shops, services, things
 +			OWLE_Frame(&g_entities[0]); // v2.63 places that talk, the bridge, the ship
 +			OWP_Frame(&g_entities[0]); // v2.50 clock, dark side reactions, visions
 +		}
@@ -10716,7 +10726,7 @@ index 0000000..8478802
 +	{
 +		return true;
 +	}
-+	if (OWRL_Konsole(cmd) || OWLE_Konsole(cmd) || OWCR_Konsole(cmd) || OWGR_Konsole(cmd)) // v2.61: ow_crew, ow_grab_test
++	if (OWLA_Konsole(cmd) || OWRL_Konsole(cmd) || OWLE_Konsole(cmd) || OWCR_Konsole(cmd) || OWGR_Konsole(cmd)) // v2.61: ow_crew, ow_grab_test
 +	{
 +		return true;
 +	}
@@ -13503,6 +13513,7 @@ index 0000000..8478802
 +#include "g_openworld_meister.inc" // v2.63 der Jedi-Meister
 +#include "g_openworld_leben.inc" // v2.63 Leben an Orten, Schiff, Ila, Spuren
 +#include "g_openworld_rollen.inc" // v2.64 Leben je Rolle
++#include "g_openworld_laden.inc" // v2.65 Laeden, Dienste, Gegenstaende
 +#include "g_openworld_schwarzerstern.inc" // Projekt Schwarzer Stern (own map and pk3)
 diff --git a/code/game/g_openworld_absturz.cpp b/code/game/g_openworld_absturz.cpp
 new file mode 100644
@@ -14782,10 +14793,10 @@ index 0000000..9f1e822
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..0994ecb
+index 0000000..e0c5339
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,4308 @@
+@@ -0,0 +1,4379 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -14843,6 +14854,12 @@ index 0000000..0994ecb
 +extern const char* OWLB_Knoten(const char* fig, int npc);
 +extern void OWRL_Befehl(const char* w, const char* arg, int npc); // v2.64 g_openworld_rollen.inc
 +extern int OWRL_Check(const char* w);
++extern void OWLA_Befehl(const char* w, const char* arg, int npc); // v2.65 g_openworld_laden.inc
++extern int OWLA_Check(const char* w, int npc);
++extern void OWLA_Preis(const char* rolle, char* text, int ts, char* cmds, int cs);
++extern void OWLA_Gehandelt(const char* rolle, const char* cmds);
++extern bool OWLA_Taste(usercmd_t* ucmd, bool gesperrt);
++extern bool OWDI_Vorn();
 +extern const char* OWRL_DialogName(int ent);
 +extern void OWM_Start(const char* wort);
 +extern bool OWL_Stand(int& cur, int& num); // v2.59 g_openworld_level.inc
@@ -15662,6 +15679,10 @@ index 0000000..0994ecb
 +					{
 +						r = OWRL_Check(arg); // v2.64
 +					}
++					else if (!Q_stricmp(what, "laden"))
++					{
++						r = OWLA_Check(arg, owd_npc); // v2.65
++					}
 +					else if (!Q_stricmp(what, "mission") || !Q_stricmp(what, "klinik"))
 +					{
 +						r = OWC_Check(what, arg); // v2.59: "braucht mission laeuft", "braucht klinik zurueck"
@@ -15841,6 +15862,8 @@ index 0000000..0994ecb
 +		return true;
 +	}
 +
++	const char* OWLA_Rolle(); // v2.65 below
++
 +	void OWD_Feedback(const char* text)
 +	{
 +		if (owd_feedback[0])
@@ -15903,6 +15926,10 @@ index 0000000..0994ecb
 +			else if (!Q_stricmp(w1, "tagwerk"))
 +			{
 +				OWRL_Befehl(w2, w3, npc_num); // v2.64
++			}
++			else if (!Q_stricmp(w1, "laden"))
++			{
++				OWLA_Befehl(w2, w3, npc_num); // v2.65
 +			}
 +			else if (!Q_stricmp(w1, "mission") && !Q_stricmp(w2, "abschnitt"))
 +			{
@@ -16166,7 +16193,10 @@ index 0000000..0994ecb
 +
 +	void OWD_Run(const owd_answer_t& a, const int answer_index)
 +	{
++		char rolle[64];
++		Q_strncpyz(rolle, OWLA_Rolle(), sizeof rolle);
 +		OWD_RunCmds(a.cmds, owd_npc, answer_index);
++		OWLA_Gehandelt(rolle, a.cmds); // v2.65
 +	}
 +
 +	// ------------------------------------------------------------------
@@ -16193,6 +16223,11 @@ index 0000000..0994ecb
 +			return owd_eff[ai - owd_eff_first];
 +		}
 +		return owd_answers[ai];
++	}
++
++	const char* OWLA_Rolle() // v2.65: the first name of the open dialogue
++	{
++		return owd_dialog >= 0 && owd_dialog < owd_num_dialogs ? owd_dialogs[owd_dialog].roles : "";
 +	}
 +
 +	void OWD_BuildEffective()
@@ -16258,6 +16293,7 @@ index 0000000..0994ecb
 +					Q_strncpyz(e.cmds, keep, sizeof e.cmds);
 +				}
 +			}
++			OWLA_Preis(OWLA_Rolle(), e.text, sizeof e.text, e.cmds, sizeof e.cmds); // v2.65: what it costs here today
 +		}
 +	}
 +
@@ -18060,9 +18096,21 @@ index 0000000..0994ecb
 +		}
 +		owd_eat_buttons = false;
 +	}
++	const bool war_offen = owd_active;
++	const bool laden = OWLA_Taste(ucmd, owd_active || ent->health <= 0 || OWZ_Laeuft()); // v2.65: a grab, a crate, a thing
++	if (owd_active && !war_offen) // a thing has opened a talk: this press of Use must not answer it as well
++	{
++		ucmd->buttons &= ~(BUTTON_ATTACK | BUTTON_ALT_ATTACK | BUTTON_USE);
++		owd_prev_buttons = buttons;
++		return;
++	}
 +	if (!owd_active)
 +	{
-+		if (pressed & BUTTON_USE && ent->health > 0 && OWD_TryOpen(ent))
++		if (laden)
++		{
++			ucmd->buttons &= ~BUTTON_USE;
++		}
++		else if (pressed & BUTTON_USE && ent->health > 0 && OWD_TryOpen(ent))
 +		{
 +			ucmd->buttons &= ~BUTTON_USE; // don't also "use" him
 +		}
@@ -18810,6 +18858,40 @@ index 0000000..0994ecb
 +	}
 +}
 +
++// v2.65: another dialogue with the same person ("laden wechsel la_feil"), and back
++void OWD_Wechsel(const char* dialog, const bool merken)
++{
++	static int zurueck = -1;
++	if (!owd_active || owd_journal)
++	{
++		return;
++	}
++	if (merken)
++	{
++		const int d = OWD_FindExact(dialog);
++		if (d >= 0)
++		{
++			zurueck = owd_dialog;
++			owd_dialog = d;
++		}
++	}
++	else if (zurueck >= 0 && zurueck < owd_num_dialogs)
++	{
++		owd_dialog = zurueck;
++		zurueck = -1;
++	}
++}
++
++int OWD_Npc()
++{
++	return owd_active && !owd_journal ? owd_npc : -1;
++}
++
++void OWD_Feedback2(const char* text)
++{
++	OWD_Feedback(text);
++}
++
 +// v2.64c, cgame: the mouse wheel (weapnext, weapprev) and the number keys (weapon N) belong to an open box. true = taken
 +bool OW_DialogRad(const int richtung)
 +{
@@ -19083,7 +19165,7 @@ index 0000000..0994ecb
 +		return da;
 +	}
 +	naechst = level.time + 150;
-+	da = OWL_ObjektVorn(pl) || OWLE_TischVorn(pl);
++	da = OWDI_Vorn() || OWL_ObjektVorn(pl) || OWLE_TischVorn(pl);
 +	const int n = da ? 0 : OWD_Vorn(pl);
 +	if (n > 0)
 +	{
@@ -23281,12 +23363,705 @@ index 0000000..461b0a0
 +	}
 +	return da;
 +}
+diff --git a/code/game/g_openworld_dinge.inc b/code/game/g_openworld_dinge.inc
+new file mode 100644
+index 0000000..8059382
+--- /dev/null
++++ b/code/game/g_openworld_dinge.inc
+@@ -0,0 +1,687 @@
++// ======================================================================
++// v2.65 LAEDEN, DIENSTE, GEGENSTAENDE, part 2: things that are good for something, and freight one really carries.
++// Included by g_openworld_laden.inc. Data: openworld/laden.txt
++//   objekt WORT MODELL|MODELL | Name | Hinweis | Dialog or -      models/map_objects/MODELL.md3, "-" = one grip (beute WORT)
++//   fracht WORT ART LOHN MODELL|MODELL | Name | Auftrag | Wendung  ART liefern, bergen, stehlen
++// A day on a map has at most three things. Freight: one job at a time, it ends with the map.
++// ======================================================================
++
++bool OW_HoloObjekt(const char* dialog, const char* titel); // g_openworld_holo.inc
++
++namespace
++{
++	struct owdi_art_t
++	{
++		char wort[16], modell[160], name[40], hinweis[60], dialog[24];
++	};
++	struct owdi_fracht_t
++	{
++		char wort[16], modell[160], name[40], text[220], wendung[24];
++		int art, lohn; // 0 liefern, 1 bergen, 2 stehlen
++	};
++	struct owdi_ding_t
++	{
++		int art, ent;
++		vec3_t ort;
++		bool leer;
++	};
++	constexpr int OWDI_ARTEN = 20, OWDI_FRACHTEN = 16, OWDI_MAX = 3;
++	enum { OWDI_AUS, OWDI_LIEGT, OWDI_ARM, OWDI_BODEN };
++
++	owdi_art_t owdi_art[OWDI_ARTEN];
++	owdi_fracht_t owdi_fracht[OWDI_FRACHTEN];
++	owdi_ding_t owdi_ding[OWDI_MAX];
++	int owdi_na = 0, owdi_nf = 0, owdi_nd = 0;
++	int owdi_vorn = -1;          // the thing in front of him
++	int owdi_jetzt = -1;         // the thing the talk is about
++	int owdi_setz_um = 0, owdi_versuche = 0, owdi_ohne = 0; // owdi_ohne: kinds without an installed model
++	bool owdi_use_alt = false, owdi_los = false, owdi_schuss = false;
++
++	// freight
++	int owdi_f = -1, owdi_f_stand = OWDI_AUS, owdi_f_ent = -1;
++	vec3_t owdi_f_ort, owdi_f_ziel;
++	float owdi_f_unten = 0;      // mins[2] of the model
++	int owdi_f_seit = 0, owdi_f_wend_um = 0, owdi_f_bis = 0, owdi_f_stoss = 0;
++	int owdi_f_hp = 0;
++
++	void OWDI_Zeile(const char* w, const char* rest)
++	{
++		char z[600];
++		Q_strncpyz(z, rest, sizeof z);
++		char* t[4] = {};
++		const int n = OWLA_Teile(z, t);
++		if (n < 4)
++		{
++			gi.Printf(S_COLOR_YELLOW "[Laden] %s: vier Teile noetig\n", w);
++			return;
++		}
++		if (!Q_stricmp(w, "objekt"))
++		{
++			if (owdi_na < OWDI_ARTEN)
++			{
++				owdi_art_t& a = owdi_art[owdi_na++];
++				sscanf(t[0], "%15s %159s", a.wort, a.modell);
++				Q_strncpyz(a.name, t[1], sizeof a.name);
++				Q_strncpyz(a.hinweis, t[2], sizeof a.hinweis);
++				Q_strncpyz(a.dialog, t[3][0] == '-' ? "" : t[3], sizeof a.dialog);
++			}
++			return;
++		}
++		if (owdi_nf < OWDI_FRACHTEN)
++		{
++			owdi_fracht_t& f = owdi_fracht[owdi_nf++];
++			char art[16] = { 0 };
++			sscanf(t[0], "%15s %15s %d %159s", f.wort, art, &f.lohn, f.modell);
++			f.art = !Q_stricmp(art, "stehlen") ? 2 : !Q_stricmp(art, "bergen") ? 1 : 0;
++			Q_strncpyz(f.name, t[1], sizeof f.name);
++			Q_strncpyz(f.text, t[2], sizeof f.text);
++			Q_strncpyz(f.wendung, t[3], sizeof f.wendung);
++		}
++	}
++
++	// a thing with the first model of the list that is installed
++	int OWDI_Setze(const char* modelle, const vec3_t ort, const float yaw, const bool fest, float* unten)
++	{
++		char liste[160];
++		Q_strncpyz(liste, modelle, sizeof liste);
++		for (char* m = strtok(liste, "|"); m; m = strtok(nullptr, "|"))
++		{
++			char pfad[MAX_QPATH];
++			vec3_t mins, maxs;
++			Q_strncpyz(pfad, va("models/map_objects/%s.md3", m), sizeof pfad);
++			if (!OWLD_Md3Groesse(pfad, mins, maxs) || maxs[2] - mins[2] > 130.0f || maxs[0] - mins[0] > 130.0f || maxs[1] - mins[1] > 130.0f)
++			{
++				continue;
++			}
++			gentity_t* e = G_Spawn();
++			if (!e)
++			{
++				return -1;
++			}
++			e->classname = "owdi_ding";
++			e->s.eType = ET_GENERAL;
++			e->s.modelindex = G_ModelIndex(pfad);
++			e->svFlags |= SVF_BROADCAST;
++			const float bx = (maxs[0] - mins[0]) * 0.42f, by = (maxs[1] - mins[1]) * 0.42f, r = bx > by ? bx : by;
++			VectorSet(e->mins, -r, -r, mins[2]);
++			VectorSet(e->maxs, r, r, maxs[2]);
++			e->contents = fest ? CONTENTS_SOLID : 0;
++			vec3_t hin, tief;
++			VectorCopy(ort, hin);
++			hin[2] += 8.0f;
++			VectorCopy(ort, tief);
++			tief[2] -= 90.0f;
++			trace_t tr;
++			gi.trace(&tr, hin, nullptr, nullptr, tief, ENTITYNUM_NONE, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
++			hin[2] = tr.endpos[2] - mins[2];
++			const vec3_t ang = { 0, yaw, 0 };
++			G_SetOrigin(e, hin);
++			G_SetAngles(e, ang);
++			gi.linkentity(e);
++			if (unten)
++			{
++				*unten = mins[2];
++			}
++			return e->s.number;
++		}
++		return -1;
++	}
++
++	void OWDI_Weg(int& n)
++	{
++		if (n >= MAX_CLIENTS && n < ENTITYNUM_WORLD && g_entities[n].inuse && !g_entities[n].client)
++		{
++			G_FreeEntity(&g_entities[n]);
++		}
++		n = -1;
++	}
++
++	const char* OWDI_LeerWert(const int k) // emptied today on this map
++	{
++		static char t[40];
++		Com_sprintf(t, sizeof t, "la_o_%s_%x", owdi_art[owdi_ding[k].art].wort, OWLA_Hash(level.mapname, "", 0) & 0xffffu);
++		return t;
++	}
++
++	// one thing per attempt, against a wall, out of sight, never in the way
++	void OWDI_Setzen(const gentity_t* pl)
++	{
++		if (owdi_nd >= OWDI_MAX || owdi_versuche > 40 || owdi_ohne >= owdi_na || ow_num_spots < 40 || OWL_Laeuft() || OWL_AutorHier() || OWMP_Aktiv() || OWX_Hier())
++		{
++			return;
++		}
++		owdi_versuche++;
++		const int art = static_cast<int>(OWLA_Hash(level.mapname, "ding", OWLA_Tag()) % static_cast<unsigned>(owdi_na) + owdi_nd * 5u + owdi_ohne) % owdi_na;
++		vec3_t p, ort;
++		float yaw = 0;
++		if (!OW_FlowSpot(pl, 4, 30, 2, p) || OWES_Stoert(p))
++		{
++			return;
++		}
++		for (int k = 0; k < owdi_nd; k++)
++		{
++			if (Distance(owdi_ding[k].ort, p) < 600.0f)
++			{
++				return;
++			}
++		}
++		bool wand = false;
++		for (int d = 0; d < 8 && !wand; d++)
++		{
++			wand = OWES_WandBei(p, d, ort, yaw);
++		}
++		if (!wand)
++		{
++			return;
++		}
++		vec3_t vor;
++		const vec3_t ang = { 0, yaw, 0 };
++		AngleVectors(ang, vor, nullptr, nullptr);
++		VectorMA(ort, 24.0f, vor, ort);
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++) // nobody stands there
++		{
++			if (g_entities[i].inuse && g_entities[i].client && Distance(g_entities[i].currentOrigin, ort) < 70.0f)
++			{
++				return;
++			}
++		}
++		owdi_ding_t& o = owdi_ding[owdi_nd];
++		o.art = art;
++		o.ent = OWDI_Setze(owdi_art[art].modell, ort, yaw, true, nullptr);
++		if (o.ent < 0)
++		{
++			owdi_ohne++; // none of its models is installed: the next kind
++			return;
++		}
++		VectorCopy(g_entities[o.ent].currentOrigin, o.ort);
++		o.leer = false;
++		owdi_nd++;
++		o.leer = OWS_GetWert(OWDI_LeerWert(owdi_nd - 1)) == OWLA_Tag();
++	}
++
++	void OWDI_Leer(const int k)
++	{
++		if (k >= 0 && k < owdi_nd)
++		{
++			owdi_ding[k].leer = true;
++			OWS_PutWert(OWDI_LeerWert(k), OWLA_Tag());
++		}
++	}
++
++	bool OWDI_Nah(const gentity_t* pl, const vec3_t ort, const float weite)
++	{
++		vec3_t d, fwd;
++		VectorSubtract(ort, pl->currentOrigin, d);
++		if (fabs(d[2]) > 90.0f)
++		{
++			return false;
++		}
++		d[2] = 0;
++		const float l = VectorNormalize(d);
++		const vec3_t ya = { 0, pl->client->ps.viewangles[YAW], 0 };
++		AngleVectors(ya, fwd, nullptr, nullptr);
++		return l < weite && (l < 30.0f || DotProduct(d, fwd) > 0.5f);
++	}
++
++	bool OWDI_Traegt()
++	{
++		return owdi_f >= 0 && owdi_f_stand == OWDI_ARM;
++	}
++
++	// ------------------------------------------------------------------ freight
++	int OWDI_FrachtHeute()
++	{
++		return owdi_nf ? static_cast<int>(OWLA_Hash(level.mapname, "fracht", OWLA_Tag() * 10 + OWS_GetWert("la_fracht") % 10) % static_cast<unsigned>(owdi_nf)) : -1;
++	}
++
++	const char* OWDI_Angebot()
++	{
++		const int f = owdi_f >= 0 ? owdi_f : OWDI_FrachtHeute();
++		return f < 0 ? "Heute gibt es nichts zu tragen." : va("%s Lohn: %d Credits.", owdi_fracht[f].text, owdi_fracht[f].lohn);
++	}
++
++	void OWDI_FrachtEnde()
++	{
++		OWDI_Weg(owdi_f_ent);
++		owdi_f = -1;
++		owdi_f_stand = OWDI_AUS;
++	}
++
++	void OWDI_FrachtStart(const int npc)
++	{
++		const gentity_t* pl = &g_entities[0];
++		const int f = OWDI_FrachtHeute();
++		if (f < 0 || owdi_f >= 0)
++		{
++			return;
++		}
++		if (OWL_Laeuft() || OWL_AutorHier())
++		{
++			OW_Holonetz("^3FRACHT:^7 Bring erst deinen Auftrag zu Ende.");
++			return;
++		}
++		vec3_t fern, nah;
++		if (!OW_FlowSpot(pl, 9, 22, 2, fern) && !OW_FlowSpot(pl, 4, 40, 0, fern))
++		{
++			OW_Holonetz("^3FRACHT:^7 Hier ist kein Platz fuer so etwas. Frag an einem groesseren Ort.");
++			return;
++		}
++		const gentity_t* e = npc >= MAX_CLIENTS && npc < ENTITYNUM_WORLD && g_entities[npc].inuse && g_entities[npc].client ? &g_entities[npc] : pl;
++		VectorCopy(e == pl || OW_HoloIs(npc) ? pl->currentOrigin : e->currentOrigin, nah);
++		const owdi_fracht_t& a = owdi_fracht[f];
++		VectorCopy(a.art == 0 ? nah : fern, owdi_f_ort);
++		VectorCopy(a.art == 0 ? fern : nah, owdi_f_ziel);
++		if (a.art == 0) // beside the one who gives it, not in him
++		{
++			vec3_t r, hin;
++			const vec3_t ya = { 0, pl->client->ps.viewangles[YAW], 0 };
++			AngleVectors(ya, nullptr, r, nullptr);
++			for (const float s : { 60.0f, -60.0f })
++			{
++				VectorMA(pl->currentOrigin, s, r, hin);
++				trace_t tr;
++				gi.trace(&tr, pl->currentOrigin, pl->mins, pl->maxs, hin, pl->s.number, MASK_PLAYERSOLID, static_cast<EG2_Collision>(0), 0);
++				if (!tr.startsolid && tr.fraction > 0.7f)
++				{
++					VectorCopy(tr.endpos, owdi_f_ort);
++					break;
++				}
++			}
++		}
++		owdi_f_ent = OWDI_Setze(a.modell, owdi_f_ort, static_cast<float>(Q_irand(0, 359)), false, &owdi_f_unten);
++		if (owdi_f_ent < 0)
++		{
++			OW_Holonetz("^3FRACHT:^7 Die Ware ist nicht angekommen. Versuch es morgen wieder.");
++			return;
++		}
++		VectorCopy(g_entities[owdi_f_ent].currentOrigin, owdi_f_ort);
++		owdi_f = f;
++		owdi_f_stand = OWDI_LIEGT;
++		owdi_f_seit = level.time;
++		owdi_f_wend_um = 0;
++		owdi_f_bis = level.time + 600000;
++		OW_Holonetz(va("^3FRACHT:^7 %s. Heb sie mit BENUTZEN auf. Angreifen setzt sie ab.", a.name));
++	}
++
++	void OWDI_Aufheben(const gentity_t* pl)
++	{
++		const owdi_fracht_t& a = owdi_fracht[owdi_f];
++		const bool erstes = owdi_f_stand == OWDI_LIEGT;
++		owdi_f_stand = OWDI_ARM;
++		owdi_f_hp = pl->health;
++		owdi_los = false;
++		G_Sound(&g_entities[0], G_SoundIndex("sound/movers/objects/objectHit.wav"));
++		if (!erstes)
++		{
++			return;
++		}
++		owdi_f_wend_um = level.time + (a.art == 2 ? 1500 : Q_irand(7000, 14000));
++		OW_Holonetz(va("^3FRACHT:^7 %s. Bring sie zum Ziel.", OWS_GetWert("la_l_traglast") ? "Du hast gelernt, wie man traegt" : "Schwer. Rennen kannst du damit nicht"));
++	}
++
++	void OWDI_Absetzen(const gentity_t* pl)
++	{
++		if (!OWDI_Traegt() || owdi_f_ent < 0)
++		{
++			return;
++		}
++		gentity_t* e = &g_entities[owdi_f_ent];
++		vec3_t vor, hin, tief;
++		const vec3_t ya = { 0, pl->client->ps.viewangles[YAW], 0 };
++		AngleVectors(ya, vor, nullptr, nullptr);
++		VectorMA(pl->currentOrigin, 40.0f, vor, hin);
++		trace_t tr;
++		gi.trace(&tr, pl->currentOrigin, nullptr, nullptr, hin, pl->s.number, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
++		VectorMA(pl->currentOrigin, 40.0f * tr.fraction - (tr.fraction < 1.0f ? 12.0f : 0.0f), vor, hin);
++		VectorCopy(hin, tief);
++		tief[2] -= 400.0f;
++		gi.trace(&tr, hin, nullptr, nullptr, tief, pl->s.number, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
++		hin[2] = tr.endpos[2] - owdi_f_unten;
++		G_SetOrigin(e, hin);
++		gi.linkentity(e);
++		VectorCopy(hin, owdi_f_ort);
++		owdi_f_stand = OWDI_BODEN;
++		owdi_los = false;
++	}
++
++	void OWDI_Wendung(const owdi_fracht_t& a)
++	{
++		const char* w = a.wendung;
++		if (!Q_stricmp(w, "zoll"))
++		{
++			OW_FahndungDialog(100);
++			OW_Holonetz(va("^1FRACHT:^7 %s", OWLA_Satz("fr_zoll")));
++		}
++		else if (!Q_stricmp(w, "tickt"))
++		{
++			owdi_f_bis = level.time + 60000;
++			OW_Holonetz(va("^1FRACHT:^7 %s", OWLA_Satz("fr_tickt")));
++		}
++		else if (!Q_stricmp(w, "leicht"))
++		{
++			OW_Holonetz(va("^3FRACHT:^7 %s", OWLA_Satz("fr_leicht")));
++		}
++		else if (Q_stricmp(w, "keine"))
++		{
++			// raeuber, wache: somebody wants it back
++			const char* t = OWLA_Satz(va("fr_typen_%s", w));
++			if (t[0] && OWRL_Angriff(t, 2) > 0)
++			{
++				OW_Holonetz(va("^1FRACHT:^7 %s", OWLA_Satz(va("fr_%s", w))));
++			}
++		}
++	}
++
++	void OWDI_FrachtFrame(const gentity_t* pl)
++	{
++		const owdi_fracht_t& a = owdi_fracht[owdi_f];
++		if (owdi_f_ent < 0 || !g_entities[owdi_f_ent].inuse)
++		{
++			OWDI_FrachtEnde();
++			return;
++		}
++		if (level.time > owdi_f_bis)
++		{
++			vec3_t o;
++			VectorCopy(g_entities[owdi_f_ent].currentOrigin, o);
++			const bool tickt = !Q_stricmp(a.wendung, "tickt") && owdi_f_wend_um < 0;
++			OWDI_FrachtEnde();
++			if (tickt)
++			{
++				G_PlayEffect("env/med_explode2", o);
++				if (Distance(o, pl->currentOrigin) < 180.0f)
++				{
++					G_Damage(&g_entities[0], nullptr, nullptr, nullptr, o, pl->health / 2, DAMAGE_NO_ARMOR, MOD_EXPLOSIVE);
++				}
++			}
++			OW_Holonetz(tickt ? "^1FRACHT:^7 Zu langsam. Von der Kiste ist nichts mehr da, und vom Lohn auch nicht." : "^3FRACHT:^7 Die Frist ist vorbei. Jemand anders hat die Ware geholt.");
++			return;
++		}
++		if (owdi_f_wend_um > 0 && level.time > owdi_f_wend_um)
++		{
++			owdi_f_wend_um = -1;
++			OWDI_Wendung(a);
++		}
++		vec3_t d;
++		VectorSubtract(owdi_f_ziel, pl->currentOrigin, d);
++		const float hoch = fabs(d[2]);
++		d[2] = 0;
++		if (owdi_f_stand != OWDI_LIEGT && hoch < 90.0f && VectorLength(d) < 110.0f &&
++			(OWDI_Traegt() || Distance(owdi_f_ort, owdi_f_ziel) < 160.0f) && !OWCR_Kampf(pl))
++		{
++			const int n = OWS_GetWert("la_fracht") + 1;
++			OWS_PutWert("la_fracht", n);
++			const int lohn = a.lohn + (n > 20 ? 20 : n) * 5;
++			OWDI_FrachtEnde();
++			OWLA_Zahle(lohn);
++			OW_RunCommandString(a.art == 2 ? "moral -2" : "moral 1", -1);
++			OWRL_Punkte(1);
++			OW_Holonetz(va("^2FRACHT:^7 %s: abgeliefert. +%d Credits. %s", a.name, lohn, OWLA_Satz("fr_danke")));
++		}
++	}
++
++	// every frame: the crate in front of his chest
++	void OWDI_TragFrame(const gentity_t* pl)
++	{
++		if (!OWDI_Traegt())
++		{
++			return;
++		}
++		if (owdi_f_ent < 0 || !g_entities[owdi_f_ent].inuse)
++		{
++			OWDI_FrachtEnde();
++			return;
++		}
++		if (pl->health <= 0 || pl->health < owdi_f_hp - 25 || pl->client->ps.m_iVehicleNum) // a hard hit: it falls
++		{
++			OWDI_Absetzen(pl);
++			return;
++		}
++		owdi_f_hp = pl->health > owdi_f_hp ? pl->health : owdi_f_hp;
++		gentity_t* e = &g_entities[owdi_f_ent];
++		vec3_t vor, hin;
++		const vec3_t ya = { 0, pl->client->ps.viewangles[YAW], 0 };
++		AngleVectors(ya, vor, nullptr, nullptr);
++		VectorMA(pl->currentOrigin, 27.0f, vor, hin);
++		hin[2] += -2.0f - owdi_f_unten;
++		VectorCopy(hin, e->currentOrigin);
++		VectorCopy(hin, e->s.origin);
++		VectorCopy(hin, e->s.pos.trBase);
++		e->s.pos.trType = TR_INTERPOLATE;
++		VectorCopy(ya, e->s.angles);
++		VectorCopy(ya, e->currentAngles);
++		VectorCopy(ya, e->s.apos.trBase);
++		e->s.apos.trType = TR_INTERPOLATE;
++		gi.linkentity(e);
++	}
++
++	// ------------------------------------------------------------------ the thing in front of him
++	void OWDI_Nimm(const int k)
++	{
++		const owdi_art_t& a = owdi_art[owdi_ding[k].art];
++		if (a.dialog[0])
++		{
++			owdi_jetzt = k;
++			OW_HoloObjekt(a.dialog, a.name);
++			return;
++		}
++		OWDI_Leer(k);
++		OWLA_Gib(OWLA_Wahl('b', a.wort, Q_irand(0, 999)), a.name);
++		if (OWLA_Zeuge(-1) >= 0)
++		{
++			OWLA_Erwischt("Jemand");
++		}
++	}
++
++	void OWDI_Eingabe(usercmd_t* ucmd, const bool gesperrt)
++	{
++		gentity_t* pl = &g_entities[0];
++		const bool use = ucmd->buttons & BUTTON_USE && !gesperrt;
++		if (!use)
++		{
++			owdi_los = true;
++		}
++		if (use && !owdi_use_alt && owdi_los && pl->client && pl->health > 0)
++		{
++			if (OWDI_Traegt())
++			{
++				OWDI_Absetzen(pl);
++			}
++			else if (owdi_f >= 0 && owdi_f_stand != OWDI_AUS && OWDI_Nah(pl, owdi_f_ort, 90.0f) && !pl->client->ps.m_iVehicleNum)
++			{
++				OWDI_Aufheben(pl);
++			}
++			else if (owdi_vorn >= 0)
++			{
++				if (OWCR_Kampf(pl))
++				{
++					gi.SendServerCommand(0, "cp \"Nicht mitten im Kampf\"");
++				}
++				else
++				{
++					OWDI_Nimm(owdi_vorn);
++				}
++			}
++		}
++		owdi_use_alt = use;
++		if (OWDI_Traegt() && !gesperrt)
++		{
++			if (ucmd->buttons & (BUTTON_ATTACK | BUTTON_ALT_ATTACK))
++			{
++				OWDI_Absetzen(pl); // both hands are needed
++				ucmd->buttons &= ~(BUTTON_ATTACK | BUTTON_ALT_ATTACK);
++				return;
++			}
++			const float f = OWS_GetWert("la_l_traglast") ? 0.85f : 0.58f;
++			ucmd->forwardmove = static_cast<signed char>(ucmd->forwardmove * f);
++			ucmd->rightmove = static_cast<signed char>(ucmd->rightmove * f);
++			ucmd->upmove = ucmd->upmove > 0 ? 0 : ucmd->upmove;
++		}
++	}
++
++	void OWDI_MapInit()
++	{
++		if (owdi_f >= 0)
++		{
++			owdi_f = -1; // the ship has left without it
++		}
++		owdi_f_stand = OWDI_AUS;
++		owdi_f_ent = owdi_vorn = owdi_jetzt = -1;
++		owdi_nd = owdi_versuche = owdi_ohne = 0;
++		owdi_setz_um = level.time + 20000;
++	}
++
++	void OWDI_Frame(const gentity_t* pl, const int)
++	{
++		if (owdi_f >= 0)
++		{
++			OWDI_FrachtFrame(pl);
++		}
++		if (level.time > owdi_setz_um)
++		{
++			owdi_setz_um = level.time + 1500;
++			OWDI_Setzen(pl);
++		}
++		owdi_vorn = -1;
++		for (int k = 0; k < owdi_nd; k++)
++		{
++			gentity_t* e = &g_entities[owdi_ding[k].ent];
++			if (!e->inuse)
++			{
++				continue;
++			}
++			const float d = Distance(owdi_ding[k].ort, pl->currentOrigin);
++			const bool geht = !owdi_ding[k].leer || owdi_art[owdi_ding[k].art].dialog[0];
++			// a faint light when he comes close: this one is good for something
++			const int hell = d < 420.0f && geht ? 20 + static_cast<int>(6.0f * sin(level.time * 0.003f)) : 0;
++			e->s.constantLight = hell ? 120 | 170 << 8 | 210 << 16 | hell << 24 : 0;
++			if (geht && owdi_vorn < 0 && OWDI_Nah(pl, owdi_ding[k].ort, 88.0f) && !OWDI_Traegt())
++			{
++				owdi_vorn = k;
++			}
++		}
++		if (owdi_f_ent >= 0 && owdi_f >= 0)
++		{
++			g_entities[owdi_f_ent].s.constantLight = OWDI_Traegt() ? 0 : 255 | 190 << 8 | 70 << 16 | 30 << 24;
++		}
++		static int hinweis = -1, um = 0;
++		if (owdi_vorn != hinweis || level.time > um || um > level.time + 60000)
++		{
++			hinweis = owdi_vorn;
++			um = level.time + 20000;
++			if (owdi_vorn >= 0)
++			{
++				const owdi_art_t& a = owdi_art[owdi_ding[owdi_vorn].art];
++				gi.SendServerCommand(0, va("cp \"%s\n^3BENUTZEN:^7 %s\"", a.name, a.hinweis));
++			}
++		}
++	}
++
++	void OWDI_Liste()
++	{
++		gi.Printf("[Dinge] %d Arten, %d Frachten, gesetzt %d (Versuche %d), Fracht %d Stand %d\n", owdi_na, owdi_nf, owdi_nd, owdi_versuche, owdi_f, owdi_f_stand);
++		for (int k = 0; k < owdi_nd; k++)
++		{
++			gi.Printf("[Dinge] %s bei %.0f %.0f %.0f%s\n", owdi_art[owdi_ding[k].art].wort, owdi_ding[k].ort[0], owdi_ding[k].ort[1], owdi_ding[k].ort[2],
++				owdi_ding[k].leer ? " (leer)" : "");
++		}
++	}
++
++	bool OWDI_Check(const char* w)
++	{
++		if (!Q_stricmp(w, "fracht_frei"))
++		{
++			return owdi_f < 0 && owdi_nf > 0;
++		}
++		if (!Q_stricmp(w, "fracht_an"))
++		{
++			return owdi_f >= 0;
++		}
++		if (!Q_stricmp(w, "voll")) // the thing we talk about has not been emptied today
++		{
++			return owdi_jetzt >= 0 && owdi_jetzt < owdi_nd && !owdi_ding[owdi_jetzt].leer;
++		}
++		if (!Q_stricmp(w, "zeuge"))
++		{
++			return OWLA_Zeuge(-1) >= 0;
++		}
++		return false;
++	}
++
++	void OWDI_Befehl(const char* w, const char* arg, const int npc)
++	{
++		gentity_t* pl = &g_entities[0];
++		if (!Q_stricmp(w, "fracht"))
++		{
++			if (!Q_stricmp(arg, "aus"))
++			{
++				OWDI_FrachtEnde();
++				return;
++			}
++			OWDI_FrachtStart(npc);
++		}
++		else if (!Q_stricmp(w, "beute")) // what is inside
++		{
++			OWDI_Leer(owdi_jetzt);
++			OWLA_Gib(OWLA_Wahl('b', arg, Q_irand(0, 999)), "GEFUNDEN");
++		}
++		else if (!Q_stricmp(w, "leer"))
++		{
++			OWDI_Leer(owdi_jetzt);
++		}
++		else if (!Q_stricmp(w, "laut")) // whoever is near heard that
++		{
++			if (OWLA_Zeuge(-1) >= 0)
++			{
++				OWLA_Erwischt("Jemand");
++			}
++		}
++		else if (!Q_stricmp(w, "dunkel"))
++		{
++			OWDI_Leer(owdi_jetzt);
++			owla_dunkel_bis = level.time + 90000;
++			OW_Holonetz("^3DUNKEL:^7 Anderthalb Minuten lang sieht man dich hier viel schlechter. Nutz sie.");
++		}
++		else if (!Q_stricmp(w, "strom")) // shield from the wall
++		{
++			OWDI_Leer(owdi_jetzt);
++			OWLA_Befehl("schild", "50", npc);
++		}
++		else if (!Q_stricmp(w, "heilen"))
++		{
++			const int max = pl->client->ps.stats[STAT_MAX_HEALTH], n = pl->health + (atoi(arg) > 0 ? atoi(arg) : 25);
++			pl->health = pl->client->ps.stats[STAT_HEALTH] = pl->health > max ? pl->health : n > max ? max : n;
++			OWD_Feedback2(va("Leben %d", pl->health));
++		}
++		else
++		{
++			gi.Printf(S_COLOR_YELLOW "[Laden] unbekanntes Wort '%s'\n", w);
++		}
++	}
++}
++
++// the thing one can use right now (OW_BenutzbarVorn: the small HUD mark)
++bool OWDI_Vorn()
++{
++	return owdi_vorn >= 0 || (owdi_f >= 0 && !OWDI_Traegt() && OWDI_Nah(&g_entities[0], owdi_f_ort, 90.0f));
++}
++
++// g_openworld_quest.cpp OWQ_UpdateMarker
++bool OWDI_Marker(vec3_t pos, char* text, const int size)
++{
++	if (owdi_f < 0)
++	{
++		if (owla_weg_s < 0 || owla_weg_s >= owes_ns)
++		{
++			return false;
++		}
++		VectorCopy(owes_s[owla_weg_s].mitte, pos); // "Laeden und Dienste hier"
++		pos[2] += 40.0f;
++		Q_strncpyz(text, owes_p[owes_s[owla_weg_s].prefab].fig[owla_weg_f].heisst, size);
++		return true;
++	}
++	const bool arm = OWDI_Traegt();
++	VectorCopy(arm ? owdi_f_ziel : owdi_f_ort, pos);
++	Q_strncpyz(text, va("%s: %s", owdi_fracht[owdi_f].name, arm ? "abliefern" : "aufheben"), size);
++	return true;
++}
 diff --git a/code/game/g_openworld_ensemble.inc b/code/game/g_openworld_ensemble.inc
 new file mode 100644
-index 0000000..eff72ed
+index 0000000..2dcdeac
 --- /dev/null
 +++ b/code/game/g_openworld_ensemble.inc
-@@ -0,0 +1,2248 @@
+@@ -0,0 +1,2249 @@
 +// v2.57 STILLE SZENEN ("Posen-Ensembles", whiteboard 3 groups 3, 4 and 7)
 +//
 +// Occupied instead of simulated: groups of one to four people who are already doing something when the player arrives.
@@ -23896,7 +24671,7 @@ index 0000000..eff72ed
 +	const char* OWES_Datei(const int k)
 +	{
 +		return k == 0 ? "openworld/ensembles.txt" : k == 1 ? "openworld/ensembles_welt.txt" : k == 2 ? "openworld/ensemble_eigene.txt" :
-+			"openworld/ensembles_zivil.txt"; // civilians pack
++			k == 3 ? "openworld/ensembles_zivil.txt" : "openworld/ensembles_laden.txt"; // civilians pack, v2.65 shops
 +	}
 +
 +	void OWES_LadeDatei(const char* datei, const bool eigen)
@@ -24049,7 +24824,7 @@ index 0000000..eff72ed
 +	void OWES_Lade()
 +	{
 +		owes_np = owes_nt = 0;
-+		for (int k = 0; k < 4; k++)
++		for (int k = 0; k < 5; k++)
 +		{
 +			OWES_LadeDatei(OWES_Datei(k), k == 2);
 +		}
@@ -24484,7 +25259,7 @@ index 0000000..eff72ed
 +
 +	void OWES_Plan()
 +	{
-+		for (const int datei : { 3, 0, 1 }) // the few dance scenes choose first
++		for (const int datei : { 3, 4, 0, 1 }) // the few dance scenes choose first
 +		OWES_Zeilen(OWES_Datei(datei), [&](char* s)
 +		{
 +			if (Q_stricmpn(s, "plan ", 5))
@@ -24507,9 +25282,10 @@ index 0000000..eff72ed
 +			{
 +				Q_strncpyz(namen[nn++], t, sizeof namen[0]);
 +			}
++			const int heute = datei == 4 && nn ? OWU_Gesamt() / 1440 % nn : 0; // v2.65: another service every day
 +			for (int j = 0; j < nn && n > 0; j++)
 +			{
-+				const int pi = OWES_Prefab(namen[j]);
++				const int pi = OWES_Prefab(namen[(j + heute) % nn]);
 +				if (pi >= 0 && OWES_Darf(owes_p[pi]) && OWES_Dazu(pi) >= 0)
 +				{
 +					n--;
@@ -30223,10 +30999,10 @@ index 0000000..5fb1dc3
 +}
 diff --git a/code/game/g_openworld_holo.inc b/code/game/g_openworld_holo.inc
 new file mode 100644
-index 0000000..4e6e50a
+index 0000000..992e7f4
 --- /dev/null
 +++ b/code/game/g_openworld_holo.inc
-@@ -0,0 +1,727 @@
+@@ -0,0 +1,743 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: Prototyp Runde 10 (15.12.2026), included at the end of g_openworld_dialog.cpp
@@ -30270,6 +31046,7 @@ index 0000000..4e6e50a
 +		{ "offizier", "holo_offizier", "HOLONETZ - Offizier", "ImpOfficer", "md_clo_cody|ImpOfficer" },
 +	};
 +
++	ow_holo_sprecher_t ow_holo_objekt = {}; // v2.65: a thing one works at (OW_HoloObjekt)
 +	int ow_holo_born = 0;     // level.time the hologram came
 +	int ow_erg_state = 0;     // surrender: 0 none, 1 officer walks up, 2 talking
 +	int ow_erg_ent = -1;      // the officer
@@ -30334,6 +31111,10 @@ index 0000000..4e6e50a
 +			{
 +				sp = &s;
 +			}
++		}
++		if (wer && !strcmp(wer, "@"))
++		{
++			sp = &ow_holo_objekt;
 +		}
 +		if (!owd_loaded)
 +		{
@@ -30611,6 +31392,17 @@ index 0000000..4e6e50a
 +}
 +
 +// the dialogue stays open for the hologram and the officer (they are not open world NPCs)
++// v2.65: a thing in front of him, the droid in his datapad does the talking
++bool OW_HoloObjekt(const char* dialog, const char* titel)
++{
++	static char d[32], t[64];
++	Q_strncpyz(d, dialog, sizeof d);
++	Q_strncpyz(t, titel, sizeof t);
++	ow_holo_objekt = { "@", d, t, "protocol|protocol_imp|protocol_gold", nullptr };
++	OW_HoloStart(&g_entities[0], "@");
++	return owd_active;
++}
++
 +bool OW_HoloKeepOpen(const int npc)
 +{
 +	// v2.62b (Joel: the child on Ilum closes at once): the figures of tombs and trials are no citizens, so the check
@@ -31826,10 +32618,10 @@ index 0000000..6c1e4a7
 +}
 diff --git a/code/game/g_openworld_kontrollpunkt.inc b/code/game/g_openworld_kontrollpunkt.inc
 new file mode 100644
-index 0000000..7fb9d7f
+index 0000000..78dec38
 --- /dev/null
 +++ b/code/game/g_openworld_kontrollpunkt.inc
-@@ -0,0 +1,844 @@
+@@ -0,0 +1,852 @@
 +// ======================================================================
 +// v2.59 (Joel 22.12.2026): KONTROLLPUNKTE + KRANKENSTATION + EINMAL-REGEL.
 +// Included at the end of g_openworld.cpp (same unit: level, fixed figures, scenes, prison).
@@ -32431,6 +33223,10 @@ index 0000000..7fb9d7f
 +	{
 +		return false;
 +	}
++	if (!mission && OWLA_ZweiterAtem(targ)) // v2.65: learned from a teacher, once a day
++	{
++		return true;
++	}
 +	if (!mission)
 +	{
 +		char k[64], a[128], d[128], n[80];
@@ -32441,6 +33237,10 @@ index 0000000..7fb9d7f
 +		{
 +			return false; // no list, no map: the normal death
 +		}
++	}
++	if (!mission)
++	{
++		OWLA_Gefallen(); // v2.65: somebody goes through his pockets
 +	}
 +	owc_phase = OWC_FAELLT;
 +	owc_mission = mission;
@@ -32674,12 +33474,1291 @@ index 0000000..7fb9d7f
 +	}
 +	return 0;
 +}
+diff --git a/code/game/g_openworld_laden.inc b/code/game/g_openworld_laden.inc
+new file mode 100644
+index 0000000..a569e1c
+--- /dev/null
++++ b/code/game/g_openworld_laden.inc
+@@ -0,0 +1,1273 @@
++// ======================================================================
++// v2.65 LAEDEN, DIENSTE, GEGENSTAENDE (Paket 3 of Joel's whiteboards), part 1: shops and services.
++// Included at the end of g_openworld.cpp, before g_openworld_sabacc.inc and g_openworld_dinge.inc. Data: openworld/laden.txt
++//
++// - PREISE: every good has its own price per map and day (wanted, scarce, too much of it). Morals, wanted stars, being a regular
++//   and a good haggle change what a dealer asks. Only answers of shop dialogues that hand over goods are touched.
++// - FEILSCHEN: a talk with patience and temper, once per dealer and day (dialogue la_feil).
++// - ZUGREIFEN: a few seconds in which the dealer looks away. Whoever is seen pays for it (stars, a day without service).
++// - LEHRER, TRESOR, SCHIFF, ARENA: what credits are good for besides weapons.
++// Saved numbers: la_*. Dialogue: "laden WORT [N]", "braucht laden WORT", $la... Console: ow_laden
++// ======================================================================
++
++void OWLA_Befehl(const char* w, const char* arg, int npc);
++extern int OW_RufWort(const char* seite);
++extern void OWD_Wechsel(const char* dialog, bool merken); // g_openworld_dialog.cpp
++extern void OWD_Feedback2(const char* text);
++
++namespace
++{
++	struct owla_laden_t
++	{
++		char dialog[24], wort[16];
++		bool illegal;
++		int wache; // how attentive he is, 0..3
++	};
++	struct owla_zeile_t // a good on the shelf, an offer of the day, loot of a crate
++	{
++		char art, wort[16]; // r regal, a angebot, b beute
++		int preis;
++		char cmds[120];
++		char text[140];
++	};
++	struct owla_lehre_t
++	{
++		char wort[16], typen[96];
++		int preis, hp;
++		char name[40], text[200];
++	};
++	struct owla_kaempfer_t
++	{
++		char typen[96];
++		int hp, lohn;
++		char name[40], text[200];
++	};
++	struct owla_satz_t
++	{
++		char wort[24], text[260];
++	};
++	constexpr int OWLA_LAEDEN = 24, OWLA_ZEILEN = 128, OWLA_LEHREN = 8, OWLA_KAEMPFER = 8, OWLA_SAETZE = 160, OWLA_WAREN = 24;
++	constexpr int OWLA_DUELL_LEHRE = 16; // owe_duell_art
++	constexpr int OWLA_DUELL_ARENA = 17;
++	owla_laden_t owla_laden[OWLA_LAEDEN];
++	owla_zeile_t owla_zeile[OWLA_ZEILEN];
++	owla_lehre_t owla_lehre[OWLA_LEHREN];
++	owla_kaempfer_t owla_kaempfer[OWLA_KAEMPFER];
++	owla_satz_t owla_satz[OWLA_SAETZE];
++	char owla_ware[OWLA_WAREN][32];
++	int owla_nl = 0, owla_nz = 0, owla_nle = 0, owla_nk = 0, owla_ns = 0, owla_nw = 0;
++
++	int owla_next = 0;
++	int owla_seit = 0;
++	char owla_text[520] = { 0 };      // $latext
++	int owla_duell_ent = -1;
++	int owla_duell_nr = -1;           // lesson or fighter
++	int owla_wette = 0;
++	bool owla_taste = false;          // Use is held
++	int owla_dunkel_bis = 0;          // the power module is off
++	int owla_verlust_um = 0;
++	bool owla_atem_da = false;        // second breath: he gets his health back in the next frame
++
++	// ---- the theft that runs ----
++	int owla_klau_ent = -1;           // the dealer, -1 = none
++	int owla_klau_laden = -1;
++	int owla_klau_bis = 0, owla_klau_wechsel = 0, owla_klau_ms = 0, owla_klau_gesehen = 0;
++	bool owla_klau_sieht = true;
++
++	// ---- small helpers ----
++	int OWLA_Tag() // the shops change at six in the morning
++	{
++		const int m = OWU_Gesamt() - 360;
++		return m < 0 ? 1 : m / 1440 + 2;
++	}
++
++	unsigned OWLA_Hash(const char* a, const char* b, const int n)
++	{
++		unsigned h = 2166136261u;
++		for (const char* w : { a, b })
++		{
++			for (const char* c = w; *c; c++)
++			{
++				h = (h ^ static_cast<unsigned>(*c >= 'A' && *c <= 'Z' ? *c + 32 : *c)) * 16777619u;
++			}
++			h = (h ^ 31u) * 16777619u;
++		}
++		h = (h ^ static_cast<unsigned>(n)) * 16777619u;
++		h ^= h >> 15;
++		h *= 2246822519u;
++		return h ^ h >> 13;
++	}
++
++	int OWLA_Credits()
++	{
++		return gi.cvar("ow_credits", "0", CVAR_ARCHIVE)->integer;
++	}
++
++	void OWLA_Zahle(const int n) // + = he gets money
++	{
++		const int c = OWLA_Credits() + n;
++		gi.cvar_set("ow_credits", va("%d", c < 0 ? 0 : c));
++		OWD_Feedback2(va("%+d Credits", n));
++	}
++
++	bool OWLA_Kann(const int n)
++	{
++		if (OWLA_Credits() >= n)
++		{
++			return true;
++		}
++		OWD_Feedback2(va("%d Credits noetig", n));
++		return false;
++	}
++
++	int OWLA_Moral()
++	{
++		return gi.cvar("ow_moral", "0", CVAR_ARCHIVE)->integer;
++	}
++
++	const char* OWLA_Satz(const char* wort)
++	{
++		int n = 0;
++		const char* t = "";
++		for (int i = 0; i < owla_ns; i++)
++		{
++			if (!Q_stricmp(owla_satz[i].wort, wort) && Q_irand(1, ++n) == 1)
++			{
++				t = owla_satz[i].text;
++			}
++		}
++		return t;
++	}
++
++	// the line of a kind for today, the same all day long. art, wort: which list, salz: which place
++	const owla_zeile_t* OWLA_Wahl(const char art, const char* wort, const int n)
++	{
++		int k = 0;
++		for (int i = 0; i < owla_nz; i++)
++		{
++			k += owla_zeile[i].art == art && !Q_stricmp(owla_zeile[i].wort, wort) ? 1 : 0;
++		}
++		if (!k)
++		{
++			return nullptr;
++		}
++		k = n % k;
++		for (int i = 0; i < owla_nz; i++)
++		{
++			if (owla_zeile[i].art == art && !Q_stricmp(owla_zeile[i].wort, wort) && k-- == 0)
++			{
++				return &owla_zeile[i];
++			}
++		}
++		return nullptr;
++	}
++
++	void OWLA_Gib(const owla_zeile_t* z, const char* kopf)
++	{
++		if (!z)
++		{
++			return;
++		}
++		OW_RunCommandString(z->cmds, -1);
++		OW_Holonetz(va("^3%s:^7 %s", kopf, z->text));
++	}
++
++	int OWLA_LadenNr(const char* dialog)
++	{
++		for (int i = 0; i < owla_nl; i++)
++		{
++			if (!Q_stricmp(owla_laden[i].dialog, dialog))
++			{
++				return i;
++			}
++		}
++		return -1;
++	}
++
++	// ------------------------------------------------------------------
++	// openworld/laden.txt
++	// ------------------------------------------------------------------
++	void OWDI_Zeile(const char* w, const char* rest); // g_openworld_dinge.inc: objekt, fracht
++
++	// "KOPF | A | B": cuts the line at the bars with spaces around them
++	int OWLA_Teile(char* z, char* teil[4])
++	{
++		int n = 0;
++		for (char* p = z; p && n < 4;)
++		{
++			char* bar = strstr(p, " | "); // "A|B" without spaces is a list of models or types
++			if (bar)
++			{
++				*bar++ = 0;
++			}
++			while (*p == ' ')
++			{
++				p++;
++			}
++			char* e = p + strlen(p);
++			while (e > p && e[-1] == ' ')
++			{
++				*--e = 0;
++			}
++			teil[n++] = p;
++			p = bar ? bar + 1 : nullptr;
++		}
++		return n;
++	}
++
++	void OWLA_Zeile(char* z)
++	{
++		char w[16] = { 0 };
++		sscanf(z, "%15s", w);
++		char* rest = z + strlen(w);
++		while (*rest == ' ')
++		{
++			rest++;
++		}
++		if (!Q_stricmp(w, "satz"))
++		{
++			if (owla_ns < OWLA_SAETZE)
++			{
++				owla_satz_t& s = owla_satz[owla_ns++];
++				sscanf(rest, "%23s", s.wort);
++				Q_strncpyz(s.text, OWRL_Nach(rest, 1), sizeof s.text);
++			}
++			return;
++		}
++		if (!Q_stricmp(w, "objekt") || !Q_stricmp(w, "fracht"))
++		{
++			OWDI_Zeile(w, rest);
++			return;
++		}
++		if (!Q_stricmp(w, "waren"))
++		{
++			for (char* t = strtok(rest, " "); t && owla_nw < OWLA_WAREN; t = strtok(nullptr, " "))
++			{
++				Q_strncpyz(owla_ware[owla_nw++], t, sizeof owla_ware[0]);
++			}
++			return;
++		}
++		if (!Q_stricmp(w, "laden") && owla_nl < OWLA_LAEDEN)
++		{
++			// laden DIALOG WORT legal|illegal WACHE
++			owla_laden_t& l = owla_laden[owla_nl];
++			char a[16] = { 0 };
++			if (sscanf(rest, "%23s %15s %15s %d", l.dialog, l.wort, a, &l.wache) == 4)
++			{
++				l.illegal = !Q_stricmp(a, "illegal");
++				owla_nl++;
++			}
++			return;
++		}
++		char* t[4] = {};
++		const int n = OWLA_Teile(rest, t);
++		const char art = !Q_stricmp(w, "regal") ? 'r' : !Q_stricmp(w, "angebot") ? 'a' : !Q_stricmp(w, "beute") ? 'b' : 0;
++		if (art && n >= 3 && owla_nz < OWLA_ZEILEN)
++		{
++			// regal WORT | cmds | Text   angebot WORT PREIS | cmds | Text   beute WORT | cmds | Text
++			owla_zeile_t& e = owla_zeile[owla_nz++];
++			memset(&e, 0, sizeof e);
++			e.art = art;
++			sscanf(t[0], "%15s %d", e.wort, &e.preis);
++			Q_strncpyz(e.cmds, t[1], sizeof e.cmds);
++			Q_strncpyz(e.text, t[2], sizeof e.text);
++			return;
++		}
++		if (!Q_stricmp(w, "lehre") && n >= 3 && owla_nle < OWLA_LEHREN)
++		{
++			// lehre WORT PREIS HP TYPEN | Name | Text
++			owla_lehre_t& e = owla_lehre[owla_nle++];
++			sscanf(t[0], "%15s %d %d %95s", e.wort, &e.preis, &e.hp, e.typen);
++			Q_strncpyz(e.name, t[1], sizeof e.name);
++			Q_strncpyz(e.text, t[2], sizeof e.text);
++			return;
++		}
++		if (!Q_stricmp(w, "kaempfer") && n >= 3 && owla_nk < OWLA_KAEMPFER)
++		{
++			// kaempfer HP LOHN TYPEN | Name | Text
++			owla_kaempfer_t& e = owla_kaempfer[owla_nk++];
++			sscanf(t[0], "%d %d %95s", &e.hp, &e.lohn, e.typen);
++			Q_strncpyz(e.name, t[1], sizeof e.name);
++			Q_strncpyz(e.text, t[2], sizeof e.text);
++			return;
++		}
++		gi.Printf(S_COLOR_YELLOW "[Laden] Zeile nicht verstanden: %s\n", z);
++	}
++
++	void OWLA_Lade()
++	{
++		if (owla_nl)
++		{
++			return;
++		}
++		char* buf = nullptr;
++		if (gi.FS_ReadFile("openworld/laden.txt", reinterpret_cast<void**>(&buf)) <= 0 || !buf)
++		{
++			return;
++		}
++		for (const char* p = buf; *p;)
++		{
++			char z[600];
++			int l = 0;
++			while (*p && *p != '\n')
++			{
++				if (*p != '\r' && l < static_cast<int>(sizeof z) - 1)
++				{
++					z[l++] = *p;
++				}
++				p++;
++			}
++			z[l] = 0;
++			p += *p ? 1 : 0;
++			if (z[0] && z[0] != '#')
++			{
++				OWLA_Zeile(z);
++			}
++		}
++		gi.FS_FreeFile(buf);
++	}
++
++	// ------------------------------------------------------------------
++	// Prices
++	// ------------------------------------------------------------------
++	const char* OWLA_WareText(const int p)
++	{
++		return p >= 40 ? "heiss begehrt" : p >= 20 ? "gesucht" : p <= -15 ? "im Ueberfluss" : "normal";
++	}
++
++	// what this good is worth here today, percent on top
++	int OWLA_WarePreis(const char* ware)
++	{
++		if (!ware[0])
++		{
++			return 0;
++		}
++		const int h = static_cast<int>(OWLA_Hash(level.mapname, ware, OWLA_Tag()) % 100u);
++		return h < 8 ? 40 : h < 20 ? 20 : h > 84 ? -20 : 0;
++	}
++
++	bool OWLA_HeuteWert(const char* was, const int laden) // a number that is forgotten the next morning (tag * 100 + N)
++	{
++		return OWS_GetWert(va("la_%s_%s", was, owla_laden[laden].wort)) / 100 == OWLA_Tag();
++	}
++
++	int OWLA_Heute(const char* was, const int laden)
++	{
++		return OWLA_HeuteWert(was, laden) ? OWS_GetWert(va("la_%s_%s", was, owla_laden[laden].wort)) % 100 : 0;
++	}
++
++	void OWLA_SetzHeute(const char* was, const int laden, const int n)
++	{
++		OWS_PutWert(va("la_%s_%s", was, owla_laden[laden].wort), OWLA_Tag() * 100 + n);
++	}
++
++	// percent of the normal price this dealer asks from you. warum (may be null): the reasons
++	int OWLA_Faktor(const int laden, char* warum, const int size)
++	{
++		const owla_laden_t& l = owla_laden[laden];
++		int f = 100;
++		auto dazu = [&](const int n, const char* grund)
++		{
++			if (!n)
++			{
++				return;
++			}
++			f += n;
++			if (warum)
++			{
++				Q_strcat(warum, size, warum[0] ? ", " : "");
++				Q_strcat(warum, size, grund);
++			}
++		};
++		const int moral = OWLA_Moral(), st = OW_Sterne();
++		dazu(moral >= 40 ? l.illegal ? 5 : -5 : 0, l.illegal ? "zu anstaendig fuer diesen Ort" : "guter Ruf");
++		dazu(moral <= -40 ? l.illegal ? -5 : 8 : 0, l.illegal ? "man kennt deine Art" : "man traut dir nicht");
++		dazu(st > 0 ? st * (l.illegal ? 5 : 10) : 0, "du wirst gesucht");
++		if (!l.illegal && OW_FraktionIs("inquisitor"))
++		{
++			dazu(-10, "Angst");
++		}
++		if (l.illegal)
++		{
++			const int r = OW_RufWort("hutten") / 10;
++			dazu(r > 0 ? -(r > 8 ? 8 : r) : r < -8 ? 8 : -r, r > 0 ? "Freund der Hutten" : "Aerger mit den Hutten");
++		}
++		const int k = OWS_GetWert(va("la_k_%s", l.wort)) / 3;
++		dazu(-(k > 10 ? 10 : k), "Stammkunde");
++		dazu(OWS_GetWert("la_l_zunge") ? -4 : 0, "Haendlerzunge");
++		if (OWLA_HeuteWert("f", laden))
++		{
++			const int g = OWLA_Heute("f", laden); // 50 + percent
++			dazu(50 - g, g > 50 ? "gut gefeilscht" : "beleidigt");
++		}
++		return f < 78 ? 78 : f > 160 ? 160 : f;
++	}
++
++	// "NAME" of the good that changes hands in these commands
++	void OWLA_WareVon(const char* cmds, char* out, const int size)
++	{
++		out[0] = 0;
++		for (const char* w : { "nimm ", "item ", "waffe " })
++		{
++			const char* c = Q_stristr(cmds, w);
++			if (c && (c == cmds || c[-1] == ' ' || c[-1] == ';'))
++			{
++				c += strlen(w);
++				int n = 0;
++				while (c[n] && c[n] != ' ' && c[n] != ';' && n < size - 1)
++				{
++					out[n] = c[n];
++					n++;
++				}
++				out[n] = 0;
++				return;
++			}
++		}
++	}
++}
++
++bool OW_FraktionIs(const char* w);
++
++// OWD_BuildEffective: the answer of a shop gets today's price
++void OWLA_Preis(const char* rolle, char* text, const int ts, char* cmds, const int cs)
++{
++	const int l = OWLA_LadenNr(rolle);
++	if (l < 0)
++	{
++		return;
++	}
++	char ware[32];
++	OWLA_WareVon(cmds, ware, sizeof ware);
++	const bool kauf = Q_stristr(cmds, "credits -") != nullptr;
++	char* c = const_cast<char*>(Q_stristr(cmds, kauf ? "credits -" : "credits +"));
++	if (!c || (!ware[0] && !Q_stristr(cmds, "laden schild")))
++	{
++		return;
++	}
++	c += 9;
++	const int alt = atoi(c);
++	if (alt < 4)
++	{
++		return;
++	}
++	const int p = 100 + OWLA_WarePreis(ware);
++	const int neu = kauf ? (alt * p / 100 * OWLA_Faktor(l, nullptr, 0) + 99) / 100 : alt * p / 100;
++	if (neu == alt || neu < 1)
++	{
++		return;
++	}
++	auto tausche = [neu](char* ab, char* anfang, const int size) // the number at "ab" becomes "neu"
++	{
++		const char* nach = ab;
++		while (*nach >= '0' && *nach <= '9')
++		{
++			nach++;
++		}
++		char rest[400];
++		Q_strncpyz(rest, nach, sizeof rest);
++		*ab = 0;
++		Q_strcat(anfang, size, va("%d", neu));
++		Q_strcat(anfang, size, rest);
++	};
++	tausche(c, cmds, cs);
++	for (char* t = strchr(text, '('); t; t = strchr(t + 1, '('))
++	{
++		if (atoi(t + 1) == alt && Q_stristr(t, "Credits"))
++		{
++			tausche(t + 1, text, ts);
++			if (p != 100)
++			{
++				char* zu = strchr(t, ')');
++				if (zu && static_cast<int>(strlen(text)) < ts - 24)
++				{
++					char rest[80];
++					Q_strncpyz(rest, zu, sizeof rest);
++					*zu = 0;
++					Q_strcat(text, ts, va(", %s%s", OWLA_WareText(p - 100), rest));
++				}
++			}
++			break;
++		}
++	}
++}
++
++// OWD_Run: he has bought or sold something here
++void OWLA_Gehandelt(const char* rolle, const char* cmds)
++{
++	const int l = OWLA_LadenNr(rolle);
++	char ware[32];
++	OWLA_WareVon(cmds, ware, sizeof ware);
++	if (l >= 0 && ware[0] && Q_stristr(cmds, "credits "))
++	{
++		const char* k = va("la_k_%s", owla_laden[l].wort);
++		char key[32];
++		Q_strncpyz(key, k, sizeof key);
++		const int n = OWS_GetWert(key) + 1;
++		OWS_PutWert(key, n);
++		if (n == 9)
++		{
++			OW_Holonetz("^3STAMMKUNDE:^7 Hier kennt man dich inzwischen. Je oefter du handelst, desto besser wird dein Preis.");
++		}
++	}
++}
++
++namespace
++{
++	// ------------------------------------------------------------------
++	// Taking what is not yours
++	// ------------------------------------------------------------------
++	bool OWLA_Blick(const gentity_t* e, const vec3_t ziel, const float weite, const float winkel) // e looks at this place
++	{
++		vec3_t d, fwd;
++		VectorSubtract(ziel, e->currentOrigin, d);
++		if (VectorLength(d) > weite)
++		{
++			return false;
++		}
++		d[2] = 0;
++		VectorNormalize(d);
++		const vec3_t ya = { 0, e->client->renderInfo.eyeAngles[YAW] ? e->client->renderInfo.eyeAngles[YAW] : e->currentAngles[YAW], 0 };
++		AngleVectors(ya, fwd, nullptr, nullptr);
++		return DotProduct(d, fwd) >= winkel;
++	}
++
++	// who sees the player doing something he should not do? -1 = nobody. auge: only soldiers, guards and dealers care about small things
++	int OWLA_Zeuge(const int ausser)
++	{
++		const gentity_t* pl = &g_entities[0];
++		float weite = OWU_Phase() == 3 ? 330.0f : 520.0f;
++		weite *= OWS_GetWert("la_l_sohle") ? 0.75f : 1.0f;
++		weite *= level.time < owla_dunkel_bis ? 0.4f : 1.0f;
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			const gentity_t* e = &g_entities[i];
++			if (i == ausser || !e->inuse || !e->client || !e->NPC || e->health <= 0 || !OW_IsOurs(e) || ow_kadett[i] || ow_begl_slot[i] ||
++				OW_HoloIs(i) || OWES_Tot(i) || e->client->ps.legsAnim == BOTH_SLEEP1 || (e->client->leader == pl))
++			{
++				continue;
++			}
++			const bool wache = ow_role_of[i] == OW_WACHE || ow_role_of[i] == OW_TRUPP;
++			if (OWLA_Blick(e, pl->currentOrigin, wache ? weite : weite * 0.6f, wache ? 0.35f : 0.6f) && OW_PlayerCanSee(pl, e->currentOrigin))
++			{
++				return i;
++			}
++		}
++		return -1;
++	}
++
++	void OWLA_Erwischt(const char* wer)
++	{
++		OW_FahndungDialog(100);
++		OW_Holonetz(va("^1ERWISCHT!^7 %s hat alles gesehen. %s", wer && wer[0] ? wer : "Jemand", OWLA_Satz("erwischt")));
++	}
++
++	void OWLA_KlauEnde(const char* text)
++	{
++		owla_klau_ent = -1;
++		if (text)
++		{
++			OW_Holonetz(text);
++		}
++	}
++
++	void OWLA_KlauStart(const int npc)
++	{
++		const int l = npc >= MAX_CLIENTS && OWES_DialogName(npc) ? OWLA_LadenNr(OWES_DialogName(npc)) : -1;
++		if (l < 0)
++		{
++			return;
++		}
++		owla_klau_ent = npc;
++		owla_klau_laden = l;
++		owla_klau_bis = level.time + 30000;
++		owla_klau_wechsel = level.time + 1500;
++		owla_klau_ms = owla_klau_gesehen = 0;
++		owla_klau_sieht = true;
++		OW_Holonetz("^3GELEGENHEIT:^7 Bleib in der Naehe. Halte BENUTZEN gedrueckt, solange er nicht hinsieht. Lass sofort los, wenn er sich umdreht.");
++	}
++
++	void OWLA_KlauFrame(const gentity_t* pl, const int dt)
++	{
++		gentity_t* e = &g_entities[owla_klau_ent];
++		if (!e->inuse || !e->client || e->health <= 0 || OWCR_Kampf(pl) || e->enemy || level.time > owla_klau_bis ||
++			Distance(e->currentOrigin, pl->currentOrigin) > 260.0f)
++		{
++			OWLA_KlauEnde("^3GELEGENHEIT:^7 Vorbei. Vielleicht ist es besser so.");
++			return;
++		}
++		const owla_laden_t& l = owla_laden[owla_klau_laden];
++		if (level.time >= owla_klau_wechsel)
++		{
++			owla_klau_sieht = !owla_klau_sieht;
++			const int heute = OWLA_Heute("d", owla_klau_laden);
++			// the more you have taken today, the shorter he looks away
++			int ms = owla_klau_sieht ? Q_irand(1500, 3000) : Q_irand(2600, 4200) - 350 * l.wache - 450 * heute;
++			ms = ms < 1100 ? 1100 : ms;
++			owla_klau_wechsel = level.time + ms;
++			NPC_SetLookTarget(e, owla_klau_sieht ? 0 : ENTITYNUM_NONE, level.time + ms);
++			if (!owla_klau_sieht && e->client->ps.torsoAnimTimer <= 0)
++			{
++				NPC_SetAnim(e, SETANIM_TORSO, BOTH_TALKGESTURE2, SETANIM_FLAG_NORMAL, 200);
++			}
++		}
++		const int z = OWLA_Zeuge(owla_klau_ent);
++		const bool gesehen = owla_klau_sieht || z >= 0;
++		static int anzeige = 0;
++		if (level.time > anzeige || anzeige > level.time + 1000)
++		{
++			anzeige = level.time + 350;
++			gi.SendServerCommand(0, va("cp \"%s\n%s\"", owla_klau_sieht ? "^1Er sieht dich an" : z >= 0 ? va("^1%s sieht dich",
++				g_entities[z].fullName ? g_entities[z].fullName : "Jemand") : "^2Keiner sieht her", owla_klau_ms > 0 ? va("%d Prozent",
++				owla_klau_ms * 100 / 2600) : " "));
++		}
++		if (!owla_taste)
++		{
++			owla_klau_gesehen = 0;
++			return;
++		}
++		if (gesehen)
++		{
++			owla_klau_gesehen += dt;
++			if (owla_klau_gesehen > 650) // a short moment to let go
++			{
++				OWLA_SetzHeute("v", owla_klau_laden, 1);
++				OWLA_Erwischt(owla_klau_sieht ? e->fullName : g_entities[z].fullName);
++				OWLA_KlauEnde(nullptr);
++			}
++			return;
++		}
++		owla_klau_gesehen = 0;
++		owla_klau_ms += dt;
++		if (owla_klau_ms >= 2600)
++		{
++			const int n = OWLA_Heute("d", owla_klau_laden) + 1;
++			OWLA_SetzHeute("d", owla_klau_laden, n);
++			OWS_PutWert("la_diebe", OWS_GetWert("la_diebe") + 1);
++			OWLA_Gib(OWLA_Wahl('r', l.wort, Q_irand(0, 999)), "EINGESTECKT");
++			OW_RunCommandString("moral -1", -1);
++			OWLA_KlauEnde(nullptr);
++		}
++	}
++
++	// ------------------------------------------------------------------
++	// Teacher and arena: duels that hurt only the pride
++	// ------------------------------------------------------------------
++	int OWLA_Duell(const char* typen, const char* name, const int hp, const int art)
++	{
++		if (const char* nein = OWRL_GehtNicht())
++		{
++			OW_Holonetz(va("^3DUELL:^7 %s", nein));
++			return -1;
++		}
++		const int n = OW_DuellStart(nullptr, OW_Aufloesen(typen), hp, 25, false);
++		if (n < 0)
++		{
++			OW_Holonetz("^3DUELL:^7 Hier ist zu wenig Platz. Versuch es an einem groesseren Ort.");
++			return -1;
++		}
++		ow_duell_phase = 3;
++		g_entities[n].flags |= FL_UNDYING;
++		g_entities[n].fullName = G_NewString(name);
++		OWLB_DuellArt(art);
++		owla_duell_ent = n;
++		return n;
++	}
++
++	int OWLA_LehreNr(const char* w)
++	{
++		for (int i = 0; i < owla_nle; i++)
++		{
++			if (!Q_stricmp(owla_lehre[i].wort, w))
++			{
++				return i;
++			}
++		}
++		return -1;
++	}
++
++	// ---- "Laeden und Dienste hier": the scenes of this map that sell or do something ----
++	constexpr int OWLA_HIER = 8;
++	int owla_hier_s[OWLA_HIER], owla_hier_f[OWLA_HIER], owla_hier_n = 0;
++	int owla_weg_s = -1, owla_weg_f = 0; // the one the marker shows
++
++	void OWLA_HierSuchen()
++	{
++		const gentity_t* pl = &g_entities[0];
++		float weit[OWLA_HIER];
++		owla_hier_n = 0;
++		for (int i = 0; i < owes_ns; i++)
++		{
++			const owes_szene_t& s = owes_s[i];
++			if (s.prefab < 0 || s.prefab >= owes_np)
++			{
++				continue;
++			}
++			const owes_prefab_t& p = owes_p[s.prefab];
++			for (int f = 0; f < p.nfig; f++)
++			{
++				const char* d = p.fig[f].dialog;
++				if (Q_stricmpn(d, "dienst_", 7) && Q_stricmpn(d, "la_", 3))
++				{
++					continue;
++				}
++				const float w = Distance(s.mitte, pl->currentOrigin);
++				int k = owla_hier_n < OWLA_HIER ? owla_hier_n++ : OWLA_HIER;
++				while (k > 0 && (k == OWLA_HIER || w < weit[k - 1])) // the nearest first
++				{
++					if (k == OWLA_HIER)
++					{
++						if (w >= weit[k - 1])
++						{
++							break;
++						}
++						k--;
++						continue;
++					}
++					weit[k] = weit[k - 1];
++					owla_hier_s[k] = owla_hier_s[k - 1];
++					owla_hier_f[k] = owla_hier_f[k - 1];
++					k--;
++				}
++				if (k < OWLA_HIER)
++				{
++					weit[k] = w;
++					owla_hier_s[k] = i;
++					owla_hier_f[k] = f;
++				}
++				break; // one line per scene
++			}
++		}
++	}
++
++	const char* OWLA_HierText(const int k) // 1..8
++	{
++		if (k < 1 || k > owla_hier_n)
++		{
++			return "";
++		}
++		const owes_szene_t& s = owes_s[owla_hier_s[k - 1]];
++		return va("%s, %d Meter", owes_p[s.prefab].fig[owla_hier_f[k - 1]].heisst, static_cast<int>(Distance(s.mitte, g_entities[0].currentOrigin) / 40.0f) + 1);
++	}
++
++	int OWLA_Stufe() // the next fighter of the arena
++	{
++		const int s = OWS_GetWert("la_arena");
++		return s < 0 ? 0 : s >= owla_nk ? owla_nk - 1 : s;
++	}
++}
++
++// from OWE_StoryFrame: art 16 lesson, 17 arena; r 1 = he gives up, 2 = you are down
++void OWLA_DuellEnde(const int art, const int r)
++{
++	const int nr = owla_duell_nr;
++	OWRL_Weg(owla_duell_ent);
++	owla_duell_nr = -1;
++	if (nr < 0)
++	{
++		return;
++	}
++	if (art == OWLA_DUELL_LEHRE && nr < owla_nle)
++	{
++		const owla_lehre_t& e = owla_lehre[nr];
++		if (r == 1)
++		{
++			OWS_PutWert(va("la_l_%s", e.wort), 1);
++			OW_Holonetz(va("^2GELERNT:^7 %s", e.text));
++		}
++		else
++		{
++			OWS_PutWert("la_offen", nr + 1);
++			OW_Holonetz("^3LEHRER:^7 Noch nicht. Bezahlt ist bezahlt: Komm wieder, dann versuchen wir es noch einmal, ohne neue Credits.");
++		}
++		return;
++	}
++	if (art != OWLA_DUELL_ARENA || nr >= owla_nk)
++	{
++		return;
++	}
++	const owla_kaempfer_t& e = owla_kaempfer[nr];
++	const int wette = owla_wette;
++	owla_wette = 0;
++	if (r != 1)
++	{
++		OW_Holonetz(va("^3ARENA:^7 %s hebt die Arme, und die Menge jubelt nicht fuer dich.%s", e.name, wette ? va(" Deine %d Credits sind weg.", wette) : ""));
++		return;
++	}
++	const bool neu = OWS_GetWert("la_arena") == nr;
++	const int lohn = neu ? e.lohn : e.lohn / 3;
++	OWLA_Zahle(lohn + wette * 2);
++	if (neu)
++	{
++		OWS_PutWert("la_arena", nr + 1);
++		OWRL_Punkte(1);
++	}
++	OW_Holonetz(va("^2ARENA:^7 %s ist geschlagen. +%d Credits.%s", e.name, lohn + wette * 2, !neu ? "" : nr + 1 >= owla_nk
++		? " Es gibt niemanden mehr ueber dir. Man nennt dich jetzt den Champion." : va(" Als Naechstes wartet %s.", owla_kaempfer[nr + 1].name)));
++}
++
++// ----------------------------------------------------------------------
++// The purse
++// ----------------------------------------------------------------------
++// OWC_Toedlich, only outside of missions: he falls. true = he gets up again (Zweiter Atem)
++bool OWLA_ZweiterAtem(gentity_t* pl)
++{
++	if (!OWS_GetWert("la_l_atem") || OWS_GetWert("la_atem_tag") == OWLA_Tag())
++	{
++		return false;
++	}
++	OWS_PutWert("la_atem_tag", OWLA_Tag());
++	owla_atem_da = true; // G_Damage leaves him one point, OWLA_Frame gives him the rest
++	OW_Holonetz("^2ZWEITER ATEM:^7 Du haettest liegen bleiben koennen. Einmal am Tag tust du es nicht.");
++	return true;
++}
++
++void OWLA_Gefallen()
++{
++	int n = OWLA_Credits() / 10;
++	n = n > 300 ? 300 : n;
++	n = OWS_GetWert("la_schiff_medi") ? n / 2 : n;
++	if (n < 5)
++	{
++		return;
++	}
++	gi.cvar_set("ow_credits", va("%d", OWLA_Credits() - n));
++	OWS_PutWert("la_verlust", n);
++}
++
++// G_Damage: what the player has learned
++int OWLA_Schaden(const gentity_t* targ, const gentity_t* attacker, const int damage)
++{
++	if (!targ || targ->s.number != 0 || damage < 4 || !attacker || attacker == targ || !attacker->client)
++	{
++		return damage;
++	}
++	int p = 0;
++	p += OWS_GetWert("la_l_haut") ? 10 : 0;
++	p += OWS_GetWert("la_segen") == OWLA_Tag() ? 5 : 0;
++	p += OWS_GetWert("la_rast") == OWLA_Tag() ? 5 : 0;
++	return damage - damage * p / 100;
++}
++
++// the smugglers' compartment and the false code (g_openworld_landung.inc)
++int OWLA_Hitze(const int chance)
++{
++	int c = chance;
++	c -= OWS_GetWert("la_schiff_fach") ? c * 4 / 10 : 0;
++	c -= OWS_GetWert("la_schiff_code") ? c * 3 / 10 : 0;
++	return c;
++}
++
++namespace
++{
++	const char* OWLA_Koennen()
++	{
++		static char t[300];
++		t[0] = 0;
++		for (int i = 0; i < owla_nle; i++)
++		{
++			if (OWS_GetWert(va("la_l_%s", owla_lehre[i].wort)))
++			{
++				Q_strcat(t, sizeof t, t[0] ? ", " : "Du kannst: ");
++				Q_strcat(t, sizeof t, owla_lehre[i].name);
++			}
++		}
++		Q_strcat(t, sizeof t, t[0] ? "." : "Du hast bei mir noch nichts gelernt.");
++		return t;
++	}
++
++	const char* OWLA_Markt() // what this place pays well today
++	{
++		static char t[300];
++		char gut[160] = { 0 }, voll[120] = { 0 };
++		for (int i = 0; i < owla_nw; i++)
++		{
++			const int p = OWLA_WarePreis(owla_ware[i]);
++			char* z = p > 0 ? gut : p < 0 ? voll : nullptr;
++			if (z)
++			{
++				Q_strcat(z, p > 0 ? sizeof gut : sizeof voll, z[0] ? ", " : "");
++				Q_strcat(z, p > 0 ? sizeof gut : sizeof voll, va("%s (%+d)", owla_ware[i], p));
++			}
++		}
++		Com_sprintf(t, sizeof t, "Gesucht: %s. Zu viel davon: %s.", gut[0] ? gut : "heute nichts", voll[0] ? voll : "nichts");
++		return t;
++	}
++}
++
++#include "g_openworld_sabacc.inc" // v2.65 haggling and Sabacc
++#include "g_openworld_dinge.inc"  // v2.65 things that stand around, freight
++
++// $la...: latext, lamarkt, lapreis, laangebot, lakoennen, lagegner, lakonto, lafeil, lasab, laauftrag, laschiff
++const char* OWLA_Platzhalter(const char* p, int* l, const int npc)
++{
++	auto ist = [&](const char* w)
++	{
++		*l = static_cast<int>(strlen(w));
++		return !Q_stricmpn(p, w, *l);
++	};
++	if (Q_stricmpn(p, "$la", 3))
++	{
++		*l = 0;
++		return nullptr;
++	}
++	if (ist("$lamarkt"))
++	{
++		return OWLA_Markt();
++	}
++	if (!Q_stricmpn(p, "$lahier", 7) && p[7] >= '1' && p[7] <= '8')
++	{
++		*l = 8;
++		return OWLA_HierText(p[7] - '0');
++	}
++	if (ist("$lakoennen"))
++	{
++		return OWLA_Koennen();
++	}
++	if (ist("$lakonto"))
++	{
++		return va("%d", OWS_GetWert("la_konto"));
++	}
++	if (ist("$lafeil"))
++	{
++		return OWLA_FeilText();
++	}
++	if (ist("$lasab"))
++	{
++		return OWSA_Text();
++	}
++	if (ist("$laauftrag"))
++	{
++		return OWDI_Angebot();
++	}
++	if (ist("$latext"))
++	{
++		return owla_text;
++	}
++	if (ist("$lagegner"))
++	{
++		if (!owla_nk)
++		{
++			return "niemand";
++		}
++		const owla_kaempfer_t& e = owla_kaempfer[OWLA_Stufe()];
++		return OWS_GetWert("la_arena") >= owla_nk ? va("%s will eine Revanche. Du bist der Champion.", e.name)
++			: va("Kampf %d von %d: %s. %s Preisgeld %d.", OWLA_Stufe() + 1, owla_nk, e.name, e.text, e.lohn);
++	}
++	if (ist("$laschiff"))
++	{
++		static char t[200];
++		Com_sprintf(t, sizeof t, "Geheimfach: %s. Falscher Kenncode: %s. Medibucht mit Bergungsvertrag: %s.", OWS_GetWert("la_schiff_fach") ? "eingebaut"
++			: "fehlt", OWS_GetWert("la_schiff_code") ? "eingebaut" : "fehlt", OWS_GetWert("la_schiff_medi") ? "eingebaut" : "fehlt");
++		return t;
++	}
++	const char* d = npc >= MAX_CLIENTS && npc < MAX_GENTITIES && g_entities[npc].client ? OWES_DialogName(npc) : nullptr;
++	const int n = d ? OWLA_LadenNr(d) : -1;
++	if (ist("$lapreis"))
++	{
++		char g[200] = { 0 };
++		const int f = n >= 0 ? OWLA_Faktor(n, g, sizeof g) : 100;
++		return f == 100 ? "Fuer dich gilt der normale Preis." : va("Fuer dich heute %d Prozent %s normal (%s).", f < 100 ? 100 - f : f - 100,
++			f < 100 ? "unter" : "ueber", g);
++	}
++	if (ist("$laangebot"))
++	{
++		const owla_zeile_t* z = n >= 0 ? OWLA_Wahl('a', owla_laden[n].wort, static_cast<int>(OWLA_Hash(level.mapname, owla_laden[n].wort, OWLA_Tag()) % 97u)) : nullptr;
++		return z ? va("%s (%d Credits)", z->text, z->preis) : "";
++	}
++	*l = 0;
++	return nullptr;
++}
++
++// "braucht laden WORT"
++int OWLA_Check(const char* w, const int npc)
++{
++	const char* d = npc >= MAX_CLIENTS && npc < MAX_GENTITIES && g_entities[npc].client ? OWES_DialogName(npc) : nullptr;
++	const int n = d ? OWLA_LadenNr(d) : -1;
++	if (!Q_stricmp(w, "angebot")) // not taken yet
++	{
++		return n >= 0 && !OWLA_HeuteWert("a", n) && OWLA_Wahl('a', owla_laden[n].wort, 0);
++	}
++	if (!Q_stricmp(w, "feilschen"))
++	{
++		return n >= 0 && !OWLA_HeuteWert("f", n);
++	}
++	if (!Q_stricmp(w, "verboten")) // caught here today
++	{
++		return n >= 0 && OWLA_HeuteWert("v", n);
++	}
++	if (!Q_stricmp(w, "klau"))
++	{
++		return n >= 0 && !OWLA_HeuteWert("v", n) && OWLA_Heute("d", n) < 3 && OWLA_Wahl('r', owla_laden[n].wort, 0) && !OWL_Laeuft();
++	}
++	if (!Q_stricmpn(w, "kann_", 5))
++	{
++		return OWS_GetWert(va("la_l_%s", w + 5)) > 0;
++	}
++	if (!Q_stricmp(w, "lehre_offen"))
++	{
++		return OWS_GetWert("la_offen") > 0;
++	}
++	if (!Q_stricmpn(w, "hier", 4)) // hier1: there is a first line; hier0: nothing here at all
++	{
++		if (atoi(w + 4) <= 1)
++		{
++			OWLA_HierSuchen();
++		}
++		return atoi(w + 4) ? atoi(w + 4) <= owla_hier_n : !owla_hier_n;
++	}
++	if (!Q_stricmp(w, "weg"))
++	{
++		return owla_weg_s >= 0;
++	}
++	if (!Q_stricmpn(w, "schiff_", 7))
++	{
++		return OWS_GetWert(va("la_%s", w)) > 0;
++	}
++	if (!Q_stricmp(w, "machtnutzer")) // he can touch a mind
++	{
++		return g_entities[0].client->ps.forcePowerLevel[FP_TELEPATHY] > 0;
++	}
++	if (!Q_stricmp(w, "sterne"))
++	{
++		return OW_Sterne() > 0;
++	}
++	if (!Q_stricmp(w, "wette"))
++	{
++		return owla_wette > 0;
++	}
++	if (!Q_stricmpn(w, "feil", 4))
++	{
++		return OWLA_FeilCheck(w + 4);
++	}
++	if (!Q_stricmpn(w, "sab_", 4))
++	{
++		return OWSA_Check(w + 4);
++	}
++	return OWDI_Check(w);
++}
++
++// "laden WORT [ARG]"
++void OWLA_Befehl(const char* w, const char* arg, const int npc)
++{
++	gentity_t* pl = &g_entities[0];
++	const char* d = npc >= MAX_CLIENTS && npc < MAX_GENTITIES && g_entities[npc].client ? OWES_DialogName(npc) : nullptr;
++	const int n = d ? OWLA_LadenNr(d) : -1;
++	const int zahl = atoi(arg);
++	if (!Q_stricmp(w, "wechsel"))
++	{
++		OWD_Wechsel(arg, true);
++	}
++	else if (!Q_stricmp(w, "zurueck"))
++	{
++		OWD_Wechsel("", false);
++	}
++	else if (!Q_stricmp(w, "feilschen"))
++	{
++		if (n >= 0)
++		{
++			OWLA_FeilStart(n, npc);
++			OWD_Wechsel("la_feil", true);
++		}
++	}
++	else if (!Q_stricmp(w, "feil"))
++	{
++		OWLA_FeilZug(arg);
++	}
++	else if (!Q_stricmp(w, "sabacc"))
++	{
++		OWSA_Zug(arg, npc);
++	}
++	else if (!Q_stricmp(w, "angebot"))
++	{
++		const owla_zeile_t* z = n >= 0 ? OWLA_Wahl('a', owla_laden[n].wort, static_cast<int>(OWLA_Hash(level.mapname, owla_laden[n].wort, OWLA_Tag()) % 97u)) : nullptr;
++		if (z && OWLA_Kann(z->preis))
++		{
++			OWLA_Zahle(-z->preis);
++			OW_RunCommandString(z->cmds, -1);
++			OWLA_SetzHeute("a", n, 1);
++		}
++	}
++	else if (!Q_stricmp(w, "klau"))
++	{
++		OWLA_KlauStart(npc);
++	}
++	else if (!Q_stricmp(w, "blind")) // the dealer is distracted for a while: the next moment is a long one
++	{
++		OWLA_KlauStart(npc);
++		if (owla_klau_ent >= 0)
++		{
++			owla_klau_sieht = false;
++			owla_klau_wechsel = level.time + 1000 * (zahl > 0 ? zahl : 6);
++			NPC_SetLookTarget(&g_entities[npc], ENTITYNUM_NONE, owla_klau_wechsel);
++		}
++	}
++	else if (!Q_stricmp(w, "zeigen")) // the marker shows the way, "laden zeigen 0" takes it away
++	{
++		owla_weg_s = zahl >= 1 && zahl <= owla_hier_n ? owla_hier_s[zahl - 1] : -1;
++		owla_weg_f = owla_weg_s >= 0 ? owla_hier_f[zahl - 1] : 0;
++	}
++	else if (!Q_stricmp(w, "schild"))
++	{
++		int a = pl->client->ps.stats[STAT_ARMOR] + zahl;
++		const int max = pl->client->ps.stats[STAT_MAX_HEALTH] > 0 ? pl->client->ps.stats[STAT_MAX_HEALTH] : 100;
++		a = a > max ? max : a;
++		pl->client->ps.stats[STAT_ARMOR] = a;
++		OWD_Feedback2(va("Schild %d", a));
++	}
++	else if (!Q_stricmp(w, "lehre"))
++	{
++		const int offen = OWS_GetWert("la_offen") - 1;
++		const int k = !Q_stricmp(arg, "offen") ? offen : OWLA_LehreNr(arg);
++		if (k < 0 || k >= owla_nle || (k != offen && !OWLA_Kann(owla_lehre[k].preis)))
++		{
++			return;
++		}
++		if (OWLA_Duell(owla_lehre[k].typen, "Uebungspartner", owla_lehre[k].hp, OWLA_DUELL_LEHRE) >= 0)
++		{
++			owla_duell_nr = k;
++			OWS_PutWert("la_offen", 0);
++			if (k != offen)
++			{
++				OWLA_Zahle(-owla_lehre[k].preis);
++			}
++			OW_Holonetz("^3LEHRER:^7 Besiege den Uebungspartner. Es stirbt niemand, aber es tut weh.");
++		}
++	}
++	else if (!Q_stricmp(w, "wette"))
++	{
++		if (!owla_wette && zahl > 0 && OWLA_Kann(zahl))
++		{
++			OWLA_Zahle(-zahl);
++			owla_wette = zahl;
++		}
++	}
++	else if (!Q_stricmp(w, "kampf"))
++	{
++		const int k = OWLA_Stufe();
++		if (owla_nk && OWLA_Duell(owla_kaempfer[k].typen, owla_kaempfer[k].name, owla_kaempfer[k].hp, OWLA_DUELL_ARENA) >= 0)
++		{
++			owla_duell_nr = k;
++			OW_Holonetz(va("^3ARENA:^7 %s. %s", owla_kaempfer[k].name, owla_kaempfer[k].text));
++		}
++	}
++	else if (!Q_stricmp(w, "einzahlen") || !Q_stricmp(w, "abheben"))
++	{
++		const bool ein = !Q_stricmp(w, "einzahlen");
++		const int hat = ein ? OWLA_Credits() : OWS_GetWert("la_konto");
++		const int m = zahl <= 0 || zahl > hat ? hat : zahl;
++		if (m > 0)
++		{
++			OWS_PutWert("la_konto", OWS_GetWert("la_konto") + (ein ? m : -m));
++			OWLA_Zahle(ein ? -m : m);
++		}
++	}
++	else if (!Q_stricmp(w, "schiff")) // "laden schiff fach", price in the answer
++	{
++		OWS_PutWert(va("la_schiff_%s", arg), 1);
++		OWD_Feedback2("Eingebaut");
++	}
++	else if (!Q_stricmp(w, "bett")) // a night in a real bed
++	{
++		if (const char* nein = OWU_Warten("morgen")) // arg: what he has paid
++		{
++			OW_Holonetz(nein);
++			OWLA_Zahle(zahl);
++			return;
++		}
++		OWS_PutWert("la_rast", OWLA_Tag() + 1); // the morning comes after the fade
++		OW_Holonetz("^2AUSGERUHT:^7 Heute steckst du etwas mehr weg.");
++	}
++	else if (!Q_stricmp(w, "segen"))
++	{
++		OWS_PutWert("la_segen", OWLA_Tag());
++	}
++	else
++	{
++		OWDI_Befehl(w, arg, npc);
++	}
++}
++
++// ow_laden: what is what today, for tests
++bool OWLA_Konsole(const char* cmd)
++{
++	if (Q_stricmp(cmd, "ow_laden"))
++	{
++		return false;
++	}
++	const char* a = gi.argc() > 1 ? gi.argv(1) : "";
++	if (!Q_stricmp(a, "befehl"))
++	{
++		OWLA_Befehl(gi.argc() > 2 ? gi.argv(2) : "", gi.argc() > 3 ? gi.argv(3) : "", -1);
++		return true;
++	}
++	gi.Printf("[Laden] %d Laeden, %d Zeilen, %d Lehren, %d Kaempfer, %d Saetze. %s\n", owla_nl, owla_nz, owla_nle, owla_nk, owla_ns, OWLA_Markt());
++	OWDI_Liste();
++	return true;
++}
++
++// OW_DialogInput: every command of the player. true = Use belongs to us now, nobody talks
++bool OWLA_Taste(usercmd_t* ucmd, const bool gesperrt)
++{
++	owla_taste = (ucmd->buttons & BUTTON_USE) && !gesperrt;
++	OWDI_Eingabe(ucmd, gesperrt);
++	return owla_klau_ent >= 0 || OWDI_Traegt();
++}
++
++void OWLA_MapInit()
++{
++	OWLA_Lade();
++	owla_klau_ent = owla_duell_ent = owla_duell_nr = -1;
++	owla_wette = 0;
++	owla_weg_s = -1;
++	owla_hier_n = 0;
++	owla_next = 0;
++	owla_seit = level.time;
++	owla_dunkel_bis = 0;
++	owla_verlust_um = OWS_GetWert("la_verlust") > 0 ? level.time + 14000 : 0;
++	OWSA_Reset();
++	OWDI_MapInit();
++}
++
++void OWLA_Frame(gentity_t* pl)
++{
++	if (!pl || !pl->client || !owla_nl)
++	{
++		return;
++	}
++	if (owla_atem_da)
++	{
++		owla_atem_da = false;
++		const int hp = pl->client->ps.stats[STAT_MAX_HEALTH] / 2;
++		if (pl->health > 0)
++		{
++			pl->health = pl->client->ps.stats[STAT_HEALTH] = hp > 1 ? hp : 50;
++		}
++	}
++	OWDI_TragFrame(pl); // every frame: the crate in his arms
++	if (level.time < owla_next)
++	{
++		return;
++	}
++	const int dt = 100;
++	owla_next = level.time + dt;
++	if (pl->health <= 0 || OWZ_Kino() || OWZ_Laeuft() || OW_DialogOffen())
++	{
++		return;
++	}
++	if (owla_verlust_um && level.time > owla_verlust_um)
++	{
++		owla_verlust_um = 0;
++		OW_Holonetz(va("^3GELDBEUTEL:^7 Als du am Boden lagst, hat jemand %d Credits mitgenommen. Was im Tresor liegt, ist sicher.", OWS_GetWert("la_verlust")));
++		OWS_PutWert("la_verlust", 0);
++	}
++	if (owla_klau_ent >= 0)
++	{
++		OWLA_KlauFrame(pl, dt);
++		return;
++	}
++	if (owla_weg_s >= 0 && (owla_weg_s >= owes_ns || Distance(owes_s[owla_weg_s].mitte, pl->currentOrigin) < 130.0f))
++	{
++		owla_weg_s = -1;
++	}
++	OWDI_Frame(pl, dt);
++}
 diff --git a/code/game/g_openworld_landung.inc b/code/game/g_openworld_landung.inc
 new file mode 100644
-index 0000000..b92e5bf
+index 0000000..75702e4
 --- /dev/null
 +++ b/code/game/g_openworld_landung.inc
-@@ -0,0 +1,804 @@
+@@ -0,0 +1,805 @@
 +// ======================================================================
 +// v2.53 (Joel 17.12.2026, Whiteboard 2 "Ankunft und Unterwelt"). Included at the end of g_openworld.cpp after
 +// g_openworld_regie.inc (same unit: spawner, syndicates, world scenes, director).
@@ -33315,6 +35394,7 @@ index 0000000..b92e5bf
 +		{
 +			return;
 +		}
++		chance = OWLA_Hitze(chance); // v2.65: hidden compartment, false code
 +		const int w = Q_irand(1, 100);
 +		OWLD_Prot(va("Hitze: %s, Chance %d %%, Wurf %d", grund, chance, w));
 +		if (w > chance)
@@ -40554,10 +42634,10 @@ index 0000000..4b536cf
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..689bd3f
+index 0000000..9486b0a
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,8347 @@
+@@ -0,0 +1,8361 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -40597,6 +42677,10 @@ index 0000000..689bd3f
 +extern void OWI_Bleiben();
 +const char* OWLB_Platzhalter(const char* p, int* l); // v2.60 g_openworld_laufbahn.inc
 +const char* OWRL_Platzhalter(const char* p, int* l); // v2.64 g_openworld_rollen.inc
++const char* OWLA_Platzhalter(const char* p, int* l, int npc); // v2.65 g_openworld_laden.inc
++void OWLA_DuellEnde(int art, int r);
++bool OWDI_Marker(vec3_t pos, char* text, int size);
++int OWD_Npc(); // g_openworld_dialog.cpp: who he talks to
 +bool OWRL_Marker(vec3_t pos, char* text, int size);
 +void OWRL_DuellEnde(int art, int r);
 +void OWRL_QuestFertig(const char* name, int ende);
@@ -44511,6 +46595,11 @@ index 0000000..689bd3f
 +			OWO_DuellEnde(r);
 +			return;
 +		}
++		if (art >= 16)
++		{
++			OWLA_DuellEnde(art, r); // v2.65 lesson, arena
++			return;
++		}
 +		if (art >= 13)
 +		{
 +			OWRL_DuellEnde(art, r); // v2.64
@@ -45963,6 +48052,11 @@ index 0000000..689bd3f
 +				rep = r4;
 +				skip = l;
 +			}
++			else if (const char* r5 = OWLA_Platzhalter(p, &l, OWD_Npc())) // v2.65
++			{
++				rep = r5;
++				skip = l;
++			}
 +			else if (const char* r2 = OW_SynPlatzhalter(p, &l))
 +			{
 +				rep = r2;
@@ -46248,7 +48342,7 @@ index 0000000..689bd3f
 +		extern bool OWL_Marker(vec3_t pos, char* text, int size);
 +		vec3_t lp;
 +		char lt[192];
-+		if (OWL_Marker(lp, lt, sizeof lt) || OWRL_Marker(lp, lt, sizeof lt))
++		if (OWL_Marker(lp, lt, sizeof lt) || OWRL_Marker(lp, lt, sizeof lt) || OWDI_Marker(lp, lt, sizeof lt))
 +		{
 +			VectorCopy(lp, owq_mk_pos);
 +			Q_strncpyz(owq_mk_text, lt, sizeof owq_mk_text);
@@ -53184,6 +55278,516 @@ index 0000000..c57067e
 +	gi.Printf("[Leben] %d Taten, %d Saetze, %d Akten geladen. Rolle: %s, Rang %d, Punkte %d, Tag %d\n%s\n", owrl_tats, owrl_saetze, owrl_akten,
 +		owrl_wort[OWRL_Rolle()], OWRL_Rang(), OWRL_Wert("pkt"), OWRL_Heute(), OWRL_Tagesplan());
 +	return true;
++}
+diff --git a/code/game/g_openworld_sabacc.inc b/code/game/g_openworld_sabacc.inc
+new file mode 100644
+index 0000000..34e2d73
+--- /dev/null
++++ b/code/game/g_openworld_sabacc.inc
+@@ -0,0 +1,504 @@
++// ======================================================================
++// v2.65 LAEDEN part 2: haggling (la_feil) and Sabacc (la_sabacc). Included by g_openworld_laden.inc.
++//
++// SABACC, the old table rules: 76 cards. Four suits (Saebel, Flakons, Stoecke, Muenzen) 1-11, Commander 12, Mistress 13, Master 14,
++// Ace 15, and two of each face card with 0, -2, -8, -11, -13, -14, -15, -17. Whoever is closest to 23 or -23 wins the hand pot.
++// Exactly 23, -23 or the Idiot's Array (Idiot 0, a 2 and a 3) also wins the Sabacc pot. Above 23, below -23 or 0: you bomb out and pay.
++// The cards may SHIFT at any time. A card laid into the interference field is safe, but the other one sees it.
++// The three players give themselves away, each in his own way: that is the thing to learn.
++// ======================================================================
++
++namespace
++{
++	// ------------------------------------------------------------------
++	// Haggling. Temper of the dealer x what you try: discount and patience
++	// ------------------------------------------------------------------
++	enum { FEIL_GEIZIG, FEIL_STOLZ, FEIL_EILIG, FEIL_GEMUETLICH, FEIL_AENGSTLICH, FEIL_ARTEN };
++	const char* owla_feil_art[FEIL_ARTEN] = { "geizig", "stolz", "eilig", "gemuetlich", "aengstlich" };
++	const char* owla_feil_weg[6] = { "loben", "fehler", "gehen", "geschichte", "druck", "menge" };
++	const int owla_feil_rab[FEIL_ARTEN][6] = {
++		//  loben fehler gehen geschichte druck menge
++		{ 0, 3, 7, 0, 1, 6 },     // the miser fears to lose the sale
++		{ 7, -3, 2, 4, -3, 2 },   // the proud one loves his goods
++		{ 1, 2, 6, -2, 4, 5 },    // no time
++		{ 4, 1, -2, 7, -3, 2 },   // he likes to talk
++		{ 3, 2, 3, 2, 7, 1 }      // he is afraid
++	};
++	int owla_feil_laden = -1, owla_feil_typ = 0, owla_feil_rabatt = 0, owla_feil_geduld = 0, owla_feil_benutzt = 0;
++	bool owla_feil_aus = false;
++	char owla_feil_text[330] = { 0 };
++
++	void OWLA_FeilStart(const int laden, const int npc)
++	{
++		owla_feil_laden = laden;
++		owla_feil_typ = static_cast<int>(OWLA_Hash(level.mapname, owla_laden[laden].wort, npc) % FEIL_ARTEN); // he stays who he is on this visit
++		owla_feil_rabatt = owla_feil_benutzt = 0;
++		owla_feil_geduld = 3 + (OWS_GetWert("la_l_zunge") ? 1 : 0);
++		owla_feil_aus = false;
++		Q_strncpyz(owla_feil_text, OWLA_Satz(va("feil_%s", owla_feil_art[owla_feil_typ])), sizeof owla_feil_text);
++	}
++
++	void OWLA_FeilFertig(const int prozent, const char* satz)
++	{
++		owla_feil_aus = true;
++		OWLA_SetzHeute("f", owla_feil_laden, 50 + prozent);
++		Q_strncpyz(owla_feil_text, OWLA_Satz(satz), sizeof owla_feil_text);
++	}
++
++	void OWLA_FeilZug(const char* w)
++	{
++		if (owla_feil_laden < 0 || owla_feil_aus)
++		{
++			return;
++		}
++		if (!Q_stricmp(w, "hand"))
++		{
++			OWLA_FeilFertig(owla_feil_rabatt, owla_feil_rabatt > 0 ? "feil_hand" : "feil_nichts");
++			return;
++		}
++		int k = -1;
++		for (int i = 0; i < 6; i++)
++		{
++			k = !Q_stricmp(w, owla_feil_weg[i]) ? i : k;
++		}
++		if (!Q_stricmp(w, "macht")) // it works, but a dealer who wakes up from it does not forget
++		{
++			owla_feil_benutzt |= 64;
++			owla_feil_rabatt += 10;
++			owla_feil_geduld -= 2;
++			Q_strncpyz(owla_feil_text, OWLA_Satz("feil_macht"), sizeof owla_feil_text);
++		}
++		else if (k >= 0)
++		{
++			const int r = owla_feil_rab[owla_feil_typ][k];
++			const bool schon = owla_feil_benutzt & 1 << k; // the same trick twice
++			owla_feil_benutzt |= 1 << k;
++			owla_feil_rabatt += schon ? 0 : r;
++			owla_feil_geduld -= schon || r < 0 ? 2 : r >= 5 ? 0 : 1;
++			Q_strncpyz(owla_feil_text, OWLA_Satz(schon ? "feil_schon" : r >= 5 ? va("feil_gut_%s", owla_feil_weg[k]) : r > 0 ? "feil_mittel" : "feil_schlecht"),
++				sizeof owla_feil_text);
++		}
++		owla_feil_rabatt = owla_feil_rabatt < 0 ? 0 : owla_feil_rabatt > 20 ? 20 : owla_feil_rabatt;
++		if (owla_feil_geduld < 0)
++		{
++			OWLA_FeilFertig(-10, "feil_beleidigt");
++		}
++		else if (owla_feil_rabatt >= 20)
++		{
++			OWLA_FeilFertig(20, "feil_ende");
++		}
++	}
++
++	const char* OWLA_FeilText()
++	{
++		static char t[390];
++		static const char* geduld[5] = { "am Ende", "duenn", "ordentlich", "gross", "sehr gross" };
++		const int g = owla_feil_geduld < 0 ? 0 : owla_feil_geduld > 4 ? 4 : owla_feil_geduld;
++		Com_sprintf(t, sizeof t, owla_feil_aus ? "%s" : "%s\\nNachlass: %d Prozent. Seine Geduld: %s.", owla_feil_text, owla_feil_rabatt, geduld[g]);
++		return t;
++	}
++
++	bool OWLA_FeilCheck(const char* w) // an, aus, macht, WEG = not tried yet
++	{
++		if (!Q_stricmp(w, "aus"))
++		{
++			return owla_feil_aus;
++		}
++		if (!Q_stricmp(w, "macht"))
++		{
++			return !owla_feil_aus && !(owla_feil_benutzt & 64);
++		}
++		return !owla_feil_aus;
++	}
++
++	// ------------------------------------------------------------------
++	// Sabacc
++	// ------------------------------------------------------------------
++	constexpr int OWSA_KARTEN = 76, OWSA_HAND = 5;
++	struct owsa_hand_t
++	{
++		int k[OWSA_HAND];
++		int n, feld; // feld: index of the card in the field, -1 = none
++	};
++	struct owsa_t
++	{
++		bool an, ruf; // ruf: a hand can be called from the second round on
++		int stapel[OWSA_KARTEN], oben;
++		owsa_hand_t ich, er;
++		int einsatz, topf, runde;
++		int wer; // which of the three players
++		bool gelesen, geschummelt;
++		char letztes[260];
++	};
++	owsa_t owsa;
++	const char* owsa_wer[3] = { "Pfeifer Rutt", "Die alte Senna", "Kommt-drauf-an" };
++	// what they do with a good (0) and with a bad hand (1)
++	const char* owsa_wort[3] = { "sab_rutt", "sab_senna", "sab_drauf" };
++
++	void OWSA_Reset()
++	{
++		memset(&owsa, 0, sizeof owsa);
++	}
++
++	int OWSA_Karte(const int nr) // number of the card in the deck -> value
++	{
++		static const int bild[8] = { 0, -2, -8, -11, -13, -14, -15, -17 };
++		return nr < 60 ? nr % 15 + 1 : bild[(nr - 60) % 8];
++	}
++
++	const char* OWSA_Name(const int nr)
++	{
++		static const char* farbe[4] = { "Saebel", "Flakons", "Stoecke", "Muenzen" };
++		static const char* bild[8] = { "Der Narr", "Koenigin von Luft und Dunkelheit", "Ausdauer", "Balance", "Untergang", "Maessigung", "Der Boese", "Der Stern" };
++		static const char* hoch[4] = { "Kommandant", "Herrin", "Meister", "Ass" };
++		if (nr >= 60)
++		{
++			return va("%s %d", bild[(nr - 60) % 8], OWSA_Karte(nr));
++		}
++		const int w = nr % 15 + 1;
++		return w > 11 ? va("%s der %s %d", hoch[w - 12], farbe[nr / 15], w) : va("%s %d", farbe[nr / 15], w);
++	}
++
++	int OWSA_Zieh()
++	{
++		if (owsa.oben >= OWSA_KARTEN)
++		{
++			owsa.oben = 0; // cannot happen with ten cards, but never leave the deck
++		}
++		return owsa.stapel[owsa.oben++];
++	}
++
++	int OWSA_Summe(const owsa_hand_t& h)
++	{
++		int s = 0;
++		for (int i = 0; i < h.n; i++)
++		{
++			s += OWSA_Karte(h.k[i]);
++		}
++		return s;
++	}
++
++	bool OWSA_Narr(const owsa_hand_t& h) // Idiot's Array
++	{
++		int bits = 0;
++		for (int i = 0; i < h.n; i++)
++		{
++			const int w = OWSA_Karte(h.k[i]);
++			bits |= w == 0 ? 1 : w == 2 ? 2 : w == 3 ? 4 : 8;
++		}
++		return h.n == 3 && bits == 7;
++	}
++
++	// strength of a hand: 1000 Idiot's Array, 24 pure Sabacc with 23, 23 with -23, then the distance to it, 0 = bombed out
++	int OWSA_Wert(const owsa_hand_t& h)
++	{
++		if (OWSA_Narr(h))
++		{
++			return 1000;
++		}
++		const int s = OWSA_Summe(h), a = s < 0 ? -s : s;
++		return a > 23 || a == 0 ? 0 : a == 23 ? s > 0 ? 25 : 24 : a;
++	}
++
++	void OWSA_Sag(const char* t)
++	{
++		Q_strncpyz(owsa.letztes, t, sizeof owsa.letztes);
++	}
++
++	void OWSA_Dazu(const char* t)
++	{
++		Q_strcat(owsa.letztes, sizeof owsa.letztes, owsa.letztes[0] ? " " : "");
++		Q_strcat(owsa.letztes, sizeof owsa.letztes, t);
++	}
++
++	void OWSA_Shift(owsa_hand_t& h) // one card outside of the field becomes another one
++	{
++		int frei[OWSA_HAND], n = 0;
++		for (int i = 0; i < h.n; i++)
++		{
++			if (i != h.feld)
++			{
++				frei[n++] = i;
++			}
++		}
++		if (n)
++		{
++			h.k[frei[Q_irand(0, n - 1)]] = OWSA_Zieh();
++		}
++	}
++
++	void OWSA_Neu(const int einsatz)
++	{
++		const int wer = (owsa.wer + 1) % 3;
++		if (!OWLA_Kann(einsatz + einsatz / 2))
++		{
++			return;
++		}
++		memset(&owsa, 0, sizeof owsa);
++		owsa.wer = wer;
++		owsa.an = true;
++		owsa.einsatz = einsatz;
++		owsa.topf = einsatz * 2;
++		OWLA_Zahle(-(einsatz + einsatz / 2));
++		OWS_PutWert("la_sabacctopf", OWS_GetWert("la_sabacctopf") + einsatz); // both pay half of it
++		for (int i = 0; i < OWSA_KARTEN; i++)
++		{
++			owsa.stapel[i] = i;
++		}
++		for (int i = OWSA_KARTEN - 1; i > 0; i--)
++		{
++			const int j = Q_irand(0, i), t = owsa.stapel[i];
++			owsa.stapel[i] = owsa.stapel[j];
++			owsa.stapel[j] = t;
++		}
++		owsa.ich.feld = owsa.er.feld = -1;
++		for (int i = 0; i < 2; i++)
++		{
++			owsa.ich.k[owsa.ich.n++] = OWSA_Zieh();
++			owsa.er.k[owsa.er.n++] = OWSA_Zieh();
++		}
++		owsa.runde = 1;
++		OWSA_Sag(va("%s gibt.", owsa_wer[owsa.wer]));
++	}
++
++	void OWSA_Zeigen()
++	{
++		const int a = OWSA_Wert(owsa.ich), b = OWSA_Wert(owsa.er);
++		const int sa = OWSA_Summe(owsa.ich), sb = OWSA_Summe(owsa.er);
++		owsa.an = false;
++		char t[260];
++		Com_sprintf(t, sizeof t, "Du: %s. %s: %s.", OWSA_Narr(owsa.ich) ? "DER NARR (0, 2, 3)" : va("%d", sa), owsa_wer[owsa.wer],
++			OWSA_Narr(owsa.er) ? "DER NARR (0, 2, 3)" : va("%d", sb));
++		int haus = OWS_GetWert("la_sabacctopf");
++		if (!a) // you bomb out: the hand pot's worth goes into the Sabacc pot as far as you can pay
++		{
++			const int zahl = owsa.topf / 2 > OWLA_Credits() ? OWLA_Credits() : owsa.topf / 2;
++			OWLA_Zahle(-zahl);
++			haus += zahl;
++			Q_strcat(t, sizeof t, va(" Du bist geplatzt und zahlst %d in den Sabacc-Topf.", zahl));
++		}
++		if (!b)
++		{
++			haus += owsa.topf / 2;
++			Q_strcat(t, sizeof t, " Er ist geplatzt.");
++		}
++		const bool gleich = a == b;
++		if (gleich)
++		{
++			OWLA_Zahle(a ? owsa.topf / 2 : 0);
++			Q_strcat(t, sizeof t, a ? " Gleichstand, der Topf wird geteilt." : " Der Topf bleibt beim Haus.");
++		}
++		else if (a > b)
++		{
++			int g = owsa.topf;
++			if (a >= 24)
++			{
++				g += haus;
++				haus = 0;
++				Q_strcat(t, sizeof t, " SABACC! Beide Toepfe gehoeren dir.");
++				OWS_PutWert("la_sabacc", OWS_GetWert("la_sabacc") + 1);
++			}
++			OWLA_Zahle(g);
++			Q_strcat(t, sizeof t, va(" Du gewinnst %d Credits.", g));
++			OWS_PutWert("la_siege", OWS_GetWert("la_siege") + 1);
++		}
++		else
++		{
++			if (b >= 24)
++			{
++				haus = 0;
++				Q_strcat(t, sizeof t, " SABACC! Er raeumt beide Toepfe ab.");
++			}
++			else
++			{
++				Q_strcat(t, sizeof t, " Der Topf geht an ihn.");
++			}
++		}
++		OWS_PutWert("la_sabacctopf", haus);
++		OWSA_Sag(t);
++	}
++
++	void OWSA_Tell() // 85 of 100 times it is true
++	{
++		const int b = OWSA_Wert(owsa.er);
++		const bool gut = b >= 18;
++		OWSA_Dazu(OWLA_Satz(va("%s_%s", owsa_wort[owsa.wer], (Q_irand(1, 100) <= 85) == gut ? "gut" : "schlecht")));
++	}
++
++	// his turn, then perhaps the shift
++	void OWSA_Weiter()
++	{
++		const int w = OWSA_Wert(owsa.er), s = OWSA_Summe(owsa.er);
++		const int a = s < 0 ? -s : s;
++		if (owsa.er.n < OWSA_HAND && (a < 14 || (a < 17 && Q_irand(0, 1))) && !OWSA_Narr(owsa.er))
++		{
++			owsa.er.k[owsa.er.n++] = OWSA_Zieh();
++			OWSA_Dazu(va("%s zieht eine Karte.", owsa_wer[owsa.wer]));
++		}
++		else if (w >= 24 && owsa.er.feld < 0 && !OWSA_Narr(owsa.er) && owsa.er.n > 1)
++		{
++			int best = 0;
++			for (int i = 1; i < owsa.er.n; i++)
++			{
++				const int x = OWSA_Karte(owsa.er.k[i]), y = OWSA_Karte(owsa.er.k[best]);
++				best = (x < 0 ? -x : x) > (y < 0 ? -y : y) ? i : best;
++			}
++			owsa.er.feld = best;
++			OWSA_Dazu(va("%s legt eine Karte ins Feld: %s.", owsa_wer[owsa.wer], OWSA_Name(owsa.er.k[best])));
++		}
++		else
++		{
++			OWSA_Dazu(va("%s bleibt.", owsa_wer[owsa.wer]));
++		}
++		if (Q_irand(1, 100) <= 22)
++		{
++			OWSA_Shift(owsa.ich);
++			OWSA_Shift(owsa.er);
++			OWSA_Dazu("^3SHIFT!^7 Der Zufallsgeber blinkt, Karten aendern ihr Gesicht.");
++		}
++		owsa.runde++;
++		OWSA_Tell();
++		if (owsa.runde > 7 || (owsa.runde > 2 && OWSA_Wert(owsa.er) >= 21 && Q_irand(1, 100) <= 40))
++		{
++			char vor[120];
++			Com_sprintf(vor, sizeof vor, "%s klopft auf den Tisch: Zeigen!", owsa_wer[owsa.wer]);
++			OWSA_Zeigen();
++			char t[260];
++			Q_strncpyz(t, owsa.letztes, sizeof t);
++			OWSA_Sag(vor);
++			OWSA_Dazu(t);
++		}
++	}
++
++	void OWSA_Zug(const char* w, const int npc)
++	{
++		if (atoi(w) > 0)
++		{
++			OWSA_Neu(atoi(w));
++			return;
++		}
++		if (!owsa.an)
++		{
++			return;
++		}
++		OWSA_Sag("");
++		if (!Q_stricmp(w, "ziehen") && owsa.ich.n < OWSA_HAND)
++		{
++			const int k = OWSA_Zieh();
++			owsa.ich.k[owsa.ich.n++] = k;
++			OWSA_Sag(va("Du ziehst: %s.", OWSA_Name(k)));
++			OWSA_Weiter();
++		}
++		else if (!Q_stricmp(w, "bleiben"))
++		{
++			OWSA_Weiter();
++		}
++		else if (!Q_stricmp(w, "feld")) // the highest card is safe from the shift
++		{
++			int best = 0;
++			for (int i = 1; i < owsa.ich.n; i++)
++			{
++				const int x = OWSA_Karte(owsa.ich.k[i]), y = OWSA_Karte(owsa.ich.k[best]);
++				best = (x < 0 ? -x : x) > (y < 0 ? -y : y) ? i : best;
++			}
++			owsa.ich.feld = best;
++			OWSA_Sag(va("Im Feld, offen und sicher: %s.", OWSA_Name(owsa.ich.k[best])));
++			OWSA_Weiter();
++		}
++		else if (!Q_stricmp(w, "erhoehen"))
++		{
++			if (!OWLA_Kann(owsa.einsatz))
++			{
++				return;
++			}
++			OWLA_Zahle(-owsa.einsatz);
++			owsa.topf += owsa.einsatz;
++			if (OWSA_Wert(owsa.er) < 10 && Q_irand(1, 100) <= 55)
++			{
++				owsa.an = false;
++				OWLA_Zahle(owsa.topf);
++				OWS_PutWert("la_siege", OWS_GetWert("la_siege") + 1);
++				OWSA_Sag(va("%s wirft die Karten hin. Der Topf gehoert dir: %d Credits.", owsa_wer[owsa.wer], owsa.topf));
++				return;
++			}
++			owsa.topf += owsa.einsatz;
++			OWSA_Sag("Er geht mit.");
++			OWSA_Weiter();
++		}
++		else if (!Q_stricmp(w, "zeigen"))
++		{
++			OWSA_Zeigen();
++		}
++		else if (!Q_stricmp(w, "lesen")) // the Force: a feeling, not a number
++		{
++			owsa.gelesen = true;
++			const int b = OWSA_Wert(owsa.er);
++			OWSA_Sag(b >= 24 ? "Du spuerst Triumph. Er hat Sabacc." : b >= 19 ? "Du spuerst Ruhe. Seine Hand ist stark." : b >= 12
++				? "Du spuerst Zweifel. Seine Hand ist mittelmaessig." : b ? "Du spuerst Hoffnung ohne Grund. Seine Hand ist schwach." : "Du spuerst Angst. Er ist geplatzt.");
++		}
++		else if (!Q_stricmp(w, "schummeln"))
++		{
++			owsa.geschummelt = true;
++			if (Q_irand(1, 100) <= 60)
++			{
++				OWSA_Shift(owsa.ich);
++				OWSA_Sag("Der kleine Stoersender in deinem Aermel klickt. Eine deiner Karten hat sich geaendert. Niemand sagt etwas.");
++			}
++			else
++			{
++				owsa.an = false;
++				OWSA_Sag(va("%s packt dein Handgelenk. \"Sender im Aermel.\" Der ganze Topf ist weg, und dein Ruf an diesem Tisch auch.", owsa_wer[owsa.wer]));
++				OW_RufWortAdd("hutten", -2);
++				OW_RunCommandString("moral -1", -1);
++			}
++		}
++		else if (!Q_stricmp(w, "aufgeben"))
++		{
++			owsa.an = false;
++			OWSA_Sag(va("Du legst die Karten verdeckt hin. %s nimmt den Topf und zeigt nichts.", owsa_wer[owsa.wer]));
++		}
++	}
++
++	const char* OWSA_Text()
++	{
++		static char t[395];
++		if (!owsa.einsatz)
++		{
++			return va("Sabacc-Topf: %d Credits.", OWS_GetWert("la_sabacctopf"));
++		}
++		Com_sprintf(t, sizeof t, "%s\\n", owsa.letztes);
++		if (owsa.an)
++		{
++			char k[200] = { 0 };
++			for (int i = 0; i < owsa.ich.n; i++)
++			{
++				Q_strcat(k, sizeof k, va("%s%s%s", i ? ", " : "", OWSA_Name(owsa.ich.k[i]), i == owsa.ich.feld ? " (Feld)" : ""));
++			}
++			char rest[260];
++			Com_sprintf(rest, sizeof rest, "Du: %s = %d. Er: %d Karten. Topf %d, Sabacc-Topf %d.", k, OWSA_Summe(owsa.ich), owsa.er.n, owsa.topf,
++				OWS_GetWert("la_sabacctopf"));
++			const int platz = static_cast<int>(sizeof t) - static_cast<int>(strlen(rest)) - 4;
++			if (static_cast<int>(strlen(owsa.letztes)) > platz) // the cards are more important than the small talk
++			{
++				t[platz] = 0;
++				Q_strcat(t, sizeof t, "\\n");
++			}
++			Q_strcat(t, sizeof t, rest);
++		}
++		return t;
++	}
++
++	bool OWSA_Check(const char* w) // an, aus, ziehen, feld, zeigen, lesen, schummeln
++	{
++		if (!Q_stricmp(w, "aus"))
++		{
++			return !owsa.an;
++		}
++		if (!owsa.an)
++		{
++			return false;
++		}
++		return !Q_stricmp(w, "ziehen") ? owsa.ich.n < OWSA_HAND : !Q_stricmp(w, "feld") ? owsa.ich.feld < 0 : !Q_stricmp(w, "zeigen")
++			? owsa.runde >= 2 : !Q_stricmp(w, "lesen") ? !owsa.gelesen : !Q_stricmp(w, "schummeln") ? !owsa.geschummelt : true;
++	}
 +}
 diff --git a/code/game/g_openworld_schueler.inc b/code/game/g_openworld_schueler.inc
 new file mode 100644
