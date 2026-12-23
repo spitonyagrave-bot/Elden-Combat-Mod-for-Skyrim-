@@ -648,14 +648,15 @@ index 34e3839..3a14471 100644
  
  	if (cg.weaponSelectTime + 200 > cg.time)
 diff --git a/code/game/CMakeLists.txt b/code/game/CMakeLists.txt
-index 6b97b4d..4f87cce 100644
+index 6b97b4d..f9c6c32 100644
 --- a/code/game/CMakeLists.txt
 +++ b/code/game/CMakeLists.txt
-@@ -96,6 +96,9 @@ set(SPGameGameFiles
+@@ -96,6 +96,10 @@ set(SPGameGameFiles
  	"${SPDir}/game/g_session.cpp"
  	"${SPDir}/game/g_spawn.cpp"
  	"${SPDir}/game/g_svcmds.cpp"
 +	"${SPDir}/game/g_openworld.cpp"
++	"${SPDir}/game/g_openworld_absturz.cpp"
 +	"${SPDir}/game/g_openworld_dialog.cpp"
 +	"${SPDir}/game/g_openworld_quest.cpp"
  	"${SPDir}/game/g_target.cpp"
@@ -891,19 +892,32 @@ index 2c2d5e2..c5065c4 100644
  	{
  		if (!targ->client || !attacker->client)
 diff --git a/code/game/g_main.cpp b/code/game/g_main.cpp
-index a9fa1dd..a59b19d 100644
+index a9fa1dd..d92bcf8 100644
 --- a/code/game/g_main.cpp
 +++ b/code/game/g_main.cpp
-@@ -1130,6 +1130,8 @@ static void InitGame(const char* mapname, const char* spawntarget, const int che
+@@ -1130,6 +1130,12 @@ static void InitGame(const char* mapname, const char* spawntarget, const int che
  	Troop_Initialize();
  	extern void G_FighterRoute_Load();
  	G_FighterRoute_Load(); // the ships' route on an MP space map (AI_Fighter.cpp)
 +	extern void OW_Init();
 +	OW_Init(); // open world NPC spawner (g_openworld.cpp)
++	extern void OWAB_An(const char* pfad);
++	extern void OWAB_Spur(const char* text);
++	OWAB_An(va("%s/%s", gi.cvar("fs_homepath", "", 0)->string, gi.cvar("fs_game", "", 0)->string[0] ? gi.cvar("fs_game", "", 0)->string : "base"));
++	OWAB_Spur(va("Karte %s", mapname));
  
  	player = &g_entities[0];
  
-@@ -2652,6 +2654,8 @@ void G_RunFrame(const int level_time)
+@@ -1149,6 +1155,8 @@ ShutdownGame
+ */
+ static void ShutdownGame()
+ {
++	extern void OWAB_Aus();
++	OWAB_Aus(); // g_openworld_absturz.cpp
+ 	// write all the client session data so we can get it back
+ 	G_WriteSessionData();
+ 
+@@ -2652,6 +2660,8 @@ void G_RunFrame(const int level_time)
  	Pilot_Update();
  	extern void G_FighterRoute_Frame();
  	G_FighterRoute_Frame(); // ship_wp_show
@@ -914,10 +928,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..a191f9d
+index 0000000..8478802
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,12442 @@
+@@ -0,0 +1,12572 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -1099,6 +1113,8 @@ index 0000000..a191f9d
 +extern bool OWLB_RangWartet();
 +void OWI_Frame(gentity_t* pl);
 +void OWRS_MapInit(); // v2.62 g_openworld_raumschlacht.inc
++void OWAB_Spur(const char* text); // v2.64c g_openworld_absturz.cpp
++void OWAB_Jetzt(const char* text);
 +#include "g_openworld_schwarzerstern.h" // Projekt Schwarzer Stern
 +void OWRS_Frame(gentity_t* pl);
 +bool OWRS_Konsole(const char* cmd);
@@ -9989,6 +10005,121 @@ index 0000000..a191f9d
 +	}
 +}
 +
++// v2.64c (Joel, station: "wenn man jemanden toetet, steckt man fest, teilweise rennen die Gegner in dich rein"):
++// the game keeps a dead body solid for five seconds, and somebody who stands inside the player holds him there for good.
++// Now a dead body never blocks, and a living one lets the player through as long as they are inside each other or as
++// long as the player pushes against him without getting anywhere. Shots and blades still hit him (MASK_SHOT has corpses).
++bool OW_DialogOffen(); // g_openworld_dialog.cpp
++static void OW_Entklemmen(const gentity_t* pl)
++{
++	static int offen[8] = {}; // people the player may pass through right now
++	static int offen_seit[8] = {};
++	static int druck_seit = 0;
++	if (!pl->client || pl->health <= 0)
++	{
++		return;
++	}
++	const auto drin = [pl](const gentity_t* e, const float luft)
++	{
++		for (int k = 0; k < 3; k++)
++		{
++			if (pl->currentOrigin[k] + pl->mins[k] >= e->currentOrigin[k] + e->maxs[k] + luft ||
++				pl->currentOrigin[k] + pl->maxs[k] <= e->currentOrigin[k] + e->mins[k] - luft)
++			{
++				return false;
++			}
++		}
++		return true;
++	};
++	const auto oeffnen = [](gentity_t* e)
++	{
++		for (int k = 0; k < 8; k++)
++		{
++			if (!offen[k])
++			{
++				offen[k] = e->s.number;
++				offen_seit[k] = level.time;
++				e->contents = CONTENTS_CORPSE;
++				gi.linkentity(e);
++				return;
++			}
++		}
++	};
++	for (int k = 0; k < 8; k++)
++	{
++		if (!offen[k])
++		{
++			continue;
++		}
++		gentity_t* e = &g_entities[offen[k]];
++		if (level.time < offen_seit[k] || !e->inuse || !e->client || !e->NPC || e->health <= 0 || e->contents != CONTENTS_CORPSE)
++		{
++			offen[k] = 0; // gone, dead, or somebody else decides about him now
++		}
++		else if (level.time - offen_seit[k] > 400 && !drin(e, 3.0f))
++		{
++			e->contents = CONTENTS_BODY;
++			gi.linkentity(e);
++			offen[k] = 0;
++		}
++	}
++	for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++	{
++		gentity_t* e = &g_entities[i];
++		if (!e->inuse || !e->client || !e->NPC || e->contents != CONTENTS_BODY || e->maxs[0] > 24.0f ||
++			DistanceSquared(e->currentOrigin, pl->currentOrigin) > 160.0f * 160.0f)
++		{
++			continue;
++		}
++		if (e->health <= 0)
++		{
++			e->contents = CONTENTS_CORPSE;
++			gi.linkentity(e);
++		}
++		else if (drin(e, -0.25f))
++		{
++			oeffnen(e);
++		}
++	}
++	// pushes, and nothing moves
++	const usercmd_t& c = pl->client->usercmd;
++	const float* v = pl->client->ps.velocity;
++	if ((!c.forwardmove && !c.rightmove) || v[0] * v[0] + v[1] * v[1] > 50.0f * 50.0f || pl->client->ps.saberLockTime > level.time ||
++		OW_DialogOffen())
++	{
++		druck_seit = level.time;
++		return;
++	}
++	if (level.time < druck_seit)
++	{
++		druck_seit = level.time;
++	}
++	if (level.time - druck_seit < 250)
++	{
++		return;
++	}
++	const vec3_t gier = { 0, pl->client->ps.viewangles[YAW], 0 };
++	vec3_t vorn, rechts, ziel;
++	AngleVectors(gier, vorn, rechts, nullptr);
++	for (int k = 0; k < 3; k++)
++	{
++		ziel[k] = vorn[k] * c.forwardmove + rechts[k] * c.rightmove;
++	}
++	VectorNormalize(ziel);
++	VectorMA(pl->currentOrigin, 20.0f, ziel, ziel);
++	trace_t tr;
++	gi.trace(&tr, pl->currentOrigin, pl->mins, pl->maxs, ziel, pl->s.number, pl->clipmask, static_cast<EG2_Collision>(0), 0);
++	if (tr.entityNum >= MAX_CLIENTS && tr.entityNum < ENTITYNUM_WORLD)
++	{
++		gentity_t* e = &g_entities[tr.entityNum];
++		if (e->inuse && e->client && e->NPC && e->health > 0 && e->contents == CONTENTS_BODY && e->maxs[0] <= 24.0f &&
++			(e->client->playerTeam != TEAM_NEUTRAL || level.time - druck_seit > 900)) // who just stands there is not walked through at once
++		{
++			oeffnen(e);
++		}
++	}
++}
++
 +void OW_RunFrame()
 +{
 +	OWZ_Frame(); // v2.42 scenes: every frame (camera cuts, lines)
@@ -10001,6 +10132,19 @@ index 0000000..a191f9d
 +	if (ow_aktiv && ow_aktiv->integer)
 +	{
 +		OWQ_Frame(); // quest goals "ort" (works on every map)
++		OW_Entklemmen(&g_entities[0]); // v2.64c
++		{
++			static int naechst = 0; // for absturz.txt
++			const gentity_t* pl = &g_entities[0];
++			if (pl->client && (level.time >= naechst || level.time < naechst - 500))
++			{
++				naechst = level.time + 200;
++				const gentity_t* f = pl->enemy;
++				OWAB_Jetzt(va("%s, Zeit %d, Ort %d %d %d, Waffe %d, Leben %d, Gegner %s, Figuren %d", level.mapname, level.time,
++					static_cast<int>(pl->currentOrigin[0]), static_cast<int>(pl->currentOrigin[1]), static_cast<int>(pl->currentOrigin[2]),
++					pl->client->ps.weapon, pl->health, f && f->inuse && f->NPC_type ? f->NPC_type : "keiner", globals.num_entities));
++			}
++		}
 +		OWC_Frame(&g_entities[0]); // v2.59 checkpoints, sick bay
 +		OWI_Frame(&g_entities[0]); // v2.60 the way home to Nur
 +		OWRS_Frame(&g_entities[0]); // v2.62 Venator, space battle
@@ -13360,6 +13504,148 @@ index 0000000..a191f9d
 +#include "g_openworld_leben.inc" // v2.63 Leben an Orten, Schiff, Ila, Spuren
 +#include "g_openworld_rollen.inc" // v2.64 Leben je Rolle
 +#include "g_openworld_schwarzerstern.inc" // Projekt Schwarzer Stern (own map and pk3)
+diff --git a/code/game/g_openworld_absturz.cpp b/code/game/g_openworld_absturz.cpp
+new file mode 100644
+index 0000000..73b21a9
+--- /dev/null
++++ b/code/game/g_openworld_absturz.cpp
+@@ -0,0 +1,136 @@
++// v2.64c Open World: what was going on when the game fell over (Joel's station crash could not be reproduced here).
++// The game itself writes nothing for an access violation. This writes openworld/absturz.txt: where in which file it
++// happened and the last things the open world did. No game headers here, windows.h does not go together with them.
++#include <cstdio>
++#include <cstring>
++
++#ifdef _WIN32
++#define WIN32_LEAN_AND_MEAN
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#include <windows.h>
++#endif
++
++namespace
++{
++	constexpr int OWAB_N = 24;
++	char owab_spur[OWAB_N][96];
++	int owab_n = 0;
++	char owab_datei[600];
++	char owab_jetzt[200];
++
++#ifdef _WIN32
++	LPTOP_LEVEL_EXCEPTION_FILTER owab_vorher = nullptr;
++	bool owab_an = false;
++
++	void OWAB_Adresse(FILE* f, void* p)
++	{
++		HMODULE m = nullptr;
++		char name[MAX_PATH] = "?";
++		if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
++			static_cast<LPCSTR>(p), &m) && m)
++		{
++			GetModuleFileNameA(m, name, sizeof name);
++		}
++		const char* kurz = strrchr(name, '\\');
++		fprintf(f, "  %s + %llx\n", kurz ? kurz + 1 : name,
++			static_cast<unsigned long long>(reinterpret_cast<ULONG_PTR>(p) - reinterpret_cast<ULONG_PTR>(m)));
++	}
++
++	LONG WINAPI OWAB_Filter(EXCEPTION_POINTERS* e)
++	{
++		static bool drin = false;
++		if (!drin && owab_datei[0])
++		{
++			drin = true;
++			if (FILE* f = fopen(owab_datei, "w"))
++			{
++				const EXCEPTION_RECORD* r = e->ExceptionRecord;
++				fprintf(f, "Movie Duels Open World, Absturz\nCode %08lx", r->ExceptionCode);
++				if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r->NumberParameters >= 2)
++				{
++					fprintf(f, " %s %llx", r->ExceptionInformation[0] ? "schreibt" : "liest",
++						static_cast<unsigned long long>(r->ExceptionInformation[1]));
++				}
++				fprintf(f, "\nStelle\n");
++				OWAB_Adresse(f, r->ExceptionAddress);
++				fflush(f); // what follows may fail, this much is safe
++				fprintf(f, "Jetzt\n  %s\nZuletzt\n", owab_jetzt);
++				for (int k = owab_n > OWAB_N ? owab_n - OWAB_N : 0; k < owab_n; k++)
++				{
++					fprintf(f, "  %s\n", owab_spur[k % OWAB_N]);
++				}
++				fflush(f);
++				fprintf(f, "Aufrufe\n");
++				void* p[32];
++				const USHORT n = CaptureStackBackTrace(0, 32, p, nullptr);
++				for (USHORT k = 0; k < n; k++)
++				{
++					OWAB_Adresse(f, p[k]);
++				}
++#ifdef _M_X64
++				CONTEXT c = *e->ContextRecord;
++				fprintf(f, "Von der Stelle aus\n");
++				for (int k = 0; k < 24 && c.Rip; k++)
++				{
++					OWAB_Adresse(f, reinterpret_cast<void*>(c.Rip));
++					fflush(f);
++					DWORD64 basis = 0;
++					PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(c.Rip, &basis, nullptr);
++					if (!fn)
++					{
++						c.Rip = *reinterpret_cast<DWORD64*>(c.Rsp);
++						c.Rsp += 8;
++						continue;
++					}
++					void* daten = nullptr;
++					DWORD64 rahmen = 0;
++					RtlVirtualUnwind(UNW_FLAG_NHANDLER, basis, c.Rip, fn, &c, &daten, &rahmen, nullptr);
++				}
++#endif
++				fclose(f);
++			}
++		}
++		return owab_vorher ? owab_vorher(e) : EXCEPTION_CONTINUE_SEARCH;
++	}
++#endif
++}
++
++void OWAB_Spur(const char* text)
++{
++	char* z = owab_spur[owab_n % OWAB_N];
++	snprintf(z, sizeof owab_spur[0], "%s", text ? text : "");
++	owab_n++;
++}
++
++void OWAB_Jetzt(const char* text)
++{
++	snprintf(owab_jetzt, sizeof owab_jetzt, "%s", text ? text : "");
++}
++
++// pfad: the folder of the mod in the documents (fs_homepath/fs_game)
++void OWAB_An(const char* pfad)
++{
++	snprintf(owab_datei, sizeof owab_datei, "%s/openworld/absturz.txt", pfad);
++#ifdef _WIN32
++	if (!owab_an)
++	{
++		owab_an = true;
++		owab_vorher = SetUnhandledExceptionFilter(OWAB_Filter);
++	}
++#endif
++}
++
++// the DLL is unloaded between maps: nobody may call into it then
++void OWAB_Aus()
++{
++#ifdef _WIN32
++	if (owab_an)
++	{
++		owab_an = false;
++		SetUnhandledExceptionFilter(owab_vorher);
++		owab_vorher = nullptr;
++	}
++#endif
++}
 diff --git a/code/game/g_openworld_bacta.inc b/code/game/g_openworld_bacta.inc
 new file mode 100644
 index 0000000..d9faba4
@@ -14496,10 +14782,10 @@ index 0000000..9f1e822
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..22dae41
+index 0000000..1df3085
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,4306 @@
+@@ -0,0 +1,4308 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -16181,6 +16467,8 @@ index 0000000..22dae41
 +		owd_sel = 0;
 +		owd_first = 0;
 +		owd_rad = owd_zahl = 0;
++		extern void OWAB_Spur(const char* text);
++		OWAB_Spur(va("Gespraech %s", owd_nodes[node].name));
 +		const owd_node_t& n = owd_nodes[node];
 +		owd_said[0] = 0;
 +		const char* anr = nullptr;
@@ -53970,10 +54258,10 @@ index 0000000..9621b2f
 +bool OWX_Konsole(const char* cmd);
 diff --git a/code/game/g_openworld_schwarzerstern.inc b/code/game/g_openworld_schwarzerstern.inc
 new file mode 100644
-index 0000000..f41e0c3
+index 0000000..af0d100
 --- /dev/null
 +++ b/code/game/g_openworld_schwarzerstern.inc
-@@ -0,0 +1,3165 @@
+@@ -0,0 +1,3168 @@
 +// ======================================================================
 +// PROJEKT SCHWARZER STERN: one map, one story, about fifteen minutes (ow_schwarzerstern.bsp, own pk3, can be deleted).
 +// A secret station of the Inquisitors at the Maw. Talk, sneak or fight the way in, two releases for the lift, down to the
@@ -54340,6 +54628,7 @@ index 0000000..f41e0c3
 +			gi.Printf(S_COLOR_YELLOW "[Schwarzer Stern] keine Figur fuer '%s'\n", typen);
 +			return nullptr;
 +		}
++		OWAB_Spur(va("Station: setzt %s (%s)", name, pick));
 +		vec3_t hoch, fl;
 +		VectorCopy(at, hoch);
 +		hoch[2] += 24;
@@ -54546,6 +54835,7 @@ index 0000000..f41e0c3
 +		{
 +			return; // she has no weapon and no wish to die
 +		}
++		OWAB_Spur(va("Station: %s (%s) greift an", e->fullName ? e->fullName : "?", e->NPC_type ? e->NPC_type : "?"));
 +		owx.zustand[i] = XZ_KAMPF;
 +		owx.verdacht[i] = 1;
 +		e->svFlags &= ~SVF_ICARUS_FREEZE;
@@ -54583,6 +54873,7 @@ index 0000000..f41e0c3
 +		owx.suche = false;
 +		if (neu)
 +		{
++			OWAB_Spur(va("Station: Alarm, %s", warum));
 +			owx.alarm_seit = level.time;
 +			owx.s.alarme++;
 +			owx.dirty = true;
