@@ -34,4 +34,4 @@ Dort sind Figuren, Texturen, Bewegungen und einige Karten Ersatz. Das echte Movi
 Ein Gefangener zur Zeit. Ausbruch möglich, aber selten. Zygerrianer zahlen am meisten und kosten Moral. Keine fahrbaren Speeder.
 
 ## Nicht gebaut
-Fahrbare Speeder, eigenes Späher-System, eine Gefängnis-Karte auf der Sternkarte.
+Medibucht und Chronik an Bord (W2 A4), Ausbau der Eskorte (W2 A6, die Station „Schützling“ gab es schon), Undercover (W2 A7, nur Lügen und Papiere bei der Kontrolle), feste Landeplätze je Karte (W1 15), fahrbare Speeder und Späher-System (W1 7), Gefängnis-Karte auf der Sternkarte
