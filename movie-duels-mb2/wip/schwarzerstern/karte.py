@@ -46,13 +46,13 @@ def rippe_gang(y, w, h, d=20, schraege=44):
             for f in F: q = [(x, Y, z) for x, z in f]; b.quad('m_dunkel', *(q if (s < 0) == (t > 0) else q[::-1]))
         b.box(min(s * w, s * (w - 14)), A, 0, max(s * w, s * (w - 14)), B, h - 60, 'x_clip')
 
-def huelle(x0, y0, x1, y1, z0, z1, boden, decke, w, e=None, n=None, s=None, loch=None, d=24, dl=None):
+def huelle(x0, y0, x1, y1, z0, z1, boden, decke, w, e=None, n=None, s=None, loch=None, d=24, dl=None, aus='x_caulk'):
     """plain room: floor, ceiling and four walls; loch = {'w': [(a0, z0, a1, z1)], ...}"""
     L = loch or {}; e, n, s = e or w, n or w, s or w; k = dict(o='m_dunkel', u='m_dunkel')
-    X0, Y0, X1, Y1 = x0 - d * ('w' in L), y0 - d * ('s' in L), x1 + d * ('e' in L), y1 + d * ('n' in L)  # floor and ceiling reach through walls with openings
-    b.platte(X0, Y0, X1, Y1, z0 - d, z0, 'x_caulk', dl or (), o=boden, detail=False); b.platte(X0, Y0, X1, Y1, z1, z1 + d, 'x_caulk', u=decke, detail=False)
-    b.wand('x', x0 - d, x0, y0 - d, y1 + d, z0, z1, 'x_caulk', L.get('w', ()), e=w, n='m_dunkel', s='m_dunkel', **k); b.wand('x', x1, x1 + d, y0 - d, y1 + d, z0, z1, 'x_caulk', L.get('e', ()), w=e, n='m_dunkel', s='m_dunkel', **k)
-    b.wand('y', y0 - d, y0, x0 - d, x1 + d, z0, z1, 'x_caulk', L.get('s', ()), n=s, w='m_dunkel', e='m_dunkel', **k); b.wand('y', y1, y1 + d, x0 - d, x1 + d, z0, z1, 'x_caulk', L.get('n', ()), s=n, w='m_dunkel', e='m_dunkel', **k)
+    X0, Y0, X1, Y1 = x0 - d, y0 - d, x1 + d, y1 + d  # floor and ceiling reach through walls with openings
+    b.platte(X0, Y0, X1, Y1, z0 - d, z0, aus, dl or (), o=boden, detail=False); b.platte(X0, Y0, X1, Y1, z1, z1 + d, aus, u=decke, detail=False)
+    b.wand('x', x0 - d, x0, y0 - d, y1 + d, z0, z1, aus, L.get('w', ()), e=w, n='m_dunkel', s='m_dunkel', **k); b.wand('x', x1, x1 + d, y0 - d, y1 + d, z0, z1, aus, L.get('e', ()), w=e, n='m_dunkel', s='m_dunkel', **k)
+    b.wand('y', y0 - d, y0, x0 - d, x1 + d, z0, z1, aus, L.get('s', ()), n=s, w='m_dunkel', e='m_dunkel', **k); b.wand('y', y1, y1 + d, x0 - d, x1 + d, z0, z1, aus, L.get('n', ()), s=n, w='m_dunkel', e='m_dunkel', **k)
 
 # ---- the rooms: one file each. NUR=r01,r02 builds only these; openings into missing rooms are closed with STOPFEN
 HIER = os.path.dirname(os.path.abspath(__file__))
@@ -73,3 +73,8 @@ for (a, c), box in STOPFEN:
 if 'r01' not in da and START: b.punkt('info_player_start', START, angle=90)
 
 print(shader.bauen(BASE), 'shaders'); print(b.schreiben(BASE, NAME, WELT, (60, -2700, 40) if 'r01' in da else START))
+
+n = 0
+with open(f'{BASE}/modelle.txt', 'w') as f:   # numbers of the brush models, for the pictures and checks
+    for k, br in b.ents:
+        if br: n += 1; f.write(f"{n} {k.get('targetname', '-')} {k['classname']}\n")

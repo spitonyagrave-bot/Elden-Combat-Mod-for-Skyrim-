@@ -1,6 +1,6 @@
 #!/bin/bash
 # bilder.sh FILE: pictures of the map with the real renderer, joined into one contact sheet
-cp $1 /home/user/work/run/base/s.txt; rm -f /home/user/work/run/home/base/screenshots/*; cd /home/user/work/run; T=${T:-60} N=400 ./go.sh +shots s.txt | grep -a "shot\|ould not\|WARN.*shader\|ERR" | sort | uniq -c | grep -v Menus | head -${Z:-14}
+python3 $(dirname $(readlink -f $0))/shots.py $1 > /home/user/work/run/base/s.txt; rm -f /home/user/work/run/home/base/screenshots/*; cd /home/user/work/run; T=${T:-60} N=400 ./go.sh +shots s.txt | grep -a "shot\|ould not\|WARN.*shader\|ERR" | sort | uniq -c | grep -v Menus | head -${Z:-14}
 python3 - <<'P'
 import glob
 from PIL import Image,ImageDraw

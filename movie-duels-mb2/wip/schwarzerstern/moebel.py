@@ -179,3 +179,55 @@ def gewehre(b, x, y, z, yaw=0, n=4):
             a = (i - n / 2 + .5) * 17
             if i == 2: continue
             b.kasten('m_schwarz', a - 1.8, -8, 4, a + 1.8, -3, 20, .8); b.kasten('m_schwarz', a - 1.5, -8, 18, a + 1.5, -4, 44, .5); b.rohr('m_dunkel', [(a, -6, 42), (a, -6, 54)], 1.1, 6, kappen=True); b.kasten('m_schwarz', a - .8, -12, 26, a + .8, -8, 31, .2); b.rohr('m_schwarz', [(a - 2.6, -6, 24), (a - 2.6, -6, 36)], 1, 6, kappen=True)
+
+def tank(b, x, y, z=0, yaw=0, r=30, h=150, inhalt=None, farbe='x_holo', licht=(.35, .8, 1), hell=80):
+    """glass cylinder with foot, cap and hoses"""
+    with b.an(x, y, z, yaw):
+        b.dreh('m_dunkel', [(0, 0), (r + 10, 0), (r + 10, 10), (r + 4, 18), (r + 4, 24), (0, 24)], 18); b.dreh('m_kante_licht' if licht[2] > .5 else 'm_kante_rot', [(r + 4.4, 14), (r + 4.4, 20)], 18, (128, 8)); b.dreh('m_dunkel', [(r + 4, h - 26), (r + 10, h - 18), (r + 10, h - 6), (r - 6, h), (0, h)], 18); b.dreh('m_dunkel', [(0, h - 26), (r + 4, h - 26)], 18)
+        b.dreh('x_glas', [(r, 24), (r, h - 26)], 18); b.dreh(farbe, [(r - 1.5, 24), (r - 1.5, h - 26)], 18, (96, 96)); [b.rohr('m_kabel', [(s * r * .6, r * .5, h - 4), (s * r * .8, r + 8, h + 14), (s * r, r + 20, h - 10), (s * r, r + 22, 0)], 3, 6) for s in (-1, 1)]
+        clip(b, -r * .85, -r * .85, 0, r * .85, r * .85, h); b.licht((0, -r - 14, h * .5), hell, licht)
+        if inhalt: inhalt()
+
+def holocron(b, x, y, z, s=5, rot=False, yaw=20):
+    """cube (Jedi) or pyramid (Sith)"""
+    k, l = ('m_schwarz', 'l_rot') if rot else ('m_bronze', 'l_kalt')
+    with b.an(x, y, z, yaw):
+        if rot:
+            for i in range(4):
+                a, c = math.radians(45 + 90 * i), math.radians(135 + 90 * i); p, q = (s * 1.4 * math.cos(a), s * 1.4 * math.sin(a)), (s * 1.4 * math.cos(c), s * 1.4 * math.sin(c)); b.tri(k, ((*p, 0), (*q, 0), (0, 0, s * 2.1)), ((0, 1), (1, 1), (.5, 0))); m = lambda v, t, zz: (v[0] * t * 1.02, v[1] * t * 1.02, zz); b.tri(l, (m(p, .62, s * .45), m(q, .62, s * .45), (0, 0, s * 1.62)), ((0, 1), (1, 1), (.5, 0)))
+        else:
+            b.kasten(k, -s, -s, 0, s, s, 2 * s, s * .28)
+            for i in range(4):
+                with b.an(0, 0, s, 90 * i): b.quad(l, (-s * .5, -s - .1, 0), (0, -s - .1, -s * .5), (s * .5, -s - .1, 0), (0, -s - .1, s * .5))
+            b.quad(l, (-s * .5, 0, 2 * s + .1), (0, -s * .5, 2 * s + .1), (s * .5, 0, 2 * s + .1), (0, s * .5, 2 * s + .1))
+
+def sockel(b, x, y, z=0, h=40, r=15, sh='w_stein', licht='l_bern'):
+    with b.an(x, y, z): b.dreh('m_schwarz', [(0, 0), (r + 3, 0), (r + 3, 5), (r, 8), (r - 2, h - 6), (r + 1, h - 3), (r + 1, h), (0, h)], 12, (64, 64)); b.dreh(licht, [(r + 1.3, h - 2.4), (r + 1.3, h - 1.2)], 12); clip(b, -r, -r, 0, r, r, h)
+
+def regal(b, x, y, z=0, yaw=0, w=120, h=130, t=26, zufall=None):
+    """shelf with boxes, books and one or two odd things"""
+    with b.an(x, y, z, yaw):
+        for s in (-1, 1): b.kasten('m_dunkel', s * w / 2 - 3, -t, 0, s * w / 2 + 3, 0, h, 1)
+        b.kasten('m_schwarz', -w / 2, -2, 0, w / 2, 0, h, 0)
+        for k in range(4):
+            zz = 4 + k * (h - 8) / 4; b.kasten('m_kante', -w / 2, -t, zz - 3, w / 2, -2, zz, .5); a = -w / 2 + 6
+            while a < w / 2 - 14 and zufall:
+                c = zufall.random(); q = zufall.uniform(4, 16); 
+                if c < .5: b.kasten(zufall.choice(['m_leder', 'm_stoff', 'm_rot', 'm_dunkel', 'm_bronze']), a, -t + 4, zz, a + q * .5, -5, zz + zufall.uniform(12, 24), .6); a += q * .5 + .4
+                elif c < .8: b.kasten(zufall.choice(['p_kiste', 'm_hell', 'm_schwarz']), a, -t + 3, zz, a + q + 6, -5, zz + zufall.uniform(8, 16), 1); a += q + 8
+                else: a += 12
+        clip(b, -w / 2, -t, 0, w / 2, 0, h)
+
+def maske(b, x, y, z, yaw=0, art=0):
+    """trophy: helmet or mask on a short rod"""
+    with b.an(x, y, z, yaw):
+        b.rohr('m_stahl', [(0, 0, 0), (0, 0, 8)], 1.2, 6); A = ('m_hell', 'm_bronze', 'm_schwarz', 'm_gruen')[art % 4]
+        b.dreh(A, [(5, 8), (8, 11), (8.6, 17), (7.6, 23), (4, 27), (0, 28)], 14, (48, 48)); b.kasten('m_schwarz', -5.6, -8.9, 15.5, 5.6, -7, 18.5, .5); b.kasten('m_schwarz', -1, -9.2, 10, 1, -7, 16, .3)
+        if art % 2: [b.rohr(A, [(s * 6.4, -2, 23), (s * 8, -2.4, 26), (s * 8.4, -2, 29)], [1.6, 1, .2], 6) for s in (-1, 1)]
+
+def droide(b, x, y, z):
+    """black ball that asks questions"""
+    with b.an(x, y, z):
+        b.dreh('m_schwarz', [(0, -17), (8, -15), (14, -9), (16.5, -1.6), (16.5, 1.6), (14, 9), (8, 15), (0, 17)], 18, (64, 64)); b.dreh('m_stahl', [(16.8, -1.4), (17.4, 0), (16.8, 1.4)], 18, (32, 32)); b.dreh('l_rot', [(0, -17.4), (3, -17)], 10)
+        for i, l in enumerate((16, 22, 13)): a = math.radians(40 + 110 * i); b.rohr('m_stahl', [(14 * math.cos(a), 14 * math.sin(a), 0), ((14 + l) * math.cos(a), (14 + l) * math.sin(a), -2)], [1.2, .2], 6)
+        with b.an(0, 0, 0, 200): b.kasten('l_rot', 15, -3, 4, 17, 3, 7, .5)

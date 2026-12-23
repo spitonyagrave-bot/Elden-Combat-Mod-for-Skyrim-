@@ -20,6 +20,7 @@ def bauen(base):
         else:
             S = [LM, st(f'map {P}{n}', 'blendFunc GL_DST_COLOR GL_ZERO', 'rgbGen identity')]
             if n in hart: h = hart[n]; S.append(st(f"map {P}{'x_spiegel_warm' if n in warm else 'x_spiegel'}", 'tcGen environment', 'blendFunc GL_DST_COLOR GL_ONE', f'rgbGen const ( {h} {h} {h} )'))
+        if n == 'm_kyber': S.append(st(f'map {P}x_energie', 'tcMod scale .4 .4', 'tcMod scroll .05 .11', 'blendFunc GL_ONE GL_ONE', 'rgbGen wave sin .5 .22 0 .35', 'glow') if False else st('map $whiteimage', 'blendFunc GL_ONE GL_ONE', 'rgbGen const ( .10 .34 .42 )', 'glow'))
         if n in G: S.append(st(f'map {P}{n}_g', 'blendFunc GL_ONE GL_ONE', 'rgbGen identity', 'glow'))
         if n in LICHT: z += [f'q3map_lightimage {P}{n}_g.jpg', f'q3map_surfacelight {LICHT[n]}']
         z.append('q3map_nonplanar') if n.startswith('fels') else None
@@ -44,6 +45,7 @@ def bauen(base):
     sh('x_glas', 'surfaceparm trans', 'surfaceparm nonopaque', 'surfaceparm nolightmap', 'cull none', st(f'map {P}x_spiegel', 'tcGen environment', 'blendFunc GL_ONE GL_ONE', 'rgbGen const ( .035 .04 .05 )'), bild='x_spiegel')
     sh('x_stern', 'surfaceparm nolightmap', st('map $whiteimage', 'rgbGen const ( .05 .03 .02 )'), st(f'map {P}x_energie', 'blendFunc GL_ONE GL_ONE', 'tcMod scroll .05 .02', 'tcMod turb 0 .06 0 .2', 'glow'), st(f'map {P}x_energie', 'blendFunc GL_ONE GL_ONE', 'tcMod scale 1.7 1.7', 'tcMod scroll -.07 .04', 'rgbGen const ( .8 .5 .3 )', 'glow'), st(f'map {P}x_spiegel_warm', 'tcGen environment', 'blendFunc GL_ONE GL_ONE', 'rgbGen const ( .3 .3 .3 )'), bild='x_energie')
     sh('x_energie', *durch, st(f'map {P}x_energie', 'blendFunc GL_ONE GL_ONE', 'tcMod scale 1 2', 'tcMod scroll .1 -1.1', 'glow'), st(f'map {P}x_energie', 'blendFunc GL_ONE GL_ONE', 'tcMod scale 2 1', 'tcMod scroll -.2 -.7', 'rgbGen const ( .6 .4 .3 )'))
+    sh('x_energie_boden', 'surfaceparm nolightmap', st(f'map {P}x_energie', 'tcMod scale .5 .5', 'tcMod scroll .02 .05', 'tcMod turb 0 .05 0 .15'), st(f'map {P}x_energie', 'blendFunc GL_ONE GL_ONE', 'tcMod scale .23 .23', 'tcMod scroll -.03 .02', 'rgbGen const ( .8 .4 .2 )'), bild='x_energie')
     sh('x_holo', *durch, st(f'map {P}x_feld', 'blendFunc GL_ONE GL_ONE', 'rgbGen wave noise .5 .12 0 8', 'tcMod scale 1 4', 'tcMod scroll 0 .3', 'glow'), st('map $whiteimage', 'blendFunc GL_DST_COLOR GL_ZERO', 'rgbGen const ( .35 .75 1 )'), bild='x_feld')
     sh('x_holo_linie', *durch, st('map $whiteimage', 'blendFunc GL_ONE GL_ONE', 'rgbGen const ( .16 .42 .62 )', 'glow'), bild='x_schein')
     sh('himmel', 'surfaceparm sky', 'surfaceparm noimpact', 'surfaceparm nomarks', 'surfaceparm nolightmap', 'q3map_noFog', 'q3map_globaltexture', 'q3map_sunExt 1 .66 .36 130 90 7 5 14', 'q3map_skylight 26 2', 'skyParms textures/ow_ss_himmel/schlund 1024 -', bild='x_energie')
