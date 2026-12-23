@@ -29,3 +29,10 @@ JOEL NICHT VERRATEN, was in der Station passiert (Ueberraschung), bis er sie ges
 
 ## Geprueft
 Im echten Mod-Code hier: Ankunft, Tueren, Runden, Entdecken, Alarm, Nachruecken, Uniform, Freigaben, Zellen, Aufzug, Endkampf, Flucht, beide Enden, Tod und Wiedereinstieg, Endkarte, zweiter Besuch, Speichern und Laden. Nicht hier pruefbar: echte Figuren, Animationen, Originalklaenge.
+
+## Reparatur 1 (23.12., auf v2.63 = 767iu4)
+Paket pakete/Station-Reparatur-1.zip (DLL auf v2.63, zzz_OpenWorld.pk3, zzz_OpenWorld_SchwarzerStern.pk3). Spaetere Pakete: diesen Branch einmergen und beide pk3 aus spieldateien nehmen (zzz_OpenWorld-v2.63b.pk3).
+- Gespraeche schlossen im naechsten Bild: Figuren der Station heissen "owx_...", OW_NpcRoleName kennt nur unsere Bewohner. Jetzt OWX_Figur in OW_HoloKeepOpen (gleicher Fehler wie das Kind auf Ilum). REGEL: Wer Figuren mit eigenem Namen setzt und mit ihnen reden laesst, muss dort eingetragen sein. Im Testspiel fehlte dialoge.txt, darum fiel es nicht auf: immer Joels dialoge.txt nach MD/openworld legen.
+- Gittermuster auf allen Flaechen, die nur als Shader existieren: Bei Joel wird ow_ss.shader nicht gelesen. Hier genau nachgestellt: Das Spiel haengt alle Shader-Dateien aller Mods aneinander. EINE Datei davor ohne schliessende Klammer, Anfuehrungszeichen oder Kommentar-Ende verschluckt alle danach. Welche Datei es bei Joel ist, ist NICHT bekannt (Vermutung, bericht.txt nennt sie jetzt oben: "KAPUTTE SHADER-DATEI").
+- Schutz: ow_ss_schutz.shader / ow_schutz.shader beginnen mit den Zeilen //" und //*/ und acht }. Schliesst alles, was offen ist. ow_schutz.shader muss in zzz_OpenWorld.pk3 als LETZTE Datei liegen (das Spiel liest rueckwaerts). In jedes neue Paket uebernehmen. Test: testspiel/kaputt.sh.
+- Ersatzbilder unter den Shader-Namen (shader.py ersatz), falls die Regeln trotzdem fehlen.
