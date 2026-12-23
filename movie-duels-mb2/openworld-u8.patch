@@ -878,10 +878,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..9834f22
+index 0000000..a191f9d
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,12436 @@
+@@ -0,0 +1,12442 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -1073,6 +1073,9 @@ index 0000000..9834f22
 +void OWLE_MapInit();
 +void OWLE_Weltszene(int art);
 +bool OWLE_Konsole(const char* cmd);
++void OWRL_MapInit(); // v2.64 a life for every role (g_openworld_rollen.inc)
++void OWRL_Frame(gentity_t* pl);
++bool OWRL_Konsole(const char* cmd);
 +void OWGD_Frame(gentity_t* pl); // v2.63 characters and thoughts (g_openworld_gedanken.inc)
 +void OWGD_MapInit();
 +void OWCH_Neu(int n);
@@ -8324,6 +8327,7 @@ index 0000000..9834f22
 +	OWMP_MapInit(); // v2.51: a trial map (alone)
 +	OWGR_MapInit(); // v2.61: a tomb (alone)
 +	OWCR_MapInit(); // v2.61: the crew
++	OWRL_MapInit(); // v2.64: a life for every role
 +	OWGD_MapInit(); // v2.63: characters, thoughts
 +	OWF_MapInit(); // v2.49: arrival title after a hyperspace jump, first steps of a new hero
 +	OWC_MapInit(); // v2.59: the doctor, if he wakes up here
@@ -9988,6 +9992,7 @@ index 0000000..9834f22
 +			OW_GefolgeFrame(&g_entities[0]); // v2.61 companions: on every map, also without a walk net
 +			OWSch_Frame(&g_entities[0]); // v2.47 Schueler (self-throttled)
 +			OWCR_Frame(&g_entities[0]); // v2.61 the crew
++			OWRL_Frame(&g_entities[0]); // v2.64 a life for every role
 +			OWLE_Frame(&g_entities[0]); // v2.63 places that talk, the bridge, the ship
 +			OWP_Frame(&g_entities[0]); // v2.50 clock, dark side reactions, visions
 +		}
@@ -10531,7 +10536,7 @@ index 0000000..9834f22
 +	{
 +		return true;
 +	}
-+	if (OWLE_Konsole(cmd) || OWCR_Konsole(cmd) || OWGR_Konsole(cmd)) // v2.61: ow_crew, ow_grab_test
++	if (OWRL_Konsole(cmd) || OWLE_Konsole(cmd) || OWCR_Konsole(cmd) || OWGR_Konsole(cmd)) // v2.61: ow_crew, ow_grab_test
 +	{
 +		return true;
 +	}
@@ -13317,6 +13322,7 @@ index 0000000..9834f22
 +#include "g_openworld_gedanken.inc" // v2.63 Charaktere und Gedanken
 +#include "g_openworld_meister.inc" // v2.63 der Jedi-Meister
 +#include "g_openworld_leben.inc" // v2.63 Leben an Orten, Schiff, Ila, Spuren
++#include "g_openworld_rollen.inc" // v2.64 Leben je Rolle
 +#include "g_openworld_schwarzerstern.inc" // Projekt Schwarzer Stern (own map and pk3)
 diff --git a/code/game/g_openworld_bacta.inc b/code/game/g_openworld_bacta.inc
 new file mode 100644
@@ -13512,10 +13518,10 @@ index 0000000..d9faba4
 +}
 diff --git a/code/game/g_openworld_crew.inc b/code/game/g_openworld_crew.inc
 new file mode 100644
-index 0000000..5a70d37
+index 0000000..9f1e822
 --- /dev/null
 +++ b/code/game/g_openworld_crew.inc
-@@ -0,0 +1,908 @@
+@@ -0,0 +1,936 @@
 +// ======================================================================
 +// v2.61 (Joel 22.12.2026): DIE CREW. Included at the end of g_openworld.cpp.
 +//
@@ -13532,6 +13538,7 @@ index 0000000..5a70d37
 +// Dialogue: "crew WORT [ID] [N]", "braucht crew WORT". Console: ow_crew dazu ID | status | treue ID N
 +// ======================================================================
 +
++const char* OWRL_Wort(); // v2.64 g_openworld_rollen.inc
 +bool OWMS_Hier(); // v2.63 the Jedi master (g_openworld_meister.inc)
 +bool OWMS_Da(int wert);
 +bool OWMS_Platz(vec3_t out, int versuch);
@@ -13558,11 +13565,14 @@ index 0000000..5a70d37
 +		{ "jarek", "Jarek Tolm", "Jarek", "human_merc_key|human_merc|dev_merc", "c2", 0, "JAREK: Kleines Geschaeft nebenbei. 150 Credits. Frag nicht, was in der Kiste war." },
 +		{ "schuss", "CT-1180 Schuss", "Schuss", "bb_shadowclone|md_clo_shadow|md_clo2_jt", "c3", 1, "SCHUSS: Hier, nimm meine Platten. Ich weiss, wie man ohne auskommt." },
 +		{ "zamba", "Zamba Rokk", "Zamba", "Weequay2|Weequay|Rodian", "c4", -1, "ZAMBA: Fang! Zwei Kugeln fuer dich. Nicht schuetteln. Das war ein Witz. Nein, war es nicht." },
++		// v2.64: Nima Sool, the one who laughed in the wrong place when Ordan told his story. Only for a Jedi in exile
++		{ "nima", "Nima Sool", "Nima", "md_jed5|~jedi+kotor|~kotor+jedi|JediF|Jedi", "c6", 1, "NIMA: Ich habe Brot. Es ist von gestern. Also, von gestern GESTERN. Iss." },
 +		// v2.63: the Jedi master, a friend beside you. Only for Jedi in the Clone Wars (g_openworld_meister.inc)
 +		{ "meister", "Ordan Veyl", "Ordan", "md_jedimaster3_jt|md_jedimaster5_jt|md_jediveteran3_jt|md_jed15|md_jed3", "c5", 1, "ORDAN: Atme. Langsamer. Siehst du, das meiste davon war gar nicht deins." },
 +	};
 +	constexpr int OWCR_N = sizeof owcr_liste / sizeof owcr_liste[0];
 +	constexpr int OWCR_MEISTER = OWCR_N - 1;
++	constexpr int OWCR_NIMA = OWCR_N - 2;
 +
 +	struct owcr_stand_t
 +	{
@@ -13615,6 +13625,11 @@ index 0000000..5a70d37
 +
 +	bool OWCR_Da(const int k)
 +	{
++		if (k == OWCR_NIMA)
++		{
++			// while he plays how they met she is only the voice in the dark, never there twice
++			return OWCR_Wert(k, "") == 1 && !OWQ_Check("rm_lebexil1", "aktiv") && (OW_Fraktion() == 3 || OW_Fraktion() == 4) && ow_aera && ow_aera->integer != 1;
++		}
 +		return k == OWCR_MEISTER ? OWMS_Da(OWCR_Wert(k, "")) : OWCR_Wert(k, "") == 1;
 +	}
 +
@@ -13707,7 +13722,7 @@ index 0000000..5a70d37
 +		{
 +			typ = OW_NpcExists(t) ? t : nullptr;
 +		}
-+		const int ti = typ ? OW_EventType(typ, false, k == OWCR_MEISTER ? OW_SEITE_JEDI : OW_SEITE_BANDE) : -1;
++		const int ti = typ ? OW_EventType(typ, false, k == OWCR_MEISTER || k == OWCR_NIMA ? OW_SEITE_JEDI : OW_SEITE_BANDE) : -1;
 +		if (ti < 0)
 +		{
 +			gi.Printf(S_COLOR_YELLOW "[OpenWorld] Crew %s: keine Figur (%s)\n", owcr_liste[k].name, owcr_liste[k].typen);
@@ -13722,7 +13737,7 @@ index 0000000..5a70d37
 +		}
 +		e->fullName = G_NewString(owcr_liste[k].name);
 +		e->flags |= FL_UNDYING;
-+		if (k == OWCR_MEISTER)
++		if (k == OWCR_MEISTER || k == OWCR_NIMA)
 +		{
 +			if (e->client->ps.weapon != WP_SABER)
 +			{
@@ -13730,7 +13745,7 @@ index 0000000..5a70d37
 +			}
 +			for (auto& klinge : e->client->ps.saber[0].blade)
 +			{
-+				klinge.color = SABER_BLUE;
++				klinge.color = k == OWCR_NIMA ? SABER_GREEN : SABER_BLUE;
 +			}
 +		}
 +		owcr[k].ent = e->s.number;
@@ -13956,6 +13971,14 @@ index 0000000..5a70d37
 +			}
 +			ps.stats[STAT_ARMOR] = ps.stats[STAT_ARMOR] + 50 > 100 ? 100 : ps.stats[STAT_ARMOR] + 50;
 +			break;
++		case OWCR_NIMA:
++			if (pl->health >= ps.stats[STAT_MAX_HEALTH])
++			{
++				owcr[k].perk = false;
++				return;
++			}
++			pl->health = ps.stats[STAT_HEALTH] = ps.stats[STAT_MAX_HEALTH];
++			break;
 +		case OWCR_MEISTER:
 +			if (pl->health >= ps.stats[STAT_MAX_HEALTH] && ps.forcePower >= ps.forcePowerMax)
 +			{
@@ -13981,8 +14004,8 @@ index 0000000..5a70d37
 +// a measured place in the lounge of the YT-2000: 0 = Ila, 1.. = the crew. Taken = any other free one
 +bool OWCR_SchiffPlatz(const int wer, vec3_t out)
 +{
-+	static const float v[6][2] = { { -330, -540 }, { -330, -820 }, { 0, -900 }, { -60, -760 }, { -150, -680 }, { -230, -600 } };
-+	if (wer < 0 || wer > 5)
++	static const float v[7][2] = { { -330, -540 }, { -330, -820 }, { 0, -900 }, { -60, -760 }, { -150, -680 }, { -60, -620 }, { -230, -600 } };
++	if (wer < 0 || wer > 6)
 +	{
 +		return false;
 +	}
@@ -14063,7 +14086,7 @@ index 0000000..5a70d37
 +				c.ruhe_bis = level.time + 180000;
 +				c.next = c.ruhe_bis;
 +				OWCR_Gehen(k);
-+				OW_Holonetz(va("BEGLEITER: %s ist schwer verwundet und zieht sich zurueck. In drei Minuten ist er wieder bei dir.",
++				OW_Holonetz(va("BEGLEITER: %s ist schwer verwundet und zieht sich zurueck. In drei Minuten seid ihr wieder zusammen.",
 +					owcr_liste[k].name));
 +			}
 +			else if (ow_begl_slot[e->s.number] && !schiff)
@@ -14096,7 +14119,7 @@ index 0000000..5a70d37
 +		{
 +			if (++c.versuche == 20)
 +			{
-+				OW_Holonetz(va("BEGLEITER: Hier ist kein Platz fuer %s. Er wartet am Schiff.", owcr_liste[k].name));
++				OW_Holonetz(va("BEGLEITER: Hier ist kein Platz fuer %s. %s wartet am Schiff.", owcr_liste[k].name, k == OWCR_NIMA ? "Sie" : "Er"));
 +			}
 +			continue;
 +		}
@@ -14128,7 +14151,7 @@ index 0000000..5a70d37
 +		{
 +			if (OWCR_Da(k) && OWCR_Ent(k) && OWCR_Wert(k, "_treue") >= 4 && !OWCR_Wert(k, "_story"))
 +			{
-+				OW_Holonetz(va("^3CREW:^7 %s wartet auf dich. Er will etwas loswerden.", owcr_liste[k].name));
++				OW_Holonetz(va("^3CREW:^7 %s wartet auf dich. %s will etwas loswerden.", owcr_liste[k].name, k == OWCR_NIMA ? "Sie" : "Er"));
 +				break;
 +			}
 +		}
@@ -14193,7 +14216,11 @@ index 0000000..5a70d37
 +		owcr_spruch_um = level.time + (schiff ? Q_irand(35000, 60000) : Q_irand(110000, 190000));
 +		if (!(Q_irand(0, 1) && OWCR_Spruch("", "zu")))
 +		{
-+			OWCR_Spruch("", schiff ? "bord" : "unterwegs");
++			// v2.64: now and then a word about what you are
++			if (Q_irand(0, 2) || !OWRL_Wort()[0] || !OWCR_Spruch("", va("rolle_%s", OWRL_Wort())))
++			{
++				OWCR_Spruch("", schiff ? "bord" : "unterwegs");
++			}
 +		}
 +	}
 +}
@@ -14286,8 +14313,15 @@ index 0000000..5a70d37
 +		{
 +			return;
 +		}
-+		OWCR_Setz(k, "", 1);
-+		OWCR_Setz(k, "_treue", 1);
++		if (OWCR_Wert(k, "") != 1) // Nima's first mission may be played again, her trust stays
++		{
++			OWCR_Setz(k, "", 1);
++			OWCR_Setz(k, "_treue", 1);
++		}
++		if (k == OWCR_NIMA && npc >= MAX_CLIENTS && g_entities[npc].inuse && g_entities[npc].client)
++		{
++			g_entities[npc].fullName = G_NewString(owcr_liste[k].name); // until now she was only a voice in the dark
++		}
 +		const bool mit = OWCR_Mitnehmen(k, false);
 +		if (k == OWCR_MEISTER)
 +		{
@@ -14295,8 +14329,8 @@ index 0000000..5a70d37
 +				: "^3MENTOR:^7 Ordan Veyl wuerde dich begleiten, aber zwei sind schon bei dir. Er wartet auf Yavin und auf deinem Schiff.");
 +		}
 +		else
-+		OW_Holonetz(va("^3CREW:^7 %s gehoert jetzt zu deiner Crew. Sein Platz ist auf deinem Schiff%s", owcr_liste[k].name,
-+			mit ? ", und gerade kommt er mit dir." : ". Zwei andere sind schon bei dir, er geht vor."));
++		OW_Holonetz(va("^3CREW:^7 %s gehoert jetzt zu deiner Crew und wohnt auf deinem Schiff.%s", owcr_liste[k].name,
++			mit ? " Und kommt gleich mit dir." : " Zwei andere sind schon bei dir, also bis nachher an Bord."));
 +		if (gentity_t* e = OWCR_Ent(k)) // the very same person you just talked to
 +		{
 +			if (mit)
@@ -14426,10 +14460,10 @@ index 0000000..5a70d37
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..96b6d49
+index 0000000..461b0a0
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,4165 @@
+@@ -0,0 +1,4181 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -14485,6 +14519,9 @@ index 0000000..96b6d49
 +extern void OWLB_Befehl(const char* w, int npc); // v2.60 g_openworld_laufbahn.inc
 +extern int OWLB_Check(const char* w, int npc);
 +extern const char* OWLB_Knoten(const char* fig, int npc);
++extern void OWRL_Befehl(const char* w, const char* arg, int npc); // v2.64 g_openworld_rollen.inc
++extern int OWRL_Check(const char* w);
++extern const char* OWRL_DialogName(int ent);
 +extern void OWM_Start(const char* wort);
 +extern bool OWL_Stand(int& cur, int& num); // v2.59 g_openworld_level.inc
 +extern int OWCH_Methode(const char* text, const char* cmds); // v2.63 g_openworld_gedanken.inc
@@ -15292,6 +15329,10 @@ index 0000000..96b6d49
 +					{
 +						r = OWLB_Check(arg, owd_npc); // v2.60: rang N, befN, spurN, zug, ergebnisN ...
 +					}
++					else if (!Q_stricmp(what, "rolle"))
++					{
++						r = OWRL_Check(arg); // v2.64
++					}
 +					else if (!Q_stricmp(what, "mission") || !Q_stricmp(what, "klinik"))
 +					{
 +						r = OWC_Check(what, arg); // v2.59: "braucht mission laeuft", "braucht klinik zurueck"
@@ -15529,6 +15570,10 @@ index 0000000..96b6d49
 +			else if (!Q_stricmp(w1, "laufbahn"))
 +			{
 +				OWLB_Befehl(w2, npc_num); // v2.60
++			}
++			else if (!Q_stricmp(w1, "tagwerk"))
++			{
++				OWRL_Befehl(w2, w3, npc_num); // v2.64
 +			}
 +			else if (!Q_stricmp(w1, "mission") && !Q_stricmp(w2, "abschnitt"))
 +			{
@@ -16338,6 +16383,11 @@ index 0000000..96b6d49
 +			if (ens && npc->health > 0 && npc->enemy != player)
 +			{
 +				return OW_DialogStartMit(tr.entityNum, ens);
++			}
++			const char* leb = OWRL_DialogName(tr.entityNum); // v2.64: somebody of your daily life
++			if (leb && npc->health > 0)
++			{
++				return OW_DialogStartMit(tr.entityNum, leb);
 +			}
 +			const char* crew = OWCR_DialogName(tr.entityNum); // v2.61: somebody of your crew
 +			if (crew && npc->health > 0)
@@ -28736,10 +28786,10 @@ index 0000000..b92e5bf
 +}
 diff --git a/code/game/g_openworld_laufbahn.inc b/code/game/g_openworld_laufbahn.inc
 new file mode 100644
-index 0000000..e127780
+index 0000000..10bee3b
 --- /dev/null
 +++ b/code/game/g_openworld_laufbahn.inc
-@@ -0,0 +1,774 @@
+@@ -0,0 +1,780 @@
 +// ======================================================================
 +// v2.60 LEBEN ALS INQUISITOR: one career out of what was there already (Force trail, interrogation, Jedi hunt, report on Nur).
 +//
@@ -29514,12 +29564,18 @@ index 0000000..e127780
 +		OW_BesiegtAufstehen();
 +	}
 +}
++
++// v2.64: a duel of g_openworld_rollen.inc has begun
++void OWLB_DuellArt(const int art)
++{
++	owe_duell_art = art;
++}
 diff --git a/code/game/g_openworld_leben.inc b/code/game/g_openworld_leben.inc
 new file mode 100644
-index 0000000..1e15795
+index 0000000..d395b17
 --- /dev/null
 +++ b/code/game/g_openworld_leben.inc
-@@ -0,0 +1,956 @@
+@@ -0,0 +1,957 @@
 +// ======================================================================
 +// v2.63 LEBEN AN ORTEN (Joel 23.12.2026, note on v2.62). Included at the end of g_openworld.cpp.
 +//
@@ -29863,6 +29919,7 @@ index 0000000..1e15795
 +			{ TAT_STERNE, TAT_SCHLAF, TAT_TISCH, TAT_PLATZ, TAT_R5, TAT_PLATZ },
 +			{ TAT_WAFFE, TAT_STERNE, TAT_UEBUNG, TAT_R5, TAT_PLATZ, TAT_SCHLAF },
 +			{ TAT_TISCH, TAT_SCHLAF, TAT_STERNE, TAT_WAFFE, TAT_PLATZ, TAT_R5 },
++			{ TAT_STERNE, TAT_UEBUNG, TAT_SCHLAF, TAT_PLATZ, TAT_STERNE, TAT_UEBUNG }, // v2.64 Nima
 +			{ TAT_MEDITATION, TAT_STERNE, TAT_TISCH, TAT_UEBUNG, TAT_PLATZ, TAT_R5 },
 +		};
 +		bool belegt[TAT_N] = {};
@@ -35797,10 +35854,10 @@ index 0000000..4b536cf
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..bad2a26
+index 0000000..689bd3f
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,8331 @@
+@@ -0,0 +1,8347 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -35839,6 +35896,10 @@ index 0000000..bad2a26
 +extern void OWI_Stopp(const char* karte, const char* quest);
 +extern void OWI_Bleiben();
 +const char* OWLB_Platzhalter(const char* p, int* l); // v2.60 g_openworld_laufbahn.inc
++const char* OWRL_Platzhalter(const char* p, int* l); // v2.64 g_openworld_rollen.inc
++bool OWRL_Marker(vec3_t pos, char* text, int size);
++void OWRL_DuellEnde(int art, int r);
++void OWRL_QuestFertig(const char* name, int ende);
 +static bool OWLB_KethJagt();
 +const char* OWRH_Var(const char* p, int* len); // v2.55 g_openworld_raumhafen.inc
 +extern void OW_AddFixedQ(const char* types, const char* name, const char* show, const vec3_t pos, float yaw, bool autopos,
@@ -36502,6 +36563,7 @@ index 0000000..bad2a26
 +		{
 +			OWI_Fertig(q.name, k); // v2.60
 +		}
++		OWRL_QuestFertig(q.name, k); // v2.64
 +		if (q.end_cmds[k][0])
 +		{
 +			OW_RunCommandString(q.end_cmds[k], -1);
@@ -37005,6 +37067,7 @@ index 0000000..bad2a26
 +		OWQ_LoadFile("openworld/quests_basen.txt"); // v2.62 Imperiale Basen
 +		OWQ_LoadFile("openworld/quests_meister.txt"); // v2.63 der Jedi-Meister
 +		OWQ_LoadFile("openworld/quests_spuren.txt"); // v2.63 was aus Begegnungen wird
++		OWQ_LoadFile("openworld/quests_leben.txt"); // v2.64 Leben je Rolle
 +		OWQ_LoadFile("openworld/quests_abschnitte.txt"); // v2.59 sections for the quests of quests.txt
 +		OWQ_LevelAnmelden(); // v2.39
 +		gi.Printf("[OpenWorld] Quests: %d geladen, %d Einsaetze, %d Szenen\n", owq_num, owq_num_lvl, owq_num_sz);
@@ -39748,6 +39811,11 @@ index 0000000..bad2a26
 +			OWO_DuellEnde(r);
 +			return;
 +		}
++		if (art >= 13)
++		{
++			OWRL_DuellEnde(art, r); // v2.64
++			return;
++		}
 +		if (art >= 11)
 +		{
 +			OWLB_DuellEnde(art, r); // v2.60
@@ -41190,6 +41258,11 @@ index 0000000..bad2a26
 +				rep = r3;
 +				skip = l;
 +			}
++			else if (const char* r4 = OWRL_Platzhalter(p, &l)) // v2.64
++			{
++				rep = r4;
++				skip = l;
++			}
 +			else if (const char* r2 = OW_SynPlatzhalter(p, &l))
 +			{
 +				rep = r2;
@@ -41475,7 +41548,7 @@ index 0000000..bad2a26
 +		extern bool OWL_Marker(vec3_t pos, char* text, int size);
 +		vec3_t lp;
 +		char lt[192];
-+		if (OWL_Marker(lp, lt, sizeof lt))
++		if (OWL_Marker(lp, lt, sizeof lt) || OWRL_Marker(lp, lt, sizeof lt))
 +		{
 +			VectorCopy(lp, owq_mk_pos);
 +			Q_strncpyz(owq_mk_text, lt, sizeof owq_mk_text);
@@ -45988,10 +46061,10 @@ index 0000000..66c465c
 +}
 diff --git a/code/game/g_openworld_regie.inc b/code/game/g_openworld_regie.inc
 new file mode 100644
-index 0000000..5f69e84
+index 0000000..11e392c
 --- /dev/null
 +++ b/code/game/g_openworld_regie.inc
-@@ -0,0 +1,477 @@
+@@ -0,0 +1,485 @@
 +// ======================================================================
 +// v2.52 (Joel 17.12.2026, Mega-Report der drei KI-Analysen, Whiteboard 2): WELT-REGISSEUR ("Welt-Takt").
 +// Included at the end of g_openworld.cpp (same unit: spawner, syndicates, world scenes).
@@ -46012,6 +46085,8 @@ index 0000000..5f69e84
 +extern const char* OWQ_TitelVon(const char* quest); // g_openworld_quest.cpp (v2.52)
 +const char* OWW_GeruechtOrt(); // g_openworld_welt.inc (v2.52)
 +bool OWLD_Laeuft(); // v2.53 g_openworld_landung.inc
++
++const char* OWRL_EigeneMission(); // v2.64 g_openworld_rollen.inc
 +
 +namespace
 +{
@@ -46273,6 +46348,11 @@ index 0000000..5f69e84
 +					: va("[Unterwelt] %s: Rang %d von 10", OWR_KartellName(best), g + 1), va("ow_kartell %s", best));
 +			}
 +		}
++		// v2.64: his own mission of the role he lives
++		if (const char* w = OWRL_EigeneMission())
++		{
++			OWR_HakenAdd(va("[Mein Leben] %s", OWQ_TitelVon(va("rm_%s", w))), va("ow_mission %s", w));
++		}
 +		// 3. the world: a rumour on this map, else the force trials when they are ready
 +		if (const char* g = OWW_GeruechtOrt())
 +		{
@@ -46288,7 +46368,8 @@ index 0000000..5f69e84
 +		{
 +			return;
 +		}
-+		const char* q = va("rm_%s", m);
++		char q[64]; // v2.64: a copy, the text of va() was gone before the title was read
++		Com_sprintf(q, sizeof q, "rm_%s", m);
 +		const int v = OWQ_WertVon(q);
 +		if (Q_stricmp(m, owr_mission))
 +		{
@@ -46468,6 +46549,1941 @@ index 0000000..5f69e84
 +			OW_Holonetz(va("^3HEUTE HIER:^7 Geruecht: %s.", g));
 +		}
 +	}
++}
+diff --git a/code/game/g_openworld_rollen.inc b/code/game/g_openworld_rollen.inc
+new file mode 100644
+index 0000000..c57067e
+--- /dev/null
++++ b/code/game/g_openworld_rollen.inc
+@@ -0,0 +1,1929 @@
++// ======================================================================
++// v2.64 (Joel 22.12.2026: "Alle muessen ihr eigenes leben fuehren"): LEBEN JE ROLLE. Included at the end of g_openworld.cpp.
++//
++// Jedi, Jedi im Exil, Klon, Kopfgeldjaeger, Sith: a day of four things to do, five ranks, two missions, people to care about.
++// The Inquisitor (g_openworld_laufbahn.inc) gets the day as well, his ranks stay where they are.
++//
++// - TAG: runs from 6 to 6. One entry per time of day, chosen from openworld/rollen.txt. It opens with its time of day and stays
++//   open until the next morning. It happens where the player stands: a duel, a round, a rest, a watch, a talk, a shadowing.
++// - PUNKTE: entry 1, full day 2, order or mission 2, own mission 4. Ranks 2 and 4 also need the first / second own mission.
++// - TRUPP: brothers of the clone, escort of the others. Nobody dies, he is wounded and back the next day.
++// - EXIL: Verdacht 0..100 (people see the lightsaber), then the hunter comes. Zuflucht = people he has saved.
++// - JAEGER: debts with interest, a file with three clues, then the arrest: alive, dead or let go.
++// - SITH: three threads (fear, greed, power), favour of the master against the secret.
++// Saved numbers: lb_*. Dialogue: "tagwerk WORT [N]", "braucht rolle WORT", $ltitel $lstand $ltag $ltat1-4 $lakte $ltext. Console: ow_rolle
++// ======================================================================
++
++extern bool OWQ_Check(const char* name, const char* what); // g_openworld_quest.cpp
++extern void OWLB_DuellArt(int art);
++extern void OW_RunCommandString(const char* cmds, int npc);
++
++namespace
++{
++	enum { OWRL_NIX, OWRL_JEDI, OWRL_EXIL, OWRL_KLON, OWRL_JAEGER, OWRL_SITH, OWRL_INQ, OWRL_ROLLEN };
++	enum { OWRL_DUELL, OWRL_GANG, OWRL_RUHE, OWRL_WACHE, OWRL_REDE, OWRL_SCHATTEN };
++	enum { OWRL_OFFEN, OWRL_LAEUFT, OWRL_GUT, OWRL_SCHLECHT };
++	constexpr int OWRL_DUELL_TAG = 13;    // owe_duell_art
++	constexpr int OWRL_DUELL_SUCHER = 14;
++	constexpr int OWRL_DUELL_FANG = 15;
++	constexpr int OWRL_MAX_TAT = 128;
++	constexpr int OWRL_MAX_SATZ = 160;
++	constexpr int OWRL_MAX_AKTE = 12;
++	constexpr int OWRL_TRUPP_MAX = 4;
++
++	const char* owrl_wort[OWRL_ROLLEN] = { "", "jedi", "exil", "klon", "jaeger", "sith", "inq" };
++	const char* owrl_leben[OWRL_ROLLEN] = { "", "Leben als Jedi", "Leben im Exil", "Leben als Klon", "Leben als Kopfgeldjaeger",
++		"Leben als Sith", "Leben als Inquisitor" };
++	const char* owrl_titel[OWRL_ROLLEN][5] = {
++		{ "", "", "", "", "" },
++		{ "Jedi-Ritter", "Bote des Rates", "General der Republik", "Lehrer des Tempels", "Meister" },
++		{ "Niemand", "Gast der Zuflucht", "Helfer des Pfads", "Waechter der Zuflucht", "Licht im Fenster" },
++		{ "Klon-Soldat", "Corporal", "Sergeant", "Captain", "Commander" },
++		{ "Unbekannter", "Laeufer", "Jaeger", "Meisterjaeger", "Name, bei dem man aufsteht" },
++		{ "Adept", "Akolyth", "Vollstrecker", "Hand des Meisters", "Schatten hinter dem Thron" },
++		{ "", "", "", "", "" }
++	};
++	const char* owrl_vorteil[OWRL_ROLLEN][5] = {
++		{ "", "", "", "", "" },
++		{ "", "Der Rat hat eine Aufgabe fuer dich: Holonetz, [Mein Leben], [Mission].", "Zwei Klone begleiten dich, wenn du sie rufst.",
++			"Der Rat schickt dich, um zu reden, nicht um zu kaempfen: [Mein Leben], [Mission].", "Jeder volle Tag bringt dir jetzt Bacta aus dem Tempel." },
++		{ "", "Der Pfad vertraut dir etwas an: Holonetz, [Mein Leben], [Mission].", "Du kennst die Gassen. Dein Verdacht steigt langsamer.",
++			"In der Zuflucht stimmt etwas nicht: Holonetz, [Mein Leben], [Mission].", "Jeder volle Tag bringt dir jetzt Bacta aus der Zuflucht." },
++		{ "", "Eine neue Einheit wartet: Holonetz, [Mein Leben], [Mission].", "Zwei Brueder kommen mit, wenn du sie rufst.",
++			"Drei Brueder kommen mit. Und Zahl will dich sprechen: [Mission].", "Jeder volle Tag bringt dir jetzt Bacta von der Flotte." },
++		{ "", "Ein seltsamer Auftrag liegt bereit: Holonetz, [Mein Leben], [Mission].", "Der Zins ist halbiert. Man will dich behalten.",
++			"Jemand hat einen Zettel auf DICH geschrieben: [Mission].", "Jeder volle Tag bringt dir jetzt 300 Credits. Man zahlt, damit du nicht kommst." },
++		{ "", "Dein Meister hat einen Auftrag: Holonetz, [Mein Leben], [Mission].", "Zwei Leibwachen folgen dir, wenn du sie rufst.",
++			"Etwas ruft dich, von dem dein Meister nichts weiss: [Mission].", "Deine Faeden reissen nicht mehr." },
++		{ "", "", "", "", "" }
++	};
++	const int owrl_schwelle[5] = { 0, 4, 10, 18, 28 };
++	const char* owrl_tageszeit[4] = { "Morgen", "Mittag", "Abend", "Nacht" };
++
++	struct owrl_tat_t
++	{
++		int rolle, phase, art, zahl, menge;
++		char typ[120];
++		char dialog[32];
++		char wer[48];
++		char titel[72];
++		char start[240], gut[240], schlecht[240];
++		char punkt[5][200];
++		int punkte;
++		char danach[160];
++		char bed[3][48];
++		int bedn[3];      // needs at least N, negative = must stay below -N
++		int beds;
++		int rang;
++		int aera;         // 0 any, 1 Clone Wars, 2 later
++	};
++	owrl_tat_t owrl_tat[OWRL_MAX_TAT];
++	int owrl_tats = 0;
++	struct owrl_satz_t
++	{
++		char wort[24];
++		char text[260];
++	};
++	owrl_satz_t owrl_satz[OWRL_MAX_SATZ];
++	int owrl_saetze = 0;
++	struct owrl_akte_t
++	{
++		char name[48], typ[96];
++		int hp, lohn;
++		char spur[3][240];
++		char ende[240];
++	};
++	owrl_akte_t owrl_akte[OWRL_MAX_AKTE];
++	int owrl_akten = 0;
++
++	int owrl_lauf = -1;       // entry that runs now (0..3)
++	int owrl_schritt = 0;     // stop, wave or part of it
++	int owrl_t0 = 0;          // since
++	int owrl_next = 0;
++	int owrl_seit = 0;
++	int owrl_ent = -1;        // partner, person to talk to, person to follow
++	int owrl_feind[6];
++	int owrl_feinde = 0;
++	vec3_t owrl_ort;
++	bool owrl_ort_da = false;
++	int owrl_ms = 0;          // time collected (rest, shadowing)
++	int owrl_nah_ms = 0;
++	int owrl_phase_alt = -1;
++	int owrl_erinnern = 0;    // a line about the new entry at this time
++	int owrl_rolle_alt = 0;
++	char owrl_text[420] = { 0 };
++	int owrl_fang_ent = -1;   // the beaten one: 14 hunter, 15 the wanted person
++	int owrl_fang_art = 0;
++	int owrl_sucher_um = 0;
++	int owrl_seh_um = 0;
++	int owrl_eintreiber_um = 0;
++	int owrl_trupp[OWRL_TRUPP_MAX];
++	bool owrl_trupp_da = false;
++	int owrl_trupp_um = 0;
++
++	int OWRL_Rolle()
++	{
++		if (OW_Klasse())
++		{
++			return OWRL_KLON;
++		}
++		const bool kk = !ow_aera || ow_aera->integer == 1;
++		switch (OW_Fraktion())
++		{
++		case 0: return OWRL_JAEGER;
++		case 3:
++		case 4: return kk ? OWRL_JEDI : OWRL_EXIL;
++		case 5: return OWRL_SITH;
++		case 6: return kk ? OWRL_NIX : OWRL_INQ;
++		default: return OWRL_NIX;
++		}
++	}
++
++	int OWRL_Wert(const char* was)
++	{
++		return OWS_GetWert(va("lb_%s_%s", owrl_wort[OWRL_Rolle()], was));
++	}
++
++	void OWRL_Setz(const char* was, const int v)
++	{
++		OWS_PutWert(va("lb_%s_%s", owrl_wort[OWRL_Rolle()], was), v);
++	}
++
++	int OWRL_Rang()
++	{
++		const int r = OWRL_Wert("rang");
++		return r < 0 ? 0 : r > 4 ? 4 : r;
++	}
++
++	// the day begins at six
++	int OWRL_Heute()
++	{
++		const int m = OWU_Gesamt() - 360;
++		return m < 0 ? 1 : m / 1440 + 2;
++	}
++
++	bool OWRL_Eigene(const int nr) // his own mission 1 or 2 is done
++	{
++		return OWRL_Wert(nr == 1 ? "m1" : "m2") > 0 || OWQ_Check(va("rm_leb%s%d", owrl_wort[OWRL_Rolle()], nr), "fertig");
++	}
++
++	// the rank he can be given now, 0 = none
++	int OWRL_Naechster()
++	{
++		const int r = OWRL_Rolle(), n = OWRL_Rang() + 1;
++		if (!r || r == OWRL_INQ || n > 4 || OWRL_Wert("pkt") < owrl_schwelle[n] || (n == 2 && !OWRL_Eigene(1)) || (n == 4 && !OWRL_Eigene(2)))
++		{
++			return 0;
++		}
++		return n;
++	}
++
++	void OWRL_Punkte(const int n)
++	{
++		const int r = OWRL_Rolle();
++		if (!r)
++		{
++			return;
++		}
++		if (r == OWRL_INQ)
++		{
++			if (n >= 2) // only a full day counts for the ranks of Nur
++			{
++				OWS_PutWert("lauf_bonus", OWS_GetWert("lauf_bonus") + 1);
++			}
++			return;
++		}
++		const int vor = OWRL_Naechster();
++		OWRL_Setz("pkt", OWRL_Wert("pkt") + n);
++		if (!vor && OWRL_Naechster())
++		{
++			OW_Holonetz("^3MEIN LEBEN:^7 Man spricht ueber dich. Ein neuer Rang wartet (Holonetz, [Mein Leben], [Neuer Rang]).");
++		}
++	}
++
++	const char* OWRL_Satz(const char* wort)
++	{
++		int n = 0;
++		const char* t = "";
++		for (int i = 0; i < owrl_saetze; i++)
++		{
++			if (!Q_stricmp(owrl_satz[i].wort, wort) && Q_irand(1, ++n) == 1)
++			{
++				t = owrl_satz[i].text;
++			}
++		}
++		return t;
++	}
++
++	void OWRL_Credits(const int n)
++	{
++		const int c = gi.cvar("ow_credits", "0", CVAR_ARCHIVE)->integer + n;
++		gi.cvar_set("ow_credits", va("%d", c < 0 ? 0 : c));
++	}
++
++	bool OWRL_Zuhause()
++	{
++		static const char* heim[OWRL_ROLLEN] = { "", "|the_academy_v3|duel_jeditemple|duel_jt_garden|duel_jt_training|duel_jt_outside|",
++			"|duel_dantooine_enclave|rpg_rift|", "|venator|acclamator_bridge|duel_kamino|", "|duel_jabba|ffa_ns_hideout|",
++			"|duel_korriban_sith_academy|duel_vad_castle|chasm|", "|wbsc|" };
++		char karte[80];
++		const char* k = strrchr(level.mapname, '/');
++		Com_sprintf(karte, sizeof karte, "|%s|", k ? k + 1 : level.mapname);
++		return !Q_stricmp(level.mapname, "yt2000e") || Q_stristr(heim[OWRL_Rolle()], karte) != nullptr;
++	}
++
++	// ------------------------------------------------------------------
++	// openworld/rollen.txt
++	// ------------------------------------------------------------------
++	const char* OWRL_Nach(const char* z, const int woerter) // the rest of the line after N words
++	{
++		for (int i = 0; i < woerter; i++)
++		{
++			while (*z && *z != ' ')
++			{
++				z++;
++			}
++			while (*z == ' ')
++			{
++				z++;
++			}
++		}
++		return z;
++	}
++
++	int OWRL_WortNr(const char* w, const char* const* liste, const int n)
++	{
++		for (int i = 0; i < n; i++)
++		{
++			if (!Q_stricmp(w, liste[i]))
++			{
++				return i;
++			}
++		}
++		return -1;
++	}
++
++	void OWRL_Zeile(const char* z)
++	{
++		static const char* arten[6] = { "duell", "gang", "ruhe", "wache", "rede", "schatten" };
++		static const char* zeiten[4] = { "morgen", "mittag", "abend", "nacht" };
++		static bool in_akte = false;
++		char w[24] = { 0 };
++		sscanf(z, "%23s", w);
++		const char* rest = OWRL_Nach(z, 1);
++		if (!Q_stricmp(w, "tat"))
++		{
++			// tat ROLLE ZEIT ART TYPEN|- ZAHL [MENGE] [DIALOG]
++			in_akte = false;
++			char r[16], p[16], a[16], typ[120], dlg[32] = { 0 };
++			int zahl = 0, menge = 1;
++			if (owrl_tats >= OWRL_MAX_TAT || sscanf(rest, "%15s %15s %15s %119s %d %d %31s", r, p, a, typ, &zahl, &menge, dlg) < 5)
++			{
++				gi.Printf(S_COLOR_YELLOW "[Leben] Zeile nicht verstanden: %s\n", z);
++				return;
++			}
++			owrl_tat_t& t = owrl_tat[owrl_tats];
++			memset(&t, 0, sizeof t);
++			t.rolle = OWRL_WortNr(r, owrl_wort, OWRL_ROLLEN);
++			t.phase = OWRL_WortNr(p, zeiten, 4);
++			t.art = OWRL_WortNr(a, arten, 6);
++			if (t.rolle < 1 || t.phase < 0 || t.art < 0)
++			{
++				gi.Printf(S_COLOR_YELLOW "[Leben] Zeile nicht verstanden: %s\n", z);
++				return;
++			}
++			t.zahl = zahl;
++			t.menge = menge;
++			Q_strncpyz(t.typ, typ, sizeof t.typ);
++			Q_strncpyz(t.dialog, dlg, sizeof t.dialog);
++			owrl_tats++;
++			return;
++		}
++		if (!Q_stricmp(w, "satz") && owrl_saetze < OWRL_MAX_SATZ)
++		{
++			owrl_satz_t& s = owrl_satz[owrl_saetze++];
++			sscanf(rest, "%23s", s.wort);
++			Q_strncpyz(s.text, OWRL_Nach(rest, 1), sizeof s.text);
++			return;
++		}
++		if (!Q_stricmp(w, "akte") && owrl_akten < OWRL_MAX_AKTE)
++		{
++			// akte TYPEN HP LOHN Name
++			in_akte = true;
++			owrl_akte_t& a = owrl_akte[owrl_akten++];
++			memset(&a, 0, sizeof a);
++			sscanf(rest, "%95s %d %d", a.typ, &a.hp, &a.lohn);
++			Q_strncpyz(a.name, OWRL_Nach(rest, 3), sizeof a.name);
++			return;
++		}
++		if (in_akte && owrl_akten)
++		{
++			owrl_akte_t& a = owrl_akte[owrl_akten - 1];
++			if (!Q_stricmp(w, "spur"))
++			{
++				for (auto& s : a.spur)
++				{
++					if (!s[0])
++					{
++						Q_strncpyz(s, rest, sizeof s);
++						break;
++					}
++				}
++			}
++			else if (!Q_stricmp(w, "ende"))
++			{
++				Q_strncpyz(a.ende, rest, sizeof a.ende);
++			}
++			return;
++		}
++		if (!owrl_tats)
++		{
++			return;
++		}
++		owrl_tat_t& t = owrl_tat[owrl_tats - 1];
++		if (!Q_stricmp(w, "titel"))
++		{
++			Q_strncpyz(t.titel, rest, sizeof t.titel);
++		}
++		else if (!Q_stricmp(w, "wer"))
++		{
++			Q_strncpyz(t.wer, rest, sizeof t.wer);
++		}
++		else if (!Q_stricmp(w, "start"))
++		{
++			Q_strncpyz(t.start, rest, sizeof t.start);
++		}
++		else if (!Q_stricmp(w, "gut"))
++		{
++			Q_strncpyz(t.gut, rest, sizeof t.gut);
++		}
++		else if (!Q_stricmp(w, "schlecht"))
++		{
++			Q_strncpyz(t.schlecht, rest, sizeof t.schlecht);
++		}
++		else if (!Q_stricmp(w, "punkt") && t.punkte < 5)
++		{
++			Q_strncpyz(t.punkt[t.punkte++], rest, sizeof t.punkt[0]);
++		}
++		else if (!Q_stricmp(w, "danach"))
++		{
++			Q_strncpyz(t.danach, rest, sizeof t.danach);
++		}
++		else if (!Q_stricmp(w, "rang"))
++		{
++			t.rang = atoi(rest);
++		}
++		else if (!Q_stricmp(w, "aera"))
++		{
++			t.aera = !Q_stricmpn(rest, "klonkriege", 10) ? 1 : 2;
++		}
++		else if ((!Q_stricmp(w, "wert") || !Q_stricmp(w, "ohnewert")) && t.beds < 3)
++		{
++			int n = 1;
++			sscanf(rest, "%47s %d", t.bed[t.beds], &n);
++			t.bedn[t.beds++] = !Q_stricmp(w, "wert") ? n : -n;
++		}
++	}
++
++	void OWRL_Laden()
++	{
++		if (owrl_tats)
++		{
++			return;
++		}
++		char* buf = nullptr;
++		if (gi.FS_ReadFile("openworld/rollen.txt", reinterpret_cast<void**>(&buf)) <= 0 || !buf)
++		{
++			return;
++		}
++		for (const char* p = buf; *p;)
++		{
++			char z[420];
++			int l = 0;
++			while (*p && *p != '\n')
++			{
++				if (*p != '\r' && l < static_cast<int>(sizeof z) - 1)
++				{
++					z[l++] = *p;
++				}
++				p++;
++			}
++			z[l] = 0;
++			p += *p ? 1 : 0;
++			if (z[0] && z[0] != '#')
++			{
++				OWRL_Zeile(z);
++			}
++		}
++		gi.FS_FreeFile(buf);
++	}
++
++	// ------------------------------------------------------------------
++	// The day
++	// ------------------------------------------------------------------
++	int OWRL_Stand(const int i)
++	{
++		return OWS_GetWert(va("lb_s%d", i));
++	}
++
++	owrl_tat_t* OWRL_Tat(const int i)
++	{
++		const int n = i < 0 || i > 3 ? 0 : OWS_GetWert(va("lb_a%d", i));
++		return n > 0 && n <= owrl_tats && owrl_tat[n - 1].rolle == OWRL_Rolle() ? &owrl_tat[n - 1] : nullptr;
++	}
++
++	bool OWRL_Passt(const owrl_tat_t& t)
++	{
++		const bool kk = !ow_aera || ow_aera->integer == 1;
++		if (t.rang > (t.rolle == OWRL_INQ ? OWS_GetWert("lauf_rang") : OWRL_Rang()) || (t.aera == 1 && !kk) || (t.aera == 2 && kk))
++		{
++			return false;
++		}
++		for (int i = 0; i < t.beds; i++)
++		{
++			const int v = OWS_GetWert(t.bed[i]);
++			if (t.bedn[i] >= 0 ? v < t.bedn[i] : v >= -t.bedn[i])
++			{
++				return false;
++			}
++		}
++		return true;
++	}
++
++	void OWRL_Planen()
++	{
++		const int rolle = OWRL_Rolle(), tag = OWRL_Heute();
++		for (int p = 0; p < 4; p++)
++		{
++			int c[32], n = 0;
++			for (int i = 0; i < owrl_tats && n < 32; i++)
++			{
++				if (owrl_tat[i].rolle == rolle && owrl_tat[i].phase == p && OWRL_Passt(owrl_tat[i]))
++				{
++					c[n++] = i;
++				}
++			}
++			int wahl = n ? c[(tag + p) % n] : -1; // one after the other, so nothing repeats before all were there
++			if (n > 1 && OWS_GetWert(va("lb_v%s%d", owrl_wort[rolle], p)) == wahl + 1)
++			{
++				wahl = c[(tag + p + 1) % n];
++			}
++			OWS_PutWert(va("lb_a%d", p), wahl + 1);
++			OWS_PutWert(va("lb_v%s%d", owrl_wort[rolle], p), wahl + 1);
++			OWS_PutWert(va("lb_s%d", p), OWRL_OFFEN);
++		}
++		OWS_PutWert("lb_tag", tag);
++		OWS_PutWert("lb_rolle", rolle);
++	}
++
++	void OWRL_Weg(int& ent) // the partner goes his way
++	{
++		if (ent >= MAX_CLIENTS && g_entities[ent].inuse && g_entities[ent].client && g_entities[ent].health > 0)
++		{
++			g_entities[ent].flags &= ~FL_UNDYING;
++			ow_kadett[ent] = false;
++			g_entities[ent].enemy = nullptr;
++			OW_SetTeam(&g_entities[ent], TEAM_NEUTRAL, true);
++			OW_SendAway(ent);
++		}
++		ent = -1;
++	}
++
++	void OWRL_Aufraeumen()
++	{
++		OWRL_Weg(owrl_ent);
++		for (int i = 0; i < owrl_feinde; i++)
++		{
++			OWRL_Weg(owrl_feind[i]);
++		}
++		owrl_feinde = 0;
++		owrl_ort_da = false;
++		owrl_lauf = -1;
++	}
++
++	void OWRL_Fertig(const bool gut)
++	{
++		const int i = owrl_lauf;
++		owrl_tat_t* t = OWRL_Tat(i);
++		OWRL_Aufraeumen();
++		if (!t)
++		{
++			return;
++		}
++		OWS_PutWert(va("lb_s%d", i), gut ? OWRL_GUT : OWRL_SCHLECHT);
++		const char* text = gut ? t->gut : t->schlecht[0] ? t->schlecht : t->gut;
++		if (text[0])
++		{
++			OW_Holonetz(va("^3%s:^7 %s", t->titel, text));
++		}
++		if (gut)
++		{
++			OWRL_Punkte(1);
++			OWRL_Credits(50);
++			if (t->danach[0])
++			{
++				OW_RunCommandString(t->danach, -1);
++			}
++		}
++		int fertig = 0;
++		for (int k = 0; k < 4; k++)
++		{
++			fertig += OWRL_Stand(k) >= OWRL_GUT ? 1 : 0;
++		}
++		if (fertig == 4)
++		{
++			const int rolle = OWRL_Rolle();
++			OWRL_Setz("tage", OWRL_Wert("tage") + 1);
++			const bool heim = OWRL_Zuhause();
++			OWRL_Punkte(heim ? 3 : 2);
++			OW_Holonetz(va("^3EIN VOLLER TAG%s:^7 %s", heim ? ", ZU HAUSE" : "", OWRL_Satz(va("tagende_%s", owrl_wort[rolle]))));
++			if (OWRL_Rang() >= 4)
++			{
++				if (rolle == OWRL_JAEGER)
++				{
++					OWRL_Credits(300);
++				}
++				else if (rolle != OWRL_SITH)
++				{
++					OW_RunCommandString("item bacta 1", -1);
++				}
++			}
++		}
++	}
++
++	void OWRL_Abbruch(const char* warum)
++	{
++		const int i = owrl_lauf;
++		OWRL_Aufraeumen();
++		if (i >= 0)
++		{
++			OWS_PutWert(va("lb_s%d", i), OWRL_OFFEN);
++		}
++		if (warum[0])
++		{
++			OW_Holonetz(va("^3MEIN TAG:^7 %s", warum));
++		}
++	}
++
++	const char* OWRL_GehtNicht()
++	{
++		const gentity_t* pl = &g_entities[0];
++		if (OWL_Laeuft() || OWL_AutorHier() || OWMP_Aktiv() || OW_DuellLaeuft() || OW_BesiegtEnt() >= 0)
++		{
++			return "Bring erst zu Ende, was gerade laeuft.";
++		}
++		if (OW_Sterne() > 0 || OWG_Haft())
++		{
++			return "Du wirst gesucht. Dein Tag muss warten.";
++		}
++		return OWCR_Kampf(pl) ? "Gegner sind in der Naehe." : nullptr;
++	}
++
++	// a figure that stands here for a talk, a duel or as a brother
++	gentity_t* OWRL_Figur(const char* typen, const char* name, const vec3_t pos, const float yaw)
++	{
++		char liste[160];
++		Q_strncpyz(liste, OW_Aufloesen(typen), sizeof liste);
++		const char* typ = nullptr;
++		for (char* t = strtok(liste, "|"); t && !typ; t = strtok(nullptr, "|"))
++		{
++			typ = OW_NpcExists(t) ? t : nullptr;
++		}
++		const int ti = typ ? OW_EventType(typ, false) : -1;
++		if (ti < 0)
++		{
++			gi.Printf(S_COLOR_YELLOW "[Leben] Keine dieser Figuren ist installiert: %s\n", typen);
++			return nullptr;
++		}
++		ow_spawn_vorrang = true;
++		gentity_t* e = OW_SpawnAt(&ow_types[ti], pos, yaw);
++		ow_spawn_vorrang = false;
++		if (e && name && name[0])
++		{
++			e->fullName = G_NewString(name);
++		}
++		return e;
++	}
++
++	// attackers of a watch. how many came
++	int OWRL_Angriff(const char* typen, const int n)
++	{
++		char liste[160];
++		Q_strncpyz(liste, OW_Aufloesen(typen), sizeof liste);
++		char typ[48] = { 0 };
++		for (char* t = strtok(liste, "|"); t && !typ[0]; t = strtok(nullptr, "|"))
++		{
++			if (OW_NpcExists(t))
++			{
++				Q_strncpyz(typ, t, sizeof typ);
++			}
++		}
++		if (!typ[0])
++		{
++			return 0;
++		}
++		static bool vorher[MAX_GENTITIES];
++		for (int i = 0; i < MAX_GENTITIES; i++)
++		{
++			vorher[i] = g_entities[i].inuse;
++		}
++		OW_EventAttack(&g_entities[0], typ, n > 4 ? 4 : n, false, 4);
++		owrl_feinde = 0;
++		for (int i = MAX_CLIENTS; i < globals.num_entities && owrl_feinde < 6; i++)
++		{
++			const gentity_t* e = &g_entities[i];
++			if (e->inuse && !vorher[i] && e->client && e->NPC)
++			{
++				owrl_feind[owrl_feinde++] = i;
++			}
++		}
++		return owrl_feinde;
++	}
++
++	bool OWRL_NaechsterOrt()
++	{
++		const gentity_t* pl = &g_entities[0];
++		owrl_ort_da = OW_FlowSpot(pl, 4, 10, 2, owrl_ort) || OW_FlowSpot(pl, 2, 18, 0, owrl_ort);
++		return owrl_ort_da;
++	}
++
++	void OWRL_Los(const int i)
++	{
++		owrl_tat_t* t = OWRL_Tat(i);
++		if (!t || owrl_lauf >= 0 || OWRL_Stand(i) != OWRL_OFFEN)
++		{
++			return;
++		}
++		if (const char* nein = OWRL_GehtNicht())
++		{
++			OW_Holonetz(va("^3MEIN TAG:^7 %s", nein));
++			return;
++		}
++		const gentity_t* pl = &g_entities[0];
++		const float yaw = pl->client->ps.viewangles[YAW];
++		bool ok = true;
++		owrl_schritt = owrl_ms = owrl_nah_ms = 0;
++		owrl_t0 = level.time;
++		owrl_ent = -1;
++		owrl_feinde = 0;
++		switch (t->art)
++		{
++		case OWRL_DUELL:
++			owrl_ent = OW_DuellStart(nullptr, OW_Aufloesen(t->typ), t->zahl, 30, false);
++			ok = owrl_ent >= 0;
++			if (ok)
++			{
++				ow_duell_phase = 3; // a sparring partner does not scream about power
++				g_entities[owrl_ent].flags |= FL_UNDYING;
++				if (t->wer[0])
++				{
++					g_entities[owrl_ent].fullName = G_NewString(t->wer);
++				}
++				OWLB_DuellArt(OWRL_DUELL_TAG);
++			}
++			break;
++		case OWRL_GANG:
++			ok = OWRL_NaechsterOrt();
++			break;
++		case OWRL_RUHE:
++			VectorCopy(pl->currentOrigin, owrl_ort);
++			break;
++		case OWRL_WACHE:
++			break;
++		case OWRL_REDE:
++		{
++			vec3_t pos;
++			gentity_t* e = OW_GefolgePlatz(pl, pos, false) ? OWRL_Figur(t->typ, t->wer, pos, yaw) : nullptr;
++			ok = e != nullptr;
++			if (ok)
++			{
++				OWCR_Stehen(e);
++				e->flags |= FL_UNDYING;
++				NPC_SetLookTarget(e, 0, level.time + 60000);
++				owrl_ent = e->s.number;
++			}
++			break;
++		}
++		default:
++		{
++			vec3_t pos;
++			gentity_t* e = OW_FlowSpot(pl, 3, 9, 2, pos) || OW_FlowSpot(pl, 2, 16, 0, pos) ? OWRL_Figur(t->typ, t->wer, pos, yaw) : nullptr;
++			ok = e != nullptr;
++			if (ok)
++			{
++				owrl_ent = e->s.number;
++				ow_role_of[owrl_ent] = OW_BUERGER;
++				ow_event_npc[owrl_ent] = 0;
++				ow_hostile_until[owrl_ent] = 0;
++				ow_next_roam[owrl_ent] = level.time + 1500;
++				e->NPC->scriptFlags |= SCF_WALKING;
++				OW_SetTeam(e, TEAM_NEUTRAL, true);
++			}
++			break;
++		}
++		}
++		if (!ok)
++		{
++			owrl_ent = -1;
++			OW_Holonetz("^3MEIN TAG:^7 Hier ist kein guter Platz dafuer. Versuch es an einem groesseren Ort.");
++			return;
++		}
++		owrl_lauf = i;
++		OWS_PutWert(va("lb_s%d", i), OWRL_LAEUFT);
++		if (t->start[0])
++		{
++			OW_Holonetz(va("^3%s:^7 %s", t->titel, t->start));
++		}
++	}
++
++	// every half second while an entry runs
++	void OWRL_TatFrame(gentity_t* pl)
++	{
++		owrl_tat_t* t = OWRL_Tat(owrl_lauf);
++		if (!t)
++		{
++			OWRL_Aufraeumen();
++			return;
++		}
++		if (OWL_Laeuft() || OWL_AutorHier())
++		{
++			OWRL_Abbruch("Eine Mission geht vor. Der Punkt bleibt offen.");
++			return;
++		}
++		if (level.time - owrl_t0 > 420000)
++		{
++			OWRL_Abbruch("Das zieht sich. Der Punkt bleibt offen, versuch es spaeter noch einmal.");
++			return;
++		}
++		gentity_t* e = owrl_ent >= MAX_CLIENTS && g_entities[owrl_ent].inuse && g_entities[owrl_ent].client ? &g_entities[owrl_ent] : nullptr;
++		switch (t->art)
++		{
++		case OWRL_DUELL:
++			if (!OW_DuellLaeuft() && level.time - owrl_t0 > 3000)
++			{
++				OWRL_Abbruch("Das Duell wurde unterbrochen. Der Punkt bleibt offen.");
++			}
++			break;
++		case OWRL_GANG:
++			if (owrl_ort_da && Distance(pl->currentOrigin, owrl_ort) < 130.0f)
++			{
++				if (owrl_schritt < t->punkte)
++				{
++					OW_Holonetz(va("^3%s (%d von %d):^7 %s", t->titel, owrl_schritt + 1, t->punkte, t->punkt[owrl_schritt]));
++				}
++				if (++owrl_schritt >= t->punkte || !OWRL_NaechsterOrt())
++				{
++					OWRL_Fertig(true);
++				}
++			}
++			break;
++		case OWRL_RUHE:
++			if (Distance(pl->currentOrigin, owrl_ort) > 90.0f)
++			{
++				VectorCopy(pl->currentOrigin, owrl_ort); // he may look for a better place, the time stands still
++				break;
++			}
++			if (VectorLength(pl->client->ps.velocity) < 20.0f)
++			{
++				owrl_ms += 500;
++			}
++			if (owrl_schritt < t->punkte && owrl_ms > (owrl_schritt + 1) * t->zahl * 1000 / (t->punkte + 1))
++			{
++				OW_Holonetz(va("^3%s:^7 %s", t->titel, t->punkt[owrl_schritt++]));
++			}
++			if (owrl_ms >= t->zahl * 1000)
++			{
++				if (pl->health > 0 && pl->health < pl->client->ps.stats[STAT_MAX_HEALTH])
++				{
++					pl->health = pl->client->ps.stats[STAT_HEALTH] = pl->client->ps.stats[STAT_MAX_HEALTH];
++				}
++				OWRL_Fertig(true);
++			}
++			break;
++		case OWRL_WACHE:
++		{
++			int leben = 0;
++			for (int i = 0; i < owrl_feinde; i++)
++			{
++				const gentity_t* f = &g_entities[owrl_feind[i]];
++				leben += f->inuse && f->client && f->health > 0 ? 1 : 0;
++			}
++			if (leben)
++			{
++				owrl_ms = 0;
++				break;
++			}
++			owrl_ms += 500;
++			if (owrl_schritt >= t->menge)
++			{
++				if (owrl_ms >= 2500)
++				{
++					owrl_feinde = 0;
++					OWRL_Fertig(true);
++				}
++			}
++			else if (owrl_ms >= (owrl_schritt ? 5000 : 7000))
++			{
++				if (owrl_schritt < t->punkte)
++				{
++					OW_Holonetz(va("^3%s:^7 %s", t->titel, t->punkt[owrl_schritt]));
++				}
++				owrl_ms = 0;
++				owrl_schritt++;
++				if (!OWRL_Angriff(t->typ, t->zahl) && owrl_schritt == 1)
++				{
++					OWRL_Abbruch("Hier bleibt es ruhig. Versuch es an einem groesseren Ort.");
++				}
++			}
++			break;
++		}
++		case OWRL_REDE:
++			if (!e || e->health <= 0)
++			{
++				OWRL_Fertig(false);
++			}
++			break;
++		default:
++		{
++			if (!e || e->health <= 0)
++			{
++				OWRL_Fertig(false);
++				break;
++			}
++			if (ow_next_roam[owrl_ent] > level.time + 5000)
++			{
++				ow_next_roam[owrl_ent] = level.time + 3000; // he does not linger
++			}
++			const float d = Distance(e->currentOrigin, pl->currentOrigin);
++			if (d < 160.0f && OW_PlayerCanSee(pl, e->currentOrigin))
++			{
++				owrl_nah_ms += 500;
++				if (owrl_nah_ms == 1500)
++				{
++					OW_Holonetz(va("^3%s:^7 Zu nah. Noch einen Schritt, und er dreht sich um.", t->titel));
++				}
++				if (owrl_nah_ms >= 4000)
++				{
++					OWRL_Fertig(false);
++				}
++			}
++			else if (d < 1100.0f)
++			{
++				owrl_ms += 500;
++				if (owrl_schritt < t->punkte && owrl_ms > (owrl_schritt + 1) * t->zahl * 1000 / (t->punkte + 1))
++				{
++					OW_Holonetz(va("^3%s:^7 %s", t->titel, t->punkt[owrl_schritt++]));
++				}
++				if (owrl_ms >= t->zahl * 1000)
++				{
++					OWRL_Fertig(true);
++				}
++			}
++			break;
++		}
++		}
++	}
++
++	// ------------------------------------------------------------------
++	// The squad
++	// ------------------------------------------------------------------
++	struct owrl_mann_t
++	{
++		const char* name;
++		const char* typen;
++	};
++
++	int OWRL_TruppZahl()
++	{
++		const int rolle = OWRL_Rolle(), r = OWRL_Rang();
++		return rolle == OWRL_KLON ? (OWRL_Eigene(1) ? r >= 3 ? 3 : 2 : 0) : (rolle == OWRL_JEDI || rolle == OWRL_SITH) && r >= 2 ? 2 : 0;
++	}
++
++	owrl_mann_t OWRL_Mann(const int k)
++	{
++		static const owrl_mann_t rest[OWRL_TRUPP_MAX] = { { "Kelle", "md_clo1_jt|md_clo4_rt|md_clo_212th" },
++			{ "Muetze", "md_clo4_rt|md_clo1_jt|md_clo_212th" }, { "Zahl", "md_clo_212th|md_clo2_jt|md_clo1_jt" },
++			{ "Flick", "md_clo2_jt|md_clonemarine|md_clo1_jt" } };
++		static const owrl_mann_t jedi[2] = { { "Sergeant Riff", "md_clo1_jt|md_clo4_rt" }, { "Tempo", "md_clo4_rt|md_clo1_jt" } };
++		static const owrl_mann_t dooku[2] = { { "Leibwache", "md_magnaguard_tcw|md_magnaguard" }, { "Leibwache", "md_magnaguard_tcw|md_magnaguard" } };
++		static const owrl_mann_t kaiser[2] = { { "Leibwache", "md_royalguard|md_deathtrooper" }, { "Leibwache", "md_royalguard|md_deathtrooper" } };
++		const int rolle = OWRL_Rolle();
++		return rolle == OWRL_KLON ? rest[k & 3] : rolle == OWRL_JEDI ? jedi[k & 1] : !ow_aera || ow_aera->integer == 1 ? dooku[k & 1] : kaiser[k & 1];
++	}
++
++	// of the four brothers one has the watch on the ship, another one every day. true = he is free to come
++	bool OWRL_Bereit(const int k)
++	{
++		return OWS_GetWert(va("lb_bru%d", k)) < OWRL_Heute() && (OWRL_Rolle() != OWRL_KLON || OWRL_Heute() % OWRL_TRUPP_MAX != k);
++	}
++
++	void OWRL_TruppHeim()
++	{
++		for (int& n : owrl_trupp)
++		{
++			OWRL_Weg(n);
++		}
++		owrl_trupp_da = false;
++	}
++
++	void OWRL_TruppRuf()
++	{
++		const int zahl = OWRL_TruppZahl();
++		if (!zahl || owrl_trupp_da)
++		{
++			return;
++		}
++		const gentity_t* pl = &g_entities[0];
++		const int alle = OWRL_Rolle() == OWRL_KLON ? OWRL_TRUPP_MAX : 2;
++		int da = 0;
++		for (int k = 0; k < alle && da < zahl; k++)
++		{
++			vec3_t pos;
++			if (!OWRL_Bereit(k) || !OW_GefolgePlatz(pl, pos, true))
++			{
++				continue;
++			}
++			const owrl_mann_t m = OWRL_Mann(k);
++			bool hier = false; // a brother who stands on this map for a mission is not there twice
++			for (int i = MAX_CLIENTS; i < globals.num_entities && OWRL_Rolle() == OWRL_KLON; i++)
++			{
++				const gentity_t* o = &g_entities[i];
++				hier = hier || (o->inuse && o->client && o->NPC && o->health > 0 && o->fullName && Q_stristr(o->fullName, m.name));
++			}
++			if (hier)
++			{
++				continue;
++			}
++			gentity_t* e = OWRL_Figur(m.typen, m.name, pos, pl->client->ps.viewangles[YAW]);
++			if (!e)
++			{
++				continue;
++			}
++			const int n = e->s.number;
++			ow_kadett[n] = true;
++			ow_role_of[n] = OW_TRUPP;
++			ow_next_roam[n] = 0x7fffffff;
++			ow_leader_of[n] = 0;
++			ow_event_npc[n] = 0;
++			ow_fix_of[n] = -1;
++			e->flags |= FL_UNDYING;
++			e->client->leader = const_cast<gentity_t*>(pl);
++			OW_SetTeam(e, TEAM_PLAYER, true);
++			e->NPC->scriptFlags &= ~SCF_WALKING;
++			e->NPC->followDist = 130.0f + 45.0f * da;
++			e->NPC->behaviorState = e->NPC->defaultBehavior = BS_FOLLOW_LEADER;
++			e->NPC->goalEntity = nullptr;
++			owrl_trupp[k] = n;
++			da++;
++		}
++		if (da)
++		{
++			owrl_trupp_da = true;
++			OW_Holonetz(va("^3TRUPP:^7 %s", OWRL_Satz(va("trupp_%s", owrl_wort[OWRL_Rolle()]))));
++		}
++		else
++		{
++			OW_Holonetz("^3TRUPP:^7 Heute ist keiner einsatzbereit. Verwundete sind morgen wieder da.");
++		}
++	}
++
++	void OWRL_TruppFrame()
++	{
++		if (!owrl_trupp_da)
++		{
++			return;
++		}
++		for (int k = 0; k < OWRL_TRUPP_MAX; k++)
++		{
++			int& n = owrl_trupp[k];
++			if (n < MAX_CLIENTS)
++			{
++				continue;
++			}
++			const gentity_t* e = &g_entities[n];
++			if (!e->inuse || !e->client || !e->NPC)
++			{
++				n = -1;
++				continue;
++			}
++			if (e->health < e->max_health / 4)
++			{
++				OWS_PutWert(va("lb_bru%d", k), OWRL_Heute()); // back tomorrow
++				const char* wer = OWRL_Mann(k).name;
++				OW_Holonetz(va("^3TRUPP:^7 %s ist verwundet und wird abgeholt. %s", wer,
++					OWRL_Rolle() == OWRL_KLON ? OWRL_Satz("verwundet") : "Morgen ist er wieder da."));
++				OWRL_Weg(n);
++			}
++		}
++	}
++
++	// ------------------------------------------------------------------
++	// Exile: suspicion
++	// ------------------------------------------------------------------
++	void OWRL_Verdacht(const int d)
++	{
++		const int alt = OWRL_Wert("verdacht");
++		int v = alt + d;
++		v = v < 0 ? 0 : v > 100 ? 100 : v;
++		if (v == alt)
++		{
++			return;
++		}
++		OWRL_Setz("verdacht", v);
++		for (const int g : { 100, 60, 30 }) // only the highest mark speaks
++		{
++			if (alt < g && v >= g)
++			{
++				OW_Holonetz(va("^1VERDACHT %d:^7 %s", v, OWRL_Satz(va("verdacht%d", g))));
++				return;
++			}
++		}
++	}
++
++	void OWRL_ExilFrame(const gentity_t* pl)
++	{
++		if (level.time < owrl_seh_um)
++		{
++			return;
++		}
++		owrl_seh_um = level.time + 3000;
++		if (OWL_Laeuft() || OWL_AutorHier() || OWRL_Zuhause() || owrl_lauf >= 0 || OW_DuellLaeuft())
++		{
++			return; // missions and the refuge are his own business
++		}
++		if (OWRL_Wert("verdacht") >= 100)
++		{
++			if (!owrl_sucher_um)
++			{
++				owrl_sucher_um = level.time + 25000;
++			}
++			if (level.time < owrl_sucher_um || OWRL_GehtNicht() || OW_DialogOffen())
++			{
++				return;
++			}
++			const bool keth = OWS_GetWert("lauf_riv") != 8; // the same man who hunts beside the Inquisitor
++			owrl_fang_ent = OW_DuellStart(nullptr, "md_darkjedi|md_darkjedi2|reborn", 900 + 100 * OWRL_Rang(), 20, false);
++			if (owrl_fang_ent < 0)
++			{
++				owrl_sucher_um = level.time + 30000;
++				return;
++			}
++			owrl_sucher_um = 0;
++			owrl_fang_art = OWRL_DUELL_SUCHER;
++			g_entities[owrl_fang_ent].fullName = G_NewString(keth ? "Daro Keth" : "Sucher des Inquisitorius");
++			OW_DuellKnien();
++			OWLB_DuellArt(OWRL_DUELL_SUCHER);
++			OWS_PutWert("lb_sucher_keth", keth ? 1 : 0);
++			OW_Holonetz(va("^1%s", OWRL_Satz(keth ? "sucher_keth" : "sucher")));
++			return;
++		}
++		if (pl->client->ps.weapon != WP_SABER || !pl->client->ps.SaberActive())
++		{
++			return;
++		}
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			const gentity_t* e = &g_entities[i];
++			if (e->inuse && e->client && e->NPC && e->health > 0 && OW_IsOurs(e) && !ow_begl_slot[i] && !ow_kadett[i] && OW_SeesSaber(e))
++			{
++				OWRL_Verdacht(OWRL_Rang() >= 2 ? 2 : 3);
++				return;
++			}
++		}
++	}
++
++	// ------------------------------------------------------------------
++	// Bounty hunter: the file
++	// ------------------------------------------------------------------
++	const owrl_akte_t* OWRL_Akte()
++	{
++		return owrl_akten ? &owrl_akte[OWS_GetWert("lb_akte") % owrl_akten] : nullptr;
++	}
++
++	void OWRL_Spur()
++	{
++		const owrl_akte_t* a = OWRL_Akte();
++		const int n = OWS_GetWert("lb_spur");
++		if (!a || n >= 3 || OWRL_Rolle() != OWRL_JAEGER)
++		{
++			return;
++		}
++		OWS_PutWert("lb_spur", n + 1);
++		OW_Holonetz(va("^3AKTE %s, SPUR %d von 3:^7 %s", a->name, n + 1, a->spur[n]));
++		if (n == 2)
++		{
++			OW_Holonetz("^3AKTE:^7 Drei Spuren, ein Bild. Du weisst, wo er ist. Holonetz, [Mein Leben], [Akte], [Zugriff].");
++		}
++	}
++
++	void OWRL_Zugriff()
++	{
++		const owrl_akte_t* a = OWRL_Akte();
++		if (!a || OWS_GetWert("lb_spur") < 3)
++		{
++			return;
++		}
++		if (const char* nein = OWRL_GehtNicht())
++		{
++			OW_Holonetz(va("^3AKTE:^7 %s", nein));
++			return;
++		}
++		owrl_fang_ent = OW_DuellStart(nullptr, OW_Aufloesen(a->typ), a->hp, 20, false);
++		if (owrl_fang_ent < 0)
++		{
++			OW_Holonetz("^3AKTE:^7 Hier ist kein guter Platz fuer einen Zugriff. Such dir einen groesseren Ort.");
++			return;
++		}
++		owrl_fang_art = OWRL_DUELL_FANG;
++		g_entities[owrl_fang_ent].fullName = G_NewString(a->name);
++		OW_DuellKnien();
++		OWLB_DuellArt(OWRL_DUELL_FANG);
++		OW_Holonetz(va("^3ZUGRIFF:^7 %s", a->ende));
++	}
++
++	void OWRL_FangEnde(const char* wie) // lebend, tot, frei
++	{
++		const owrl_akte_t* a = OWRL_Akte();
++		const int n = owrl_fang_ent;
++		if (!a || n < 0 || OW_BesiegtEnt() != n)
++		{
++			return;
++		}
++		owrl_fang_ent = -1;
++		const bool tot = !Q_stricmp(wie, "tot"), frei = !Q_stricmp(wie, "frei");
++		if (tot)
++		{
++			OW_BesiegtAufstehen();
++			G_Damage(&g_entities[n], &g_entities[0], &g_entities[0], vec3_origin, g_entities[n].currentOrigin, 9999, DAMAGE_NO_PROTECTION, MOD_UNKNOWN);
++			OWRL_Credits(a->lohn / 2);
++		}
++		else
++		{
++			if (!frei)
++			{
++				OWRL_Credits(a->lohn);
++				OWRL_Setz("trophaeen", OWRL_Wert("trophaeen") + 1);
++			}
++			else
++			{
++				OWRL_Setz("frei", OWRL_Wert("frei") + 1);
++			}
++			OW_SendAway(n);
++		}
++		OW_Holonetz(tot ? va("^3AKTE GESCHLOSSEN:^7 %s, tot. %d Credits, die Haelfte. Tote reden nicht, und Tote zahlen nicht.", a->name, a->lohn / 2)
++			: frei ? va("^3AKTE GESCHLOSSEN:^7 %s, nicht auffindbar. Das schreibst du jedenfalls hin.", a->name)
++			: va("^3AKTE GESCHLOSSEN:^7 %s, lebend. %d Credits und ein Name mehr an deiner Wand.", a->name, a->lohn));
++		OWS_PutWert("lb_akte", OWS_GetWert("lb_akte") + 1);
++		OWS_PutWert("lb_spur", 0);
++		OWRL_Punkte(2);
++	}
++
++	void OWRL_Schuld(const int d)
++	{
++		const int alt = OWRL_Wert("schuld");
++		const int v = alt + d < 0 ? 0 : alt + d;
++		OWRL_Setz("schuld", v);
++		if (alt > 0 && v == 0 && !OWRL_Wert("schuldfrei"))
++		{
++			OWRL_Setz("schuldfrei", 1);
++			OW_Holonetz(va("^3SCHULDENFREI:^7 %s", OWRL_Satz("schuldenfrei")));
++			OWRL_Punkte(3);
++		}
++	}
++
++	// ------------------------------------------------------------------
++	// Sith: the web
++	// ------------------------------------------------------------------
++	int OWRL_Faeden()
++	{
++		return (OWS_GetWert("lb_faden1") > 0) + (OWS_GetWert("lb_faden2") > 0) + (OWS_GetWert("lb_faden3") > 0);
++	}
++
++	const char* OWRL_FadenName(const int k)
++	{
++		static const char* n[4] = { "", "Ulla Brann (Angst)", "Zollmeister Hobb (Gier)", "Oberst Creel (Macht)" };
++		return n[k < 0 || k > 3 ? 0 : k];
++	}
++
++	void OWRL_Gunst(const char* was, const int d)
++	{
++		int v = OWRL_Wert(was) + d;
++		OWRL_Setz(was, v < 0 ? 0 : v > 10 ? 10 : v);
++	}
++
++	// ------------------------------------------------------------------
++	// A new morning
++	// ------------------------------------------------------------------
++	void OWRL_NeuerTag(const bool neue_rolle)
++	{
++		const int rolle = OWRL_Rolle();
++		const bool erster = !OWRL_Wert("da");
++		OWRL_Planen();
++		if (erster)
++		{
++			OWRL_Setz("da", 1);
++			if (rolle == OWRL_JAEGER)
++			{
++				OWRL_Setz("schuld", 8000);
++			}
++			else if (rolle == OWRL_EXIL)
++			{
++				OWRL_Setz("leute", 3);
++				OWRL_Setz("verdacht", 10);
++			}
++			else if (rolle == OWRL_SITH)
++			{
++				OWRL_Setz("gunst", 3);
++			}
++			OW_Holonetz(va("^3%s:^7 %s", owrl_leben[rolle], OWRL_Satz(va("willkommen_%s", owrl_wort[rolle]))));
++			return;
++		}
++		if (neue_rolle)
++		{
++			return; // he has only changed his clothes
++		}
++		char t[420];
++		Com_sprintf(t, sizeof t, "%s", OWRL_Satz(va("morgen_%s", owrl_wort[rolle])));
++		if (rolle == OWRL_EXIL)
++		{
++			OWRL_Verdacht(-15);
++			if (OWRL_Wert("leute") >= 8)
++			{
++				OW_RunCommandString("item bacta 1", -1);
++				Q_strcat(t, sizeof t, " Jemand hat dir Bacta vor die Tuer gestellt.");
++			}
++		}
++		else if (rolle == OWRL_JAEGER && OWRL_Wert("schuld") > 0)
++		{
++			const int zins = OWRL_Rang() >= 2 ? 75 : 150;
++			OWRL_Schuld(zins);
++			Q_strcat(t, sizeof t, va(" Zins: %d. Du schuldest dem Hutten %d Credits.", zins, OWRL_Wert("schuld")));
++			if (OWRL_Wert("schuld") > 9500)
++			{
++				owrl_eintreiber_um = level.time + 60000;
++			}
++		}
++		else if (rolle == OWRL_SITH && OWRL_Faeden())
++		{
++			const int z = OWS_GetWert("lb_zuckt");
++			if (z && OWS_GetWert(va("lb_faden%d", z)) && OWRL_Rang() < 4)
++			{
++				OWS_PutWert(va("lb_faden%d", z), 0);
++				Q_strcat(t, sizeof t, va(" ^1Der Faden zu %s ist gerissen.^7 Du hast nicht hingesehen.", OWRL_FadenName(z)));
++			}
++			OWS_PutWert("lb_zuckt", 0);
++			if (OWS_GetWert("lb_faden1"))
++			{
++				OWRL_Gunst("geheim", OWRL_Heute() % 2); // she copies what he should not know
++			}
++			if (OWS_GetWert("lb_faden2"))
++			{
++				OWRL_Credits(250);
++				Q_strcat(t, sizeof t, " Hobb hat 250 Credits geschickt.");
++			}
++			if (OWS_GetWert("lb_faden3"))
++			{
++				OWRL_Gunst("gunst", OWRL_Heute() % 2);
++			}
++			if (OWRL_Heute() % 3 == 0)
++			{
++				const int k = 1 + OWRL_Heute() / 3 % 3;
++				if (OWS_GetWert(va("lb_faden%d", k)))
++				{
++					OWS_PutWert("lb_zuckt", k);
++					Q_strcat(t, sizeof t, va(" ^3Der Faden zu %s zuckt.^7 Kuemmere dich heute darum ([Das Netz]).", OWRL_FadenName(k)));
++				}
++			}
++		}
++		OW_Holonetz(va("^3TAG %d:^7 %s", OWRL_Heute(), t));
++	}
++
++	const char* OWRL_Tagesplan()
++	{
++		static char t[420];
++		static const char* zeichen[4] = { "offen", "laeuft", "erledigt", "misslungen" };
++		t[0] = 0;
++		for (int i = 0; i < 4; i++)
++		{
++			const owrl_tat_t* a = OWRL_Tat(i);
++			const int s = OWRL_Stand(i);
++			Q_strcat(t, sizeof t, va("%s%s: %s (%s).", i ? " " : "", owrl_tageszeit[i], a ? a->titel : "frei",
++				s == OWRL_OFFEN && OWU_Phase() < i ? "spaeter" : zeichen[s < 0 || s > 3 ? 0 : s]));
++		}
++		return t;
++	}
++
++	const char* OWRL_Text()
++	{
++		static char t[420];
++		const int rolle = OWRL_Rolle(), n = OWRL_Rang() + 1;
++		if (rolle == OWRL_INQ)
++		{
++			return "Dein Tag auf Nur.";
++		}
++		Com_sprintf(t, sizeof t, "%s. ", owrl_titel[rolle][OWRL_Rang()]);
++		if (OWRL_Naechster())
++		{
++			Q_strcat(t, sizeof t, "Ein neuer Rang wartet auf dich. ");
++		}
++		else if (n <= 4)
++		{
++			const int rest = owrl_schwelle[n] - OWRL_Wert("pkt");
++			Q_strcat(t, sizeof t, rest > 0 ? va("Bis zum naechsten Rang: %d Punkte (Tagespunkt 1, voller Tag 2, Auftrag 2). ", rest)
++				: "Zum naechsten Rang fehlt deine eigene Mission. ");
++		}
++		Q_strcat(t, sizeof t, va("Volle Tage: %d. ", OWRL_Wert("tage")));
++		switch (rolle)
++		{
++		case OWRL_JEDI:
++			Q_strcat(t, sizeof t, va("Was der Tempel dich gelehrt hat: Klinge %d, Ruhe %d, Herz %d.", OWS_GetWert("lb_klinge"), OWS_GetWert("lb_ruhe"),
++				OWS_GetWert("lb_herz")));
++			break;
++		case OWRL_EXIL:
++			Q_strcat(t, sizeof t, va("Verdacht: %d von 100. In der Zuflucht: %d Menschen.", OWRL_Wert("verdacht"), OWRL_Wert("leute")));
++			break;
++		case OWRL_KLON:
++			Q_strcat(t, sizeof t, OWRL_Eigene(1) ? "Trupp Rest: Kelle, Muetze, Zahl, Flick." : "Du hast eine Nummer und ein Bett. Noch keinen Trupp.");
++			break;
++		case OWRL_JAEGER:
++			Q_strcat(t, sizeof t, va("Schulden: %d. Lebend geliefert: %d. Akte: %s, Spur %d von 3.", OWRL_Wert("schuld"), OWRL_Wert("trophaeen"),
++				OWRL_Akte() ? OWRL_Akte()->name : "keine", OWS_GetWert("lb_spur")));
++			break;
++		default:
++			Q_strcat(t, sizeof t, va("Gunst des Meisters: %d von 10. Dein Geheimnis: %d von 10. Faeden: %d von 3.", OWRL_Wert("gunst"), OWRL_Wert("geheim"),
++				OWRL_Faeden()));
++			break;
++		}
++		return t;
++	}
++
++	// the people of the home map (at most two, invented, they only talk)
++	void OWRL_Bewohner()
++	{
++		struct wohn_t
++		{
++			int rolle;
++			const char* karte;
++			const char* name;
++			const char* typen;
++			const char* show;
++			const char* wert; // must be set
++		};
++		static const wohn_t w[] = {
++			{ OWRL_JEDI, "duel_jt_garden", "lbw_pell", "md_jedimaster5_jt|md_jedimaster3_jt|md_jed8|Jedi", "Gaertner Pell Unn", "" },
++			{ OWRL_EXIL, "duel_dantooine_enclave", "lbw_orla", "ow_z_kauffrau_f1|Merchant|Prisoner", "Mutter Orla", "" },
++			{ OWRL_EXIL, "duel_dantooine_enclave", "lbw_pip", "md_youngling_blonde|md_youngling|md_youngling_afri", "Pip", "lb_exil_leute" },
++			{ OWRL_JAEGER, "duel_jabba", "lbw_fenna", "ow_z_kauffrau_f1|Merchant|human_merc", "Zahlmeisterin Fenna Dool", "" },
++			{ OWRL_SITH, "duel_korriban_sith_academy", "lbw_ovek", "ow_z_beamter_m1|Prisoner|human_merc", "Diener Ovek", "" }
++		};
++		const int rolle = OWRL_Rolle();
++		const vec3_t null = { 0, 0, 0 };
++		for (const auto& b : w)
++		{
++			if (b.rolle == rolle && !Q_stricmp(level.mapname, b.karte) && (!b.wert[0] || OWS_GetWert(b.wert) > 0))
++			{
++				OW_AddFixedImpl(b.typen, b.name, b.show, null, 0, true, "wache", "keine", false, -1, -1, -1);
++			}
++		}
++	}
++}
++
++// the role in one word for others (the crew talks about it), "" = none
++const char* OWRL_Wort()
++{
++	return owrl_wort[OWRL_Rolle()];
++}
++
++// "lebjedi1" ... when the role has a mission of its own waiting
++int OWRL_Check(const char* w);
++const char* OWRL_EigeneMission()
++{
++	static char w[24];
++	for (int nr = 1; nr <= 2; nr++)
++	{
++		if (OWRL_Check(nr == 1 ? "m1" : "m2"))
++		{
++			Com_sprintf(w, sizeof w, "leb%s%d", owrl_wort[OWRL_Rolle()], nr);
++			return w;
++		}
++	}
++	return nullptr;
++}
++
++void OWRL_MapInit()
++{
++	OWRL_Laden();
++	owrl_lauf = -1;
++	owrl_ent = -1;
++	owrl_feinde = 0;
++	owrl_ort_da = false;
++	owrl_next = 0;
++	owrl_seit = level.time;
++	owrl_phase_alt = -1;
++	owrl_erinnern = 0;
++	owrl_fang_ent = -1;
++	owrl_sucher_um = owrl_seh_um = owrl_eintreiber_um = 0;
++	owrl_trupp_da = false;
++	owrl_trupp_um = level.time + 9000;
++	owrl_rolle_alt = 0;
++	for (int& n : owrl_trupp)
++	{
++		n = -1;
++	}
++	for (int i = 0; i < 4; i++)
++	{
++		if (OWRL_Stand(i) == OWRL_LAEUFT)
++		{
++			OWS_PutWert(va("lb_s%d", i), OWRL_OFFEN); // he left in the middle of it
++		}
++	}
++	OWRL_Bewohner();
++}
++
++void OWRL_Frame(gentity_t* pl)
++{
++	if (!pl || !pl->client || level.time < owrl_next)
++	{
++		return;
++	}
++	owrl_next = level.time + 500;
++	const int rolle = OWRL_Rolle();
++	if (!rolle || !owrl_tats || pl->health <= 0 || level.time - owrl_seit < 4000 || OWZ_Kino() || OW_DialogOffen() || OWZ_Laeuft())
++	{
++		return;
++	}
++	if (owrl_rolle_alt && owrl_rolle_alt != rolle)
++	{
++		OWRL_Abbruch("");
++		OWRL_TruppHeim();
++	}
++	owrl_rolle_alt = rolle;
++	OWRL_TruppFrame();
++	if (owrl_lauf >= 0)
++	{
++		OWRL_TatFrame(pl);
++		return;
++	}
++	if (OWL_Laeuft() || OWL_AutorHier() || OWMP_Aktiv() || OWG_Haft())
++	{
++		return;
++	}
++	const bool ruhig = level.time - owrl_seit > 12000 && !OWCR_Kampf(pl) && !OW_DuellLaeuft();
++	if (ruhig && (OWS_GetWert("lb_tag") != OWRL_Heute() || OWS_GetWert("lb_rolle") != rolle))
++	{
++		OWRL_NeuerTag(OWS_GetWert("lb_rolle") != rolle);
++		owrl_erinnern = level.time + 15000;
++		owrl_phase_alt = OWU_Phase();
++	}
++	const int p = OWU_Phase();
++	if (p != owrl_phase_alt)
++	{
++		owrl_erinnern = owrl_phase_alt >= 0 ? level.time + 6000 : 0;
++		owrl_phase_alt = p;
++	}
++	if (owrl_erinnern && level.time >= owrl_erinnern && ruhig)
++	{
++		owrl_erinnern = 0;
++		const owrl_tat_t* t = OWRL_Tat(p);
++		if (t && OWRL_Stand(p) == OWRL_OFFEN && !OWS_GetWert("lb_still"))
++		{
++			OW_Holonetz(va("^3MEIN TAG, %s:^7 %s. (Holonetz, [Mein Leben])", owrl_tageszeit[p], t->titel));
++		}
++	}
++	if (owrl_trupp_um && level.time > owrl_trupp_um && ruhig)
++	{
++		owrl_trupp_um = 0;
++		if (OWS_GetWert("lb_trupp") && Q_stricmp(level.mapname, "yt2000e"))
++		{
++			OWRL_TruppRuf();
++		}
++	}
++	if (rolle == OWRL_EXIL)
++	{
++		OWRL_ExilFrame(pl);
++	}
++	else if (rolle == OWRL_JAEGER && owrl_eintreiber_um && level.time > owrl_eintreiber_um && ruhig && !OWRL_Zuhause())
++	{
++		owrl_eintreiber_um = 0;
++		if (OWRL_Angriff("Weequay|Trandoshan|human_merc", 2))
++		{
++			OW_Holonetz(va("^1EINTREIBER:^7 %s", OWRL_Satz("eintreiber")));
++		}
++		owrl_feinde = 0;
++	}
++}
++
++// the marker of the HUD while a round, a talk or a shadowing runs
++bool OWRL_Marker(vec3_t pos, char* text, const int size)
++{
++	const owrl_tat_t* t = owrl_lauf >= 0 ? OWRL_Tat(owrl_lauf) : nullptr;
++	if (!t)
++	{
++		return false;
++	}
++	if (t->art == OWRL_GANG && owrl_ort_da)
++	{
++		VectorCopy(owrl_ort, pos);
++		pos[2] += 40;
++		Com_sprintf(text, size, "%s (%d von %d)", t->titel, owrl_schritt + 1, t->punkte);
++		return true;
++	}
++	if ((t->art == OWRL_REDE || t->art == OWRL_SCHATTEN) && owrl_ent >= MAX_CLIENTS && g_entities[owrl_ent].inuse)
++	{
++		VectorCopy(g_entities[owrl_ent].currentOrigin, pos);
++		pos[2] += 60;
++		if (t->art == OWRL_REDE)
++		{
++			Com_sprintf(text, size, "%s: Sprich mit %s", t->titel, t->wer);
++		}
++		else
++		{
++			Com_sprintf(text, size, "%s: Abstand halten, dranbleiben (%d Prozent)", t->titel, owrl_ms / (t->zahl * 10));
++		}
++		return true;
++	}
++	return false;
++}
++
++// a duel of the daily life is over: r 1 = the enemy gives up, 2 = you are down (called from OWLB_DuellEnde)
++void OWRL_DuellEnde(const int art, const int r)
++{
++	if (art == OWRL_DUELL_TAG)
++	{
++		if (owrl_lauf >= 0)
++		{
++			OWRL_Fertig(r == 1);
++		}
++		return;
++	}
++	if (r == 1)
++	{
++		OW_Holonetz("^3DUELL:^7 Es ist vorbei. Sprich mit ihm (Benutzen) und entscheide.");
++		return;
++	}
++	OWRL_Weg(owrl_fang_ent);
++	if (art == OWRL_DUELL_SUCHER)
++	{
++		OWRL_Setz("verdacht", 40);
++		if (OWRL_Wert("leute") > 3)
++		{
++			OWRL_Setz("leute", OWRL_Wert("leute") - 1);
++		}
++		OW_Holonetz(va("^1ENTDECKT:^7 %s", OWRL_Satz("sucher_verloren")));
++	}
++	else
++	{
++		OWS_PutWert("lb_spur", 2);
++		OW_Holonetz("^3AKTE:^7 Entwischt. Zwei der drei Spuren taugen noch. Die dritte musst du neu finden.");
++	}
++}
++
++// OWQ_Finish: everything he does counts
++void OWRL_QuestFertig(const char* name, const int ende)
++{
++	const int rolle = OWRL_Rolle();
++	if (!rolle || rolle == OWRL_INQ)
++	{
++		return;
++	}
++	for (int nr = 1; nr <= 2; nr++)
++	{
++		if (!Q_stricmp(name, va("rm_leb%s%d", owrl_wort[rolle], nr)))
++		{
++			const char* w = nr == 1 ? "m1" : "m2";
++			if (!OWRL_Wert(w)) // playing it again is fun, but only the first time counts
++			{
++				OWRL_Setz(w, 1);
++				OWRL_Punkte(4);
++			}
++			return;
++		}
++	}
++	OWRL_Punkte(2);
++	if (rolle == OWRL_JAEGER)
++	{
++		OWRL_Spur();
++	}
++	else if (rolle == OWRL_EXIL && ende == 0)
++	{
++		OWRL_Setz("leute", OWRL_Wert("leute") + 1);
++	}
++	else if (rolle == OWRL_SITH)
++	{
++		OWRL_Gunst("gunst", 1);
++	}
++}
++
++const char* OWRL_DialogName(const int ent)
++{
++	if (ent < MAX_CLIENTS)
++	{
++		return nullptr;
++	}
++	if (ent == owrl_fang_ent && OW_BesiegtEnt() == ent)
++	{
++		return owrl_fang_art == OWRL_DUELL_FANG ? "lb_fang" : OWS_GetWert("lb_sucher_keth") ? "lb_keth" : "lb_sucher";
++	}
++	const owrl_tat_t* t = owrl_lauf >= 0 ? OWRL_Tat(owrl_lauf) : nullptr;
++	if (t && t->art == OWRL_REDE && ent == owrl_ent)
++	{
++		return t->dialog;
++	}
++	if (OWRL_Rolle() == OWRL_KLON)
++	{
++		static const char* n[OWRL_TRUPP_MAX] = { "lb_kelle", "lb_muetze", "lb_zahl", "lb_flick" };
++		for (int k = 0; k < OWRL_TRUPP_MAX; k++)
++		{
++			if (owrl_trupp[k] == ent)
++			{
++				return n[k];
++			}
++		}
++	}
++	return nullptr;
++}
++
++// $ltitel $lstand $ltag $ltat1-4 $lakte $lnetz $ltext (l = length of the word)
++const char* OWRL_Platzhalter(const char* p, int* l)
++{
++	auto ist = [&](const char* w)
++	{
++		*l = static_cast<int>(strlen(w));
++		return !Q_stricmpn(p, w, *l);
++	};
++	if (!Q_stricmpn(p, "$ltat", 5) && p[5] >= '1' && p[5] <= '4')
++	{
++		*l = 6;
++		const int i = p[5] - '1';
++		const owrl_tat_t* t = OWRL_Tat(i);
++		return t ? va("%s: %s", owrl_tageszeit[i], t->titel) : "";
++	}
++	if (ist("$ltitel"))
++	{
++		return owrl_titel[OWRL_Rolle()][OWRL_Rang()];
++	}
++	if (ist("$lstand"))
++	{
++		return OWRL_Text();
++	}
++	if (ist("$ltag"))
++	{
++		return OWRL_Tagesplan();
++	}
++	if (ist("$lakte"))
++	{
++		const owrl_akte_t* a = OWRL_Akte();
++		const int n = OWS_GetWert("lb_spur");
++		return !a ? "Keine Akte." : va("Gesucht: %s, %d Credits lebend. %s", a->name, a->lohn, n ? a->spur[n > 3 ? 2 : n - 1]
++			: "Noch keine Spur. Auftraege, Tagespunkte und Leute, die gern reden, bringen welche.");
++	}
++	if (ist("$lnetz"))
++	{
++		static char t[300];
++		t[0] = 0;
++		for (int k = 1; k <= 3; k++)
++		{
++			Q_strcat(t, sizeof t, va("%s: %s. ", OWRL_FadenName(k), !OWS_GetWert(va("lb_faden%d", k)) ? "noch frei"
++				: OWS_GetWert("lb_zuckt") == k ? "zuckt" : "haelt"));
++		}
++		return t;
++	}
++	if (ist("$ltext"))
++	{
++		return owrl_text;
++	}
++	*l = 0;
++	return nullptr;
++}
++
++// "braucht rolle WORT": an, tag, inq, jedi|exil|klon|jaeger|sith, tat1-4, laeuft, bef_ROLLEN, rangN, m1, m2, trupp, truppda,
++// zugriff, zuckt, fadenN, zuhause, still
++int OWRL_Check(const char* w)
++{
++	const int rolle = OWRL_Rolle();
++	if (!rolle || !owrl_tats)
++	{
++		return 0;
++	}
++	if (!Q_stricmp(w, "an"))
++	{
++		return rolle != OWRL_INQ;
++	}
++	if (!Q_stricmp(w, "tag"))
++	{
++		return 1;
++	}
++	for (int r = 1; r < OWRL_ROLLEN; r++)
++	{
++		if (!Q_stricmp(w, owrl_wort[r]))
++		{
++			return rolle == r;
++		}
++		if (!Q_stricmpn(w, "bef_", 4) && !Q_stricmpn(w + 4, owrl_wort[r], static_cast<int>(strlen(owrl_wort[r]))))
++		{
++			return rolle == r && OWRL_Naechster() == atoi(w + 4 + strlen(owrl_wort[r]));
++		}
++	}
++	if (!Q_stricmpn(w, "tat", 3))
++	{
++		const int i = atoi(w + 3) - 1;
++		return owrl_lauf < 0 && OWRL_Tat(i) && OWRL_Stand(i) == OWRL_OFFEN && OWU_Phase() >= i;
++	}
++	if (!Q_stricmp(w, "laeuft"))
++	{
++		return owrl_lauf >= 0;
++	}
++	if (!Q_stricmpn(w, "rang", 4))
++	{
++		return OWRL_Rang() >= atoi(w + 4);
++	}
++	if (!Q_stricmp(w, "m1") || !Q_stricmp(w, "m2"))
++	{
++		const int nr = w[1] - '0';
++		return OWRL_Rang() >= nr * 2 - 1 && !OWRL_Eigene(nr);
++	}
++	if (!Q_stricmp(w, "trupp"))
++	{
++		return OWRL_TruppZahl() > 0 && !owrl_trupp_da;
++	}
++	if (!Q_stricmp(w, "truppda"))
++	{
++		return owrl_trupp_da;
++	}
++	if (!Q_stricmp(w, "zugriff"))
++	{
++		return rolle == OWRL_JAEGER && OWS_GetWert("lb_spur") >= 3;
++	}
++	if (!Q_stricmp(w, "schuld"))
++	{
++		return rolle == OWRL_JAEGER && OWRL_Wert("schuld") > 0;
++	}
++	if (!Q_stricmpn(w, "zuckt", 5))
++	{
++		return w[5] ? OWS_GetWert("lb_zuckt") == atoi(w + 5) : OWS_GetWert("lb_zuckt") > 0;
++	}
++	if (!Q_stricmp(w, "zuhause"))
++	{
++		return OWRL_Zuhause();
++	}
++	return 0;
++}
++
++// "tagwerk WORT [N]"
++void OWRL_Befehl(const char* w, const char* arg, const int npc)
++{
++	const int rolle = OWRL_Rolle();
++	const int n = atoi(arg);
++	if (!rolle)
++	{
++		return;
++	}
++	if (!Q_stricmp(w, "los"))
++	{
++		OWRL_Los(n - 1);
++	}
++	else if (!Q_stricmp(w, "fertig"))
++	{
++		if (owrl_lauf >= 0)
++		{
++			OWRL_Fertig(Q_stricmp(arg, "schlecht") != 0);
++		}
++	}
++	else if (!Q_stricmp(w, "abbruch"))
++	{
++		OWRL_Abbruch("Gut, spaeter.");
++	}
++	else if (!Q_stricmp(w, "rang"))
++	{
++		const int r = OWRL_Naechster();
++		if (r)
++		{
++			OWRL_Setz("rang", r);
++			OW_Holonetz(va("^3NEUER RANG:^7 %s. %s", owrl_titel[rolle][r], owrl_vorteil[rolle][r]));
++		}
++	}
++	else if (!Q_stricmp(w, "ruf"))
++	{
++		if (const char* nein = OWL_Laeuft() || OWL_AutorHier() ? nullptr : OWRL_GehtNicht())
++		{
++			OW_Holonetz(va("^3TRUPP:^7 %s", nein));
++			return;
++		}
++		OWRL_TruppRuf();
++	}
++	else if (!Q_stricmp(w, "heim"))
++	{
++		OWRL_TruppHeim();
++	}
++	else if (!Q_stricmp(w, "punkte"))
++	{
++		OWRL_Punkte(n);
++	}
++	else if (!Q_stricmp(w, "verdacht"))
++	{
++		if (rolle == OWRL_EXIL)
++		{
++			OWRL_Verdacht(n);
++		}
++	}
++	else if (!Q_stricmp(w, "leute"))
++	{
++		const int v = OWRL_Wert("leute") + n;
++		OWRL_Setz("leute", v < 0 ? 0 : v);
++	}
++	else if (!Q_stricmp(w, "schuld"))
++	{
++		OWRL_Schuld(n);
++	}
++	else if (!Q_stricmp(w, "spur"))
++	{
++		OWRL_Spur();
++	}
++	else if (!Q_stricmp(w, "zugriff"))
++	{
++		OWRL_Zugriff();
++	}
++	else if (!Q_stricmp(w, "fang"))
++	{
++		OWRL_FangEnde(arg);
++	}
++	else if (!Q_stricmp(w, "sucher")) // tot, frei
++	{
++		const int e = owrl_fang_ent;
++		if (e < 0 || OW_BesiegtEnt() != e)
++		{
++			return;
++		}
++		owrl_fang_ent = -1;
++		const bool keth = OWS_GetWert("lb_sucher_keth") != 0;
++		if (!Q_stricmp(arg, "tot") && !keth) // Keth only ever dies in the duel on Nur
++		{
++			OWRL_Setz("verdacht", 25);
++			OW_BesiegtAufstehen();
++			G_Damage(&g_entities[e], &g_entities[0], &g_entities[0], vec3_origin, g_entities[e].currentOrigin, 9999, DAMAGE_NO_PROTECTION, MOD_UNKNOWN);
++		}
++		else
++		{
++			OWRL_Setz("verdacht", keth ? 0 : 35); // Keth writes another planet into his report
++			OW_SendAway(e);
++		}
++	}
++	else if (!Q_stricmp(w, "gunst") || !Q_stricmp(w, "geheim"))
++	{
++		if (rolle == OWRL_SITH)
++		{
++			OWRL_Gunst(w, n);
++		}
++	}
++	else if (!Q_stricmp(w, "faden"))
++	{
++		if (n >= 1 && n <= 3)
++		{
++			OWS_PutWert(va("lb_faden%d", n), 1);
++			OW_Holonetz(va("^3DAS NETZ:^7 Ein neuer Faden: %s.", OWRL_FadenName(n)));
++		}
++	}
++	else if (!Q_stricmp(w, "halten")) // the thread is quiet again
++	{
++		OWS_PutWert("lb_zuckt", 0);
++	}
++	else if (!Q_stricmp(w, "kappen"))
++	{
++		const int k = OWS_GetWert("lb_zuckt");
++		if (k)
++		{
++			OWS_PutWert(va("lb_faden%d", k), 0);
++			OWS_PutWert("lb_zuckt", 0);
++		}
++	}
++	else if (!Q_stricmp(w, "satz"))
++	{
++		Q_strncpyz(owrl_text, OWRL_Satz(arg), sizeof owrl_text);
++	}
++	else
++	{
++		gi.Printf(S_COLOR_YELLOW "[Leben] Unbekannter Befehl: tagwerk %s\n", w);
++	}
++}
++
++bool OWRL_Konsole(const char* cmd)
++{
++	if (Q_stricmp(cmd, "ow_rolle"))
++	{
++		return false;
++	}
++	char a[24] = { 0 }, b[24] = { 0 };
++	Q_strncpyz(a, gi.argc() > 1 ? gi.argv(1) : "", sizeof a);
++	Q_strncpyz(b, gi.argc() > 2 ? gi.argv(2) : "", sizeof b);
++	if (!Q_stricmp(a, "neu"))
++	{
++		OWRL_Planen();
++	}
++	else if (a[0])
++	{
++		OWRL_Befehl(a, b, -1);
++	}
++	gi.Printf("[Leben] %d Taten, %d Saetze, %d Akten geladen. Rolle: %s, Rang %d, Punkte %d, Tag %d\n%s\n", owrl_tats, owrl_saetze, owrl_akten,
++		owrl_wort[OWRL_Rolle()], OWRL_Rang(), OWRL_Wert("pkt"), OWRL_Heute(), OWRL_Tagesplan());
++	return true;
 +}
 diff --git a/code/game/g_openworld_schueler.inc b/code/game/g_openworld_schueler.inc
 new file mode 100644
