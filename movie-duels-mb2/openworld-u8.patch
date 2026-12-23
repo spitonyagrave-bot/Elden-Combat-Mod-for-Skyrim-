@@ -578,7 +578,7 @@ index f44cd4e..9fae24d 100644
  
  	// Copy areamask from snapshot into refdef.
 diff --git a/code/cgame/cg_weapons.cpp b/code/cgame/cg_weapons.cpp
-index 34e3839..616ccc7 100644
+index 34e3839..3a14471 100644
 --- a/code/cgame/cg_weapons.cpp
 +++ b/code/cgame/cg_weapons.cpp
 @@ -29,6 +29,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
@@ -611,6 +611,42 @@ index 34e3839..616ccc7 100644
  	{
  		//doing the electrocuting
  		vec3_t temp;
+@@ -4687,6 +4692,11 @@ CG_NextWeapon_f
+ */
+ void CG_NextWeapon_f()
+ {
++	extern bool OW_DialogRad(int richtung);
++	if (OW_DialogRad(1))
++	{
++		return; // open world: the wheel scrolls the open conversation
++	}
+ 	if (CG_MDWheel_SwitchRing())
+ 	{
+ 		return; // the mouse wheel switches the radial wheel's rings
+@@ -4973,6 +4983,11 @@ CG_PrevWeapon_f
+ */
+ void CG_PrevWeapon_f()
+ {
++	extern bool OW_DialogRad(int richtung);
++	if (OW_DialogRad(-1))
++	{
++		return; // open world: the wheel scrolls the open conversation
++	}
+ 	if (CG_MDWheel_SwitchRing())
+ 	{
+ 		return; // the mouse wheel switches the radial wheel's rings
+@@ -5300,6 +5315,11 @@ extern void G_SetWeapon(gentity_t* self, int wp);
+ 
+ void CG_Weapon_f()
+ {
++	extern bool OW_DialogZahl(int n);
++	if (OW_DialogZahl(atoi(CG_Argv(1))))
++	{
++		return; // open world: the number key picks the answer
++	}
+ 	const int n_cur_wpn = cg.predictedPlayerState.weapon;
+ 
+ 	if (cg.weaponSelectTime + 200 > cg.time)
 diff --git a/code/game/CMakeLists.txt b/code/game/CMakeLists.txt
 index 6b97b4d..4f87cce 100644
 --- a/code/game/CMakeLists.txt
@@ -14460,10 +14496,10 @@ index 0000000..9f1e822
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..3733777
+index 0000000..22dae41
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,4182 @@
+@@ -0,0 +1,4306 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -14656,7 +14692,7 @@ index 0000000..3733777
 +	constexpr int OWD_MAX_NODES = 4096; // v2.46
 +	constexpr int OWD_MAX_ANSWERS = 8192; // v2.46
 +	constexpr int OWD_MAX_RAND = 6;
-+	constexpr int OWD_SHOW = 8; // answers on screen
++	constexpr int OWD_SHOW = 10; // answers on screen (v2.64c: was 8, the Holonetz has ten)
 +
 +	struct owd_answer_t
 +	{
@@ -14735,7 +14771,12 @@ index 0000000..3733777
 +	float owd_box_x = 0, owd_box_w = 0, owd_box_y = 0;
 +	float owd_row_y[OWD_SHOW + 1] = {}; // v2.62b: an answer may take two lines
 +	int owd_rows = 0;
-+	int owd_first = 0; // v2.30: first answer on screen (more than 8 answers scroll)
++	int owd_first = 0; // v2.30: first answer on screen (longer lists scroll). v2.64c: stays where the player has scrolled to
++	int owd_rad = 0;   // v2.64c: steps of the mouse wheel that wait for the next command, + = down
++	int owd_zahl = 0;  // v2.64c: number key that was pressed
++	int owd_halt_um = 0; // v2.64c: W or S is held: next step
++	float owd_pfeil_y[2] = {}; // v2.64c: the arrows on the right side of a long list (top of both), 0 = none
++	constexpr float OWD_PFEIL = 15.0f;
 +	char owd_said[700]; // what the NPC says on this screen (random part already picked)
 +	char owd_feedback[160]; // "+50 Credits" etc., shown under the text
 +	// v2.30c (Joel 9.12.: Jedi-Rat, "das Bild wechselt bei jeder Zeile, die nicht von dieser Person ist"):
@@ -16138,6 +16179,8 @@ index 0000000..3733777
 +		}
 +		owd_node = node;
 +		owd_sel = 0;
++		owd_first = 0;
++		owd_rad = owd_zahl = 0;
 +		const owd_node_t& n = owd_nodes[node];
 +		owd_said[0] = 0;
 +		const char* anr = nullptr;
@@ -16565,6 +16608,34 @@ index 0000000..3733777
 +			return;
 +		}
 +		owd_sel = (owd_sel + dir + owd_nvis) % owd_nvis;
++	}
++
++	// v2.64c (Joel: "S funktioniert nicht, mache ein Pfeil rein"): the list scrolls without leaving the pointer behind
++	void OWD_Scroll(const int zeilen)
++	{
++		const int shown = owd_nvis < OWD_SHOW ? owd_nvis : OWD_SHOW;
++		const int max = owd_nvis - shown;
++		const int alt = owd_first;
++		owd_first += zeilen;
++		owd_first = owd_first > max ? max : owd_first;
++		owd_first = owd_first < 0 ? 0 : owd_first;
++		if (owd_first == alt)
++		{
++			owd_sel = zeilen > 0 ? owd_nvis - 1 : 0; // already at the end: the last or the first answer
++		}
++		owd_sel = owd_sel < owd_first ? owd_first : owd_sel >= owd_first + shown ? owd_first + shown - 1 : owd_sel;
++		owd_sel = owd_sel < 0 ? 0 : owd_sel;
++	}
++
++	// 0 = no arrow under the pointer, -1 up, 1 down
++	int OWD_PfeilUnter()
++	{
++		if (owd_pfeil_y[0] <= 0 || owd_cur_x < owd_box_x + owd_box_w - 4.0f || owd_cur_x > owd_box_x + owd_box_w + OWD_PFEIL + 6.0f)
++		{
++			return 0;
++		}
++		return owd_cur_y >= owd_pfeil_y[0] - 3.0f && owd_cur_y <= owd_pfeil_y[0] + OWD_PFEIL + 3.0f ? -1
++			: owd_cur_y >= owd_pfeil_y[1] - 3.0f && owd_cur_y <= owd_pfeil_y[1] + OWD_PFEIL + 3.0f ? 1 : 0;
 +	}
 +}
 +
@@ -17667,7 +17738,23 @@ index 0000000..3733777
 +		OWMP_Input(buttons, ucmd->upmove, owd_active); // v2.51 altars (hold Use), meditation (kneel still)
 +		OWX_Input(buttons, owd_active); // Projekt Schwarzer Stern: consoles, cells, lift (hold Use)
 +	}
-+	const int fwd = ucmd->forwardmove > 64 ? 1 : ucmd->forwardmove < -64 ? -1 : 0;
++	// v2.64c: with "always run" off, W and S only give 64: the lists did not hear them at all
++	int fwd = ucmd->forwardmove > 20 ? 1 : ucmd->forwardmove < -20 ? -1 : 0;
++	if (!owd_active || fwd != owd_prev_fwd)
++	{
++		owd_halt_um = level.time + 450;
++	}
++	else if (fwd && level.time >= owd_halt_um) // held: it goes on by itself
++	{
++		owd_halt_um = level.time + 130;
++		owd_prev_fwd = 0;
++	}
++	if (owd_active && owd_journal && owd_rad) // the wheel in the quest log: like W and S
++	{
++		fwd = owd_rad > 0 ? -1 : 1;
++		owd_prev_fwd = 0;
++		owd_rad = 0;
++	}
 +	const int up = ucmd->upmove > 64 ? 1 : 0;
 +
 +	if (owd_active)
@@ -17754,7 +17841,20 @@ index 0000000..3733777
 +			if (fwd != owd_prev_fwd && fwd != 0 && !OWD_SegWaiting())
 +			{
 +				OWD_MoveSel(fwd > 0 ? -1 : 1); // forward = up the list
++				owd_first = owd_sel < owd_first ? owd_sel : owd_sel >= owd_first + OWD_SHOW ? owd_sel - OWD_SHOW + 1 : owd_first;
 +			}
++			if (owd_rad && !OWD_SegWaiting())
++			{
++				if (owd_nvis > OWD_SHOW)
++				{
++					OWD_Scroll(owd_rad > 0 ? 2 : -2);
++				}
++				else
++				{
++					OWD_MoveSel(owd_rad > 0 ? 1 : -1);
++				}
++			}
++			owd_rad = 0;
 +
 +			// mouse: moves the cursor, the view stays where it was
 +			if (owd_cursor_fresh)
@@ -17826,6 +17926,19 @@ index 0000000..3733777
 +			if ((up && !owd_prev_up) || kreuz)
 +			{
 +				OWD_Close();
++			}
++			else if (pressed & BUTTON_ATTACK && OWD_PfeilUnter())
++			{
++				OWD_Scroll(OWD_PfeilUnter() * (OWD_SHOW - 1)); // v2.64c: a page
++			}
++			else if (owd_zahl > 0 && !OWD_SegWaiting())
++			{
++				if (owd_zahl <= owd_nvis)
++				{
++					owd_sel = owd_zahl - 1;
++					OWD_Pick();
++				}
++				owd_zahl = 0;
 +			}
 +			else if (pressed & (BUTTON_USE | BUTTON_ATTACK))
 +			{
@@ -18221,7 +18334,8 @@ index 0000000..3733777
 +
 +	const int shown = seg_wait ? 0 : owd_nvis < OWD_SHOW ? owd_nvis : OWD_SHOW;
 +	// v2.30: more answers than fit: the list scrolls with the selection
-+	owd_first = owd_sel >= shown ? owd_sel - shown + 1 : 0;
++	// v2.64c: the list stands still while the pointer moves over it (it jumped back to the top before)
++	owd_first = owd_first < 0 ? 0 : owd_first;
 +	if (owd_first + shown > owd_nvis)
 +	{
 +		owd_first = owd_nvis - shown < 0 ? 0 : owd_nvis - shown;
@@ -18357,14 +18471,39 @@ index 0000000..3733777
 +	owd_box_w = w;
 +	owd_rows = shown;
 +
++	owd_pfeil_y[0] = owd_pfeil_y[1] = 0;
 +	if (mehr)
 +	{
++		// v2.64c: two arrows to click, right beside the list, at its upper and lower end
++		owd_pfeil_y[0] = owd_row_y[0];
++		owd_pfeil_y[1] = owd_row_y[shown] - OWD_PFEIL;
++		const int drauf = OWD_PfeilUnter();
++		for (int k = 0; k < 2; k++)
++		{
++			const bool geht = k ? owd_first + shown < owd_nvis : owd_first > 0;
++			const float px = x + w + 3.0f, py = owd_pfeil_y[k];
++			const vec4_t matt = { 0.4f, 0.4f, 0.4f, 0.6f };
++			OWHUD_Feld(px, py, OWD_PFEIL, OWD_PFEIL, 2.0f, geht && drauf == (k ? 1 : -1) ? sel_bg : bg, geht ? border : matt);
++			for (int z = 0; z < 6; z++)
++			{
++				const float breit = 1.6f * static_cast<float>(k ? 6 - z : z + 1);
++				CG_FillRect(px + OWD_PFEIL * 0.5f - breit * 0.5f, py + 4.5f + z, breit, 1.0f, geht ? gold : matt);
++			}
++		}
++		// where the visible part of the list is
++		const float bahn = owd_pfeil_y[1] - owd_pfeil_y[0] - OWD_PFEIL - 4.0f;
++		if (bahn > 12.0f)
++		{
++			const float by = owd_pfeil_y[0] + OWD_PFEIL + 2.0f, bh = bahn * shown / owd_nvis;
++			CG_FillRect(x + w + 9.5f, by, 2.0f, bahn, bg);
++			CG_FillRect(x + w + 9.5f, by + (bahn - bh) * owd_first / (owd_nvis - shown), 2.0f, bh, gold);
++		}
 +		// more answers than on screen: say so, else nobody finds the last one
-+		const char* mt = va("%s %d von %d %s", owd_first > 0 ? "<" : " ", owd_sel + 1, owd_nvis, owd_first + shown < owd_nvis ? "mehr: S >" : "");
++		const char* mt = va("%d von %d   Mausrad, S oder Pfeil: mehr", owd_sel + 1, owd_nvis);
 +		cgi_R_Font_DrawString(static_cast<int>(x + 12), static_cast<int>(y + h - 12), mt, gold, font, -1, scale * 0.8f);
 +	}
 +	const char* help = seg_wait ? va("Klick / Benutzen: weiter (%d/%d)    X / Springen: schliessen", owd_seg + 1, owd_nseg)
-+		: "Klick / Benutzen: antworten    X / Springen: schliessen";
++		: mehr ? "X / Springen: schliessen" : "Klick / Benutzen: antworten    X / Springen: schliessen";
 +	const int hw = cgi_R_Font_StrLenPixels(help, font, scale * 0.7f);
 +	cgi_R_Font_DrawString(static_cast<int>(x + w - 10 - hw), static_cast<int>(y + h - 11), help, grey, font, -1,
 +		scale * 0.7f);
@@ -18381,6 +18520,27 @@ index 0000000..3733777
 +		const float len = r < 9 ? static_cast<float>(r + 1) : static_cast<float>(12 - r);
 +		CG_FillRect(owd_cur_x, owd_cur_y + r, len, 1, gold);
 +	}
++}
++
++// v2.64c, cgame: the mouse wheel (weapnext, weapprev) and the number keys (weapon N) belong to an open box. true = taken
++bool OW_DialogRad(const int richtung)
++{
++	if (!owd_active)
++	{
++		return false;
++	}
++	owd_rad = richtung;
++	return true;
++}
++
++bool OW_DialogZahl(const int n)
++{
++	if (!owd_active)
++	{
++		return false;
++	}
++	owd_zahl = owd_journal ? 0 : n;
++	return true;
 +}
 +
 +// v2.32: readable name of this map, for the nemesis chronicle (g_openworld.cpp)
