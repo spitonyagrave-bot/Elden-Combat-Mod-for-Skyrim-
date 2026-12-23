@@ -96,3 +96,9 @@ Nur angehaengt, nichts oben geaendert. Plan, noch nicht gebaut.
 - Kreislauf: Tagespunkte, Rang, eigene Mission, Zuhause mit Leuten, die sich erinnern.
 - Je Rolle ein Mensch oder Druck: Ordan und die Kinder im Tempel (Jedi), Nima und der Verdacht (Exil), vier Brueder (Klon), Schulden und Akten (Jaeger), der Meister (Sith).
 - Naechstes: die drei Whiteboards. Joels neue Notiz hat Vorrang.
+
+## STAND 23.12. v2.65 Laeden, Dienste, Gegenstaende
+- Vision: Credits bedeuten etwas. Wer hinter dem Tresen steht, merkt sich, ob du feilschst, zahlst oder stiehlst, und am Sabacc-Tisch hilft dir kein Lichtschwert.
+- Kreislauf: Fracht oder Arena bringt Geld, Lehrer, Schiff und Werkbank kosten es, und wer unterwegs faellt, zahlt mit.
+- Dienste stecken zuerst in Leuten, die schon dastehen. Keine Marktstaende voller neuer Figuren.
+- Naechstes: Paket 4 (Reisen, Kopfgeld, Funk), gebaut nach dem Level-Rezept. Joels neue Notiz hat Vorrang.
