@@ -102,3 +102,9 @@ Nur angehaengt, nichts oben geaendert. Plan, noch nicht gebaut.
 - Kreislauf: Fracht oder Arena bringt Geld, Lehrer, Schiff und Werkbank kosten es, und wer unterwegs faellt, zahlt mit.
 - Dienste stecken zuerst in Leuten, die schon dastehen. Keine Marktstaende voller neuer Figuren.
 - Naechstes: Paket 4 (Reisen, Kopfgeld, Funk), gebaut nach dem Level-Rezept. Joels neue Notiz hat Vorrang.
+
+## STAND 23.12. v2.65b Force Crush und Ego-Ansicht
+- Vision: Du steckst in der Ruestung. Du siehst deine Haende arbeiten, und wenn du die Faust schliesst, hoert man es.
+- Der Crush ist kurz und hart. Der umgedrehte Kopf ist selten, damit er jedes Mal ueberrascht.
+- Iron Sight ist eine Wahl, keine Pflicht.
+- Naechstes: v2.66 Paket 4 (Reisen, Kopfgeld, Funk).
