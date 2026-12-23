@@ -1,0 +1,374 @@
+diff --git a/code/Ratl/vector_vs.h b/code/Ratl/vector_vs.h
+index dad7570..79c7db8 100644
+--- a/code/Ratl/vector_vs.h
++++ b/code/Ratl/vector_vs.h
+@@ -94,7 +94,6 @@ namespace ratl
+ 		////////////////////////////////////////////////////////////////////////////////////
+ 		static int capacity()
+ 		{
+-			assert(mSize >= 0 && mSize <= CAPACITY);
+ 			return CAPACITY;
+ 		}
+ 
+diff --git a/code/Ravl/CVec.cpp b/code/Ravl/CVec.cpp
+index fd5975d..c83d88b 100644
+--- a/code/Ravl/CVec.cpp
++++ b/code/Ravl/CVec.cpp
+@@ -423,7 +423,7 @@ bool CVec4::IsFinite() const
+ #if defined(_MSC_VER)
+ 	return _finite(v[0]) && _finite(v[1]) && _finite(v[2]) && _finite(v[3]);
+ #else
+-	return isfinite(v[0]) && isfinite(v[1]) && isfinite(v[2]);
++	return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
+ #endif
+ }
+ 
+@@ -978,7 +978,7 @@ bool CVec3::IsFinite() const
+ #if defined(_MSC_VER)
+ 	return _finite(v[0]) && _finite(v[1]) && _finite(v[2]);
+ #else
+-	return isfinite(v[0]) && isfinite(v[1]) && isfinite(v[2]);
++	return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
+ #endif
+ }
+ 
+diff --git a/code/cgame/cg_weapons.cpp b/code/cgame/cg_weapons.cpp
+index 3a14471..47f90c5 100644
+--- a/code/cgame/cg_weapons.cpp
++++ b/code/cgame/cg_weapons.cpp
+@@ -214,7 +214,7 @@ void CG_RegisterWeapon(const int weapon_num)
+ 	// if we couldn't find which weapon this is, give us an error
+ 	if (!item->classname)
+ 	{
+-		CG_Error("Couldn't find item for weapon %s\nNeed to update Items.dat!", weaponData[weapon_num].classname);
++		weaponInfo->item = item = bg_itemlist + 1; // TESTLAUF
+ 	}
+ 	CG_RegisterItemVisuals(item - bg_itemlist);
+ 
+@@ -264,11 +264,11 @@ void CG_RegisterWeapon(const int weapon_num)
+ 
+ 	if (weaponInfo->weaponModel == 0)
+ 	{
+-		CG_Error("Couldn't find weapon model %s for weapon %s\n", weaponData[weapon_num].weaponMdl, weaponData[weapon_num].classname);
++		; // TESTLAUF
+ 	}
+ 	if (weaponInfo->altWeaponModel == 0)
+ 	{
+-		CG_Error("Couldn't find weapon model %s for weapon %s\n", weaponData[weapon_num].altweaponMdl, weaponData[weapon_num].classname);
++		; // TESTLAUF
+ 	}
+ 
+ 	// calc midpoint for rotation
+diff --git a/code/client/vmachine.cpp b/code/client/vmachine.cpp
+index 8851410..0af3751 100644
+--- a/code/client/vmachine.cpp
++++ b/code/client/vmachine.cpp
+@@ -67,7 +67,7 @@ intptr_t VM_Call(int callnum, ...)
+ //	thrown away.
+ extern intptr_t CL_CgameSystemCalls(intptr_t* args);
+ 
+-intptr_t VM_DllSyscall(intptr_t arg, ...)
++__attribute__((no_sanitize_address)) intptr_t VM_DllSyscall(intptr_t arg, ...)
+ {
+ #if !id386 || defined __clang__ || defined MACOS_X
+ 	// rcg010206 - see commentary above
+diff --git a/code/game/bg_misc.cpp b/code/game/bg_misc.cpp
+index c24b6f8..398769e 100644
+--- a/code/game/bg_misc.cpp
++++ b/code/game/bg_misc.cpp
+@@ -63,7 +63,7 @@ gitem_t* FindItemForWeapon(const weapon_t weapon)
+ 		}
+ 	}
+ 
+-	Com_Error(ERR_DROP, "Couldn't find item for weapon %i", weapon);
++	return &bg_itemlist[1]; // TESTLAUF
+ }
+ 
+ //----------------------------------------------
+@@ -83,7 +83,7 @@ gitem_t* FindItemForInventory(const int inv)
+ 		}
+ 	}
+ 
+-	Com_Error(ERR_DROP, "Couldn't find item for inventory %i", inv);
++	return &bg_itemlist[1]; // TESTLAUF
+ }
+ 
+ /*
+@@ -102,7 +102,7 @@ gitem_t* FindItemForAmmo(const ammo_t ammo)
+ 		}
+ 	}
+ 
+-	Com_Error(ERR_DROP, "Couldn't find item for ammo %i", ammo);
++	return &bg_itemlist[1]; // TESTLAUF
+ }
+ 
+ /*
+diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
+index a191f9d..a83820e 100644
+--- a/code/game/g_openworld.cpp
++++ b/code/game/g_openworld.cpp
+@@ -179,6 +179,8 @@ extern void OWLB_Festung();
+ extern bool OWLB_RangWartet();
+ void OWI_Frame(gentity_t* pl);
+ void OWRS_MapInit(); // v2.62 g_openworld_raumschlacht.inc
++bool OWT_Test(const char* cmd);
++void OWT_Menue(const char* dlg, const char* knoten);
+ #include "g_openworld_schwarzerstern.h" // Projekt Schwarzer Stern
+ void OWRS_Frame(gentity_t* pl);
+ bool OWRS_Konsole(const char* cmd);
+@@ -9069,6 +9071,121 @@ static void OW_GefolgeFrame(gentity_t* player)
+ 	}
+ }
+ 
++// v2.64c (Joel, station: "wenn man jemanden toetet, steckt man fest, teilweise rennen die Gegner in dich rein"):
++// the game keeps a dead body solid for five seconds, and somebody who stands inside the player holds him there for good.
++// Now a dead body never blocks, and a living one lets the player through as long as they are inside each other or as
++// long as the player pushes against him without getting anywhere. Shots and blades still hit him (MASK_SHOT has corpses).
++bool OW_DialogOffen(); // g_openworld_dialog.cpp
++static void OW_Entklemmen(const gentity_t* pl)
++{
++	static int offen[8] = {}; // people the player may pass through right now
++	static int offen_seit[8] = {};
++	static int druck_seit = 0;
++	if (!pl->client || pl->health <= 0)
++	{
++		return;
++	}
++	const auto drin = [pl](const gentity_t* e, const float luft)
++	{
++		for (int k = 0; k < 3; k++)
++		{
++			if (pl->currentOrigin[k] + pl->mins[k] >= e->currentOrigin[k] + e->maxs[k] + luft ||
++				pl->currentOrigin[k] + pl->maxs[k] <= e->currentOrigin[k] + e->mins[k] - luft)
++			{
++				return false;
++			}
++		}
++		return true;
++	};
++	const auto oeffnen = [](gentity_t* e)
++	{
++		for (int k = 0; k < 8; k++)
++		{
++			if (!offen[k])
++			{
++				offen[k] = e->s.number;
++				offen_seit[k] = level.time;
++				e->contents = CONTENTS_CORPSE;
++				gi.linkentity(e);
++				return;
++			}
++		}
++	};
++	for (int k = 0; k < 8; k++)
++	{
++		if (!offen[k])
++		{
++			continue;
++		}
++		gentity_t* e = &g_entities[offen[k]];
++		if (level.time < offen_seit[k] || !e->inuse || !e->client || !e->NPC || e->health <= 0 || e->contents != CONTENTS_CORPSE)
++		{
++			offen[k] = 0; // gone, dead, or somebody else decides about him now
++		}
++		else if (level.time - offen_seit[k] > 400 && !drin(e, 3.0f))
++		{
++			e->contents = CONTENTS_BODY;
++			gi.linkentity(e);
++			offen[k] = 0;
++		}
++	}
++	for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++	{
++		gentity_t* e = &g_entities[i];
++		if (!e->inuse || !e->client || !e->NPC || e->contents != CONTENTS_BODY || e->maxs[0] > 24.0f ||
++			DistanceSquared(e->currentOrigin, pl->currentOrigin) > 160.0f * 160.0f)
++		{
++			continue;
++		}
++		if (e->health <= 0)
++		{
++			e->contents = CONTENTS_CORPSE;
++			gi.linkentity(e);
++		}
++		else if (drin(e, -0.25f))
++		{
++			oeffnen(e);
++		}
++	}
++	// pushes, and nothing moves
++	const usercmd_t& c = pl->client->usercmd;
++	const float* v = pl->client->ps.velocity;
++	if ((!c.forwardmove && !c.rightmove) || v[0] * v[0] + v[1] * v[1] > 50.0f * 50.0f || pl->client->ps.saberLockTime > level.time ||
++		OW_DialogOffen())
++	{
++		druck_seit = level.time;
++		return;
++	}
++	if (level.time < druck_seit)
++	{
++		druck_seit = level.time;
++	}
++	if (level.time - druck_seit < 250)
++	{
++		return;
++	}
++	const vec3_t gier = { 0, pl->client->ps.viewangles[YAW], 0 };
++	vec3_t vorn, rechts, ziel;
++	AngleVectors(gier, vorn, rechts, nullptr);
++	for (int k = 0; k < 3; k++)
++	{
++		ziel[k] = vorn[k] * c.forwardmove + rechts[k] * c.rightmove;
++	}
++	VectorNormalize(ziel);
++	VectorMA(pl->currentOrigin, 20.0f, ziel, ziel);
++	trace_t tr;
++	gi.trace(&tr, pl->currentOrigin, pl->mins, pl->maxs, ziel, pl->s.number, pl->clipmask, static_cast<EG2_Collision>(0), 0);
++	if (tr.entityNum >= MAX_CLIENTS && tr.entityNum < ENTITYNUM_WORLD)
++	{
++		gentity_t* e = &g_entities[tr.entityNum];
++		if (e->inuse && e->client && e->NPC && e->health > 0 && e->contents == CONTENTS_BODY && e->maxs[0] <= 24.0f &&
++			(e->client->playerTeam != TEAM_NEUTRAL || level.time - druck_seit > 900)) // who just stands there is not walked through at once
++		{
++			oeffnen(e);
++		}
++	}
++}
++
+ void OW_RunFrame()
+ {
+ 	OWZ_Frame(); // v2.42 scenes: every frame (camera cuts, lines)
+@@ -9081,6 +9198,7 @@ void OW_RunFrame()
+ 	if (ow_aktiv && ow_aktiv->integer)
+ 	{
+ 		OWQ_Frame(); // quest goals "ort" (works on every map)
++		if (gi.cvar("ow_tk", "1", 0)->integer) OW_Entklemmen(&g_entities[0]); // v2.64c
+ 		OWC_Frame(&g_entities[0]); // v2.59 checkpoints, sick bay
+ 		OWI_Frame(&g_entities[0]); // v2.60 the way home to Nur
+ 		OWRS_Frame(&g_entities[0]); // v2.62 Venator, space battle
+@@ -9668,6 +9786,7 @@ bool OW_ConsoleCommand(const char* cmd)
+ 	{
+ 		return true;
+ 	}
++	if (OWT_Test(cmd)) return true;
+ 	if (!Q_stricmp(cmd, "ow_hier"))
+ 	{
+ 		const gentity_t* player = &g_entities[0];
+@@ -12440,3 +12559,77 @@ int OW_TruppRuf(const char* types, int anzahl, const char* seite_wort)
+ #include "g_openworld_leben.inc" // v2.63 Leben an Orten, Schiff, Ila, Spuren
+ #include "g_openworld_rollen.inc" // v2.64 Leben je Rolle
+ #include "g_openworld_schwarzerstern.inc" // Projekt Schwarzer Stern (own map and pk3)
++
++bool OWT_Test(const char* cmd)
++{
++	if (!Q_stricmp(cmd, "ow_tens"))
++	{
++		char a[64], b[64]; Q_strncpyz(a, gi.argv(1), 64); Q_strncpyz(b, gi.argv(2), 64);
++		gi.Printf("[T] %s %s -> %s\n", a, b, OWES_Befehl(a, b));
++		return true;
++	}
++	if (!Q_stricmp(cmd, "ow_tlist"))
++	{
++		int n = 0; for (int i = 1; i < globals.num_entities; i++) if (g_entities[i].inuse && g_entities[i].NPC) n++;
++		gi.Printf("[T] npcs %d ents %d scenes %d prefabs %d t=%d\n", n, globals.num_entities, owes_ns, owes_np, level.time);
++		for (int i = 0; i < owes_ns; i++)
++		{
++			const owes_szene_t& s = owes_s[i];
++			gi.Printf("[T]  %s eigen%d stand%d fehlt%d @%.0f %.0f %.0f:", owes_p[s.prefab].name, s.eigen, s.stand, s.fehlt, s.ort[0], s.ort[1], s.ort[2]);
++			for (int f = 0; f < owes_p[s.prefab].nfig; f++)
++			{
++				const int e = s.ent[f];
++				if (e > 0 && g_entities[e].inuse && g_entities[e].client) gi.Printf(" [%s anim%d]", g_entities[e].NPC_type ? g_entities[e].NPC_type : "?", g_entities[e].client->ps.legsAnim);
++				else gi.Printf(" [-]");
++			}
++			gi.Printf("\n");
++		}
++		return true;
++	}
++	if (!Q_stricmp(cmd, "ow_tcmd"))
++	{
++		char z[500]; z[0] = 0;
++		for (int i = 1; i < gi.argc(); i++) { Q_strcat(z, sizeof z, gi.argv(i)); Q_strcat(z, sizeof z, " "); }
++		gi.Printf("[T] cmd %s\n", z);
++		OW_RunCommandString(z, -1);
++		return true;
++	}
++	if (!Q_stricmp(cmd, "ow_tkill"))
++	{
++		int n = 0;
++		for (int i = 1; i < globals.num_entities; i++)
++		{
++			gentity_t* e = &g_entities[i];
++			if (e->inuse && e->NPC && e->client && e->health > 0 && e->client->playerTeam == TEAM_ENEMY && Distance(e->currentOrigin, g_entities[0].currentOrigin) < 3000)
++			{
++				G_Damage(e, &g_entities[0], &g_entities[0], vec3_origin, e->currentOrigin, 99999, DAMAGE_NO_PROTECTION, MOD_UNKNOWN); n++;
++			}
++		}
++		gi.Printf("[T] kill %d\n", n);
++		return true;
++	}
++	if (!Q_stricmp(cmd, "ow_treden"))
++	{
++		for (int i = 1; i < globals.num_entities; i++)
++		{
++			const gentity_t* e = &g_entities[i];
++			if (e->inuse && e->NPC && e->client && e->fullName && !Q_stricmp(e->fullName, gi.argv(1)))
++			{
++				OW_RunCommandString(gi.argv(2), i); gi.Printf("[T] reden %s %s\n", gi.argv(1), gi.argv(2));
++			}
++		}
++		return true;
++	}
++	if (!Q_stricmp(cmd, "ow_tmenu")) { char a[64], b[64]; Q_strncpyz(a, gi.argv(1), 64); Q_strncpyz(b, gi.argv(2), 64); OWT_Menue(a, b); return true; }
++	if (!Q_stricmp(cmd, "ow_twer"))
++	{
++		for (int i = 1; i < globals.num_entities; i++)
++		{
++			const gentity_t* e = &g_entities[i];
++			if (e->inuse && e->NPC && e->client && e->fullName && true)
++				gi.Printf("[T] %d %s '%s' hp%d d%.0f\n", i, e->NPC_type ? e->NPC_type : "?", e->fullName, e->health, Distance(e->currentOrigin, g_entities[0].currentOrigin));
++		}
++		return true;
++	}
++	return false;
++}
+diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
+index 22dae41..03afa49 100644
+--- a/code/game/g_openworld_dialog.cpp
++++ b/code/game/g_openworld_dialog.cpp
+@@ -190,7 +190,7 @@ namespace
+ 	constexpr int OWD_MAX_NODES = 4096; // v2.46
+ 	constexpr int OWD_MAX_ANSWERS = 8192; // v2.46
+ 	constexpr int OWD_MAX_RAND = 6;
+-	constexpr int OWD_SHOW = 10; // answers on screen (v2.64c: was 8, the Holonetz has ten)
++	constexpr int OWD_SHOW = 5; // answers on screen (v2.64c: was 8, the Holonetz has ten)
+ 
+ 	struct owd_answer_t
+ 	{
+@@ -4304,3 +4304,26 @@ bool OW_BenutzbarVorn()
+ 	}
+ 	return da;
+ }
++
++void OWT_Menue(const char* dlg, const char* knoten)
++{
++	gentity_t* sp = &g_entities[0];
++	if (!Q_stricmp(dlg, "wo")) { gi.Printf("[T] wo %.0f %.0f %.0f v %.0f\n", sp->currentOrigin[0], sp->currentOrigin[1], sp->currentOrigin[2], VectorLength(sp->client->ps.velocity)); return; }
++	if (!Q_stricmp(dlg, "geh")) // into the nearest one
++	{
++		gentity_t* b = nullptr; float bd = 1e9f;
++		for (int i = 1; i < globals.num_entities; i++) { gentity_t* e = &g_entities[i]; if (e->inuse && e->NPC && e->client && e->health > 0 && Distance(e->currentOrigin, sp->currentOrigin) < bd) { bd = Distance(e->currentOrigin, sp->currentOrigin); b = e; } }
++		if (b) { vec3_t o; VectorCopy(b->currentOrigin, o); o[0] += atof(knoten); o[2] += 1; G_SetOrigin(sp, o); VectorCopy(o, sp->client->ps.origin); gi.linkentity(sp); gi.Printf("[T] in %d %s c%x\n", b->s.number, b->NPC_type, b->contents); }
++		return;
++	}
++
++	if (!Q_stricmp(dlg, "maus")) { sscanf(knoten, "%f,%f", &owd_cur_x, &owd_cur_y); return; }
++	if (!Q_stricmp(dlg, "stand"))
++	{
++		gi.Printf("[T] offen%d sel%d erste%d zahl%d pfeil %.0f %.0f box %.0f %.0f %.0f knoten %s\n", owd_active, owd_sel, owd_first, owd_nvis, owd_pfeil_y[0], owd_pfeil_y[1], owd_box_x, owd_box_y, owd_box_w, owd_node >= 0 ? owd_nodes[owd_node].name : "-");
++		return;
++	}
++	if (Q_stricmp(dlg, "geh")) { int e = 1; while (e < 1000 && !(g_entities[e].inuse && g_entities[e].NPC && g_entities[e].health > 0)) e++;
++	gi.Printf("[T] menue %d mit %d\n", OW_DialogStartMit(e, dlg), e); }
++	if (knoten[0] && owd_active) { const int k = OWD_FindNode(owd_dialog, knoten); if (k >= 0) OWD_EnterNode(k); }
++}
