@@ -90,3 +90,9 @@ Nur angehaengt, nichts oben geaendert. Plan, noch nicht gebaut.
 - Vision: Ein Ort, den es auf keiner Karte gibt. Dunkel, wenige starke Lichter, jeder Raum erzaehlt, wer hier gerade noch sass. Und alles, was der Mod schon kann, greift hier ineinander.
 - Drei Wege (schleichen, reden, kaempfen), und die Welt draussen merkt sich, was du getan hast.
 - Naechstes: Joels Eindruck. Danach entscheiden, ob weitere eigene Karten so gebaut werden.
+
+## STAND 23.12. v2.64 Leben je Rolle
+- Vision: Du wachst auf, und dein Tag gehoert deiner Rolle. Morgen, Mittag, Abend und Nacht haben je etwas zu tun, das nur zu dir passt, und jemand merkt, ob du es getan hast.
+- Kreislauf: Tagespunkte, Rang, eigene Mission, Zuhause mit Leuten, die sich erinnern.
+- Je Rolle ein Mensch oder Druck: Ordan und die Kinder im Tempel (Jedi), Nima und der Verdacht (Exil), vier Brueder (Klon), Schulden und Akten (Jaeger), der Meister (Sith).
+- Naechstes: die drei Whiteboards. Joels neue Notiz hat Vorrang.
