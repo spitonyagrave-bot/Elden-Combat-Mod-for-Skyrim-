@@ -738,10 +738,10 @@ index 88dfa63..46ee019 100644
  	else if (Q_stricmp(cmd, "reload") == 0)
  	{
 diff --git a/code/game/g_combat.cpp b/code/game/g_combat.cpp
-index 2c2d5e2..f366f7d 100644
+index 2c2d5e2..c5065c4 100644
 --- a/code/game/g_combat.cpp
 +++ b/code/game/g_combat.cpp
-@@ -7982,6 +7982,16 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const
+@@ -7982,6 +7982,18 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const
  	{
  		return; // targ is used unchecked below (targ->takedamage)
  	}
@@ -750,6 +750,8 @@ index 2c2d5e2..f366f7d 100644
 +		extern int OWMP_Schaden(gentity_t * t, gentity_t * a, int dmg, int m);
 +		const int vorher = damage;
 +		damage = OWMP_Schaden(targ, attacker, damage, mod);
++		extern int OWX_Schaden(gentity_t* targ, gentity_t* attacker, int damage, int mod);
++		damage = OWX_Schaden(targ, attacker, damage, mod); // Projekt Schwarzer Stern
 +		if (vorher > 0 && damage <= 0)
 +		{
 +			return; // a spirit of a trial (only the power breaks it), Spiegelschild
@@ -758,7 +760,7 @@ index 2c2d5e2..f366f7d 100644
  
  	if (targ->client && targ->client->ps.repulseChargeStart && mod != MOD_TRIGGER_HURT && mod != MOD_SUICIDE
  		&& mod != MOD_CRUSH)
-@@ -8766,6 +8776,11 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const
+@@ -8766,6 +8778,11 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const
  	}
  
  	take = damage;
@@ -770,7 +772,7 @@ index 2c2d5e2..f366f7d 100644
  
  	//FIXME: Do not use this method of difficulty changing
  	// Scale the amount of damage given to the player based on the skill setting
-@@ -9336,6 +9351,53 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const
+@@ -9336,6 +9353,54 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const
  		G_SetOnFire(targ, attacker);
  	}
  
@@ -790,7 +792,8 @@ index 2c2d5e2..f366f7d 100644
 +	{
 +		extern bool OWC_Aktiv();
 +		extern bool OWC_Toedlich(gentity_t* targ, gentity_t* attacker, int mod);
-+		if (OWC_Aktiv())
++		extern bool OWX_Toedlich(const gentity_t* targ, int take);
++		if (OWC_Aktiv() || OWX_Toedlich(targ, take))
 +		{
 +			take = 0;
 +		}
@@ -848,10 +851,10 @@ index a9fa1dd..a59b19d 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..a33286e
+index 0000000..f9739b6
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,12341 @@
+@@ -0,0 +1,12355 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -1030,6 +1033,7 @@ index 0000000..a33286e
 +extern bool OWLB_RangWartet();
 +void OWI_Frame(gentity_t* pl);
 +void OWRS_MapInit(); // v2.62 g_openworld_raumschlacht.inc
++#include "g_openworld_schwarzerstern.h" // Projekt Schwarzer Stern
 +void OWRS_Frame(gentity_t* pl);
 +bool OWRS_Konsole(const char* cmd);
 +bool OWI_FremdMission();
@@ -8286,6 +8290,7 @@ index 0000000..a33286e
 +	OWC_MapInit(); // v2.59: the doctor, if he wakes up here
 +	OWI_MapInit(); // v2.60: the fortress of the Inquisitors
 +	OWRS_MapInit(); // v2.62: Venator, space battle, Moff
++	OWX_MapInit(); // Projekt Schwarzer Stern: its map, or its people on the other maps
 +	OW_NpcListeSchreiben(false); // v2.47: openworld/npc_liste.txt once
 +	for (int& st : ow_syn_start_early)
 +	{
@@ -9919,11 +9924,18 @@ index 0000000..a33286e
 +		OWC_Frame(&g_entities[0]); // v2.59 checkpoints, sick bay
 +		OWI_Frame(&g_entities[0]); // v2.60 the way home to Nur
 +		OWRS_Frame(&g_entities[0]); // v2.62 Venator, space battle
++		OWX_Frame(&g_entities[0]); // Projekt Schwarzer Stern
 +		OWMP_Frame(&g_entities[0]); // v2.51 Macht-Pruefungen + abilities (self-throttled)
 +		OWGR_Frame(&g_entities[0]); // v2.61 tombs: echoes, riddle, duel with the spirit, holocron (self-throttled)
 +		OWR_Frame(&g_entities[0]); // v2.52 Welt-Regisseur: Vorrang, Ruhefenster, Haken, Folgezeile (self-throttled)
 +		OWSK_Frame(); // v2.54 Sternkarte v29: hooks, marks, wanted line for the galaxy map (self-throttled)
-+		if (!OWMP_Aktiv()) // v2.51: on a trial map you are alone (no world scenes, apprentice, reactions)
++		if (OWX_Hier())
++		{
++			OW_GefolgeFrame(&g_entities[0]); // the station has its own director; only the people with him come along
++			OWSch_Frame(&g_entities[0]);
++			OWCR_Frame(&g_entities[0]);
++		}
++		else if (!OWMP_Aktiv()) // v2.51: on a trial map you are alone (no world scenes, apprentice, reactions)
 +		{
 +			OWLD_Frame(&g_entities[0]); // v2.53 landing (ship + camera), landing guards, turf voices, heat
 +			OWU_Frame(&g_entities[0]); // v2.58: the clock
@@ -9971,12 +9983,12 @@ index 0000000..a33286e
 +				OW_GearTick(); // v2.40e
 +			}
 +		}
-+		if ((ow_num_types <= 0 || ow_num_spots <= 0) && OW_KlonkriegsRegel())
++		if ((ow_num_types <= 0 || ow_num_spots <= 0) && !OWX_Hier() && OW_KlonkriegsRegel())
 +		{
 +			OW_EntferneThink(); // v2.40: also on maps without our lists (mission maps): no stormtroopers before Order 66
 +		}
 +	}
-+	if (!ow_aktiv || !ow_aktiv->integer || ow_num_types <= 0 || ow_num_spots <= 0 || OWMP_Aktiv())
++	if (!ow_aktiv || !ow_aktiv->integer || ow_num_types <= 0 || ow_num_spots <= 0 || OWMP_Aktiv() || OWX_Hier())
 +	{
 +		return; // v2.51: no life on a trial map
 +	}
@@ -10466,6 +10478,10 @@ index 0000000..a33286e
 +		return true;
 +	}
 +	if (OWF_Konsole(cmd))
++	{
++		return true;
++	}
++	if (OWX_Konsole(cmd)) // ow_stern
 +	{
 +		return true;
 +	}
@@ -13193,6 +13209,7 @@ index 0000000..a33286e
 +#include "g_openworld_crew.inc" // v2.61 die Crew auf der YT-2000
 +#include "g_openworld_raumschlacht.inc" // v2.62 Venator, Bruecke, Raumschlacht, Moff
 +#include "g_openworld_gespraech.inc" // v2.62b kleine Gespraeche ueber den Koepfen
++#include "g_openworld_schwarzerstern.inc" // Projekt Schwarzer Stern (own map and pk3)
 diff --git a/code/game/g_openworld_bacta.inc b/code/game/g_openworld_bacta.inc
 new file mode 100644
 index 0000000..d9faba4
@@ -14254,10 +14271,10 @@ index 0000000..9164998
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..bb0a012
+index 0000000..13cd567
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,3985 @@
+@@ -0,0 +1,4013 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -14409,6 +14426,7 @@ index 0000000..bb0a012
 +int OWU_Gesamt();
 +bool OW_KarteLeer(); // v2.62b g_openworld_gespraech.inc
 +bool OWGR_Kompass(vec3_t out, char* name, int groesse);
++#include "g_openworld_schwarzerstern.h"
 +void OWF_Befehl(const char* w2, const char* w3); // g_openworld_film.inc (v2.49)
 +void OWF_Draw();
 +void OW_Holonetz(const char* text);
@@ -14744,6 +14762,16 @@ index 0000000..bb0a012
 +		return !Q_stricmp(Q_stricmpn(rolle, "figur ", 6) ? rolle : rolle + 6, wort);
 +	}
 +
++	constexpr const char* OWD_STERN = "openworld/dialoge_stern.txt"; // Projekt Schwarzer Stern (own pk3)
++
++	// both files with "einfuegen" lines, one after the other
++	template <typename F>
++	bool OWD_Zusatz(F fn)
++	{
++		const bool a = OWD_Datei(OWD_STERN, fn); // first, so that its line stands on top of the menu
++		return OWD_Datei(OWD_ZWEITE, fn) || a;
++	}
++
 +	void OWD_Einfuegen()
 +	{
 +		if (!owd_l_dlg || !owd_l_node)
@@ -14752,7 +14780,7 @@ index 0000000..bb0a012
 +		}
 +		const char* rolle = owd_l_dlg->roles;
 +		const char* knoten = owd_l_node->name;
-+		OWD_Datei(OWD_ZWEITE, [&](char* line)
++		OWD_Zusatz([&](char* line)
 +		{
 +			char w[2][64];
 +			int ab = 0;
@@ -14777,7 +14805,7 @@ index 0000000..bb0a012
 +		bool ersatz[16] = {};
 +		int nz = 0;
 +		bool stumm = false; // the lines of a replaced screen
-+		OWD_Datei(OWD_ZWEITE, [&](char* line)
++		OWD_Zusatz([&](char* line)
 +		{
 +			// v2.59: "ersetzen DIALOG KNOTEN" = the screen's own lines are left out, only the inserted ones count
 +			char w[2][64];
@@ -14838,7 +14866,7 @@ index 0000000..bb0a012
 +		fertig();
 +		owd_l_dlg = nullptr;
 +		owd_l_node = nullptr;
-+		OWD_Datei(OWD_ZWEITE, [](char* line)
++		OWD_Zusatz([](char* line)
 +		{
 +			if (Q_stricmpn(line, "einfuegen ", 10) && Q_stricmpn(line, "ersetzen ", 9))
 +			{
@@ -15072,6 +15100,10 @@ index 0000000..bb0a012
 +					{
 +						r = OWI_Check(arg); // v2.60: "braucht festung wartet|an|aus"
 +					}
++					else if (!Q_stricmp(what, "stern"))
++					{
++						r = OWX_Check(arg); // Projekt Schwarzer Stern
++					}
 +					else if (!Q_stricmp(what, "flug"))
 +					{
 +						r = OWRS_Check(arg); // v2.62: frei, laeuft, moff, siege, verluste
@@ -15298,6 +15330,10 @@ index 0000000..bb0a012
 +				{
 +					OWD_Feedback(r);
 +				}
++			}
++			else if (!Q_stricmp(w1, "stern"))
++			{
++				OWX_Befehl(w2, npc_num); // Projekt Schwarzer Stern
 +			}
 +			else if (OWRS_Befehl(w1, w2))
 +			{
@@ -16054,6 +16090,11 @@ index 0000000..bb0a012
 +			{
 +				return OW_DialogStartMit(tr.entityNum, mp);
 +			}
++			const char* stern = OWX_DialogName(tr.entityNum); // Projekt Schwarzer Stern
++			if (stern && npc->health > 0)
++			{
++				return OW_DialogStartMit(tr.entityNum, stern);
++			}
 +			const char* ens = OWES_DialogName(tr.entityNum); // v2.57: someone in a silent scene
 +			if (ens && npc->health > 0 && npc->enemy != player)
 +			{
@@ -16498,6 +16539,7 @@ index 0000000..bb0a012
 +}
 +
 +#include "g_openworld_hud.inc" // v2.59 HUD nach Joels Entwuerfen (klein)
++#include "g_openworld_schwarzerstern_hud.inc" // Projekt Schwarzer Stern
 +
 +static bool owd_eat_buttons = false; // after a dialogue: the click that closed it must not punch or swing
 +
@@ -17284,6 +17326,7 @@ index 0000000..bb0a012
 +		OWL_UseFrame(buttons, owd_active); // v2.39 terminals and charges of the mission level (hold Use)
 +		extern void OWMP_Input(int buttons, int upmove, bool blocked);
 +		OWMP_Input(buttons, ucmd->upmove, owd_active); // v2.51 altars (hold Use), meditation (kneel still)
++		OWX_Input(buttons, owd_active); // Projekt Schwarzer Stern: consoles, cells, lift (hold Use)
 +	}
 +	const int fwd = ucmd->forwardmove > 64 ? 1 : ucmd->forwardmove < -64 ? -1 : 0;
 +	const int up = ucmd->upmove > 64 ? 1 : 0;
@@ -17683,6 +17726,7 @@ index 0000000..bb0a012
 +void OW_DrawDialog()
 +{
 +	OW_DrawSzene(); // v2.42 subtitles of a live scene
++	OWXH_Zeichnen(); // Projekt Schwarzer Stern
 +	if (!(owd_active && owd_journal))
 +	{
 +		OW_FeedDraw();
@@ -17724,7 +17768,8 @@ index 0000000..bb0a012
 +		{
 +			OWHUD_Echo(mp, echo); // v2.62b: in a tomb the Force leads you, not the quest marker
 +		}
-+		else if (!OWMP_Aktiv() && !(owd_active && owd_journal) && pl->client && OWQ_Marker(mp, here, mt, kopf))
++		else if (!OWMP_Aktiv() && !(owd_active && owd_journal) && pl->client &&
++			(OWX_Marker(mp, here, mt) || (!OWX_Hier() && OWQ_Marker(mp, here, mt, kopf))))
 +		{
 +			// bounty tracker: beeps faster the closer the target is
 +			static int next_beep = 0;
@@ -18239,7 +18284,7 @@ index 0000000..bb0a012
 +		const gentity_t* e = &g_entities[n];
 +		da = e->health > 0 && e->enemy != pl && e->client->playerTeam != TEAM_ENEMY && !pl->enemy &&
 +			(OW_NpcRoleName(n) || OWW_DialogName(n) || OWES_DialogName(n) || OWCR_DialogName(n) || OWSch_DialogName(n));
-+		da = da || OWMP_DialogName(n);
++		da = da || OWMP_DialogName(n) || OWX_DialogName(n);
 +	}
 +	return da;
 +}
@@ -22548,7 +22593,7 @@ index 0000000..9c74c60
 +}
 diff --git a/code/game/g_openworld_gespraech.inc b/code/game/g_openworld_gespraech.inc
 new file mode 100644
-index 0000000..73c275c
+index 0000000..d6b553e
 --- /dev/null
 +++ b/code/game/g_openworld_gespraech.inc
 @@ -0,0 +1,828 @@
@@ -23268,7 +23313,7 @@ index 0000000..73c275c
 +// ======================================================================
 +bool OW_KarteLeer() // no open world here (story maps, menus): the messages of the base game stay as they are
 +{
-+	return !ow_aktiv || !ow_aktiv->integer || (ow_num_types <= 0 && !OWMP_Aktiv() && !OWL_Laeuft());
++	return !ow_aktiv || !ow_aktiv->integer || (ow_num_types <= 0 && !OWMP_Aktiv() && !OWL_Laeuft() && !OWX_Hier());
 +}
 +
 +// v2.62b: the echo or the spirit of the tomb you stand in, for its own compass
@@ -44980,6 +45025,3292 @@ index 0000000..078f5dd
 +	}
 +	OWSch_Befehl(w, gi.argc() > 2 ? gi.argv(2) : "", -1);
 +	return true;
++}
+diff --git a/code/game/g_openworld_schwarzerstern.h b/code/game/g_openworld_schwarzerstern.h
+new file mode 100644
+index 0000000..9621b2f
+--- /dev/null
++++ b/code/game/g_openworld_schwarzerstern.h
+@@ -0,0 +1,35 @@
++// what the HUD of "Projekt Schwarzer Stern" shows (filled by g_openworld_schwarzerstern.inc, drawn by ..._hud.inc)
++#pragma once
++
++struct owx_hud_t
++{
++	bool an, film, wachsam;
++	float verdacht;      // 0..1, highest guard
++	int alarm;           // 0 calm, 1 search, 2 alarm
++	int tarn;            // 0 none, 1 pass, 2 uniform
++	char punkt[96];      // what Use does here
++	float fortschritt;   // 0..1 of holding it
++	float boss;          // 0..1
++	int phase, pylone;
++	int uhr;             // seconds left
++	const char* stimme_wer;
++	const char* stimme;
++	int stimme_ms;
++	int ende_ms, zeit, alarme, getoetet, betaeubt, befreit, gefangene, auge, hueter, seherin, tode;
++	const char* titel;
++	int n_marken;
++	vec3_t marke[12];
++};
++
++bool OWX_Hier();
++void OWX_MapInit();
++void OWX_Frame(gentity_t* pl);
++void OWX_Input(int buttons, bool blocked);
++int OWX_Schaden(gentity_t* targ, gentity_t* attacker, int damage, int mod);
++bool OWX_Toedlich(const gentity_t* targ, int take);
++const char* OWX_DialogName(int ent);
++int OWX_Check(const char* w);
++void OWX_Befehl(const char* w, int npc);
++bool OWX_Marker(vec3_t pos, bool& here, const char*& text);
++void OWX_Hud(owx_hud_t& h);
++bool OWX_Konsole(const char* cmd);
+diff --git a/code/game/g_openworld_schwarzerstern.inc b/code/game/g_openworld_schwarzerstern.inc
+new file mode 100644
+index 0000000..f9da7ec
+--- /dev/null
++++ b/code/game/g_openworld_schwarzerstern.inc
+@@ -0,0 +1,3076 @@
++// ======================================================================
++// PROJEKT SCHWARZER STERN: one map, one story, about fifteen minutes (ow_schwarzerstern.bsp, own pk3, can be deleted).
++// A secret station of the Inquisitors at the Maw. Talk, sneak or fight the way in, two releases for the lift, down to the
++// cell without a number, the keeper of the Eye, and a decision that the open world remembers.
++//
++// - Guards (owx_posten): neutral NPCs on short routes. They see (cone, light, distance, crouching), hear running, find
++//   stunned comrades. Suspicion 0..1; 1 = station alarm: red lights, siren, at most 3 at a time and 8 in all as help,
++//   after 18 s without contact they search, after 25 s more they calm down.
++// - Disguise: 1 = passed at the gate (public rooms), 2 = uniform (technical rooms too). A drawn weapon breaks it.
++// - Doors with a name have no touch trigger: OWX_Tueren opens them when somebody who may pass is near.
++// - The keeper: phase 1 fed by four pylons, phase 2 the floor breaks, phase 3 the shutters open and the hole pulls.
++// - Light styles of the map: 32 normal, 33 alarm, 34 the Eye, 35 the light of the hole (config strings).
++// - State of a run in ow_stern_lauf (kept in savegames); what stays: values stern_* (OWS_GetWert).
++// Included at the end of g_openworld.cpp. HUD: g_openworld_schwarzerstern_hud.inc (in g_openworld_dialog.cpp).
++// ======================================================================
++
++#include "g_openworld_schwarzerstern.h"
++extern void G_SoundAtSpot(vec3_t org, int sound_index, qboolean broadcast);
++extern void G_AddVoiceEvent(const gentity_t* self, int event, int speak_debounce_time);
++extern SavedGameJustLoaded_e g_eSavedGameJustLoaded;
++
++#define OWX_KARTE "ow_schwarzerstern"
++
++namespace
++{
++	enum { XA_ANFLUG, XA_REIN, XA_DRIN, XA_LIFT, XA_GRUND, XA_KAMPF, XA_WAHL, XA_FLUCHT, XA_ENDE, XA_HERR };
++	enum { XR_HANGAR, XR_SCHLEUSE, XR_GANG, XR_WACHE, XR_BESPR, XR_SCHACHT, XR_BRUNNEN, XR_KONTR, XR_ARCHIV, XR_LABOR,
++		XR_VERHOER, XR_GRUND, XR_NULL, XR_HALLE, XR_AUGE };
++	enum { XZ_RUHE, XZ_STUTZT, XZ_SUCHT, XZ_KAMPF, XZ_WEG };
++	enum { XB_WACHE, XB_OFFIZIER, XB_FORSCHER, XB_ELITE, XB_HILFE };
++	enum { XL_NORM = 32, XL_ALARM = 33, XL_AUGE = 34, XL_LOCH = 35 };
++
++	const char* const OWX_T_TRUPP = "stormtrooper|ST_shock|md_clo4_rt";
++	const char* const OWX_T_OFF = "ST_Officer|ImpOfficer|ImpCommander|stormtrooper";
++	const char* const OWX_T_ELITE = "purge_trooper|purge_trooper_hammer|shadowtrooper|stormtrooper";
++	const char* const OWX_T_FORSCH = "ImpWorker|ImpWorker2|ImpOfficer|ST_Officer";
++	const char* const OWX_T_HUETER = "md_templeguard_rebels|md_templeguard|reborn_new|reborn";
++	const char* const OWX_T_SEHERIN = "md_jed5|md_jed6|jedi_f|jedi2|jedi";
++
++	struct owx_posten_t
++	{
++		int art, welle;
++		const char* typen;
++		const char* name;
++		int n;
++		float p[4][3]; // route; with one point he stands there
++		float yaw;
++	};
++	// checked against walk.txt (tools: wegpruefung.py)
++	const owx_posten_t owx_posten[] = {
++		{ XB_WACHE, 0, OWX_T_TRUPP, "Sturmtruppler", 3, { { 40, -2230, 24 }, { 300, -2400, 24 }, { 90, -2560, 24 } }, 0 },
++		{ XB_WACHE, 0, OWX_T_TRUPP, "Torwache", 1, { { -120, -2100, 24 } }, 270 },
++		{ XB_OFFIZIER, 0, OWX_T_OFF, "Leutnant Garrow", 1, { { 116, -1920, 24 } }, 250 },
++		{ XB_WACHE, 0, OWX_T_TRUPP, "Sturmtruppler", 2, { { 0, -1540, 24 }, { 0, -1090, 24 } }, 0 },
++		{ XB_WACHE, 0, OWX_T_TRUPP, "Sturmtruppler", 2, { { -250, -1400, 24 }, { -420, -1460, 24 } }, 0 },
++		{ XB_OFFIZIER, 0, OWX_T_OFF, "Offizier", 1, { { 300, -1210, 24 } }, 300 },
++		{ XB_WACHE, 1, OWX_T_TRUPP, "Sturmtruppler", 4, { { 890, -200, 24 }, { 892, 368, 24 }, { 640, 628, 24 }, { 892, 368, 24 } }, 0 },
++		{ XB_WACHE, 1, OWX_T_TRUPP, "Sturmtruppler", 4, { { -890, -200, 24 }, { -892, 368, 24 }, { -640, 628, 24 }, { -892, 368, 24 } }, 0 },
++		{ XB_WACHE, 1, OWX_T_TRUPP, "Sturmtruppler", 2, { { 0, -640, 24 }, { 0, -170, 24 } }, 0 },
++		{ XB_OFFIZIER, 1, OWX_T_OFF, "Kontrolloffizier", 2, { { 1150, 0, 24 }, { 1430, 0, 24 } }, 0 },
++		{ XB_ELITE, 1, OWX_T_ELITE, "Saeuberungstruppler", 2, { { 1760, 0, 24 }, { 1760, -180, 24 } }, 0 },
++		{ XB_FORSCHER, 1, OWX_T_FORSCH, "Dr. Ansa Korr", 1, { { -1180, 40, 24 } }, 0 },
++		{ XB_ELITE, 1, OWX_T_ELITE, "Vernehmer", 1, { { -1740, 60, 24 } }, 180 },
++		{ XB_ELITE, 2, OWX_T_ELITE, "Saeuberungstruppler", 4, { { 420, 420, -808 }, { 700, 120, -808 }, { 700, -200, -808 }, { 700, 120, -808 } }, 0 },
++		{ XB_ELITE, 2, OWX_T_ELITE, "Saeuberungstruppler", 2, { { -500, 380, -808 }, { -260, 640, -808 } }, 0 },
++		{ XB_ELITE, 2, OWX_T_ELITE, "Saeuberungstruppler", 2, { { -70, 1180, -808 }, { 70, 1560, -808 } }, 0 },
++		{ XB_ELITE, 3, OWX_T_ELITE, "Saeuberungstruppler", 1, { { 60, 900, -808 } }, 90 },
++		{ XB_ELITE, 3, OWX_T_ELITE, "Saeuberungstruppler", 1, { { 40, -800, 24 } }, 90 },
++		{ XB_WACHE, 3, OWX_T_TRUPP, "Sturmtruppler", 1, { { -40, -1200, 24 } }, 90 },
++		{ XB_WACHE, 3, OWX_T_TRUPP, "Sturmtruppler", 1, { { 200, -2400, 24 } }, 45 },
++	};
++	constexpr int OWX_N_POSTEN = static_cast<int>(std::size(owx_posten));
++	constexpr int OWX_HILFEN = 8;            // helpers of an alarm come behind the table
++	constexpr int OWX_N_WACHEN = OWX_N_POSTEN + OWX_HILFEN;
++
++	// where help comes from (behind a door or a corner)
++	const float owx_hilfe_ort[][3] = {
++		{ -560, -1300, 24 }, { 560, -1180, 24 }, { 380, -2160, 24 }, { 0, -1500, 24 }, { 0, -900, 24 }, { 640, -640, 24 },
++		{ -640, -640, 24 }, { 1100, -100, 24 }, { -1080, 100, 24 }, { 640, -200, -808 }, { -640, -200, -808 }, { 0, 1120, -808 },
++	};
++
++	struct owx_gefangen_t
++	{
++		const char* typen;
++		const char* name;
++		const char* dialog;
++		const char* wert;
++		const char* zelle; // func_usable that holds him
++		float pos[3], yaw;
++		float schalter[3]; // where to stand to open
++	};
++	// cell k of wall i: local (x0 + 56, 1040) turned by 45 * i - 90 degrees; filled in OWX_ZelleOrt
++	const owx_gefangen_t owx_gefangene[] = {
++		{ "Elder2|Elder|human_merc|rebel2", "Jora Venn", "stern_jora", "stern_jora", "x_zelle1_1", { 1, 1, 0 }, 0, {} },
++		{ "Rodian|Rodian2|Weequay|Gran", "Tekk", "stern_tekk", "stern_tekk", "x_zelle3_0", { 3, 0, 0 }, 0, {} },
++		{ "Elder|Elder2|jeditrainer|jedi2", "Bruder Olun", "stern_olun", "stern_olun", "x_zelle5_1", { 5, 1, 0 }, 0, {} },
++		{ "stormtrooper|ST_shock", "TK-4417", "stern_tk", "stern_tk", "x_zelle7_2", { 7, 2, 0 }, 0, {} },
++		{ "Weequay|Weequay2|human_merc|Gran", "Darro Kesk", "stern_darro", "stern_darro", "", { -1905, 60, 24 }, 0, {} },
++	};
++	constexpr int OWX_N_GEF = static_cast<int>(std::size(owx_gefangene));
++
++	enum { XP_UNIFORM, XP_PLAN, XP_KONTR, XP_ZELLEN, XP_LABOR, XP_AKTE, XP_HOLO, XP_KRISTALL, XP_LIFT, XP_NULL, XP_SHUTTLE,
++		XP_ARENA, XP_ZELLE, XP_STILL, XP_REDEN };
++
++	struct owx_punkt_t
++	{
++		int id;
++		float p[3], r;
++		int ms;
++		const char* text;
++	};
++	const owx_punkt_t owx_punkte[] = {
++		{ XP_UNIFORM, { -402, -1262, 24 }, 84, 1200, "Uniform anziehen" },
++		{ XP_PLAN, { 410, -1344, 24 }, 130, 700, "Hologramm lesen" },
++		{ XP_KONTR, { 1345, -200, 24 }, 84, 1800, "Freigabe der Kontrolle ziehen" },
++		{ XP_ZELLEN, { 1310, 214, 24 }, 100, 1500, "Alle Zellenfelder abschalten" },
++		{ XP_LABOR, { -1070, -190, 24 }, 84, 1800, "Freigabe des Labors ziehen" },
++		{ XP_AKTE, { 1690, -170, 24 }, 84, 900, "Akte lesen" },
++		{ XP_HOLO, { 1884, 0, 24 }, 96, 2500, "Holocron oeffnen" },
++		{ XP_KRISTALL, { 770, -1956, 8 }, 80, 800, "Kristall nehmen" },
++		{ XP_LIFT, { 0, 0, 24 }, 92, 700, "Aufzug" },
++		{ XP_NULL, { 0, -1100, -808 }, 90, 2200, "Feld der Zelle Null abschalten" },
++		{ XP_SHUTTLE, { -70, -2624, 24 }, 120, 1200, "An Bord gehen" },
++		{ XP_ARENA, { 0, 2130, -808 }, 110, 1200, "Echos rufen" },
++	};
++
++	struct owx_ort_t
++	{
++		int raum;
++		float a[3], b[3];
++	};
++	const owx_ort_t owx_raeume[] = {
++		{ XR_HANGAR, { -700, -3300, -60 }, { 576, -2036, 500 } }, { XR_SCHLEUSE, { -200, -2036, -60 }, { 430, -1628, 300 } },
++		{ XR_GANG, { -124, -1628, -60 }, { 124, -988, 300 } }, { XR_WACHE, { -660, -1610, -60 }, { -124, -1200, 300 } },
++		{ XR_BESPR, { 124, -1600, -60 }, { 660, -1080, 300 } }, { XR_SCHACHT, { 560, -2300, -60 }, { 820, -1600, 300 } },
++		{ XR_KONTR, { 976, -260, -60 }, { 1584, 260, 300 } }, { XR_ARCHIV, { 1584, -300, -60 }, { 2200, 300, 300 } },
++		{ XR_LABOR, { -1584, -260, -60 }, { -976, 260, 300 } }, { XR_VERHOER, { -2100, -260, -60 }, { -1584, 260, 300 } },
++		{ XR_NULL, { -200, -1400, -900 }, { 200, -988, -500 } }, { XR_HALLE, { -210, 976, -900 }, { 210, 1734, -400 } },
++		{ XR_AUGE, { -800, 1734, -1400 }, { 800, 3300, 100 } }, { XR_GRUND, { -980, -980, -900 }, { 980, 980, -480 } },
++		{ XR_BRUNNEN, { -980, -980, -480 }, { 980, 980, 1400 } },
++	};
++
++	const float owx_sicher[][4] = { // checkpoints: x y z yaw
++		{ 60, -2700, 24, 90 }, { 0, -1700, 24, 90 }, { 0, -880, 24, 90 }, { 0, -300, -808, 270 }, { 0, 1880, -808, 90 },
++	};
++
++	// what a savegame has to keep
++	struct owx_stand_t
++	{
++		int akt = XA_ANFLUG, tarn = 0, key1 = 0, key2 = 0, netz_aus = 0, sicher = 0, alarme = 0, getoetet = 0, betaeubt = 0;
++		int hilfen = 0, holo = 0, kristall = 0, felder = 0, seherin = 0, phase = 0, pylone = 0, boden = 0, zeit = 0, tode = 0;
++		int plan = 0, akte = 0, enttarnt = 0, welle = 0, hueter = 0, auge = 0, uhr = 0, funk = 0, still = 0, lohn = 0, uebung = 0;
++	};
++	constexpr int OWX_N_STAND = sizeof(owx_stand_t) / sizeof(int);
++
++	struct owx_t
++	{
++		bool hier = false, bereit = false, dirty = false;
++		owx_stand_t s;
++		int next = 0, sek = 0, start = 0;
++		// guards
++		int ent[OWX_N_WACHEN];
++		int zustand[OWX_N_WACHEN];
++		float verdacht[OWX_N_WACHEN];
++		int ziel[OWX_N_WACHEN], warte[OWX_N_WACHEN], geh_um[OWX_N_WACHEN], stimme[OWX_N_WACHEN], fest[OWX_N_WACHEN];
++		vec3_t letzt[OWX_N_WACHEN];
++		bool gefunden[OWX_N_WACHEN];
++		// alarm
++		bool alarm = false, suche = false;
++		int gesehen = 0, suche_bis = 0, sirene = 0, hilfe_um = 0, alarm_seit = 0;
++		vec3_t zuletzt = { 0, 0, 0 };
++		float auge_hud = 0;
++		// interaction
++		int buttons = 0, buttons_alt = 0;
++		bool blockiert = false;
++		int punkt = -1, punkt_n = -1, halten = 0;
++		bool los = true;
++		char punkt_text[96] = { 0 };
++		// people
++		int gef[OWX_N_GEF];
++		int seherin = -1, boss = -1, reden = -1;
++		int boss_um = 0, spruch_um = 0, spruch = 0, sog_um = 0, blende_um = 0, wahl_um = 0;
++		bool boss_ruf = false;
++		int pyl_hp[4];
++		// camera
++		int kam_seit = 0, kam_ms = 0;
++		vec3_t kam_a, kam_b, kam_za, kam_zb;
++		int gezeigt = 0;
++		// death, falls
++		int tod_um = 0;
++		vec3_t fest_pos = { 0, 0, 0 };
++		// voice line
++		char stimme_text[240] = { 0 };
++		char stimme_wer[48] = { 0 };
++		int stimme_seit = 0, stimme_bis = 0;
++		// end
++		int knall_um = 0, karte_seit = 0, licht_um = 0;
++		char titel[48] = { 0 };
++		int prisoner_n = 0;
++		// training with echoes (once the station is yours)
++		int echo[4], echo_welle = 0, echo_um = 0;
++		bool echo_an = false;
++	} owx;
++
++	void OWX_Cp(const char* t) { gi.SendServerCommand(0, va("cp \"%s\"", t)); }
++
++	void OWX_Sagt(const char* wer, const char* text, const int ms = 0)
++	{
++		Q_strncpyz(owx.stimme_wer, wer, sizeof owx.stimme_wer);
++		Q_strncpyz(owx.stimme_text, text, sizeof owx.stimme_text);
++		owx.stimme_seit = level.time;
++		owx.stimme_bis = level.time + (ms ? ms : 2500 + static_cast<int>(strlen(text)) * 55);
++	}
++
++	void OWX_Stil(const int stil, const char* r, const char* g, const char* b)
++	{
++		gi.SetConfigstring(CS_LIGHT_STYLES + stil * 3 + 0, r);
++		gi.SetConfigstring(CS_LIGHT_STYLES + stil * 3 + 1, g);
++		gi.SetConfigstring(CS_LIGHT_STYLES + stil * 3 + 2, b);
++	}
++
++	void OWX_Licht()
++	{
++		if (owx.s.akt == XA_FLUCHT)
++		{
++			OWX_Stil(XL_NORM, "eeaefeeaaee", "eeaefeeaaee", "eeaefeeaaee"); // the power dies
++			OWX_Stil(XL_ALARM, "zzzzuoihcaachiouzz", "zzzzuoihcaachiouzz", "zzzzuoihcaachiouzz");
++			OWX_Stil(XL_AUGE, "zazmzazkz", "zazmzazkz", "zazmzazkz");
++			OWX_Stil(XL_LOCH, "z", "z", "z");
++			return;
++		}
++		if (owx.alarm)
++		{
++			OWX_Stil(XL_NORM, "g", "g", "g");
++			OWX_Stil(XL_ALARM, "zzzyvrmhdbaabdhmrvyz", "zzzyvrmhdbaabdhmrvyz", "zzzyvrmhdbaabdhmrvyz");
++		}
++		else
++		{
++			OWX_Stil(XL_NORM, "z", "z", "z");
++			OWX_Stil(XL_ALARM, "a", "a", "a");
++		}
++		if (owx.s.akt == XA_KAMPF)
++		{
++			OWX_Stil(XL_AUGE, "zyxwvuvwxyz", "zyxwvuvwxyz", "zyxwvuvwxyz");
++		}
++		else
++		{
++			OWX_Stil(XL_AUGE, "z", "z", "z");
++		}
++		const char* loch = owx.s.phase >= 3 && level.time >= owx.blende_um ? "z" : "a";
++		OWX_Stil(XL_LOCH, loch, loch, loch);
++	}
++
++	void OWX_Merken()
++	{
++		char buf[512] = { 0 };
++		const int* v = reinterpret_cast<const int*>(&owx.s);
++		for (int i = 0; i < OWX_N_STAND; i++)
++		{
++			Q_strcat(buf, sizeof buf, va("%d ", v[i]));
++		}
++		gi.cvar_set("ow_stern_lauf", buf);
++	}
++
++	void OWX_Lesen()
++	{
++		char buf[512] = { 0 };
++		gi.Cvar_VariableStringBuffer("ow_stern_lauf", buf, sizeof buf);
++		int* v = reinterpret_cast<int*>(&owx.s);
++		const char* p = buf;
++		for (int i = 0; i < OWX_N_STAND && *p; i++)
++		{
++			v[i] = atoi(p);
++			while (*p && *p != ' ')
++			{
++				p++;
++			}
++			while (*p == ' ')
++			{
++				p++;
++			}
++		}
++	}
++
++	int OWX_Raum(const vec3_t p)
++	{
++		for (const auto& r : owx_raeume)
++		{
++			if (p[0] >= r.a[0] && p[0] <= r.b[0] && p[1] >= r.a[1] && p[1] <= r.b[1] && p[2] >= r.a[2] && p[2] <= r.b[2])
++			{
++				return r.raum;
++			}
++		}
++		return XR_HANGAR;
++	}
++
++	gentity_t* OWX_Mover(const char* name)
++	{
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			gentity_t* e = &g_entities[i];
++			if (e->inuse && e->targetname && !e->client && !Q_stricmp(e->targetname, name) && !(e->flags & FL_TEAMSLAVE))
++			{
++				return e;
++			}
++		}
++		return nullptr;
++	}
++
++	void OWX_Benutzen(const char* name)
++	{
++		gentity_t* e = OWX_Mover(name);
++		if (e && e->e_UseFunc != useF_NULL)
++		{
++			GEntity_UseFunc(e, &g_entities[0], &g_entities[0]);
++		}
++	}
++
++	// a field (func_usable) that shall be off
++	void OWX_FeldAus(const char* name)
++	{
++		gentity_t* e = OWX_Mover(name);
++		if (e && e->count == 1)
++		{
++			GEntity_UseFunc(e, &g_entities[0], &g_entities[0]);
++		}
++	}
++
++	void OWX_Ton(const char* s)
++	{
++		G_Sound(&g_entities[0], G_SoundIndex(s));
++	}
++
++	void OWX_TonAn(const vec3_t p, const char* s)
++	{
++		vec3_t o;
++		VectorCopy(p, o);
++		G_SoundAtSpot(o, G_SoundIndex(s), qtrue);
++	}
++
++	gentity_t* OWX_Lebt(const int n)
++	{
++		return n >= MAX_CLIENTS && n < ENTITYNUM_WORLD && g_entities[n].inuse && g_entities[n].client && g_entities[n].NPC &&
++			g_entities[n].health > 0 ? &g_entities[n] : nullptr;
++	}
++
++	// a mortal figure; tag finds it again after a savegame was loaded
++	gentity_t* OWX_Spawn(const char* typen, const vec3_t at, const float yaw, const char* tag, const char* name)
++	{
++		char buf[200];
++		Q_strncpyz(buf, OW_Aufloesen(typen), sizeof buf);
++		const char* pick = nullptr;
++		for (char* t = strtok(buf, "|"); t; t = strtok(nullptr, "|"))
++		{
++			if (OW_NpcExists(t))
++			{
++				pick = t;
++				break;
++			}
++		}
++		if (!pick)
++		{
++			gi.Printf(S_COLOR_YELLOW "[Schwarzer Stern] keine Figur fuer '%s'\n", typen);
++			return nullptr;
++		}
++		vec3_t hoch, fl;
++		VectorCopy(at, hoch);
++		hoch[2] += 24;
++		if (!OW_DropToFloor(hoch, fl))
++		{
++			VectorCopy(at, fl);
++		}
++		gentity_t* sp = G_Spawn();
++		if (!sp)
++		{
++			return nullptr;
++		}
++		G_SetOrigin(sp, fl);
++		VectorCopy(fl, sp->s.origin);
++		sp->s.angles[YAW] = AngleNormalize360(yaw);
++		sp->NPC_type = G_NewString(pick);
++		sp->NPC_targetname = G_NewString(tag);
++		sp->count = 1;
++		sp->delay = 0;
++		sp->wait = 500;
++		sp->NPC_overrideTeam = TEAM_NEUTRAL;
++		sp->spawnflags |= 64;
++		gentity_t* npc = NPC_Spawn_Do(sp, qtrue);
++		if (!npc)
++		{
++			if (sp->inuse)
++			{
++				G_FreeEntity(sp);
++			}
++			return nullptr;
++		}
++		if (!npc->client || !npc->NPC || npc->health <= 0 || npc->e_ThinkFunc == thinkF_NPC_Begin)
++		{
++			if (npc->NPC && npc->NPC->tempGoal)
++			{
++				G_FreeEntity(npc->NPC->tempGoal);
++				npc->NPC->tempGoal = nullptr;
++			}
++			G_FreeEntity(npc);
++			return nullptr;
++		}
++		npc->contents = CONTENTS_BODY;
++		npc->targetname = G_NewString(tag);
++		npc->fullName = G_NewString(name);
++		OW_SetTeam(npc, TEAM_NEUTRAL, false);
++		return npc;
++	}
++
++	void OWX_Weg(int& n)
++	{
++		if (n >= MAX_CLIENTS && n < ENTITYNUM_WORLD && g_entities[n].inuse && g_entities[n].client)
++		{
++			gentity_t* e = &g_entities[n];
++			if (e->NPC && e->NPC->tempGoal)
++			{
++				G_FreeEntity(e->NPC->tempGoal);
++				e->NPC->tempGoal = nullptr;
++			}
++			e->svFlags |= SVF_NOCLIENT;
++			e->contents = 0;
++			e->health = 0;
++			e->takedamage = qfalse;
++			e->e_ThinkFunc = thinkF_G_FreeEntity;
++			e->nextthink = level.time + FRAMETIME;
++		}
++		n = -1;
++	}
++
++	// held in a pose, stays where he is, nobody hurts him
++	void OWX_Halten(gentity_t* e, const int anim)
++	{
++		e->svFlags |= SVF_ICARUS_FREEZE;
++		if (e->client->ps.weapon == WP_SABER)
++		{
++			e->client->ps.SaberDeactivate();
++		}
++		VectorClear(e->client->ps.velocity);
++		e->NPC->goalEntity = nullptr;
++		if (anim >= 0)
++		{
++			NPC_SetAnim(e, SETANIM_BOTH, anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
++			e->client->ps.legsAnimTimer = e->client->ps.torsoAnimTimer = 1500;
++		}
++	}
++
++	// ------------------------------------------------------------------ camera
++	void OWX_Kamera(const float ax, const float ay, const float az, const float bx, const float by, const float bz,
++		const float zx, const float zy, const float zz, const float wx, const float wy, const float wz, const int ms)
++	{
++		if (OWZ_Laeuft() || OW_DialogOffen())
++		{
++			return;
++		}
++		VectorSet(owx.kam_a, ax, ay, az);
++		VectorSet(owx.kam_b, bx, by, bz);
++		VectorSet(owx.kam_za, zx, zy, zz);
++		VectorSet(owx.kam_zb, wx, wy, wz);
++		owx.kam_seit = level.time;
++		owx.kam_ms = ms;
++		CGCam_Enable();
++		CGCam_Move(owx.kam_a, 0.0f);
++		OWLD_Blick(owx.kam_a, owx.kam_za);
++		CGCam_Move(owx.kam_b, static_cast<float>(ms));
++		g_entities[0].flags |= FL_NOTARGET;
++	}
++
++	bool OWX_KameraFrame(gentity_t* pl)
++	{
++		if (!owx.kam_ms)
++		{
++			return false;
++		}
++		const float f = static_cast<float>(level.time - owx.kam_seit) / static_cast<float>(owx.kam_ms);
++		const bool weiter = pl->client->usercmd.buttons & BUTTON_USE && level.time - owx.kam_seit > 700;
++		static cvar_t* sk = nullptr;
++		if (!sk)
++		{
++			sk = gi.cvar("skippingCinematic", "0", 0);
++		}
++		if (f >= 1.0f || weiter || sk->integer || pl->health <= 0)
++		{
++			owx.kam_ms = 0;
++			owx.los = false; // Use must be let go before it counts again
++			if (!OWZ_Laeuft())
++			{
++				CGCam_Disable();
++			}
++			pl->flags &= ~FL_NOTARGET;
++			return false;
++		}
++		const float g = f * f * (3.0f - 2.0f * f);
++		vec3_t cam, z;
++		for (int i = 0; i < 3; i++)
++		{
++			cam[i] = owx.kam_a[i] + (owx.kam_b[i] - owx.kam_a[i]) * f;
++			z[i] = owx.kam_za[i] + (owx.kam_zb[i] - owx.kam_za[i]) * g;
++		}
++		OWLD_Blick(cam, z);
++		return true;
++	}
++
++	// ------------------------------------------------------------------ guards
++	bool OWX_Sieht(const gentity_t* e, const gentity_t* pl)
++	{
++		vec3_t auge, kopf;
++		VectorCopy(e->currentOrigin, auge);
++		auge[2] += 36;
++		VectorCopy(pl->currentOrigin, kopf);
++		kopf[2] += pl->client->ps.viewheight;
++		if (!gi.inPVS(auge, kopf))
++		{
++			return false;
++		}
++		trace_t tr;
++		gi.trace(&tr, auge, nullptr, nullptr, kopf, e->s.number, MASK_OPAQUE | CONTENTS_SOLID, static_cast<EG2_Collision>(0), 0);
++		if (tr.fraction >= 0.99f || tr.entityNum == pl->s.number)
++		{
++			return true;
++		}
++		gi.trace(&tr, auge, nullptr, nullptr, pl->currentOrigin, e->s.number, MASK_OPAQUE | CONTENTS_SOLID, static_cast<EG2_Collision>(0), 0);
++		return tr.fraction >= 0.99f || tr.entityNum == pl->s.number;
++	}
++
++	// a gun is nothing special here, a burning lightsaber is
++	bool OWX_Bewaffnet(const gentity_t* pl)
++	{
++		return pl->client->ps.weapon == WP_SABER && pl->client->ps.SaberActive();
++	}
++
++	// may he be here, the way he looks?
++	bool OWX_Verboten(const gentity_t* pl, const int raum)
++	{
++		if (owx.s.akt == XA_HERR)
++		{
++			return false;
++		}
++		if (OWX_Bewaffnet(pl) || pl->client->usercmd.buttons & (BUTTON_ATTACK | BUTTON_ALT_ATTACK))
++		{
++			return true;
++		}
++		if (raum == XR_HANGAR && pl->currentOrigin[2] < 100 && owx.s.alarme == 0)
++		{
++			return false; // a pilot beside his ship is no riddle
++		}
++		if (raum == XR_SCHLEUSE && pl->currentOrigin[1] < -1838 && owx.s.alarme == 0)
++		{
++			return false; // in front of the scanner everybody has to stop anyway
++		}
++		if (owx.s.tarn <= 0 || raum == XR_ARCHIV || raum == XR_VERHOER || raum >= XR_GRUND || raum == XR_SCHACHT)
++		{
++			return true;
++		}
++		return owx.s.tarn == 1 && (raum == XR_KONTR || raum == XR_LABOR || raum == XR_WACHE || raum == XR_BESPR);
++	}
++
++	void OWX_Kampf(const int i)
++	{
++		gentity_t* e = OWX_Lebt(owx.ent[i]);
++		if (!e || owx.zustand[i] == XZ_WEG)
++		{
++			return;
++		}
++		if (i < OWX_N_POSTEN && owx_posten[i].art == XB_FORSCHER)
++		{
++			return; // she has no weapon and no wish to die
++		}
++		owx.zustand[i] = XZ_KAMPF;
++		owx.verdacht[i] = 1;
++		e->svFlags &= ~SVF_ICARUS_FREEZE;
++		OW_SetTeam(e, TEAM_ENEMY, true);
++		OW_MakeHostile(e->s.number);
++		G_SetEnemy(e, &g_entities[0]);
++	}
++
++	void OWX_Ruhig(const int i, const int zu)
++	{
++		gentity_t* e = OWX_Lebt(owx.ent[i]);
++		if (!e || owx.zustand[i] == XZ_WEG)
++		{
++			return;
++		}
++		ow_hostile_until[e->s.number] = 0;
++		G_ClearEnemy(e);
++		OW_SetTeam(e, TEAM_NEUTRAL, false);
++		owx.zustand[i] = zu;
++		owx.warte[i] = 0;
++		owx.geh_um[i] = 0;
++	}
++
++	void OWX_Alarm(const char* warum)
++	{
++		const gentity_t* pl = &g_entities[0];
++		if (owx.s.akt >= XA_KAMPF)
++		{
++			return;
++		}
++		owx.gesehen = level.time;
++		VectorCopy(pl->currentOrigin, owx.zuletzt);
++		const bool neu = !owx.alarm;
++		owx.alarm = true;
++		owx.suche = false;
++		if (neu)
++		{
++			owx.alarm_seit = level.time;
++			owx.s.alarme++;
++			owx.dirty = true;
++			owx.hilfe_um = level.time + 6000;
++			owx.sirene = 0;
++			OWX_Licht();
++			OWX_Cp(va("^1ALARM^7\n%s", warum));
++			if (owx.s.tarn)
++			{
++				owx.s.tarn = 0;
++				owx.s.enttarnt = 1;
++			}
++		}
++		for (int i = 0; i < OWX_N_WACHEN; i++)
++		{
++			const gentity_t* e = OWX_Lebt(owx.ent[i]);
++			if (e && owx.zustand[i] != XZ_KAMPF && owx.zustand[i] != XZ_WEG &&
++				fabs(e->currentOrigin[2] - pl->currentOrigin[2]) < 260 && Distance(e->currentOrigin, pl->currentOrigin) < 1300)
++			{
++				OWX_Kampf(i);
++			}
++		}
++	}
++
++	void OWX_Geh(const int i, gentity_t* e, const vec3_t ziel, const bool laufen)
++	{
++		if (level.time < owx.geh_um[i])
++		{
++			return;
++		}
++		owx.geh_um[i] = level.time + 700;
++		if (laufen)
++		{
++			e->NPC->scriptFlags &= ~SCF_WALKING;
++		}
++		else
++		{
++			e->NPC->scriptFlags |= SCF_WALKING;
++		}
++		vec3_t z;
++		VectorCopy(ziel, z);
++		NPC_SetMoveGoal(e, z, 24, qfalse);
++		if (Distance(owx.letzt[i], e->currentOrigin) < 12.0f)
++		{
++			owx.fest[i]++;
++		}
++		else
++		{
++			owx.fest[i] = 0;
++		}
++		VectorCopy(e->currentOrigin, owx.letzt[i]);
++	}
++
++	void OWX_Dreh(gentity_t* e, const vec3_t zu)
++	{
++		vec3_t d;
++		VectorSubtract(zu, e->currentOrigin, d);
++		e->NPC->desiredYaw = e->NPC->lockedDesiredYaw = AngleNormalize360(vectoyaw(d));
++	}
++
++	void OWX_Stehen(gentity_t* e)
++	{
++		if (e->NPC->goalEntity)
++		{
++			NPC_SetMoveGoal(e, e->currentOrigin, 16, qfalse);
++		}
++	}
++
++	void OWX_Rufen(const int i, gentity_t* e, const int von, const int bis)
++	{
++		if (level.time > owx.stimme[i])
++		{
++			owx.stimme[i] = level.time + Q_irand(5000, 8000);
++			G_AddVoiceEvent(e, Q_irand(von, bis), 3000);
++		}
++	}
++
++	void OWX_WacheSetzen(const int i)
++	{
++		const owx_posten_t& p = owx_posten[i];
++		gentity_t* e = OWX_Spawn(p.typen, p.p[0], p.yaw, va("owx_w%d", i), p.name);
++		owx.ent[i] = e ? e->s.number : -1;
++		owx.zustand[i] = XZ_RUHE;
++		owx.verdacht[i] = 0;
++		owx.ziel[i] = 0;
++		owx.gefunden[i] = false;
++		if (!e)
++		{
++			return;
++		}
++		if (p.art == XB_ELITE)
++		{
++			e->max_health = e->client->ps.stats[STAT_MAX_HEALTH] = e->max_health * 3 / 2;
++			e->health = e->client->ps.stats[STAT_HEALTH] = e->max_health;
++		}
++		if (p.art == XB_FORSCHER)
++		{
++			G_SetWeapon(e, WP_MELEE);
++			e->flags |= FL_UNDYING;
++		}
++	}
++
++	void OWX_Welle(const int w)
++	{
++		if (owx.s.welle & 1 << w)
++		{
++			return;
++		}
++		owx.s.welle |= 1 << w;
++		owx.dirty = true;
++		for (int i = 0; i < OWX_N_POSTEN; i++)
++		{
++			if (owx_posten[i].welle == w)
++			{
++				OWX_WacheSetzen(i);
++				if (w == 3)
++				{
++					OWX_Kampf(i);
++				}
++			}
++		}
++	}
++
++	// the ones above are not needed any more
++	void OWX_WelleWeg(const int w, const bool alle)
++	{
++		const gentity_t* pl = &g_entities[0];
++		for (int i = 0; i < OWX_N_WACHEN; i++)
++		{
++			if ((i < OWX_N_POSTEN ? owx_posten[i].welle : 9) == w && owx.ent[i] >= 0 &&
++				(alle || (g_entities[owx.ent[i]].inuse && !gi.inPVS(g_entities[owx.ent[i]].currentOrigin, pl->currentOrigin))))
++			{
++				OWX_Weg(owx.ent[i]);
++				owx.zustand[i] = XZ_WEG;
++			}
++		}
++	}
++
++	void OWX_Hilfe(const gentity_t* pl)
++	{
++		if (owx.s.still || owx.s.hilfen >= OWX_HILFEN || level.time < owx.hilfe_um)
++		{
++			return;
++		}
++		int kampf = 0;
++		for (int i = 0; i < OWX_N_WACHEN; i++)
++		{
++			kampf += OWX_Lebt(owx.ent[i]) && owx.zustand[i] == XZ_KAMPF ? 1 : 0;
++		}
++		if (kampf >= 4)
++		{
++			return;
++		}
++		int wahl = -1;
++		float best = 9999;
++		for (int k = 0; k < static_cast<int>(std::size(owx_hilfe_ort)); k++)
++		{
++			const float* p = owx_hilfe_ort[k];
++			const float d = Distance(p, pl->currentOrigin);
++			if (fabs(p[2] - pl->currentOrigin[2]) > 200 || d < 380 || d > 1900 || d > best)
++			{
++				continue;
++			}
++			vec3_t o, auge;
++			VectorCopy(p, o);
++			o[2] += 30;
++			VectorCopy(pl->currentOrigin, auge);
++			auge[2] += 36;
++			trace_t tr;
++			gi.trace(&tr, auge, nullptr, nullptr, o, pl->s.number, MASK_OPAQUE | CONTENTS_SOLID, static_cast<EG2_Collision>(0), 0);
++			if (tr.fraction < 0.98f)
++			{
++				best = d;
++				wahl = k;
++			}
++		}
++		if (wahl < 0)
++		{
++			owx.hilfe_um = level.time + 1500;
++			return;
++		}
++		const int i = OWX_N_POSTEN + owx.s.hilfen++;
++		owx.dirty = true;
++		owx.hilfe_um = level.time + 5000;
++		gentity_t* e = OWX_Spawn(owx.s.hilfen % 4 == 0 || pl->currentOrigin[2] < -500 ? OWX_T_ELITE : OWX_T_TRUPP, owx_hilfe_ort[wahl], 0,
++			va("owx_w%d", i), "Sturmtruppler");
++		owx.ent[i] = e ? e->s.number : -1;
++		owx.zustand[i] = XZ_RUHE;
++		owx.gefunden[i] = false;
++		if (e)
++		{
++			OWX_Kampf(i);
++		}
++	}
++
++	void OWX_Betaeuben(const int i)
++	{
++		gentity_t* e = OWX_Lebt(owx.ent[i]);
++		if (!e)
++		{
++			return;
++		}
++		gentity_t* pl = &g_entities[0];
++		NPC_SetAnim(pl, SETANIM_TORSO, BOTH_A7_SLAP_R, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
++		OWX_TonAn(e->currentOrigin, "sound/movers/objects/objectHit.wav");
++		owx.zustand[i] = XZ_WEG;
++		owx.verdacht[i] = 0;
++		e->takedamage = qfalse;
++		e->contents = 0;
++		OWX_Halten(e, BOTH_DEATH1);
++		owx.s.betaeubt++;
++		owx.dirty = true;
++	}
++
++	void OWX_Wachen(gentity_t* pl)
++	{
++		const int raum = OWX_Raum(pl->currentOrigin);
++		const bool verboten = OWX_Verboten(pl, raum);
++		const bool duckt = pl->client->ps.pm_flags & PMF_DUCKED;
++		const float tempo = VectorLength(pl->client->ps.velocity);
++		float hoechst = 0;
++		bool kontakt = false;
++		for (int i = 0; i < OWX_N_WACHEN; i++)
++		{
++			gentity_t* e = OWX_Lebt(owx.ent[i]);
++			if (!e)
++			{
++				if (owx.ent[i] >= 0 && owx.zustand[i] != XZ_WEG)
++				{
++					owx.zustand[i] = XZ_WEG;
++					owx.s.getoetet++;
++					owx.dirty = true;
++				}
++				continue;
++			}
++			if (owx.zustand[i] == XZ_WEG)
++			{
++				OWX_Halten(e, BOTH_DEATH1);
++				continue;
++			}
++			const float d = Distance(e->currentOrigin, pl->currentOrigin);
++			vec3_t zu, vorn;
++			VectorSubtract(pl->currentOrigin, e->currentOrigin, zu);
++			VectorNormalize(zu);
++			const vec3_t ya = { 0, e->client->ps.viewangles[YAW], 0 };
++			AngleVectors(ya, vorn, nullptr, nullptr);
++			const bool blick = d < 1200 && (DotProduct(zu, vorn) > 0.42f || d < 60) && OWX_Sieht(e, pl);
++			if (owx.zustand[i] == XZ_KAMPF)
++			{
++				if (d < 1400 && OWX_Sieht(e, pl))
++				{
++					kontakt = true;
++				}
++				if (!e->enemy && owx.alarm && !owx.suche)
++				{
++					G_SetEnemy(e, pl);
++				}
++				continue;
++			}
++			// somebody shot at him or a comrade already fights
++			if (e->enemy == pl)
++			{
++				OWX_Alarm("Man hat dich gesehen.");
++				OWX_Kampf(i);
++				continue;
++			}
++			const int art = i < OWX_N_POSTEN ? owx_posten[i].art : XB_HILFE;
++			if (art == XB_FORSCHER)
++			{
++				if (blick && OWX_Bewaffnet(pl) && d < 420 && !owx.gefunden[i])
++				{
++					owx.gefunden[i] = true;
++					OWX_Sagt("Dr. Ansa Korr", "Nicht schiessen! Ich rufe niemanden. Reden Sie mit mir.");
++				}
++				if (d < 260)
++				{
++					OWX_Dreh(e, pl->currentOrigin);
++				}
++				continue;
++			}
++			float dazu = -0.02f; // calms down in five seconds
++			if (blick && verboten)
++			{
++				dazu = 0.1f / (0.35f + d / 1200.0f * 2.6f);
++				dazu *= duckt ? 0.45f : 1.0f;
++				dazu *= owx.suche || owx.s.alarme > 1 ? 1.5f : 1.0f;
++				if (raum == XR_HANGAR && !OWX_Bewaffnet(pl))
++				{
++					dazu *= 0.5f;
++				}
++				VectorCopy(pl->currentOrigin, owx.zuletzt);
++			}
++			else if (blick && owx.s.tarn && art == XB_OFFIZIER && d < 170 && !(owx.s.akt < XA_DRIN && i == 2))
++			{
++				dazu = owx.verdacht[i] < 0.62f ? 0.02f : 0.0f; // he looks at your face for a long time
++			}
++			else if (!blick && d < 230 && tempo > 160 && !duckt && verboten && fabs(zu[2]) < 0.4f)
++			{
++				dazu = owx.verdacht[i] < 0.6f ? 0.035f : 0.0f; // steps behind him
++				VectorCopy(pl->currentOrigin, owx.zuletzt);
++			}
++			// a comrade on the floor
++			for (int k = 0; k < OWX_N_WACHEN; k++)
++			{
++				if (k != i && owx.zustand[k] == XZ_WEG && owx.ent[k] >= 0 && !owx.gefunden[k] && g_entities[owx.ent[k]].inuse &&
++					Distance(g_entities[owx.ent[k]].currentOrigin, e->currentOrigin) < 420 && OWX_Sieht(e, &g_entities[owx.ent[k]]))
++				{
++					vec3_t z2;
++					VectorSubtract(g_entities[owx.ent[k]].currentOrigin, e->currentOrigin, z2);
++					VectorNormalize(z2);
++					if (DotProduct(z2, vorn) > 0.4f)
++					{
++						owx.gefunden[k] = true;
++						VectorCopy(g_entities[owx.ent[k]].currentOrigin, owx.zuletzt);
++						OWX_Rufen(i, e, EV_ANGER1, EV_ANGER3);
++						if (owx.verdacht[i] < 0.75f)
++						{
++							owx.verdacht[i] = 0.75f;
++						}
++						else
++						{
++							OWX_Alarm("Ein Bewusstloser wurde gefunden.");
++						}
++					}
++				}
++			}
++			float& v = owx.verdacht[i];
++			const float vor = v;
++			v = v + dazu < 0 ? 0 : v + dazu;
++			hoechst = v > hoechst ? v : hoechst;
++			if (v >= 1.0f)
++			{
++				OWX_Rufen(i, e, EV_DETECTED1, EV_DETECTED5);
++				OWX_Alarm(owx.s.tarn ? "Deine Tarnung ist aufgeflogen." : "Eine Wache hat dich entdeckt.");
++				OWX_Kampf(i);
++				continue;
++			}
++			if (v > 0.35f)
++			{
++				if (vor <= 0.35f)
++				{
++					OWX_Rufen(i, e, EV_SUSPICIOUS1, EV_SUSPICIOUS5);
++				}
++				if (v > 0.7f && Distance(owx.zuletzt, e->currentOrigin) > 90)
++				{
++					owx.zustand[i] = XZ_SUCHT;
++					OWX_Geh(i, e, owx.zuletzt, false);
++				}
++				else
++				{
++					owx.zustand[i] = XZ_STUTZT;
++					OWX_Stehen(e);
++					OWX_Dreh(e, owx.s.tarn ? pl->currentOrigin : owx.zuletzt);
++				}
++				continue;
++			}
++			if (owx.zustand[i] == XZ_STUTZT || owx.zustand[i] == XZ_SUCHT)
++			{
++				owx.zustand[i] = XZ_RUHE;
++				owx.warte[i] = level.time + 1500;
++				OWX_Rufen(i, e, EV_GIVEUP1, EV_GIVEUP4);
++			}
++			if (owx.suche)
++			{
++				// search: round the last place he was seen
++				if (level.time > owx.warte[i] || owx.fest[i] > 4)
++				{
++					owx.warte[i] = level.time + Q_irand(3500, 6000);
++					owx.fest[i] = 0;
++					vec3_t z, fl;
++					VectorSet(z, owx.zuletzt[0] + Q_flrand(-1.0f, 1.0f) * 260, owx.zuletzt[1] + Q_flrand(-1.0f, 1.0f) * 260, owx.zuletzt[2] + 20);
++					trace_t tr;
++					const vec3_t mn = { -16, -16, -10 }, mx = { 16, 16, 30 };
++					gi.trace(&tr, owx.zuletzt, mn, mx, z, ENTITYNUM_NONE, MASK_NPCSOLID, static_cast<EG2_Collision>(0), 0);
++					if (!tr.startsolid && OW_DropToFloor(tr.endpos, fl) && fabs(fl[2] - owx.zuletzt[2]) < 60)
++					{
++						owx.geh_um[i] = 0;
++						OWX_Geh(i, e, fl, true);
++						OWX_Rufen(i, e, EV_LOOK1, EV_LOOK2);
++					}
++				}
++				continue;
++			}
++			if (i >= OWX_N_POSTEN)
++			{
++				OWX_Stehen(e);
++				continue;
++			}
++			// his route
++			const owx_posten_t& p = owx_posten[i];
++			const float* z = p.p[owx.ziel[i] % p.n];
++			vec3_t flach;
++			VectorSubtract(z, e->currentOrigin, flach);
++			flach[2] = 0;
++			if (VectorLength(flach) < 44)
++			{
++				if (!owx.warte[i])
++				{
++					owx.warte[i] = level.time + (p.n == 1 ? 1000000 : Q_irand(1800, 4500));
++					OWX_Stehen(e);
++					if (p.n == 1)
++					{
++						e->NPC->desiredYaw = e->NPC->lockedDesiredYaw = p.yaw;
++					}
++				}
++				else if (level.time > owx.warte[i])
++				{
++					owx.warte[i] = 0;
++					owx.ziel[i] = (owx.ziel[i] + 1) % p.n;
++				}
++				else if (p.n == 1 && d < 220 && owx.s.tarn && blick)
++				{
++					OWX_Dreh(e, pl->currentOrigin);
++				}
++				else if (p.n == 1)
++				{
++					e->NPC->desiredYaw = e->NPC->lockedDesiredYaw = p.yaw;
++				}
++			}
++			else if (owx.fest[i] > 8)
++			{
++				owx.fest[i] = 0;
++				owx.ziel[i] = (owx.ziel[i] + 1) % p.n;
++			}
++			else
++			{
++				OWX_Geh(i, e, z, false);
++			}
++		}
++		owx.auge_hud = hoechst;
++		if (!owx.alarm)
++		{
++			return;
++		}
++		if (level.time > owx.sirene)
++		{
++			owx.sirene = level.time + 2600;
++			OWX_Ton("sound/vehicles/common/impactalarm.wav");
++		}
++		if (kontakt)
++		{
++			owx.gesehen = level.time;
++			VectorCopy(pl->currentOrigin, owx.zuletzt);
++			owx.suche = false;
++		}
++		if (!owx.suche)
++		{
++			OWX_Hilfe(pl);
++			if (level.time - owx.gesehen > 18000 && level.time - owx.alarm_seit > 12000)
++			{
++				owx.suche = true;
++				owx.suche_bis = level.time + 25000;
++				for (int i = 0; i < OWX_N_WACHEN; i++)
++				{
++					if (owx.zustand[i] == XZ_KAMPF)
++					{
++						OWX_Ruhig(i, XZ_RUHE);
++						owx.verdacht[i] = 0.3f;
++					}
++				}
++				OWX_Cp("^3Sie haben dich verloren.^7\nJetzt suchen sie.");
++			}
++		}
++		else if (level.time > owx.suche_bis)
++		{
++			owx.alarm = owx.suche = false;
++			OWX_Licht();
++			OWX_Cp("Der Alarm ist aus.");
++		}
++	}
++
++	// ------------------------------------------------------------------ prisoners
++	void OWX_ZelleOrt(const int g, vec3_t innen, vec3_t vorn, float& yaw)
++	{
++		const owx_gefangen_t& z = owx_gefangene[g];
++		if (!z.zelle[0])
++		{
++			VectorCopy(z.pos, innen);
++			VectorSet(vorn, -1965, -120, 24);
++			yaw = 0;
++			return;
++		}
++		static const float x0[3] = { -232, -56, 120 };
++		const float w = DEG2RAD(45.0f * z.pos[0] - 90.0f), x = x0[static_cast<int>(z.pos[1])] + 56.0f;
++		VectorSet(innen, x * cos(w) - 1030.0f * sin(w), x * sin(w) + 1030.0f * cos(w), 24);
++		VectorSet(vorn, x * cos(w) - 930.0f * sin(w), x * sin(w) + 930.0f * cos(w), 24);
++		yaw = AngleNormalize360(45.0f * z.pos[0] - 180.0f);
++	}
++
++	void OWX_Gefangene()
++	{
++		for (int g = 0; g < OWX_N_GEF; g++)
++		{
++			if (owx.gef[g] >= 0 || owx.gef[g] == -2)
++			{
++				continue;
++			}
++			vec3_t in, vor;
++			float yaw;
++			OWX_ZelleOrt(g, in, vor, yaw);
++			gentity_t* e = OWX_Spawn(owx_gefangene[g].typen, in, yaw, va("owx_g%d", g), owx_gefangene[g].name);
++			owx.gef[g] = e ? e->s.number : -2;
++			if (e)
++			{
++				G_SetWeapon(e, WP_MELEE);
++				e->flags |= FL_UNDYING | FL_NOTARGET;
++				e->takedamage = qfalse;
++				if (!owx_gefangene[g].zelle[0])
++				{
++					OWX_Halten(e, BOTH_KNEES1);
++				}
++			}
++		}
++	}
++
++	bool OWX_GefFrei(const int g)
++	{
++		return owx.s.felder & 1 << g;
++	}
++
++	void OWX_FeldAuf(const int g)
++	{
++		if (OWX_GefFrei(g))
++		{
++			return;
++		}
++		owx.s.felder |= 1 << g;
++		owx.dirty = true;
++		if (owx_gefangene[g].zelle[0])
++		{
++			OWX_FeldAus(owx_gefangene[g].zelle);
++		}
++		if (gentity_t* e = OWX_Lebt(owx.gef[g]))
++		{
++			e->svFlags &= ~SVF_ICARUS_FREEZE;
++			NPC_SetAnim(e, SETANIM_BOTH, BOTH_STAND1, SETANIM_FLAG_OVERRIDE);
++			OWX_TonAn(e->currentOrigin, "sound/movers/sec_panel_pass.mp3");
++		}
++	}
++
++	int OWX_Befreit()
++	{
++		int n = 0;
++		for (int g = 0; g < OWX_N_GEF; g++)
++		{
++			n += owx.s.felder & 256 << g ? 1 : 0; // let go in the talk
++		}
++		return n;
++	}
++
++	// ------------------------------------------------------------------ doors
++	void OWX_Tueren(const gentity_t* pl)
++	{
++		struct tuer_t { const char* name; float p[3]; int art; }; // art 0 everybody, 1 pass or alarm, 2 station open, 3 act
++		static const tuer_t T[] = {
++			{ "x_tor", { 0, -2036, 24 }, 1 }, { "x_gang", { 0, -1628, 24 }, 0 }, { "x_wache", { -124, -1390, 24 }, 0 },
++			{ "x_besprechung", { 124, -1230, 24 }, 0 }, { "x_ost", { 968, 0, 24 }, 0 }, { "x_west", { -968, 0, 24 }, 0 },
++			{ "x_archiv", { 1584, 0, 24 }, 0 }, { "x_verhoer", { -1584, 0, 24 }, 0 }, { "x_null", { 0, -988, -808 }, 0 },
++			{ "x_auge", { 0, 1734, -808 }, 3 },
++		};
++		static int naechst[std::size(T)];
++		for (int k = 0; k < static_cast<int>(std::size(T)); k++)
++		{
++			if (level.time < naechst[k] && naechst[k] < level.time + 5000)
++			{
++				continue;
++			}
++			bool auf = Distance(pl->currentOrigin, T[k].p) < 135;
++			if (auf && T[k].art == 3 && (owx.s.akt == XA_KAMPF || owx.s.akt == XA_WAHL))
++			{
++				auf = false; // shut behind him
++			}
++			for (int i = 0; i < OWX_N_WACHEN && !auf; i++)
++			{
++				const gentity_t* e = OWX_Lebt(owx.ent[i]);
++				auf = e && owx.zustand[i] != XZ_WEG && VectorLengthSquared(e->client->ps.velocity) > 100 && Distance(e->currentOrigin, T[k].p) < 110;
++			}
++			if (auf)
++			{
++				naechst[k] = level.time + 700;
++				gentity_t* d = OWX_Mover(T[k].name);
++				// not while it closes on somebody: Use turns it round by itself
++				if (d && d->moverState != MOVER_1TO2)
++				{
++					GEntity_UseFunc(d, &g_entities[0], &g_entities[0]);
++				}
++			}
++		}
++	}
++
++	// ------------------------------------------------------------------ the keeper of the Eye
++	const char* const owx_sprueche[] = {
++		"Zwoelf Jahre habe ich in ein Loch geschaut. Es hat nie weggesehen.",
++		"Ich habe den Tempel bewacht. Jetzt bewache ich, was davon uebrig ist.",
++		"Du kaempfst gegen mich. Es kaempft gegen uns beide.",
++		"Sie nannten mich Bruder. Dann nannten sie mich Versager. Dann vergassen sie mich hier.",
++		"Hoerst du die Seherin auch? Ich habe sie gehasst, weil sie recht hatte.",
++	};
++
++	void OWX_BossRot(const gentity_t* e)
++	{
++		for (auto& s : e->client->ps.saber)
++		{
++			for (auto& b : const_cast<saberInfo_t&>(s).blade)
++			{
++				b.color = SABER_RED;
++			}
++		}
++	}
++
++	void OWX_BossSetzen()
++	{
++		if (OWX_Lebt(owx.boss))
++		{
++			return;
++		}
++		const vec3_t at = { 0, 2560, -808 };
++		gentity_t* e = OWX_Spawn(OWX_T_HUETER, at, 270, "owx_boss", "Varrik Dhoon, Hueter des Auges");
++		owx.boss = e ? e->s.number : -1;
++		if (!e)
++		{
++			gi.Printf(S_COLOR_RED "[Schwarzer Stern] der Hueter fehlt\n");
++			return;
++		}
++		const int lauf = OWS_GetWert("stern_laeufe");
++		const int hp = 700 + (g_spskill ? g_spskill->integer : 1) * 200 + (lauf > 5 ? 5 : lauf) * 80;
++		e->max_health = e->client->ps.stats[STAT_MAX_HEALTH] = hp;
++		e->health = e->client->ps.stats[STAT_HEALTH] = hp;
++		e->flags |= FL_UNDYING;
++		OWX_BossRot(e);
++		playerState_t& ps = e->client->ps;
++		for (const int fp : { FP_PUSH, FP_PULL, FP_SPEED, FP_LIGHTNING, FP_SABER_OFFENSE, FP_SABER_DEFENSE, FP_SABERTHROW, FP_LEVITATION })
++		{
++			ps.forcePowersKnown |= 1 << fp;
++			if (ps.forcePowerLevel[fp] < FORCE_LEVEL_2)
++			{
++				ps.forcePowerLevel[fp] = FORCE_LEVEL_2;
++			}
++		}
++		ps.forcePowerMax = ps.forcePower = 200;
++		OWX_Halten(e, BOTH_STAND1);
++	}
++
++	void OWX_BodenFall(const int maske)
++	{
++		for (int k = 0; k < 8; k++)
++		{
++			if (k != 6 && maske & 1 << k && !(owx.s.boden & 1 << k))
++			{
++				owx.s.boden |= 1 << k;
++				OWX_Benutzen(va("x_boden%d", k));
++			}
++		}
++		owx.dirty = true;
++	}
++
++	void OWX_KampfBeginn(gentity_t* pl)
++	{
++		owx.s.akt = XA_KAMPF;
++		owx.s.phase = 1;
++		owx.s.sicher = 4;
++		owx.s.pylone = 0;
++		owx.alarm = owx.suche = false;
++		owx.dirty = true;
++		for (int j = 0; j < 4; j++)
++		{
++			owx.pyl_hp[j] = 90;
++			if (gentity_t* p = OWX_Mover(va("x_pylon%d", j)))
++			{
++				p->takedamage = qtrue;
++				p->health = 100000;
++			}
++		}
++		OWX_BossSetzen();
++		OWX_Licht();
++		owx.boss_um = level.time + 6800;
++		owx.spruch_um = level.time + 16000;
++		OWX_Kamera(0, 1800, -560, 180, 2180, -700, 0, 2400, -500, 0, 2560, -790, 6500);
++		OWX_Sagt("Varrik Dhoon", "Du bist nicht der Erste, der mir das Licht ausmachen will. Du bist nur der Erste, der so weit kommt.", 6200);
++		gi.SetConfigstring(CS_MUSIC, "kor2");
++		level.dmState = DM_BOSS;
++		pl->client->ps.forcePower = pl->client->ps.forcePowerMax;
++	}
++
++	// a point on the solid disc, away from the fallen floor
++	void OWX_AufScheibe(gentity_t* e, const float x, const float y)
++	{
++		vec3_t p = { x, 2400 + y, -790 }, fl;
++		if (OW_DropToFloor(p, fl))
++		{
++			VectorCopy(fl, p);
++		}
++		G_PlayEffect("force/force_touch", e->currentOrigin);
++		if (e->s.number == 0)
++		{
++			vec3_t a = { 0, 0, 0 }, d = { -x, -y, 0 };
++			a[YAW] = vectoyaw(d);
++			TeleportPlayer(e, p, a);
++		}
++		else
++		{
++			OW_MoveNpcTo(e, p);
++		}
++	}
++
++	void OWX_Boss(gentity_t* pl)
++	{
++		gentity_t* e = OWX_Lebt(owx.boss);
++		if (!e)
++		{
++			OWX_BossSetzen();
++			return;
++		}
++		if (owx.boss_um)
++		{
++			if (level.time < owx.boss_um)
++			{
++				OWX_Halten(e, BOTH_STAND1);
++				return;
++			}
++			owx.boss_um = 0;
++			e->svFlags &= ~SVF_ICARUS_FREEZE;
++			e->client->ps.torsoAnimTimer = e->client->ps.legsAnimTimer = 0;
++			OW_SetTeam(e, TEAM_ENEMY, true);
++			OW_MakeHostile(e->s.number);
++			G_SetEnemy(e, pl);
++			e->client->ps.SaberActivate();
++			OWX_BossRot(e);
++			OWX_Cp(owx.s.phase == 1 ? "^3Das Auge naehrt ihn.^7\nZerschlag die vier Kristalle." : "^3Varrik Dhoon^7");
++		}
++		level.dmState = DM_BOSS;
++		if (!e->enemy)
++		{
++			G_SetEnemy(e, pl);
++		}
++		if (level.time > owx.spruch_um && level.time > owx.stimme_bis)
++		{
++			owx.spruch_um = level.time + 15000;
++			OWX_Sagt("Varrik Dhoon", owx_sprueche[owx.spruch++ % 5]);
++		}
++		if (e->currentOrigin[2] < -930)
++		{
++			OWX_AufScheibe(e, 0, 60);
++		}
++		// the crystals burn towards him
++		if (owx.s.phase == 1 && level.time > owx.licht_um)
++		{
++			owx.licht_um = level.time + 1100;
++			G_PlayEffect("force/protect_hit", e->currentOrigin);
++			for (int j = 0; j < 4; j++)
++			{
++				if (!(owx.s.pylone & 1 << j))
++				{
++					const float w = DEG2RAD(45 + 90 * j);
++					vec3_t p = { 270 * cosf(w), 2400 + 270 * sinf(w), -750 };
++					G_PlayEffect("sparks/spark_nosnd", p);
++				}
++			}
++		}
++		const int hp = e->health * 100 / (e->max_health > 0 ? e->max_health : 1);
++		if (owx.s.phase == 1 && owx.s.pylone == 15)
++		{
++			owx.s.phase = 2;
++			owx.dirty = true;
++			const vec3_t ab = { 0, 0, 1 };
++			G_Knockdown(e, pl, ab, 200, qtrue);
++			CGCam_Shake(5.0f, 1200);
++			OWX_Cp("^2Das Auge laesst ihn los.^7\nJetzt blutet er.");
++			OWX_Ton("sound/weapons/force/absorbhit.mp3");
++		}
++		else if (owx.s.phase == 2 && !(owx.s.boden & 1 << 1) && hp <= 70)
++		{
++			if (!owx.wahl_um)
++			{
++				owx.wahl_um = level.time + 2200;
++				CGCam_Shake(4.0f, 2200);
++				OWX_Ton("sound/weapons/explosions/cargoexplode.wav");
++				OWX_Cp("^1Der Boden bricht.^7\nZur Mitte!");
++			}
++			else if (level.time > owx.wahl_um)
++			{
++				owx.wahl_um = 0;
++				OWX_BodenFall(1 << 1 | 1 << 3 | 1 << 5 | 1 << 7);
++				CGCam_Shake(8.0f, 1200);
++			}
++		}
++		else if (owx.s.phase == 2 && hp <= 38 && owx.s.boden & 1 << 1)
++		{
++			owx.s.phase = 3;
++			owx.dirty = true;
++			OWX_Benutzen("x_blende");
++			owx.blende_um = level.time + 3000;
++			owx.sog_um = level.time + 9000;
++			OWX_BodenFall(1 << 0 | 1 << 2 | 1 << 4);
++			CGCam_Shake(8.0f, 2500);
++			OWX_Kamera(0, 1980, -600, 0, 1900, -640, 0, 3000, -600, 0, 3000, -560, 4200);
++			owx.boss_um = level.time + 4300;
++			OWX_Halten(e, BOTH_STAND1);
++			OWX_Sagt("Varrik Dhoon", "Dann schau hinein. Schau hinein und sag mir, dass dort nichts ist!", 4200);
++		}
++		else if (owx.s.phase == 3)
++		{
++			if (owx.blende_um && level.time > owx.blende_um)
++			{
++				owx.blende_um = 0;
++				OWX_Licht();
++			}
++			// three and a half seconds of pull, five of rest; ducking holds him
++			if (level.time > owx.sog_um + 3500)
++			{
++				owx.sog_um = level.time + 5500;
++			}
++			else if (level.time > owx.sog_um && level.time < owx.sog_um + 200)
++			{
++				owx.sog_um = level.time - 201;
++				OWX_Ton("sound/weapons/force/repulsepush.mp3");
++				OWX_Cp("^1DER SOG!^7\nDucken haelt dich fest.");
++				CGCam_Shake(2.5f, 3300);
++			}
++		}
++	}
++
++	void OWX_Sog(gentity_t* pl, const int ms) // every frame
++	{
++		if (owx.s.akt != XA_KAMPF || owx.s.phase != 3 || owx.kam_ms || level.time <= owx.sog_um || level.time > owx.sog_um + 3500)
++		{
++			return;
++		}
++		const bool duckt = pl->client->ps.pm_flags & PMF_DUCKED && pl->client->ps.groundEntityNum != ENTITYNUM_NONE;
++		pl->client->ps.velocity[1] += (duckt ? 60.0f : 1150.0f) * static_cast<float>(ms) / 1000.0f;
++	}
++
++	// ------------------------------------------------------------------ death, falls
++	void OWX_Zurueck(gentity_t* pl)
++	{
++		const float* s = owx_sicher[owx.s.sicher];
++		vec3_t at, ang = { 0, s[3], 0 };
++		VectorCopy(s, at);
++		pl->flags &= ~FL_GODMODE;
++		pl->client->ps.pm_type = PM_NORMAL;
++		TeleportPlayer(pl, at, ang);
++		const int mx = pl->client->ps.stats[STAT_MAX_HEALTH];
++		pl->health = pl->client->ps.stats[STAT_HEALTH] = mx * 3 / 4 > 25 ? mx * 3 / 4 : 25;
++		if (pl->client->ps.stats[STAT_ARMOR] < 25)
++		{
++			pl->client->ps.stats[STAT_ARMOR] = 25;
++		}
++		pl->client->ps.forcePower = pl->client->ps.forcePowerMax;
++		for (int i = 0; i < OWX_N_WACHEN; i++)
++		{
++			if (i < OWX_N_POSTEN ? owx.zustand[i] == XZ_KAMPF && owx_posten[i].welle != 3 : false)
++			{
++				OWX_Ruhig(i, XZ_RUHE);
++				owx.verdacht[i] = 0;
++			}
++			else if (i >= OWX_N_POSTEN && OWX_Lebt(owx.ent[i]) && owx.zustand[i] != XZ_WEG)
++			{
++				OWX_Weg(owx.ent[i]);
++				owx.zustand[i] = XZ_WEG;
++			}
++		}
++		owx.alarm = owx.suche = false;
++		OWX_Licht();
++		if (owx.s.akt == XA_KAMPF)
++		{
++			if (gentity_t* e = OWX_Lebt(owx.boss))
++			{
++				int hp = e->health + e->max_health / 10;
++				const int grenze = e->max_health * (owx.s.phase == 3 ? 38 : owx.s.boden ? 70 : 100) / 100;
++				hp = hp > grenze ? grenze : hp;
++				e->health = e->client->ps.stats[STAT_HEALTH] = hp;
++				OWX_AufScheibe(e, 0, 160);
++			}
++		}
++		else if (owx.s.akt == XA_FLUCHT)
++		{
++			owx.s.uhr += 25;
++		}
++		static const char* worte[] = {
++			"Nicht hier. Noch nicht. Steh auf.",
++			"Ich habe dieses Ende gesehen. Ich habe es weggeschoben.",
++			"Eine Seherin darf nicht waehlen, was kommt. Ich tue es trotzdem.",
++			"Schon wieder du. Gut. Ich hatte mich an die Stille gewoehnt.",
++		};
++		vec4_t zu = { 0, 0, 0, 1 }, klar = { 0, 0, 0, 0 };
++		CGCam_Fade(zu, klar, 1200);
++		OWX_Sagt(owx.s.seherin ? "Nira Thal" : "Eine Stimme", worte[owx.s.tode % 4]);
++		owx.s.tode++;
++		owx.dirty = true;
++	}
++
++	void OWX_Falle(gentity_t* pl)
++	{
++		if (pl->client->ps.groundEntityNum != ENTITYNUM_NONE && !owx.kam_ms)
++		{
++			const int r = OWX_Raum(pl->currentOrigin);
++			if (r != XR_AUGE && pl->client->ps.groundEntityNum == ENTITYNUM_WORLD)
++			{
++				VectorCopy(pl->currentOrigin, owx.fest_pos);
++			}
++		}
++		const vec3_t& p = pl->currentOrigin;
++		if (!owx.s.netz_aus && p[2] < -425 && p[2] > -600 && fabsf(p[0]) < 960 && fabsf(p[1]) < 960)
++		{
++			vec3_t ang = { 0, pl->client->ps.viewangles[YAW], 0 }, at;
++			VectorCopy(owx.fest_pos, at);
++			// a step back from the edge
++			at[0] -= p[0] - at[0] > 0 ? 20 : -20;
++			at[2] += 2;
++			OWX_Ton("sound/weapons/force/protecthit.mp3");
++			TeleportPlayer(pl, at, ang);
++			OWX_Cp("Das Fangfeld wirft dich zurueck.\nErst der Aufzug schaltet es ab.");
++		}
++		if (p[2] < -1000 && OWX_Raum(p) == XR_AUGE && !owx.tod_um)
++		{
++			const int hp = pl->health - 20;
++			if (hp <= 0)
++			{
++				owx.tod_um = level.time;
++				return;
++			}
++			pl->health = pl->client->ps.stats[STAT_HEALTH] = hp;
++			vec3_t d = { p[0], p[1] - 2400, 0 };
++			VectorNormalize(d);
++			OWX_AufScheibe(pl, d[0] * 180, d[1] * 180);
++			OWX_Ton("sound/weapons/force/pull.wav");
++		}
++	}
++
++	// ------------------------------------------------------------------ acts
++	void OWX_Titel(const char* t)
++	{
++		Q_strncpyz(owx.titel, t, sizeof owx.titel);
++	}
++
++	bool OWX_Imperial()
++	{
++		return OW_FraktionIs("imperium") || OW_FraktionIs("inquisitor") || OW_FraktionIs("sith") || OW_KlasseKlon();
++	}
++
++	void OWX_FluchtBeginn()
++	{
++		owx.s.akt = XA_FLUCHT;
++		owx.s.uhr = level.time / 1000 + 150;
++		owx.dirty = true;
++		OWX_Licht();
++		OWX_Welle(3);
++		if (owx.s.hueter != 1)
++		{
++			OWX_Weg(owx.boss);
++		}
++		CGCam_Shake(9.0f, 3000);
++		OWX_Ton("sound/weapons/explosions/explode5.wav");
++		level.dmState = DM_ACTION;
++		OWX_Sagt("Nira Thal", "Das Auge schliesst sich, und es nimmt die Station mit. Zum Aufzug! Lauf!");
++		OWX_Cp("^1Die Station bricht auseinander.^7\nZurueck zum Shuttle!");
++	}
++
++	void OWX_Einmal(const char* wert, const int n)
++	{
++		if (OWS_GetWert(wert) < n)
++		{
++			OWS_PutWert(wert, n);
++		}
++	}
++
++	// the result is written once, at the shuttle
++	void OWX_Ende()
++	{
++		if (owx.s.lohn)
++		{
++			return;
++		}
++		owx.s.lohn = 1;
++		owx.s.akt = XA_ENDE;
++		owx.karte_seit = level.time;
++		owx.alarm = false;
++		owx.dirty = true;
++		const int frei = OWX_Befreit();
++		int geld = 1500 + frei * 250 + (owx.s.alarme == 0 ? 750 : 0);
++		if (OWS_GetWert("stern_laeufe") > 0)
++		{
++			geld /= 3; // a memory pays less
++		}
++		OWS_PutWert("stern_laeufe", OWS_GetWert("stern_laeufe") + 1);
++		OWS_PutWert("stern_fertig", 1);
++		OWS_PutWert("stern_auge", owx.s.auge);
++		OWS_PutWert("stern_hueter", owx.s.hueter);
++		OWS_PutWert("stern_nira", owx.s.seherin);
++		for (int g = 0; g < OWX_N_GEF; g++)
++		{
++			if (owx.s.felder & 256 << g)
++			{
++				OWX_Einmal(owx_gefangene[g].wert, 1);
++			}
++		}
++		gi.cvar_set("ow_credits", va("%d", gi.cvar("ow_credits", "0", CVAR_ARCHIVE)->integer + geld));
++		OWS_PutWert("stern_neu", 1); // the news come on the next map
++		if (owx.s.auge == 1)
++		{
++			OW_RufWortAdd("jedi", 10);
++			OW_RufWortAdd("rebellen", 12);
++			OW_RufWortAdd("imperium", -15);
++		}
++		else if (owx.s.auge == 2)
++		{
++			OW_RufWortAdd("sith", 12);
++			OW_RufWortAdd("jedi", -10);
++		}
++		else if (owx.s.auge == 3)
++		{
++			OW_RufWortAdd("hutten", 5);
++		}
++		const char* rang = owx.s.alarme == 0 && owx.s.getoetet == 0 ? "GEIST" : owx.s.alarme == 0 && owx.s.betaeubt >= owx.s.getoetet ? "SCHATTEN" :
++			owx.s.alarme == 0 ? "KLINGE IM DUNKELN" : owx.s.getoetet >= 14 ? "STURM" : frei >= 4 ? "BEFREIER" : "UEBERLEBENDER";
++		OWX_Titel(rang);
++		OWX_Ton("sound/interface/secret_area.wav");
++	}
++
++	void OWX_Abflug()
++	{
++		char von[64] = { 0 };
++		gi.Cvar_VariableStringBuffer("ow_stern_von", von, sizeof von);
++		if (!von[0] || !Q_stricmp(von, OWX_KARTE))
++		{
++			Q_strncpyz(von, "ffa_ns_streets", sizeof von);
++		}
++		OWF_Reise(von);
++	}
++
++	void OWX_LiftFahrt()
++	{
++		if (!owx.s.netz_aus)
++		{
++			owx.s.netz_aus = 1;
++			owx.dirty = true;
++			OWX_FeldAus("x_netz");
++			OWX_Ton("sound/weapons/force/absorb.mp3");
++		}
++		OWX_Benutzen("x_lift");
++	}
++
++	// ------------------------------------------------------------------ what stands in front of him
++	bool OWX_PunktGilt(const owx_punkt_t& p, const gentity_t* pl, char* text, const int gr)
++	{
++		const bool vor = owx.s.akt >= XA_REIN && owx.s.akt <= XA_GRUND;
++		switch (p.id)
++		{
++		case XP_UNIFORM:
++			if (!vor || owx.s.tarn == 2 || owx.alarm)
++			{
++				return false;
++			}
++			break;
++		case XP_PLAN:
++			if (!vor || owx.s.plan)
++			{
++				return false;
++			}
++			break;
++		case XP_KONTR:
++			if (!vor || owx.s.key1)
++			{
++				return false;
++			}
++			break;
++		case XP_LABOR:
++			if (!vor || owx.s.key2)
++			{
++				return false;
++			}
++			break;
++		case XP_ZELLEN:
++			if (!vor || (owx.s.felder & 15) == 15)
++			{
++				return false;
++			}
++			break;
++		case XP_AKTE:
++			if (owx.s.akte || owx.s.akt == XA_HERR)
++			{
++				return false;
++			}
++			break;
++		case XP_HOLO:
++			if (owx.s.holo || owx.s.akt == XA_ENDE)
++			{
++				return false;
++			}
++			break;
++		case XP_KRISTALL:
++			if (owx.s.kristall || OWS_GetWert("stern_kristall"))
++			{
++				return false;
++			}
++			break;
++		case XP_LIFT:
++		{
++			const gentity_t* l = OWX_Mover("x_lift");
++			if (!l || (l->moverState != MOVER_POS1 && l->moverState != MOVER_POS2))
++			{
++				return false;
++			}
++			const bool unten = l->moverState == MOVER_POS2, spieler_unten = pl->currentOrigin[2] < -500;
++			if (owx.s.akt < XA_FLUCHT && owx.s.akt != XA_HERR && !(owx.s.key1 && owx.s.key2))
++			{
++				Q_strncpyz(text, owx.s.key1 || owx.s.key2 ? "Aufzug gesperrt: noch eine Freigabe fehlt" : "Aufzug gesperrt: zwei Freigaben fehlen", gr);
++				return true;
++			}
++			Q_strncpyz(text, unten != spieler_unten ? "Aufzug rufen" : unten ? "Nach oben fahren" : "Nach unten fahren", gr);
++			return true;
++		}
++		case XP_NULL:
++			if (owx.s.seherin || owx.s.akt == XA_HERR)
++			{
++				return false;
++			}
++			break;
++		case XP_SHUTTLE:
++			if (owx.s.akt == XA_ENDE)
++			{
++				return false;
++			}
++			Q_strncpyz(text, owx.s.akt == XA_FLUCHT || owx.s.akt == XA_HERR ? "An Bord gehen" : "Abbrechen und abfliegen", gr);
++			return true;
++		case XP_ARENA:
++			if (owx.s.akt != XA_HERR || owx.echo_an)
++			{
++				return false;
++			}
++			break;
++		default:
++			return false;
++		}
++		Q_strncpyz(text, p.text, gr);
++		return true;
++	}
++
++	void OWX_Wand(gentity_t* pl); // training, below
++
++	void OWX_Tun(gentity_t* pl, const int id, const int n)
++	{
++		switch (id)
++		{
++		case XP_UNIFORM:
++			owx.s.tarn = 2;
++			OWX_Ton("sound/weapons/key_pkup.wav");
++			OWX_Cp("^2Uniform angezogen.^7\nWaffe weg, ruhig gehen. Archiv und Verhoer sind trotzdem tabu.");
++			if (pl->client->ps.weapon == WP_SABER)
++			{
++				pl->client->ps.SaberDeactivate();
++			}
++			break;
++		case XP_PLAN:
++			owx.s.plan = 1;
++			OWX_Ton("sound/movers/camera_on.mp3");
++			OWX_Kamera(410, -1530, 130, 470, -1480, 120, 410, -1344, 90, 410, -1344, 80, 5200);
++			OWX_Sagt("Stationsplan", "Zwei Freigaben fuer den Aufzug: Kontrolle im Osten, Labor im Westen. Unten: eine Zelle ohne Nummer.", 6500);
++			break;
++		case XP_KONTR:
++			owx.s.key1 = 1;
++			OWX_Ton("sound/movers/sec_panel_pass.mp3");
++			OWX_Cp(owx.s.key2 ? "^2Beide Freigaben.^7\nDer Aufzug im Brunnen ist frei." : "^2Freigabe der Kontrolle.^7\nEs fehlt noch die des Labors.");
++			break;
++		case XP_LABOR:
++			owx.s.key2 = 1;
++			OWX_Ton("sound/movers/sec_panel_pass.mp3");
++			OWX_Cp(owx.s.key1 ? "^2Beide Freigaben.^7\nDer Aufzug im Brunnen ist frei." : "^2Freigabe des Labors.^7\nEs fehlt noch die der Kontrolle.");
++			break;
++		case XP_ZELLEN:
++			for (int g = 0; g < 4; g++)
++			{
++				OWX_FeldAuf(g);
++			}
++			OWX_Ton("sound/movers/sec_panel_pass.mp3");
++			OWX_Cp("Im ganzen Brunnen gehen die Zellenfelder aus.");
++			OWX_Alarm("Der Zellentrakt ist offen.");
++			break;
++		case XP_AKTE:
++			owx.s.akte = 1;
++			OWX_Ton("sound/movers/camera_on.mp3");
++			OWX_Sagt("Akte V. Dhoon", "Tempelwaechter. Umgedreht. Als Inquisitor durchgefallen: Er zoegert bei Kindern. Versetzt zum Schlund, unbefristet.", 9000);
++			break;
++		case XP_HOLO:
++		{
++			owx.s.holo = 1;
++			G_PlayEffect("force/force_touch", owx_punkte[XP_HOLO].p);
++			OWX_Ton("sound/weapons/force/see.mp3");
++			pl->client->ps.forcePower = pl->client->ps.forcePowerMax;
++			pl->health = pl->client->ps.stats[STAT_HEALTH] = pl->client->ps.stats[STAT_MAX_HEALTH];
++			if (!OWS_GetWert("stern_holo"))
++			{
++				OWS_PutWert("stern_holo", 1);
++				pl->client->ps.forcePowerMax += 10;
++				OWX_Cp("^5Das Holocron oeffnet sich.^7\nDeine Machtreserve waechst um 10.");
++			}
++			OWX_Sagt("Holocron", "Wer das liest: Wir haben Nira Thal nicht verloren. Wir haben sie versteckt. Und dann haben sie uns gefunden.", 8000);
++			break;
++		}
++		case XP_KRISTALL:
++			owx.s.kristall = 1;
++			OWS_PutWert("stern_kristall", 1);
++			OWS_AddDing("Kyberkristall", 1);
++			OWX_Ton("sound/weapons/key_pkup.wav");
++			OWX_Cp("Ein Kyberkristall.\nJemand hat hier wochenlang gelebt, und niemand hat es gemerkt.");
++			break;
++		case XP_LIFT:
++			if (owx.s.akt < XA_FLUCHT && !(owx.s.key1 && owx.s.key2))
++			{
++				OWX_Ton("sound/movers/sec_panel_fail.mp3");
++				return;
++			}
++			OWX_LiftFahrt();
++			break;
++		case XP_NULL:
++			owx.s.seherin = 1;
++			OWX_FeldAus("x_nullfeld");
++			OWX_Ton("sound/weapons/force/absorbhit.mp3");
++			if (gentity_t* e = OWX_Lebt(owx.seherin))
++			{
++				OW_DialogStartMit(e->s.number, "stern_nira");
++			}
++			break;
++		case XP_SHUTTLE:
++			if (owx.s.akt == XA_FLUCHT || (owx.s.akt == XA_HERR && !owx.s.lohn && owx.s.auge))
++			{
++				OWX_Ende();
++				return;
++			}
++			OWX_Abflug();
++			break;
++		case XP_ZELLE:
++			OWX_FeldAuf(n);
++			if (gentity_t* e = OWX_Lebt(owx.gef[n]))
++			{
++				OW_DialogStartMit(e->s.number, owx_gefangene[n].dialog);
++			}
++			break;
++		case XP_STILL:
++			OWX_Betaeuben(n);
++			break;
++		case XP_ARENA:
++			OWX_Wand(pl);
++			break;
++		default:
++			break;
++		}
++		owx.dirty = true;
++	}
++
++	void OWX_Punkte(gentity_t* pl)
++	{
++		const bool use = owx.buttons & BUTTON_USE && !owx.blockiert;
++		if (!(owx.buttons & BUTTON_USE))
++		{
++			owx.los = true;
++		}
++		int id = -1, n = -1, ms = 0;
++		char text[96] = { 0 };
++		vec3_t vorn;
++		const vec3_t ya = { 0, pl->client->ps.viewangles[YAW], 0 };
++		AngleVectors(ya, vorn, nullptr, nullptr);
++		// behind a guard
++		for (int i = 0; i < OWX_N_WACHEN && id < 0; i++)
++		{
++			const gentity_t* e = OWX_Lebt(owx.ent[i]);
++			if (!e || owx.zustand[i] == XZ_WEG || owx.zustand[i] == XZ_KAMPF || owx.s.akt == XA_HERR)
++			{
++				continue;
++			}
++			vec3_t zu, blick;
++			VectorSubtract(e->currentOrigin, pl->currentOrigin, zu);
++			if (VectorNormalize(zu) > 74 || DotProduct(zu, vorn) < 0.5f)
++			{
++				continue;
++			}
++			const vec3_t yb = { 0, e->client->ps.viewangles[YAW], 0 };
++			AngleVectors(yb, blick, nullptr, nullptr);
++			if (DotProduct(zu, blick) > 0.25f)
++			{
++				id = XP_STILL;
++				n = i;
++				ms = 150;
++				Q_strncpyz(text, "Lautlos ausschalten", sizeof text);
++			}
++		}
++		for (int g = 0; g < OWX_N_GEF && id < 0; g++)
++		{
++			if (OWX_GefFrei(g) || !OWX_Lebt(owx.gef[g]) || owx.s.akt >= XA_KAMPF)
++			{
++				continue;
++			}
++			vec3_t in, vor;
++			float yaw;
++			OWX_ZelleOrt(g, in, vor, yaw);
++			if (Distance(vor, pl->currentOrigin) < 70)
++			{
++				id = XP_ZELLE;
++				n = g;
++				ms = 1100;
++				Q_strncpyz(text, va("%s: %s", owx_gefangene[g].zelle[0] ? "Zelle oeffnen" : "Fesseln loesen", owx_gefangene[g].name), sizeof text);
++			}
++		}
++		for (const auto& p : owx_punkte)
++		{
++			if (id >= 0)
++			{
++				break;
++			}
++			vec3_t d;
++			VectorSubtract(p.p, pl->currentOrigin, d);
++			const float hoehe = fabs(d[2]);
++			d[2] = 0;
++			const bool lift_unten = p.id == XP_LIFT && fabs(pl->currentOrigin[2] + 808) < 60;
++			if (VectorLength(d) < p.r && (hoehe < 60 || lift_unten) && OWX_PunktGilt(p, pl, text, sizeof text))
++			{
++				id = p.id;
++				ms = p.ms;
++			}
++		}
++		if (id != owx.punkt || n != owx.punkt_n)
++		{
++			owx.halten = 0;
++			owx.punkt = id;
++			owx.punkt_n = n;
++		}
++		Q_strncpyz(owx.punkt_text, text, sizeof owx.punkt_text);
++		if (id < 0 || !use || !owx.los)
++		{
++			owx.halten = 0;
++			owx.prisoner_n = 0;
++			return;
++		}
++		owx.halten += 100;
++		owx.prisoner_n = ms > 0 ? owx.halten * 100 / ms : 100;
++		if (owx.halten >= ms)
++		{
++			owx.halten = 0;
++			owx.prisoner_n = 0;
++			owx.los = false;
++			OWX_Tun(pl, id, n);
++		}
++	}
++
++	// ------------------------------------------------------------------ the station is yours: echoes of the Eye
++	void OWX_Wand(gentity_t* pl)
++	{
++		owx.echo_an = true;
++		owx.echo_welle = 0;
++		owx.echo_um = level.time + 2500;
++		for (int& k : owx.echo)
++		{
++			k = -1;
++		}
++		OWX_Cp("^5Das Auge schickt dir Echos.^7\nWie weit kommst du?");
++		OWX_Ton("sound/weapons/force/see.mp3");
++		pl->client->ps.forcePower = pl->client->ps.forcePowerMax;
++	}
++
++	void OWX_EchoEnde(const bool tot)
++	{
++		owx.echo_an = false;
++		for (int& k : owx.echo)
++		{
++			OWX_Weg(k);
++		}
++		const int geschafft = owx.echo_welle > 0 ? owx.echo_welle - 1 : 0, rekord = OWS_GetWert("stern_rekord");
++		if (geschafft > rekord)
++		{
++			OWS_PutWert("stern_rekord", geschafft);
++		}
++		OWX_Cp(va("%s\nWellen: %d   Rekord: %d", tot ? "Die Echos verblassen." : "Genug fuer heute.", geschafft, geschafft > rekord ? geschafft : rekord));
++	}
++
++	void OWX_Echos(gentity_t* pl)
++	{
++		if (!owx.echo_an)
++		{
++			return;
++		}
++		if (OWX_Raum(pl->currentOrigin) != XR_AUGE)
++		{
++			OWX_EchoEnde(false);
++			return;
++		}
++		int leben = 0;
++		for (const int k : owx.echo)
++		{
++			gentity_t* e = OWX_Lebt(k);
++			leben += e ? 1 : 0;
++			if (e && !e->enemy)
++			{
++				G_SetEnemy(e, pl);
++			}
++		}
++		if (leben || level.time < owx.echo_um)
++		{
++			owx.echo_um = leben ? level.time + 3000 : owx.echo_um;
++			return;
++		}
++		owx.echo_welle++;
++		static const char* arten[] = { "stormtrooper|ST_shock", "reborn|reborn_new", "purge_trooper|shadowtrooper|stormtrooper",
++			"md_darkjedi|reborn_new|reborn", "sith_kotor|sith_kotor2|reborn_new", "md_templeguard|reborn_new" };
++		const int n = owx.echo_welle >= 7 ? 4 : 1 + owx.echo_welle / 2;
++		for (int k = 0; k < n; k++)
++		{
++			const float w = DEG2RAD(360.0f / static_cast<float>(n) * static_cast<float>(k) + 70.0f);
++			const vec3_t at = { 300 * cosf(w), 2400 + 300 * sinf(w), -808 };
++			gentity_t* e = OWX_Spawn(arten[(owx.echo_welle + k) % 6], at, RAD2DEG(w) + 180, va("owx_e%d", k), "Echo");
++			owx.echo[k] = e ? e->s.number : -1;
++			if (e)
++			{
++				G_PlayEffect("force/force_touch", at);
++				OW_SetTeam(e, TEAM_ENEMY, true);
++				OW_MakeHostile(e->s.number);
++				G_SetEnemy(e, pl);
++				if (e->client->ps.weapon == WP_SABER)
++				{
++					OWX_BossRot(e);
++				}
++			}
++		}
++		owx.echo_um = level.time + 3000;
++		pl->health = pl->client->ps.stats[STAT_HEALTH] = pl->health + 20 > pl->client->ps.stats[STAT_MAX_HEALTH] ?
++			pl->client->ps.stats[STAT_MAX_HEALTH] : pl->health + 20;
++		OWX_Cp(va("^5Welle %d", owx.echo_welle));
++	}
++
++	void OWX_HerrSetzen()
++	{
++		// six of your people, no more
++		for (const int i : { 1, 2, 3, 6, 9, 11 })
++		{
++			OWX_WacheSetzen(i);
++			if (gentity_t* e = OWX_Lebt(owx.ent[i]))
++			{
++				e->flags |= FL_UNDYING;
++				if (i == 2)
++				{
++					e->fullName = G_NewString("Kommandant Garrow");
++				}
++			}
++		}
++		OWX_FeldAus("x_netz");
++		owx.s.netz_aus = 1;
++	}
++
++	void OWX_HerrWachen(const gentity_t* pl)
++	{
++		for (int i = 0; i < OWX_N_POSTEN; i++)
++		{
++			gentity_t* e = OWX_Lebt(owx.ent[i]);
++			if (!e)
++			{
++				continue;
++			}
++			const owx_posten_t& p = owx_posten[i];
++			const float* z = p.p[owx.ziel[i] % p.n];
++			if (Distance(e->currentOrigin, pl->currentOrigin) < 150)
++			{
++				OWX_Stehen(e);
++				OWX_Dreh(e, pl->currentOrigin);
++			}
++			else if (Distance(e->currentOrigin, z) > 50)
++			{
++				OWX_Geh(i, e, z, false);
++			}
++			else if (p.n > 1 && level.time > owx.warte[i])
++			{
++				owx.warte[i] = level.time + Q_irand(4000, 8000);
++				owx.ziel[i] = (owx.ziel[i] + 1) % p.n;
++			}
++			else if (p.n == 1)
++			{
++				e->NPC->desiredYaw = e->NPC->lockedDesiredYaw = p.yaw;
++			}
++		}
++	}
++
++	// ------------------------------------------------------------------ start, also after a savegame
++	void OWX_Bereit(gentity_t* pl)
++	{
++		owx.bereit = true;
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			const gentity_t* e = &g_entities[i];
++			if (!e->inuse || !e->client || !e->targetname || Q_stricmpn(e->targetname, "owx_", 4))
++			{
++				continue;
++			}
++			const int k = atoi(e->targetname + 5);
++			switch (e->targetname[4])
++			{
++			case 'w':
++				if (k >= 0 && k < OWX_N_WACHEN)
++				{
++					owx.ent[k] = i;
++					owx.zustand[k] = !e->takedamage ? XZ_WEG : e->client->playerTeam == TEAM_ENEMY ? XZ_KAMPF : XZ_RUHE;
++				}
++				break;
++			case 'g':
++				if (k >= 0 && k < OWX_N_GEF)
++				{
++					owx.gef[k] = i;
++				}
++				break;
++			case 's': owx.seherin = i; break;
++			case 'b': owx.boss = i; break;
++			default: break;
++			}
++		}
++		if (owx.s.akt == XA_KAMPF)
++		{
++			for (int j = 0; j < 4; j++)
++			{
++				owx.pyl_hp[j] = owx.s.pylone & 1 << j ? 0 : 90;
++			}
++			owx.blende_um = 0;
++			owx.sog_um = level.time + 6000;
++		}
++		VectorCopy(pl->currentOrigin, owx.fest_pos);
++		OWX_Licht();
++	}
++
++	void OWX_Anflug(gentity_t* pl)
++	{
++		if (OWS_GetWert("stern_auge") == 3 && !gi.cvar("ow_stern_erinnern", "0", CVAR_ARCHIVE)->integer)
++		{
++			owx.s.akt = XA_HERR;
++			OWX_HerrSetzen();
++			OWX_Kamera(-60, -3140, 260, 200, -3000, 170, -230, -2624, 60, 0, -2036, 90, 5200);
++			OWX_Sagt("Station am Schlund", "Deine Leute stehen Wache. Das Auge ist wach. Kommandant Garrow wartet an der Schleuse.", 6000);
++			owx.dirty = true;
++			return;
++		}
++		gi.cvar_set("ow_stern_erinnern", "0");
++		owx.s.akt = XA_REIN;
++		owx.s.zeit = level.time / 1000;
++		owx.dirty = true;
++		OWX_Welle(0);
++		OWX_Kamera(-560, -3140, 380, 330, -3080, 150, -640, -2624, 200, 0, -2060, 100, 9000);
++		OWX_Sagt(OWS_GetWert("stern_laeufe") ? "Erinnerung" : "Station am Schlund", OWS_GetWert("stern_laeufe") ?
++			"Die Seherin zeigt dir den Tag noch einmal. Vielleicht endet er diesmal anders." :
++			"Auf keiner Karte. Dein Transponder luegt noch ein paar Minuten. Hinter dem Tor liegt eine Zelle ohne Nummer.", 8500);
++		pl->client->ps.weaponTime = 300;
++		if (pl->client->ps.weapon == WP_SABER)
++		{
++			pl->client->ps.SaberDeactivate();
++		}
++	}
++
++	void OWX_AktFrame(gentity_t* pl)
++	{
++		const int raum = OWX_Raum(pl->currentOrigin);
++		if (owx.s.akt == XA_REIN && (raum == XR_GANG || raum == XR_BESPR || raum == XR_WACHE))
++		{
++			owx.s.akt = XA_DRIN;
++			owx.s.sicher = 1;
++			owx.dirty = true;
++		}
++		if (raum == XR_SCHLEUSE && pl->currentOrigin[1] > -1828 && !owx.s.tarn && !owx.alarm && owx.s.akt < XA_FLUCHT)
++		{
++			OWX_Alarm("Der Scanner kennt dich nicht.");
++		}
++		if (owx.s.akt == XA_DRIN || owx.s.akt == XA_LIFT)
++		{
++			if (pl->currentOrigin[1] > -1330 && !(owx.s.welle & 2))
++			{
++				OWX_Welle(1);
++				OWX_Gefangene();
++			}
++			if (raum == XR_BRUNNEN && !(owx.gezeigt & 1) && owx.s.sicher < 2)
++			{
++				owx.gezeigt |= 1;
++				owx.s.sicher = 2;
++				owx.dirty = true;
++				OWX_WelleWeg(0, false);
++				if (!owx.alarm)
++				{
++					OWX_Kamera(0, -900, 110, 420, -560, 420, 0, 400, 120, 0, 300, -500, 8000);
++					OWX_Sagt("Eine Stimme", "Du bist spaet. Oder ich bin frueh. Hier unten ist das schwer zu sagen.", 7500);
++				}
++			}
++			if (owx.s.key1 && owx.s.key2 && owx.s.akt == XA_DRIN)
++			{
++				owx.s.akt = XA_LIFT;
++				owx.dirty = true;
++			}
++			if (pl->currentOrigin[2] < -760)
++			{
++				owx.s.akt = XA_GRUND;
++				owx.s.sicher = 3;
++				owx.dirty = true;
++				owx.alarm = owx.suche = false;
++				OWX_Licht();
++				OWX_WelleWeg(0, true);
++				OWX_WelleWeg(1, true);
++				OWX_WelleWeg(9, true);
++				OWX_Welle(2);
++				gi.SetConfigstring(CS_MUSIC, "kor2");
++				const vec3_t at = { 0, -1190, -780 };
++				if (!OWX_Lebt(owx.seherin))
++				{
++					gentity_t* e = OWX_Spawn(OWX_T_SEHERIN, at, 90, "owx_seherin", "Nira Thal");
++					owx.seherin = e ? e->s.number : -1;
++					if (e)
++					{
++						e->flags |= FL_UNDYING | FL_NOTARGET;
++						e->takedamage = qfalse;
++						G_SetWeapon(e, WP_MELEE);
++						OWX_Halten(e, BOTH_KNEES1);
++					}
++				}
++				OWX_Sagt("Eine Stimme", "Die Tuer im Sueden. Bitte. Ich habe zwoelf Jahre lang nur Waende geredet.");
++			}
++		}
++		if (owx.s.akt == XA_GRUND && raum == XR_AUGE && pl->currentOrigin[1] > 1830)
++		{
++			OWX_WelleWeg(2, true);
++			OWX_KampfBeginn(pl);
++		}
++		if (owx.seherin >= 0 && !(owx.s.seherin & ~1))
++		{
++			if (gentity_t* e = OWX_Lebt(owx.seherin))
++			{
++				OWX_Halten(e, owx.s.seherin ? -1 : BOTH_KNEES1);
++			}
++		}
++		for (int g = 0; g < OWX_N_GEF; g++)
++		{
++			gentity_t* e = OWX_Lebt(owx.gef[g]);
++			if (!e)
++			{
++				continue;
++			}
++			if (!OWX_GefFrei(g))
++			{
++				if (!owx_gefangene[g].zelle[0])
++				{
++					OWX_Halten(e, BOTH_KNEES1);
++				}
++			}
++			else if (owx.s.felder & (256 | 1) << g && owx.s.felder & 256 << g)
++			{
++				// runs for the hangar, and is gone once nobody looks
++				const vec3_t ziel = { 0, -900, 24 };
++				if (Distance(e->currentOrigin, ziel) < 160 || (!gi.inPVS(e->currentOrigin, pl->currentOrigin)))
++				{
++					OWX_Weg(owx.gef[g]);
++					owx.gef[g] = -2;
++				}
++				else if (level.time > e->NPC->walkDebounceTime)
++				{
++					e->NPC->walkDebounceTime = level.time + 900;
++					e->NPC->scriptFlags &= ~SCF_WALKING;
++					vec3_t z;
++					VectorCopy(ziel, z);
++					NPC_SetMoveGoal(e, z, 40, qfalse);
++				}
++			}
++		}
++	}
++
++	void OWX_Wahl(const gentity_t* pl)
++	{
++		gentity_t* e = OWX_Lebt(owx.boss);
++		if (!e)
++		{
++			owx.s.hueter = owx.s.hueter ? owx.s.hueter : 1;
++			return;
++		}
++		if (!owx.s.hueter)
++		{
++			OWX_Halten(e, BOTH_KNEES1);
++		}
++		if (level.time > owx.wahl_um && !OW_DialogOffen() && Distance(e->currentOrigin, pl->currentOrigin) < 190 && !owx.s.auge)
++		{
++			owx.wahl_um = level.time + 9000;
++			OW_DialogStartMit(e->s.number, "stern_hueter");
++		}
++	}
++
++	void OWX_Flucht(gentity_t* pl)
++	{
++		level.dmState = DM_ACTION;
++		if (level.time > owx.knall_um)
++		{
++			owx.knall_um = level.time + Q_irand(700, 1700);
++			vec3_t vorn, p, fl;
++			const vec3_t ya = { 0, pl->client->ps.viewangles[YAW] + Q_flrand(-1.0f, 1.0f) * 40, 0 };
++			AngleVectors(ya, vorn, nullptr, nullptr);
++			VectorMA(pl->currentOrigin, 260.0f + Q_flrand(0, 240), vorn, p);
++			trace_t tr;
++			gi.trace(&tr, pl->currentOrigin, nullptr, nullptr, p, pl->s.number, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
++			VectorCopy(tr.endpos, fl);
++			G_PlayEffect(Q_irand(0, 2) ? "env/med_explode2" : "sparks/spark_explosion", fl);
++			OWX_TonAn(fl, Q_irand(0, 1) ? "sound/weapons/explosions/explode1.wav" : "sound/weapons/explosions/explode3.wav");
++			CGCam_Shake(Q_flrand(1.5f, 4.0f), 600);
++		}
++		if (level.time > owx.sirene)
++		{
++			owx.sirene = level.time + 2600;
++			OWX_Ton("sound/vehicles/common/impactalarm.wav");
++		}
++		if (level.time / 1000 >= owx.s.uhr && !owx.tod_um)
++		{
++			owx.s.sicher = pl->currentOrigin[2] < -500 ? 3 : 2;
++			owx.s.uhr = level.time / 1000 + 60;
++			owx.tod_um = level.time;
++		}
++	}
++}
++
++// ====================================================================== for the rest of the game
++bool OWX_Hier()
++{
++	return owx.hier;
++}
++
++void OWX_MapInit()
++{
++	gi.cvar("ow_stern_lauf", "", CVAR_SAVEGAME);
++	gi.cvar("ow_stern_von", "", CVAR_ARCHIVE);
++	gi.cvar("ow_stern_erinnern", "0", CVAR_ARCHIVE);
++	owx = owx_t();
++	for (int i = 0; i < OWX_N_WACHEN; i++)
++	{
++		owx.ent[i] = -1;
++		owx.zustand[i] = XZ_WEG;
++		owx.verdacht[i] = 0;
++		owx.ziel[i] = owx.warte[i] = owx.geh_um[i] = owx.stimme[i] = owx.fest[i] = 0;
++		owx.gefunden[i] = false;
++		VectorClear(owx.letzt[i]);
++	}
++	for (int& g : owx.gef)
++	{
++		g = -1;
++	}
++	for (int& e : owx.echo)
++	{
++		e = -1;
++	}
++	owx.hier = !Q_stricmp(level.mapname, OWX_KARTE);
++	if (!owx.hier)
++	{
++		if (gi.FS_ReadFile("maps/" OWX_KARTE ".bsp", nullptr) <= 0)
++		{
++			return; // the pack was deleted: nothing of it shows up anywhere
++		}
++		gi.cvar_set("ow_stern_von", level.mapname);
++		// people who owe him something, on maps where they fit. Never in a mission, never twice.
++		struct gast_t { const char* wert; int soll; const char* karten; const char* typen; const char* name; const char* zeigen; const char* rolle; };
++		static const gast_t G[] = {
++			{ "stern_jora", 1, "ffa_ns_streets", "Elder2|Elder|human_merc", "stern_gast_jora", "Jora Venn", "buerger" },
++			{ "stern_tekk", 1, "tatooine_rpg", "Rodian|Rodian2|Gran", "stern_gast_tekk", "Tekk", "buerger" },
++			{ "stern_olun", 1, "jedhacity", "Elder|Elder2|jeditrainer", "stern_gast_olun", "Bruder Olun", "buerger" },
++			{ "stern_tk", 1, "ffa_ns_hideout", "human_merc|rebel2|rebel", "stern_gast_tk", "Der Mann, der TK-4417 war", "buerger" },
++			{ "stern_darro", 1, "duel_jabba", "Weequay|Weequay2|human_merc", "stern_gast_darro", "Darro Kesk", "buerger" },
++			{ "stern_nira", 2, "ffa_ns_hideout", "md_jed5|md_jed6|jedi2", "stern_gast_nira", "Nira Thal", "buerger" },
++			{ "stern_hueter", 2, "rpg_rift", "md_templeguard|jeditrainer|jedi2", "stern_gast_varrik", "Varrik Dhoon", "buerger" },
++		};
++		const vec3_t null = { 0, 0, 0 };
++		for (const auto& g : G)
++		{
++			if (OWS_GetWert(g.wert) == g.soll && !Q_stricmp(level.mapname, g.karten))
++			{
++				OW_AddFixedImpl(g.typen, g.name, g.zeigen, null, 0, true, g.rolle, "keine", false, -1, -1, -1);
++			}
++		}
++		return;
++	}
++	gi.cvar_set("ow_landung_jetzt", "0"); // his shuttle already stands in the hangar
++	if (g_eSavedGameJustLoaded == eFULL)
++	{
++		OWX_Lesen();
++		owx.gezeigt = owx.s.akt > XA_DRIN || owx.s.sicher >= 2 ? 1 : 0;
++	}
++	for (const char* s : { "sound/vehicles/common/impactalarm.wav", "sound/movers/sec_panel_pass.mp3", "sound/movers/sec_panel_fail.mp3",
++		"sound/weapons/force/see.mp3", "sound/weapons/explosions/cargoexplode.wav", "sound/weapons/force/repulsepush.mp3" })
++	{
++		G_SoundIndex(s);
++	}
++	for (const char* f : { "env/med_explode2", "sparks/spark_explosion", "force/force_touch", "sparks/spark_nosnd" })
++	{
++		G_EffectIndex(f);
++	}
++	gi.Printf("[Schwarzer Stern] %d Posten, %d Gefangene, Akt %d\n", OWX_N_POSTEN, OWX_N_GEF, owx.s.akt);
++}
++
++void OWX_Input(const int buttons, const bool blocked)
++{
++	owx.buttons = buttons;
++	owx.blockiert = blocked;
++	if (owx.hier && owx.s.akt == XA_ENDE && owx.karte_seit && level.time - owx.karte_seit > 4000 && buttons & BUTTON_USE && !(owx.buttons_alt & BUTTON_USE))
++	{
++		owx.karte_seit = 0;
++		OWX_Abflug();
++	}
++	owx.buttons_alt = buttons;
++}
++
++void OWX_Frame(gentity_t* pl)
++{
++	if (!owx.hier)
++	{
++		// news on the first map after it
++		if (pl->inuse && pl->client && level.time > 20000 && level.time > owx.sek)
++		{
++			owx.sek = level.time + 5000;
++			if (OWS_GetWert("stern_neu") && !OW_DialogOffen() && !OWZ_Laeuft() && !pl->enemy)
++			{
++				OWS_PutWert("stern_neu", 0);
++				static const char* n[4] = { "",
++					"HOLONETZ: Am Schlund ist ein unbekanntes Signal erloschen. Das Imperium bestreitet, dass dort je etwas war.",
++					"HOLONETZ: Frachterpiloten meiden den Schlund. Einer schwoert, das schwarze Loch habe geblinzelt.",
++					"HOLONETZ: Eine Station ohne Namen verlangt am Schlund neuerdings Wegegeld. Niemand weiss, wer kassiert." };
++				const int a = OWS_GetWert("stern_auge");
++				OW_Holonetz(n[a >= 1 && a <= 3 ? a : 1]);
++			}
++		}
++		return;
++	}
++	if (!pl->inuse || !pl->client)
++	{
++		return;
++	}
++	static int letzte = 0;
++	const int ms = level.time - letzte > 0 && level.time - letzte < 200 ? level.time - letzte : 50;
++	letzte = level.time;
++	if (!owx.bereit)
++	{
++		if (level.time - ow_level_start < 1200 || (!ow_gear_bereit && level.time - ow_level_start < 5000))
++		{
++			if (!owx.start)
++			{
++				owx.start = 1;
++				OWX_Licht();
++			}
++			return;
++		}
++		OWX_Bereit(pl);
++	}
++	if (owx.s.akt == XA_ANFLUG)
++	{
++		OWX_Anflug(pl);
++	}
++	if (owx.tod_um)
++	{
++		if (level.time - owx.tod_um < 60)
++		{
++			vec4_t klar = { 0, 0, 0, 0 }, zu = { 0, 0, 0, 1 };
++			CGCam_Fade(klar, zu, 900);
++			pl->flags |= FL_GODMODE;
++			VectorClear(pl->client->ps.velocity);
++		}
++		if (level.time - owx.tod_um > 1300)
++		{
++			owx.tod_um = 0;
++			OWX_Zurueck(pl);
++		}
++		return;
++	}
++	const bool film = OWX_KameraFrame(pl);
++	OWX_Sog(pl, ms);
++	OWX_Falle(pl);
++	if (film || level.time < owx.next || pl->health <= 0 || OWZ_Laeuft())
++	{
++		return;
++	}
++	owx.next = level.time + 100;
++	OWX_Tueren(pl);
++	if (OW_DialogOffen())
++	{
++		owx.punkt = -1;
++		owx.los = false;
++		return;
++	}
++	OWX_AktFrame(pl);
++	switch (owx.s.akt)
++	{
++	case XA_REIN:
++	case XA_DRIN:
++	case XA_LIFT:
++	case XA_GRUND:
++		OWX_Wachen(pl);
++		break;
++	case XA_KAMPF:
++		OWX_Boss(pl);
++		break;
++	case XA_WAHL:
++		OWX_Wahl(pl);
++		break;
++	case XA_FLUCHT:
++		OWX_Flucht(pl);
++		break;
++	case XA_HERR:
++		OWX_HerrWachen(pl);
++		OWX_Echos(pl);
++		break;
++	default:
++		break;
++	}
++	if (owx.s.akt == XA_ENDE || (owx.s.akt == XA_KAMPF))
++	{
++		owx.punkt = -1;
++	}
++	else
++	{
++		OWX_Punkte(pl);
++	}
++	if (owx.dirty)
++	{
++		owx.dirty = false;
++		OWX_Merken();
++	}
++}
++
++// G_Damage, before anything else. Returns the damage that is left.
++int OWX_Schaden(gentity_t* targ, gentity_t* attacker, int damage, const int mod)
++{
++	if (!owx.hier || !targ || damage <= 0)
++	{
++		return damage;
++	}
++	const gentity_t* pl = &g_entities[0];
++	if (targ == pl)
++	{
++		if (owx.kam_ms || owx.tod_um || owx.s.akt == XA_WAHL || owx.s.akt == XA_ENDE || (mod == MOD_FALLING && owx.s.akt == XA_KAMPF))
++		{
++			return 0;
++		}
++		return damage;
++	}
++	if (!targ->client)
++	{
++		if (targ->targetname && !Q_stricmpn(targ->targetname, "x_pylon", 7))
++		{
++			const int j = targ->targetname[7] - '0';
++			if (owx.s.akt == XA_KAMPF && j >= 0 && j < 4 && attacker == pl && !(owx.s.pylone & 1 << j))
++			{
++				owx.pyl_hp[j] -= damage;
++				if (owx.pyl_hp[j] <= 0)
++				{
++					owx.s.pylone |= 1 << j;
++					owx.dirty = true;
++					targ->takedamage = qfalse;
++					vec3_t p = { 270 * cosf(DEG2RAD(45 + 90 * j)), 2400 + 270 * sinf(DEG2RAD(45 + 90 * j)), -740 };
++					G_PlayEffect("env/med_explode2", p);
++					OWX_TonAn(p, "sound/movers/objects/objectBreak.wav");
++					OWX_FeldAus(targ->targetname);
++					CGCam_Shake(3.0f, 500);
++				}
++			}
++			return 0;
++		}
++		return damage;
++	}
++	const int n = targ->s.number;
++	if (n == owx.boss)
++	{
++		if (owx.s.akt != XA_KAMPF || owx.boss_um)
++		{
++			return 0;
++		}
++		if (owx.s.phase == 1)
++		{
++			if (attacker == pl && level.time > owx.licht_um - 900)
++			{
++				G_PlayEffect("force/force_touch", targ->currentOrigin);
++			}
++			return 0;
++		}
++		// the thresholds of the phases cannot be jumped over, and he is never killed by a blow
++		const int grenze = targ->max_health * (owx.s.phase == 2 ? owx.s.boden & 2 ? 37 : 69 : 10) / 100;
++		if (targ->health - damage <= grenze)
++		{
++			if (owx.s.phase == 3 && owx.s.akt == XA_KAMPF)
++			{
++				targ->health = targ->client->ps.stats[STAT_HEALTH] = grenze > 1 ? grenze : 2;
++				owx.s.akt = XA_WAHL;
++				owx.dirty = true;
++				owx.wahl_um = level.time + 2500;
++				ow_hostile_until[n] = 0;
++				G_ClearEnemy(targ);
++				OW_SetTeam(targ, TEAM_NEUTRAL, false);
++				targ->takedamage = qfalse;
++				level.dmState = DM_EXPLORE;
++				OWX_AufScheibe(targ, 0, 120);
++				OWX_Halten(targ, BOTH_KNEES1);
++				OWX_Cp("^3Varrik Dhoon kniet.^7\nGeh zu ihm.");
++				return 0;
++			}
++			damage = targ->health - grenze;
++			return damage > 0 ? damage : 0;
++		}
++		return damage;
++	}
++	if (owx.s.akt == XA_HERR)
++	{
++		for (const int k : owx.echo)
++		{
++			if (k == n)
++			{
++				return damage;
++			}
++		}
++		for (int i = 0; i < OWX_N_WACHEN; i++)
++		{
++			if (owx.ent[i] == n)
++			{
++				return 0; // your own people
++			}
++		}
++		return damage;
++	}
++	for (int i = 0; i < OWX_N_WACHEN; i++)
++	{
++		if (owx.ent[i] == n && owx.zustand[i] != XZ_KAMPF && owx.zustand[i] != XZ_WEG && attacker && attacker->client)
++		{
++			if (i < OWX_N_POSTEN && owx_posten[i].art == XB_FORSCHER)
++			{
++				return 0;
++			}
++			owx.verdacht[i] = owx.verdacht[i] < 0.95f ? 0.95f : owx.verdacht[i];
++			VectorCopy(pl->currentOrigin, owx.zuletzt);
++			return damage * 2; // he did not see it coming
++		}
++	}
++	return damage;
++}
++
++// the last hit on the player: the voice from below brings him back to the last safe place
++bool OWX_Toedlich(const gentity_t* targ, const int take)
++{
++	if (!owx.hier || targ->s.number || take < targ->health || owx.tod_um)
++	{
++		return owx.hier && !targ->s.number && owx.tod_um;
++	}
++	if (owx.echo_an)
++	{
++		OWX_EchoEnde(true);
++	}
++	owx.tod_um = level.time;
++	return true;
++}
++
++// whom he can talk to (Use)
++const char* OWX_DialogName(const int ent)
++{
++	if (!owx.hier || ent < MAX_CLIENTS)
++	{
++		return nullptr;
++	}
++	if (ent == owx.boss)
++	{
++		return owx.s.akt == XA_WAHL ? "stern_hueter" : nullptr;
++	}
++	if (ent == owx.seherin)
++	{
++		return owx.s.seherin ? "stern_nira" : nullptr;
++	}
++	for (int g = 0; g < OWX_N_GEF; g++)
++	{
++		if (owx.gef[g] == ent)
++		{
++			return OWX_GefFrei(g) && !(owx.s.felder & 256 << g) ? owx_gefangene[g].dialog : nullptr;
++		}
++	}
++	for (int i = 0; i < OWX_N_POSTEN; i++)
++	{
++		if (owx.ent[i] == ent)
++		{
++			if (owx.s.akt == XA_HERR)
++			{
++				return i == 2 ? "stern_kommandant" : i == 11 ? "stern_korr_herr" : "stern_wache_herr";
++			}
++			if (owx.zustand[i] == XZ_KAMPF || owx.zustand[i] == XZ_WEG)
++			{
++				return nullptr;
++			}
++			owx.reden = i;
++			return i == 2 ? "stern_garrow" : owx_posten[i].art == XB_FORSCHER ? "stern_korr" : owx.s.tarn || !OWX_Verboten(&g_entities[0], OWX_Raum(g_entities[0].currentOrigin)) ? "stern_wache" : nullptr;
++		}
++	}
++	return nullptr;
++}
++
++// "braucht stern WORT": 1 yes, 0 no
++int OWX_Check(const char* w)
++{
++	const gentity_t* pl = &g_entities[0];
++	if (!Q_stricmp(w, "karte"))
++	{
++		return gi.FS_ReadFile("maps/" OWX_KARTE ".bsp", nullptr) > 0 && !owx.hier ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "trick"))
++	{
++		return pl->client && pl->client->ps.forcePowerLevel[FP_TELEPATHY] > 0 ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "imperial"))
++	{
++		return OWX_Imperial() ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "herr"))
++	{
++		return OWS_GetWert("stern_auge") == 3 ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "war"))
++	{
++		return OWS_GetWert("stern_laeufe") > 0 ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "uniform"))
++	{
++		return owx.s.tarn == 2 ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "durch"))
++	{
++		return owx.s.tarn >= 1 ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "akte"))
++	{
++		return owx.s.akte ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "laborkarte"))
++	{
++		return owx.s.key2 ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "nira"))
++	{
++		return owx.s.seherin == 2 ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "gewaehlt"))
++	{
++		return owx.s.hueter ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "sold"))
++	{
++		return level.time / 1000 > 5 && !owx.s.uebung ? 1 : 0;
++	}
++	return 0;
++}
++
++// "stern WORT" in a dialogue
++void OWX_Befehl(const char* w, const int npc)
++{
++	gentity_t* pl = &g_entities[0];
++	int g = -1;
++	for (int k = 0; k < OWX_N_GEF; k++)
++	{
++		g = owx.gef[k] == npc && npc >= 0 ? k : g;
++	}
++	if (!Q_stricmp(w, "reise") || !Q_stricmp(w, "erinnern"))
++	{
++		gi.cvar_set("ow_stern_erinnern", !Q_stricmp(w, "erinnern") ? "1" : "0");
++		OWF_Reise(OWX_KARTE);
++		return;
++	}
++	if (!owx.hier)
++	{
++		return;
++	}
++	owx.dirty = true;
++	if (!Q_stricmp(w, "durch"))
++	{
++		owx.s.tarn = owx.s.tarn < 1 ? 1 : owx.s.tarn;
++		OWX_Cp("^2Du darfst passieren.^7\nWaffe weg, dann fragt niemand.");
++	}
++	else if (!Q_stricmp(w, "misstrauen"))
++	{
++		if (owx.reden >= 0)
++		{
++			owx.verdacht[owx.reden] = 0.6f;
++		}
++	}
++	else if (!Q_stricmp(w, "alarm"))
++	{
++		OWX_Alarm("Der Leutnant hat dir nicht geglaubt.");
++	}
++	else if (!Q_stricmp(w, "laborkarte"))
++	{
++		owx.s.key2 = 1;
++		OWX_Ton("sound/movers/sec_panel_pass.mp3");
++		OWX_Cp(owx.s.key1 ? "^2Beide Freigaben.^7\nDer Aufzug im Brunnen ist frei." : "^2Freigabe des Labors.^7\nEs fehlt noch die der Kontrolle.");
++	}
++	else if (!Q_stricmp(w, "kontrollkarte"))
++	{
++		owx.s.key1 = 1;
++		OWX_Ton("sound/movers/sec_panel_pass.mp3");
++	}
++	else if (!Q_stricmp(w, "frei") && g >= 0)
++	{
++		owx.s.felder |= 256 << g;
++	}
++	else if (!Q_stricmp(w, "zurueck") && g >= 0)
++	{
++		OWX_Weg(owx.gef[g]);
++		owx.gef[g] = -2;
++	}
++	else if (!Q_stricmp(w, "funk"))
++	{
++		owx.s.funk = 1;
++		OWX_Cp("^2Jora hoert den Funk ab.^7\nWachen in der Naehe sind markiert.");
++	}
++	else if (!Q_stricmp(w, "parole"))
++	{
++		owx.s.tarn = 2;
++		owx.s.enttarnt = 0;
++	}
++	else if (!Q_stricmp(w, "still"))
++	{
++		owx.s.still = 1;
++		OWX_Cp("^2Darro kappt den Alarmkreis.^7\nVerstaerkung kommt keine mehr.");
++	}
++	else if (!Q_stricmp(w, "segen"))
++	{
++		pl->client->ps.forcePower = pl->client->ps.forcePowerMax;
++		pl->health = pl->client->ps.stats[STAT_HEALTH] = pl->client->ps.stats[STAT_MAX_HEALTH];
++		pl->client->ps.stats[STAT_ARMOR] = pl->client->ps.stats[STAT_MAX_HEALTH];
++		OWX_Ton("sound/weapons/force/heal.mp3");
++	}
++	else if (!Q_stricmp(w, "nira_frei"))
++	{
++		owx.s.seherin = 2;
++		OWX_Weg(owx.seherin);
++		OWX_Ton("sound/weapons/force/speed.mp3");
++	}
++	else if (!Q_stricmp(w, "nira_bleibt"))
++	{
++		owx.s.seherin = 3;
++	}
++	else if (!Q_stricmp(w, "nira_kraft"))
++	{
++		owx.s.seherin = 4;
++		pl->client->ps.forcePowerMax += OWS_GetWert("stern_kraft") ? 0 : 20;
++		OWS_PutWert("stern_kraft", 1);
++		pl->client->ps.forcePower = pl->client->ps.forcePowerMax;
++		OWX_Ton("sound/weapons/force/drain.mp3");
++		OWX_Weg(owx.seherin);
++	}
++	else if (!Q_stricmp(w, "hueter_tod"))
++	{
++		owx.s.hueter = 1;
++		if (gentity_t* e = OWX_Lebt(owx.boss))
++		{
++			e->takedamage = qfalse;
++			OWX_Halten(e, BOTH_DEATH1);
++			OWX_TonAn(e->currentOrigin, "sound/weapons/force/gripdeath.mp3");
++		}
++	}
++	else if (!Q_stricmp(w, "hueter_frei"))
++	{
++		owx.s.hueter = 2;
++		if (gentity_t* e = OWX_Lebt(owx.boss))
++		{
++			OWX_Halten(e, BOTH_STAND1);
++		}
++	}
++	else if (!Q_stricmp(w, "hueter_dient"))
++	{
++		owx.s.hueter = 3;
++		if (gentity_t* e = OWX_Lebt(owx.boss))
++		{
++			OWX_Halten(e, BOTH_STAND1);
++		}
++	}
++	else if (!Q_stricmp(w, "auge_zerstoeren"))
++	{
++		owx.s.auge = 1;
++		OWX_FluchtBeginn();
++	}
++	else if (!Q_stricmp(w, "auge_kraft"))
++	{
++		owx.s.auge = 2;
++		if (!OWS_GetWert("stern_augkraft"))
++		{
++			OWS_PutWert("stern_augkraft", 1);
++			pl->client->ps.forcePowerMax += 25;
++		}
++		pl->client->ps.forcePower = pl->client->ps.forcePowerMax;
++		G_PlayEffect("force/force_touch", pl->currentOrigin);
++		OWX_FluchtBeginn();
++	}
++	else if (!Q_stricmp(w, "auge_behalten"))
++	{
++		owx.s.auge = 3;
++		owx.s.akt = XA_HERR;
++		owx.alarm = false;
++		OWX_Licht();
++		OWX_HerrSetzen();
++		OWX_Sagt("Lautsprecher", "An alle: Die Station hat einen neuen Herrn. Wer das anders sieht, kann es dem schwarzen Loch erklaeren.", 8000);
++		OWX_Cp("^5Die Station gehoert dir.^7\nDein Shuttle wartet im Hangar.");
++	}
++	else if (!Q_stricmp(w, "sold"))
++	{
++		owx.s.uebung = 1;
++	}
++	else if (!Q_stricmp(w, "abflug"))
++	{
++		OWX_Abflug();
++	}
++}
++
++// the place to go to, for the line of the HUD
++bool OWX_Marker(vec3_t pos, bool& here, const char*& text)
++{
++	if (!owx.hier || !owx.bereit)
++	{
++		return false;
++	}
++	here = true;
++	switch (owx.s.akt)
++	{
++	case XA_REIN:
++		VectorSet(pos, 0, -2036, 40);
++		text = "Komm durch die Schleuse. Rede, schleiche oder kaempfe.";
++		return true;
++	case XA_DRIN:
++		if (owx.s.sicher < 2)
++		{
++			VectorSet(pos, 0, -988, 40);
++			text = "Finde den Aufzug nach unten.";
++		}
++		else if (!owx.s.key1 && (owx.s.key2 || g_entities[0].currentOrigin[0] >= -400))
++		{
++			VectorSet(pos, 1345, -200, 40);
++			text = owx.s.key2 ? "Zieh die Freigabe der Kontrolle (1 von 2)." : "Zwei Freigaben fuer den Aufzug: Kontrolle und Labor.";
++		}
++		else
++		{
++			VectorSet(pos, -1070, -190, 40);
++			text = owx.s.key1 ? "Zieh die Freigabe des Labors (1 von 2)." : "Zwei Freigaben fuer den Aufzug: Kontrolle und Labor.";
++		}
++		return true;
++	case XA_LIFT:
++		VectorSet(pos, 0, 0, 40);
++		text = "Fahr mit dem Aufzug nach unten.";
++		return true;
++	case XA_GRUND:
++		if (!owx.s.seherin)
++		{
++			VectorSet(pos, 0, -1100, -790);
++			text = "Oeffne die Zelle ohne Nummer.";
++		}
++		else
++		{
++			VectorSet(pos, 0, 1734, -790);
++			text = "Geh durch die Halle zum Auge.";
++		}
++		return true;
++	case XA_KAMPF:
++		return false;
++	case XA_WAHL:
++		VectorSet(pos, 0, 2520, -790);
++		text = "Entscheide, was aus dem Hueter und dem Auge wird.";
++		return true;
++	case XA_FLUCHT:
++		if (g_entities[0].currentOrigin[2] < -500)
++		{
++			VectorSet(pos, 0, 0, -790);
++			text = "Zum Aufzug!";
++		}
++		else
++		{
++			VectorSet(pos, -70, -2624, 40);
++			text = "Zum Shuttle!";
++		}
++		return true;
++	default:
++		return false;
++	}
++}
++
++void OWX_Hud(owx_hud_t& h)
++{
++	memset(&h, 0, sizeof h);
++	if (!owx.hier || !owx.bereit)
++	{
++		return;
++	}
++	h.an = true;
++	h.film = owx.kam_ms != 0;
++	h.verdacht = owx.auge_hud;
++	h.alarm = owx.alarm ? owx.suche ? 1 : 2 : 0;
++	h.tarn = owx.s.tarn;
++	h.wachsam = owx.s.akt >= XA_REIN && owx.s.akt <= XA_GRUND;
++	if (owx.punkt >= 0)
++	{
++		Q_strncpyz(h.punkt, owx.punkt_text, sizeof h.punkt);
++		h.fortschritt = static_cast<float>(owx.prisoner_n) / 100.0f;
++	}
++	const gentity_t* b = OWX_Lebt(owx.boss);
++	if (owx.s.akt == XA_KAMPF && b)
++	{
++		h.boss = static_cast<float>(b->health) / static_cast<float>(b->max_health > 0 ? b->max_health : 1);
++		h.phase = owx.s.phase;
++		h.pylone = owx.s.pylone;
++	}
++	if (owx.s.akt == XA_FLUCHT)
++	{
++		h.uhr = owx.s.uhr - level.time / 1000;
++	}
++	if (level.time < owx.stimme_bis)
++	{
++		h.stimme_wer = owx.stimme_wer;
++		h.stimme = owx.stimme_text;
++		h.stimme_ms = level.time - owx.stimme_seit;
++	}
++	if (owx.s.akt == XA_ENDE && owx.karte_seit)
++	{
++		h.ende_ms = level.time - owx.karte_seit;
++		h.titel = owx.titel;
++		h.zeit = owx.karte_seit / 1000 - owx.s.zeit;
++		h.alarme = owx.s.alarme;
++		h.getoetet = owx.s.getoetet;
++		h.betaeubt = owx.s.betaeubt;
++		h.befreit = OWX_Befreit();
++		h.gefangene = OWX_N_GEF;
++		h.auge = owx.s.auge;
++		h.hueter = owx.s.hueter;
++		h.seherin = owx.s.seherin;
++		h.tode = owx.s.tode;
++	}
++	if (owx.s.funk && h.wachsam)
++	{
++		for (int i = 0; i < OWX_N_WACHEN && h.n_marken < 12; i++)
++		{
++			const gentity_t* e = OWX_Lebt(owx.ent[i]);
++			if (e && owx.zustand[i] != XZ_WEG && Distance(e->currentOrigin, g_entities[0].currentOrigin) < 1500)
++			{
++				VectorCopy(e->currentOrigin, h.marke[h.n_marken]);
++				h.marke[h.n_marken][2] += 50;
++				h.n_marken++;
++			}
++		}
++	}
++}
++
++// ow_stern: travel; ow_stern akt N, ow_stern key, ow_stern status (for tests)
++bool OWX_Konsole(const char* cmd)
++{
++	if (Q_stricmp(cmd, "ow_stern"))
++	{
++		return false;
++	}
++	const char* a = gi.argc() > 1 ? gi.argv(1) : "";
++	if (!owx.hier)
++	{
++		OWF_Reise(OWX_KARTE);
++	}
++	else if (!Q_stricmp(a, "key"))
++	{
++		owx.s.key1 = owx.s.key2 = 1;
++		owx.dirty = true;
++	}
++	else if (!Q_stricmp(a, "auge"))
++	{
++		owx.s.akt = XA_GRUND;
++		owx.s.key1 = owx.s.key2 = owx.s.seherin = 1;
++		vec3_t at = { 0, 1880, -808 }, ang = { 0, 90, 0 };
++		TeleportPlayer(&g_entities[0], at, ang);
++	}
++	else
++	{
++		gi.Printf("[Schwarzer Stern] Akt %d Raum %d Alarm %d Tarnung %d Freigaben %d%d Phase %d Alarme %d getoetet %d betaeubt %d\n", owx.s.akt,
++			OWX_Raum(g_entities[0].currentOrigin), owx.alarm, owx.s.tarn, owx.s.key1, owx.s.key2, owx.s.phase, owx.s.alarme, owx.s.getoetet, owx.s.betaeubt);
++	}
++	return true;
++}
+diff --git a/code/game/g_openworld_schwarzerstern_hud.inc b/code/game/g_openworld_schwarzerstern_hud.inc
+new file mode 100644
+index 0000000..d62b9b6
+--- /dev/null
++++ b/code/game/g_openworld_schwarzerstern_hud.inc
+@@ -0,0 +1,157 @@
++// ======================================================================
++// HUD of "Projekt Schwarzer Stern" (see g_openworld_schwarzerstern.inc). Included by g_openworld_dialog.cpp behind
++// g_openworld_hud.inc, whose drawing helpers it uses. Same rule as there: small, at the edge, only while it says something.
++// ======================================================================
++namespace
++{
++	const vec4_t owxh_rot = { 0.95f, 0.25f, 0.18f, 1.0f };
++
++	// a line in the middle, returns its width
++	int OWXH_Mitte(const float x, const float y, const char* t, const vec4_t c, const float sc)
++	{
++		const int w = cgi_R_Font_StrLenPixels(t, cgs.media.qhFontMedium, sc);
++		return OWHUD_Text(x - static_cast<float>(w) * 0.5f, y, t, c, sc);
++	}
++
++	void OWXH_Balken(const float x, const float y, const float w, const float h, const float f, const vec4_t c)
++	{
++		const vec4_t bg = { 0.0f, 0.0f, 0.0f, 0.55f };
++		CG_FillRect(x, y, w, h, bg);
++		if (f > 0)
++		{
++			CG_FillRect(x + 0.7f, y + 0.7f, (w - 1.4f) * (f > 1 ? 1 : f), h - 1.4f, c);
++		}
++	}
++
++	void OWXH_Karte(const owx_hud_t& h)
++	{
++		const float a = h.ende_ms > 900 ? 1.0f : static_cast<float>(h.ende_ms) / 900.0f;
++		vec4_t dunkel = { 0.01f, 0.015f, 0.02f, 0.72f * a }, g, w, n;
++		CG_FillRect(0, 0, 640, 480, dunkel);
++		OWHUD_Farbe(owhud_gold, a, g);
++		OWHUD_Farbe(owhud_weiss, a, w);
++		OWHUD_Farbe(owhud_grau, a, n);
++		OWHUD_Feld(170, 92, 300, 268, 12, owhud_bg, owhud_rand);
++		OWXH_Mitte(320, 104, "PROJEKT SCHWARZER STERN", n, 0.4f);
++		OWXH_Mitte(320, 122, h.titel, g, 0.8f);
++		static const char* auge[4] = { "", "Das Auge ist zerstoert.", "Die Kraft des Auges ist in dir.", "Die Station gehoert dir." };
++		static const char* hueter[4] = { "", "Varrik Dhoon ist tot.", "Varrik Dhoon ist frei.", "Varrik Dhoon dient dir." };
++		static const char* seherin[5] = { "Zelle Null blieb zu.", "Nira Thal blieb zurueck.", "Nira Thal ist frei.", "Nira Thal blieb zurueck.", "Nira Thal hat dir alles gegeben." };
++		static const char* zeilen[6] = { "Zeit", "Alarme", "Betaeubt", "Getoetet", "Befreit", "Zurueckgeholt" };
++		const int zahl[6] = { 0, h.alarme, h.betaeubt, h.getoetet, h.befreit, h.tode };
++		for (int i = 0; i < 6; i++)
++		{
++			if (h.ende_ms < 700 + i * 350)
++			{
++				break;
++			}
++			const float y = 158.0f + static_cast<float>(i) * 17.0f;
++			OWHUD_Text(200, y, zeilen[i], n, 0.5f);
++			char t[32];
++			Com_sprintf(t, sizeof t, i == 0 ? "%d:%02d" : i == 4 ? "%d von %d" : "%d", i == 0 ? h.zeit / 60 : zahl[i], i == 0 ? h.zeit % 60 : h.gefangene);
++			OWHUD_Text(440.0f - static_cast<float>(cgi_R_Font_StrLenPixels(t, cgs.media.qhFontMedium, 0.5f)), y, t, w, 0.5f);
++		}
++		if (h.ende_ms > 3000)
++		{
++			OWXH_Mitte(320, 272, auge[h.auge & 3], w, 0.5f);
++			OWXH_Mitte(320, 288, hueter[h.hueter & 3], w, 0.5f);
++			OWXH_Mitte(320, 304, seherin[h.seherin >= 0 && h.seherin < 5 ? h.seherin : 0], w, 0.5f);
++		}
++		if (h.ende_ms > 4000)
++		{
++			OWXH_Mitte(320, 334, "Benutzen: abfliegen", g, 0.46f);
++		}
++	}
++
++	void OWXH_Zeichnen()
++	{
++		owx_hud_t h;
++		OWX_Hud(h);
++		if (!h.an || !OWHUD_Groesse())
++		{
++			return;
++		}
++		if (h.ende_ms > 0)
++		{
++			OWXH_Karte(h);
++			return;
++		}
++		if (h.stimme && h.stimme[0] && !owd_active)
++		{
++			// a voice: name and words, letter by letter
++			char teil[240];
++			Q_strncpyz(teil, h.stimme, sizeof teil);
++			const int n = h.stimme_ms / 26;
++			if (n < static_cast<int>(sizeof teil) - 1)
++			{
++				teil[n] = 0;
++			}
++			static char zeile[4][160];
++			const int nl = OWHUD_Umbruch(teil, zeile, 4, 330, 0.5f);
++			const float y = 398.0f;
++			OWXH_Mitte(320, y - 13, h.stimme_wer, owhud_gold, 0.42f);
++			for (int i = 0; i < nl; i++)
++			{
++				OWXH_Mitte(320, y + static_cast<float>(i) * 13.0f, zeile[i], owhud_weiss, 0.5f);
++			}
++		}
++		if (h.film || owd_active)
++		{
++			return;
++		}
++		if (h.wachsam && (h.verdacht > 0.02f || h.alarm))
++		{
++			// the attention of the guards: a thin bar that grows from the middle
++			const float f = h.alarm == 2 ? 1.0f : h.verdacht;
++			vec4_t c;
++			OWHUD_Farbe(f > 0.7f || h.alarm == 2 ? owxh_rot : f > 0.35f ? owhud_gold : owhud_weiss, 0.9f, c);
++			const float b = 60.0f * f;
++			const vec4_t bg = { 0, 0, 0, 0.4f };
++			CG_FillRect(320 - 61, 57.5f, 122, 4, bg);
++			CG_FillRect(320 - b, 58, 2 * b, 3, c);
++			OWXH_Mitte(320, 63, h.alarm == 2 ? "ALARM" : h.alarm == 1 ? "SIE SUCHEN DICH" : f > 0.7f ? "SIE KOMMEN NACHSEHEN" : f > 0.35f ? "VERDACHT" : "", c, 0.36f);
++		}
++		if (h.wachsam && h.tarn && !h.alarm)
++		{
++			OWHUD_Text(14, 330, h.tarn == 2 ? "Uniform" : "Passierschein", owhud_blau, 0.4f);
++		}
++		if (h.boss > 0)
++		{
++			OWXH_Mitte(320, 26, "VARRIK DHOON", owhud_weiss, 0.44f);
++			if (h.phase == 1)
++			{
++				for (int j = 0; j < 4; j++)
++				{
++					OWXH_Balken(320.0f - 50.0f + static_cast<float>(j) * 26.0f, 42, 22, 5, h.pylone & 1 << j ? 0.0f : 1.0f, owhud_blau);
++				}
++			}
++			else
++			{
++				OWXH_Balken(220, 42, 200, 6, h.boss, owxh_rot);
++			}
++		}
++		if (h.uhr > 0)
++		{
++			OWXH_Mitte(320, 30, va("%d:%02d", h.uhr / 60, h.uhr % 60), h.uhr < 30 ? owxh_rot : owhud_gold, 0.8f);
++		}
++		if (h.punkt[0])
++		{
++			const float w = static_cast<float>(cgi_R_Font_StrLenPixels(h.punkt, cgs.media.qhFontMedium, 0.46f)) + 24.0f;
++			OWHUD_Feld(320 - w * 0.5f, 303, w, 15, 4, owhud_bg, owhud_rand);
++			OWXH_Mitte(320, 304, h.punkt, owhud_weiss, 0.46f);
++			if (h.fortschritt > 0)
++			{
++				OWXH_Balken(320 - w * 0.5f, 319, w, 2, h.fortschritt, owhud_gold);
++			}
++		}
++		for (int i = 0; i < h.n_marken; i++)
++		{
++			float x, y;
++			if (CG_WorldCoordToScreenCoordFloat(h.marke[i], &x, &y))
++			{
++				const float s = OWHUD_Breit(4.0f);
++				CG_FillRect(x - s * 0.5f, y - 2.0f, s, 4.0f, owxh_rot);
++			}
++		}
++	}
 +}
 diff --git a/code/game/g_openworld_sternkarte.inc b/code/game/g_openworld_sternkarte.inc
 new file mode 100644
