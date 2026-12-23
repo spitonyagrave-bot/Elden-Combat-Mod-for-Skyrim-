@@ -14426,10 +14426,10 @@ index 0000000..5a70d37
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..96b6d49
+index 0000000..40d3952
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,4165 @@
+@@ -0,0 +1,4166 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -14590,6 +14590,7 @@ index 0000000..96b6d49
 +void OWMP_Befehl(const char* w2, const char* w3, int npc); // g_openworld_pruefung.inc (v2.51), global scope (MSVC)
 +const char* OWMP_DialogName(int ent);
 +bool OWMP_Aktiv();
++bool OWX_Figur(int ent); // g_openworld_schwarzerstern.inc
 +bool OWMP_Figur(int ent);
 +int OWU_Gesamt();
 +bool OW_KarteLeer(); // v2.62b g_openworld_gespraech.inc
@@ -22079,10 +22080,10 @@ index 0000000..d34fb4a
 +}
 diff --git a/code/game/g_openworld_film.inc b/code/game/g_openworld_film.inc
 new file mode 100644
-index 0000000..c0de128
+index 0000000..cf268fa
 --- /dev/null
 +++ b/code/game/g_openworld_film.inc
-@@ -0,0 +1,587 @@
+@@ -0,0 +1,651 @@
 +// ======================================================================
 +// v2.49 (Joel 17.12.2026, Expertenrunde 14/15, P1): FILM-GEFUEHL + STABILITAET
 +// Included at the end of g_openworld_dialog.cpp (game + cgame are one module in single player).
@@ -22317,6 +22318,69 @@ index 0000000..c0de128
 +	}
 +}
 +
++// a shader file with a missing } or " or the end of a comment swallows every shader file the game reads after it (grid pattern on glass and lamps)
++static void OWF_ShaderPruefen(std::string& b)
++{
++	static char liste[65536];
++	const int n = gi.FS_GetFileList("shaders", ".shader", liste, sizeof liste);
++	int kaputt = 0;
++	const char* name = liste;
++	for (int i = 0; i < n; i++, name += strlen(name) + 1)
++	{
++		char* buf = nullptr;
++		if (gi.FS_ReadFile(va("shaders/%s", name), reinterpret_cast<void**>(&buf)) <= 0 || !buf)
++		{
++			continue;
++		}
++		int tiefe = 0;
++		const char* fehler = nullptr;
++		for (const char* c = buf; *c && !fehler;)
++		{
++			if (c[0] == '/' && c[1] == '/')
++			{
++				c += strcspn(c, "\n");
++			}
++			else if (c[0] == '/' && c[1] == '*')
++			{
++				const char* e = strstr(c + 2, "*/");
++				fehler = e ? nullptr : "Kommentar ohne Ende";
++				c = e ? e + 2 : c;
++			}
++			else if (*c == '"')
++			{
++				const char* e = strchr(c + 1, '"');
++				fehler = e ? nullptr : "Anfuehrungszeichen ohne Ende";
++				c = e ? e + 1 : c;
++			}
++			else if (*c <= ' ')
++			{
++				c++;
++			}
++			else
++			{
++				size_t l = 1;
++				while (static_cast<unsigned char>(c[l]) > ' ')
++				{
++					l++;
++				}
++				tiefe += l == 1 && *c == '{' ? 1 : l == 1 && *c == '}' && tiefe > 0 ? -1 : 0;
++				c += l;
++			}
++		}
++		if (!fehler && tiefe)
++		{
++			fehler = "schliessende Klammer fehlt";
++		}
++		if (fehler && Q_stricmp(name, "ow_ss_schutz.shader"))
++		{
++			kaputt++;
++			b += va("KAPUTTE SHADER-DATEI: shaders/%s (%s)\r\n", name, fehler);
++		}
++		gi.FS_FreeFile(buf);
++	}
++	b += va("Shader-Dateien: %d, davon kaputt: %d\r\n", n, kaputt);
++}
++
 +// the open-world record in one file (Joel: no guessing at bugs; send this file)
 +static void OWF_Bericht()
 +{
@@ -22334,6 +22398,7 @@ index 0000000..c0de128
 +	{
 +		b += va("Spieler: Leben %d, Ort %.0f %.0f %.0f\r\n", p->health, p->currentOrigin[0], p->currentOrigin[1], p->currentOrigin[2]);
 +	}
++	OWF_ShaderPruefen(b);
 +	auto datei = [&b](const char* name, const int maxlen)
 +	{
 +		char* buf = nullptr;
@@ -25473,7 +25538,7 @@ index 0000000..5fb1dc3
 +}
 diff --git a/code/game/g_openworld_holo.inc b/code/game/g_openworld_holo.inc
 new file mode 100644
-index 0000000..3fa46e1
+index 0000000..4e6e50a
 --- /dev/null
 +++ b/code/game/g_openworld_holo.inc
 @@ -0,0 +1,727 @@
@@ -25865,7 +25930,7 @@ index 0000000..3fa46e1
 +{
 +	// v2.62b (Joel: the child on Ilum closes at once): the figures of tombs and trials are no citizens, so the check
 +	// "is he one of ours" shut every talk with them in the next frame
-+	return npc >= 0 && (OWMP_Figur(npc) || npc == ow_holo_ent || (ow_erg_state == 2 && npc == ow_erg_ent));
++	return npc >= 0 && (OWMP_Figur(npc) || OWX_Figur(npc) || npc == ow_holo_ent || (ow_erg_state == 2 && npc == ow_erg_ent));
 +}
 +
 +// a new dialogue screen: its spoken line, sound/ow_stimme/<dialog>_<knoten>.mp3
@@ -47542,10 +47607,10 @@ index 0000000..9621b2f
 +bool OWX_Konsole(const char* cmd);
 diff --git a/code/game/g_openworld_schwarzerstern.inc b/code/game/g_openworld_schwarzerstern.inc
 new file mode 100644
-index 0000000..9904be6
+index 0000000..f41e0c3
 --- /dev/null
 +++ b/code/game/g_openworld_schwarzerstern.inc
-@@ -0,0 +1,3153 @@
+@@ -0,0 +1,3165 @@
 +// ======================================================================
 +// PROJEKT SCHWARZER STERN: one map, one story, about fifteen minutes (ow_schwarzerstern.bsp, own pk3, can be deleted).
 +// A secret station of the Inquisitors at the Maw. Talk, sneak or fight the way in, two releases for the lift, down to the
@@ -50231,6 +50296,18 @@ index 0000000..9904be6
 +}
 +
 +// whom he can talk to (Use)
++// a figure of the station the player may go on talking to: they are no citizens, so "is he one of ours" is no for them
++bool OWX_Figur(const int ent)
++{
++	if (!owx.hier || ent < MAX_CLIENTS || ent >= ENTITYNUM_WORLD)
++	{
++		return false;
++	}
++	const gentity_t* e = &g_entities[ent];
++	return e->inuse && e->client && e->targetname && !Q_stricmpn(e->targetname, "owx_", 4) && e->health > 0 &&
++		(e->targetname[4] != 'w' || e->enemy != &g_entities[0]) && Distance(e->currentOrigin, g_entities[0].currentOrigin) < 300.0f;
++}
++
 +const char* OWX_DialogName(const int ent)
 +{
 +	if (!owx.hier || ent < MAX_CLIENTS)
