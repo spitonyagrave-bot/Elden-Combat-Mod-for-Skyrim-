@@ -565,6 +565,10 @@ if a in s:
     s=s.replace(a,'einfuegen holo_droide start antwort m_funk | [Funk und Nachrichten]\neinfuegen holo_droide start antwort m_gefangener | [Gefangener: $gef_name] | braucht gefangener da\n')
     b='einfuegen holo_droide start text $holostand\n'
     s=s.replace(b,b+'einfuegen holo_droide start antwort ende | [Landen: $rb_ziel] | braucht reise landen; flug landen\neinfuegen holo_droide start antwort ende | [Zur Faehre, noch $rb_rest Sekunden] | braucht reise faehre; flug faehre\n',1)
+    b='einfuegen holo_droide start antwort m_klinik | Krankenstation\n'
+    s=s.replace(b,'einfuegen holo_droide start antwort m_flug | Reisen: Flug mit Ereignissen\n'+b,1)
+    b='einfuegen holo_droide start knoten m_klinik\n'
+    s=s.replace(b,'einfuegen holo_droide start knoten m_flug\neinfuegen holo_droide start text Soll dein Schiff unterwegs manchmal aufgehalten werden?\neinfuegen holo_droide start antwort ende | Ja, mit Flug und Ereignissen | reisen an\neinfuegen holo_droide start antwort ende | Nein, reisen wie frueher | reisen aus\neinfuegen holo_droide start antwort m_werk | Zurueck.\n'+b,1)
     b='einfuegen holo_droide start antwort crewspur | [Crew] Wer koennte mitfliegen?\n'
     s=s.replace(b,'einfuegen holo_droide start antwort ende | Der grosse Fang (Mission, Bespin) | braucht fraktion jaeger; braucht quest rm_fang1 offen; mission fang1\n'+b,1)
 assert 'm_funk | [Funk' in s

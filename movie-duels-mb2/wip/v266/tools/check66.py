@@ -3,7 +3,7 @@ dl={};basisknoten={};cur=None;node=None;err=0
 def E(*a):
     global err;err+=1;print('FEHLER',*a)
 base=open(sys.argv[1],encoding='latin-1').read().replace('\r','')
-known=set(re.findall(r'(?:^|[|;])\s*([a-z]+)',"\n".join(l.split('|',2)[2] if l.count('|')>1 else '' for l in base.split('\n') if l.startswith(('antwort','stil'))),re.M))|{'ensemble','ws','warten','wuerfel','pose','hq','einfluss','klinik','mission','hud','festung','laufbahn','crew','grab','ort','schlacht','schiffe','leben','chance','welt','abgang','kampf','garderobe','tagwerk','laden','film','funk','flug','gefangener','raumhafen','ansicht'}
+known=set(re.findall(r'(?:^|[|;])\s*([a-z]+)',"\n".join(l.split('|',2)[2] if l.count('|')>1 else '' for l in base.split('\n') if l.startswith(('antwort','stil'))),re.M))|{'ensemble','ws','warten','wuerfel','pose','hq','einfluss','klinik','mission','hud','festung','laufbahn','crew','grab','ort','schlacht','schiffe','leben','chance','welt','abgang','kampf','garderobe','tagwerk','laden','film','funk','flug','gefangener','raumhafen','ansicht','reisen'}
 stile=set(x for l in base.split('\n') if l.startswith(('stil ','anrede ')) for x in re.split('[, ]+',l.split('|')[0].split(' ',1)[1].strip()))
 items=set(re.findall(r'(?:nimm|item) ([\w-]+)',base))
 Z='../../zv/openworld/'
