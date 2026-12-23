@@ -5,14 +5,14 @@ from bau import norm
 
 def clip(b, *q): b.box(*q, 'x_clip')
 
-def gelaender(b, p0, p1, h=40, sh='m_dunkel', licht=None, feld=True, clipp=True):
+def gelaender(b, p0, p1, h=40, sh='m_dunkel', licht=None, feld=True, clipp=True, grob=False):
     """railing from p0 to p1 (floor height), posts, two bars, plates"""
     p0, p1 = np.array(p0, float), np.array(p1, float); d = p1 - p0; L = math.hypot(d[0], d[1]); yaw = math.degrees(math.atan2(d[1], d[0])); st = math.degrees(math.atan2(d[2], L)); n = max(1, round(L / 80))
     with b.an(*p0, yaw):
         z = lambda x: d[2] * x / L
         for i in range(n + 1):
-            x = min(max(L * i / n, 2.5), L - 2.5); b.kasten(sh, x - 2.5, -3, z(x) - 2, x + 2.5, 3, z(x) + h, 0.8)
-        for zz, r in ((h, 2.6), (h * .52, 1.4)): b.rohr('m_stahl' if zz == h else sh, [(0, 0, zz), (L, 0, zz + d[2])], r, 8)
+            x = min(max(L * i / n, 2.5), L - 2.5); b.kasten(sh, x - 2.5, -3, z(x) - 2, x + 2.5, 3, z(x) + h, 0)
+        for zz, r in ((h, 2.6), (h * .52, 1.4)): b.rohr('m_stahl' if zz == h else sh, [(0, 0, zz), (L, 0, zz + d[2])], r, 4 if grob else 6 if zz == h else 4, fein=200)
         b.quad('m_warn', (0, -3.2, 1), (L, -3.2, 1 + d[2]), (L, -3.2, 9 + d[2]), (0, -3.2, 9), (0, 0, L / 64, 1)); b.quad('m_warn', (L, 3.2, 1 + d[2]), (0, 3.2, 1), (0, 3.2, 9), (L, 3.2, 9 + d[2]), (0, 0, L / 64, 1))
         if feld:
             for i in range(n):

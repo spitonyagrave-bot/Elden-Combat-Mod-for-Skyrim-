@@ -52,7 +52,7 @@ for i in range(8):
             tor = i in (0, 4, 6) or i == 2
             g = [(-r0 * T8, r0 * T8)]
             if z == 0 and i % 2 == 0: g = [(-r0 * T8, -72), (72, r0 * T8)]
-            for a, c in g: gelaender(b, (a, r0 + 5, z), (c, r0 + 5, z))
+            for a, c in g: gelaender(b, (a, r0 + 5, z), (c, r0 + 5, z), grob=z != 0, feld=z == 0)
             b.kasten('m_warn', -r0 * T8, r0 - 3, z - 18, r0 * T8, r0 + 3, z + 2, 1, gr=(128, 20)); b.kasten('w_band', -r0 * T8 + 20, r0 + 8, z - 34, r0 * T8 - 20, r0 + 40, z - 14, 3, gr=(256, 24))
             for x in (-200, 200):   # brackets under the walkway
                 p = [(r0 + 12, z - 16), (A6, z - 16), (A6, z - 96)]
