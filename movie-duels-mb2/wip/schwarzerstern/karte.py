@@ -27,8 +27,9 @@ def tuer(x, y, z, yaw, w=128, h=128, name=None, tex='t_tuer', dick=16, sound='im
         b.box(-q, -tiefe / 2, h, q, tiefe / 2, h + 20, 'm_dunkel'); b.kasten('m_warn', -q - 11, -tiefe / 2 - 5, h - 2, q + 11, tiefe / 2 + 5, h + 8, 2, gr=(128, 16))
         for t in (0, 180):
             with b.an(0, 0, 0, t): warnlampe(b, 0, -tiefe / 2 - 4, h + 22)
+        team = name or 't%d' % len(b.ents)   # one team for both leaves, else the paths of the guards end at the door
         for s in (-1, 1):
-            kw = dict(classname='func_door', speed=speed, wait=3, soundset=sound, lip=6, team=name or 't%d' % len(b.ents), **k)
+            kw = dict(classname='func_door', speed=speed, wait=3, soundset=sound, lip=6, team=team, **k)
             d = b.vk((s, 0, 0)); kw['angle'] = round(math.degrees(math.atan2(d[1], d[0]))) % 360 or 360
             if name: kw['targetname'] = name
             if flags: kw['spawnflags'] = flags
