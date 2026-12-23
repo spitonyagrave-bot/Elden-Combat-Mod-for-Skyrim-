@@ -45069,10 +45069,10 @@ index 0000000..9621b2f
 +bool OWX_Konsole(const char* cmd);
 diff --git a/code/game/g_openworld_schwarzerstern.inc b/code/game/g_openworld_schwarzerstern.inc
 new file mode 100644
-index 0000000..f9da7ec
+index 0000000..9294571
 --- /dev/null
 +++ b/code/game/g_openworld_schwarzerstern.inc
-@@ -0,0 +1,3076 @@
+@@ -0,0 +1,3084 @@
 +// ======================================================================
 +// PROJEKT SCHWARZER STERN: one map, one story, about fifteen minutes (ow_schwarzerstern.bsp, own pk3, can be deleted).
 +// A secret station of the Inquisitors at the Maw. Talk, sneak or fight the way in, two releases for the lift, down to the
@@ -47216,6 +47216,10 @@ index 0000000..f9da7ec
 +			owx.dirty = true;
 +			return;
 +		}
++		if (gi.cvar("ow_aera", "1", CVAR_ARCHIVE)->integer == 1)
++		{
++			gi.cvar_set("ow_aera", "2"); // the answer in the Holonetz says so
++		}
 +		gi.cvar_set("ow_stern_erinnern", "0");
 +		owx.s.akt = XA_REIN;
 +		owx.s.zeit = level.time / 1000;
@@ -47788,6 +47792,10 @@ index 0000000..f9da7ec
 +	{
 +		return OWS_GetWert("stern_auge") == 3 ? 1 : 0;
 +	}
++	if (!Q_stricmp(w, "zeit"))
++	{
++		return gi.cvar("ow_aera", "1", CVAR_ARCHIVE)->integer != 1 ? 1 : 0; // an imperial prison: not in the Clone Wars
++	}
 +	if (!Q_stricmp(w, "war"))
 +	{
 +		return OWS_GetWert("stern_laeufe") > 0 ? 1 : 0;
@@ -48314,10 +48322,10 @@ index 0000000..d62b9b6
 +}
 diff --git a/code/game/g_openworld_sternkarte.inc b/code/game/g_openworld_sternkarte.inc
 new file mode 100644
-index 0000000..abf6e4c
+index 0000000..8dc99a5
 --- /dev/null
 +++ b/code/game/g_openworld_sternkarte.inc
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,184 @@
 +// ======================================================================
 +// v2.54 Sternkarte v29 (Joel 17.12., Vorlage-Bild): the galaxy map (menu "sternkarte") reads these cvars.
 +// The menu can only test cvars, and the game pauses while it is open, so everything is ready before it opens:
@@ -48325,11 +48333,12 @@ index 0000000..abf6e4c
 +//   ow_sk_m_<planet>  "1"    a hook leads to this planet (gold mark)
 +//   ow_sk_d_<planet>  "1"    you are here (green mark)
 +//   ow_sk_lv_/lw_<planet>    two live lines for the planet you are on (a rumour of this map), else ""
++//   ow_sk_da_schlund         the station "Schwarzer Stern" has its own pk3: today's era digit if the map is there, else "0"
 +//   ow_sk_fahndung           your wanted level as text
 +//   ow_sk_wahl               the selected planet + era digit ("tatooine2"); set to your planet on each new map
 +// ======================================================================
-+// erzeugt von wip/sternkarte-v32/mach_v32.py (daten.py): Karte -> Planet der Sternkarte
-+static const char* const owsk_planeten[] = { "coruscant", "byss", "corellia", "garnison", "onderon", "jedha", "naboo", "taris", "malachor", "dantooine", "mygeeto", "yavin", "korriban", "mandalore", "narshaddaa", "geonosis", "tatooine", "mustafar", "nur", "utapau", "scarif", "kamino", "hoth", "bespin", "ilum", "rand", "flotte", "todesstern" };
++// erzeugt von wip/sternkarte-v33/mach_v33.py (daten.py): Karte -> Planet der Sternkarte
++static const char* const owsk_planeten[] = { "coruscant", "byss", "corellia", "garnison", "onderon", "jedha", "naboo", "taris", "malachor", "dantooine", "mygeeto", "yavin", "korriban", "mandalore", "narshaddaa", "geonosis", "tatooine", "mustafar", "nur", "utapau", "scarif", "kamino", "hoth", "bespin", "ilum", "rand", "flotte", "todesstern", "schlund" };
 +static const char* const owsk_karten[][2] = {
 +	{ "spice", "coruscant" }, { "bacrana", "coruscant" }, { "2010_16", "coruscant" }, { "2010_16a", "coruscant" },
 +	{ "CoruscantStreets", "coruscant" }, { "dex_club", "coruscant" }, { "EpIIIPalpatineRooftopFinalMap2", "coruscant" }, { "md_ch_palp", "coruscant" },
@@ -48355,7 +48364,7 @@ index 0000000..abf6e4c
 +	{ "venator", "flotte" }, { "acclamator_bridge", "flotte" }, { "carrack", "flotte" }, { "mp_Imp_Exec", "flotte" },
 +	{ "duel_executor", "flotte" }, { "duel_profundity", "flotte" }, { "duel_tantiveiv", "flotte" }, { "ffa_44", "flotte" },
 +	{ "ffa_45", "flotte" }, { "yt2000e", "flotte" }, { "ffa_sdstar", "todesstern" }, { "duel_deathstar", "todesstern" },
-+	{ "duel_emperor", "todesstern" }, { "ffa_deathstar", "todesstern" }, { "duel_deathstar_tfu", "todesstern" },
++	{ "duel_emperor", "todesstern" }, { "ffa_deathstar", "todesstern" }, { "duel_deathstar_tfu", "todesstern" }, { "ow_schwarzerstern", "schlund" },
 +};
 +
 +const char* OWM_KarteVon(const char* wort); // g_openworld_quest.cpp (v2.54)
@@ -48366,6 +48375,7 @@ index 0000000..abf6e4c
 +	int owsk_next = 0;
 +	int owsk_last_time = 0;
 +	bool owsk_wahl_gesetzt = false;
++	bool owsk_schlund = false; // the map of the station is installed (looked up once per map)
 +	constexpr int OWSK_N = sizeof owsk_planeten / sizeof owsk_planeten[0];
 +
 +	const char* OWSK_PlanetVon(const char* karte)
@@ -48432,8 +48442,10 @@ index 0000000..abf6e4c
 +	if (!owsk_wahl_gesetzt)
 +	{
 +		owsk_wahl_gesetzt = true;
++		owsk_schlund = gi.FS_ReadFile("maps/ow_schwarzerstern.bsp", nullptr) > 0;
 +		gi.cvar_set("ow_sk_wahl", va("%s%d", hier[0] ? hier : "coruscant", aera >= 1 && aera <= 3 ? aera : 1));
 +	}
++	OWSK_Set("ow_sk_da_schlund", owsk_schlund ? va("%d", aera) : "0");
 +	// the hooks of the director (point 4)
 +	OWR_HakenBerechnen();
 +	const int n = OWR_An() ? owr_haken_n : 0;
