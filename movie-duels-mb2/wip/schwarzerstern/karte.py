@@ -56,7 +56,7 @@ def huelle(x0, y0, x1, y1, z0, z1, boden, decke, w, e=None, n=None, s=None, loch
 
 # ---- the rooms: one file each. NUR=r01,r02 builds only these; openings into missing rooms are closed with STOPFEN
 HIER = os.path.dirname(os.path.abspath(__file__))
-WELT = {'music': 'music/t2_dpred/impbaseb_explore.mp3', 'soundset': 'doom_interior', 'message': 'Projekt Schwarzer Stern', '_minlight': 5, '_minvertexlight': 13, '_color': '.8 .88 1', '_lightmapscale': 1, 'gridsize': '96 96 128', 'distancecull': 14000}
+WELT = {'music': 't2_dpred', 'soundset': 'doom_interior', 'message': 'Projekt Schwarzer Stern', '_minlight': 5, '_minvertexlight': 13, '_color': '.8 .88 1', '_lightmapscale': 1, 'gridsize': '96 96 128', 'distancecull': 14000}
 NUR = [x for x in os.environ.get('NUR', '').split(',') if x]
 STOPFEN = []   # (room a, room b): box
 def oeffnung(a, bb, *box): STOPFEN.append(((a, bb), box))

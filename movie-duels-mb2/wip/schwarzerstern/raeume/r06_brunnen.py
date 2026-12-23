@@ -78,7 +78,7 @@ for i in (0, 2, 4, 6):
         for s in (-1, 1): gelaender(b, (s * 68, PR - 4, 0), (s * 68, A6 - 124, 0)); b.kasten('m_kante_bern', s * 60 - 3, PR, 0, s * 60 + 3, A6 - 126, 2, 0, gr=(128, 8)); b.rohr('m_rohr', [(s * 40, PR, -30), (s * 40, A6 - 120, -30)], 9, 10, (128, 64))
         for y in (380, 640): b.licht((0, y, 30), 45, BERN)
 # lift: a disc that sinks to the bottom
-with b.ent(classname='func_door', targetname='x_lift', angle=-2, lip=-832 + 22, speed=120, wait=-1, dmg=0, spawnflags=32, soundset='medium_platform'):
+with b.ent(classname='func_door', targetname='x_lift', angle=-2, lip=-832 + 22, speed=120, wait=3, dmg=0, spawnflags=8, soundset='medium_platform'):
     b.prisma(okt(LR - 2), -22, 0, 'm_dunkel', o='f_ring' if False else ('f_ring', 208, 208, 104, 104), u='c_dunkel')
 b.gruppe = 'brunnen'
 for i in range(8): b.licht((*np.array(P8[i]) * .8, 40), 40, BERN)

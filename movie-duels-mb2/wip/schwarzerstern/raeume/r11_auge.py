@@ -32,7 +32,7 @@ for i in range(16):
         if i % 2 == 0 and i != 12 and i not in AUG: b.quad('l_bern', (-5, RA - 1, Z + 90), (5, RA - 1, Z + 90), (5, RA - 1, Z + 470), (-5, RA - 1, Z + 470)); b.quad('h_bern', (-46, RA - 2, Z + 40), (46, RA - 2, Z + 40), (46, RA - 2, Z + 520), (-46, RA - 2, Z + 520), (0, 0, 1, 1), fein=999); b.licht((0, RA - 60, Z + 260), 190, BERN, S_NORM)
         if i % 2: b.licht((0, RA - 130, Z + 170), 300, BERN, S_NORM)
         if i in AUG:
-            with b.ent(classname='func_door', targetname='x_blende', team='blende', angle=-2, lip=4, speed=60, wait=-1, soundset='large_door', _cs=1): b.box(-hw, RA + DICK + 2, Z + 30, hw, RA + DICK + 14, Z + 552, 'm_dunkel', s=('w_auge', 400, 522), n=HULL, anker=(-hw, RA, Z + 552))
+            with b.ent(classname='func_door', targetname='x_blende', team='blende', angle=-2, lip=4, speed=60, wait=3, spawnflags=8, soundset='large_door', _cs=1): b.box(-hw, RA + DICK + 2, Z + 30, hw, RA + DICK + 14, Z + 552, 'm_dunkel', s=('w_auge', 400, 522), n=HULL, anker=(-hw, RA, Z + 552))
             b.box(-hw, RA + 16, Z + 40, hw, RA + 18, Z + 540, 'x_nichts', s='x_feld_blau'); b.box(-hw, RA + 10, Z + 40, hw, RA + 24, Z + 540, 'x_clip')
             b.licht((0, RA + 330, Z + 300), 2600, (1, .72, .42), S_LOCH, ziel=(0, 0, Z), radius=620)
         # broken walls of the pit glow
@@ -50,7 +50,7 @@ with b.an(0, CY, 0):
         if seg == 6:
             for a, c in zip(k, k[1:]): b.prisma([I16[a], A16[a], A16[c], I16[c]], PIT, Z, 'w_schacht_b', o='f_auge')
         else:
-            with b.ent(classname='func_door', targetname=name, angle=-2, lip=-240, speed=150, wait=-1, spawnflags=32, soundset='huge_door', team=name): stueck()
+            with b.ent(classname='func_door', targetname=name, angle=-2, lip=-240, speed=150, wait=3, spawnflags=8, soundset='huge_door', team=name): stueck()
     b.box(-128, -RA - DICK, Z - 24, 128, -RA + 4, Z, 'm_dunkel', o='f_schacht')
     # four pylons, they feed the keeper of the Eye
     for j in range(4):

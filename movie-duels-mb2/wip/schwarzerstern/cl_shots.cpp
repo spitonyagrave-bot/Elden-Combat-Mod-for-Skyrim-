@@ -73,7 +73,7 @@ void CL_Walk_f(void)
 		trace_t tr; vec3_t a = {x,y,z}, b = {x,y,z-400}; CM_BoxTrace(&tr, a, b, mins, mx, 0, mask);
 		if (tr.startsolid) { Com_Printf("start solid %f %f %f\n", x, y, z); continue; }
 		q.push_back(std::vector<float>(tr.endpos, tr.endpos + 3)); }
-	const float G = 32;
+	const float G = 24;
 	for (size_t i = 0; i < q.size(); i++) {
 		for (int d = 0; d < 4; d++) {
 			vec3_t a, b, c; VectorSet(a, q[i][0], q[i][1], q[i][2]); trace_t tr;
