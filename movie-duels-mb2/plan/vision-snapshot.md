@@ -79,3 +79,9 @@ Nur angehaengt, nichts oben geaendert. Plan, noch nicht gebaut.
 ## STAND 23.12. Zivilisten-Pack v1
 - Vision: Oben Seide, unten Rost. Jeder Besuch zeigt andere Gesichter, und in der Cantina bewegt sich endlich jemand.
 - Naechstes: Imperiale Basen (v2.62), baut auf diesem Stand auf.
+
+## STAND 23.12. v2.62 Imperiale Basen
+- Vision: Der Krieg hat Raeume. In jedem sitzt jemand mit einem Becher in der Hand, und irgendwo in der Akte steht auch dein Name.
+- Kreislauf: Bruecke, Hangar, Raumschlacht, eine Entscheidung zu viel, zurueck in die Messe. Wer faellt, wacht im Bacta auf.
+- Vier Basen, vier Gefuehle: Venator = Kameradschaft, Star Trap = falsche Hilfe, Dunkle Spirale = Papier, Velan Core = Stille.
+- Naechstes: v2.63 Leben je Rolle. Joels neue Notiz hat Vorrang.
