@@ -33,3 +33,10 @@ und ein später Treffer machte den Knienden wieder zum Feind. Welcher Weg bei Jo
 - OWL_RedeFigur/OWL_Beruhigen: Zeuge, Gefangener, Eskorte lassen sich trotz Fehltreffer ansprechen.
 - Daro Keth: in einer Jagd vor v2.62b gefallen (lauf_riv_wann = 0) = lebt wieder, Bonus -2 (OWLB_Festung).
 - "rival war schneller" kommt damit bei Jagden nicht mehr vor: sein Treffer zwingt den Jedi auf die Knie, du entscheidest.
+
+## Nachtrag: Quests abbrechen, Kampagne startet nicht von vorn
+Belegt im Code: OWM_Start setzte eine erledigte Mission auf 0 und vergass das alte Ende. Der Haken "[Kampagne]" (OWR_HakenBerechnen)
+nimmt die erste nicht erledigte Mission, zeigte danach also wieder Mission 1.
+- Wert alt_<quest> = letztes Ende, OWQ_Frueher(name) liest es. Alte Spielstände: ist eine spätere Mission derselben Kampagne erledigt, gilt die frühere auch als erledigt.
+- Questlog: "Quest abbrechen", zweiter Klick innerhalb von 5 s bestätigt (OWQ_Abbrechen). Keine Strafe. Wiederholung = bleibt erledigt, sonst neu annehmbar, Auftrag = weg (Jagdspur bleibt bei 60 %).
+- Liste zeigt "[Wiederholung]".

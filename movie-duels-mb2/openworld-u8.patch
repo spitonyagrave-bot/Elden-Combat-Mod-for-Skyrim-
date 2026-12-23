@@ -14337,10 +14337,10 @@ index 0000000..9164998
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..ef76140
+index 0000000..e0a8af0
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,4042 @@
+@@ -0,0 +1,4073 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -16663,8 +16663,11 @@ index 0000000..ef76140
 +		OWJ_A_LDOWN,
 +		OWJ_A_DUP,
 +		OWJ_A_DDOWN,
++		OWJ_A_ABBRUCH, // v2.62b
 +		OWJ_A_FILTER // v2.32 Meldungen: show one kind only
 +	};
++	char owj_ab_name[32] = ""; // v2.62b "Quest abbrechen" asks once: second click within 5 seconds
++	int owj_ab_bis = 0;
 +	int owm_filter = 0; // 0 alle, 1 Haupt, 2 Jagd, 3 Ruf, 4 Beute, 5 Sonstiges
 +
 +	// v2.32 (Gemini report F, approved by Joel): what kind of message is it
@@ -16780,6 +16783,26 @@ index 0000000..ef76140
 +			break;
 +		case OWJ_A_TRACK:
 +			OWJ_Track();
++			break;
++		case OWJ_A_ABBRUCH:
++			if (owj_tab == 0 && owj_sel[0] > 0 && owj_sel[0] < owj_nlist)
++			{
++				const char* name = owj_list[owj_sel[0]].name;
++				if (Q_stricmp(owj_ab_name, name) || level.time > owj_ab_bis || level.time < owj_ab_bis - 5000)
++				{
++					Q_strncpyz(owj_ab_name, name, sizeof owj_ab_name);
++					owj_ab_bis = level.time + 5000;
++				}
++				else
++				{
++					owj_ab_name[0] = 0;
++					Q_strncpyz(owj_flash, OWQ_Abbrechen(name), sizeof owj_flash);
++					owj_flash_until = level.time + 3500;
++					owj_sel[0] = 0;
++					owj_dscroll[0] = 0;
++					OWJ_BuildList();
++				}
++			}
 +			break;
 +		case OWJ_A_CLOSE:
 +			OWD_Close();
@@ -17284,6 +17307,14 @@ index 0000000..ef76140
 +			{
 +				const bool on = owj_list[sel].tracked != 0;
 +				OWJ_Button(dx, bottom - 24, 150, 20, on ? "Wird verfolgt" : "Verfolgen", OWJ_A_TRACK, 0, on, font, 0.46f);
++				if (sel > 0)
++				{
++					// v2.62b (Joel): give up a quest
++					const bool frage = !Q_stricmp(owj_ab_name, owj_list[sel].name) && level.time <= owj_ab_bis &&
++						level.time >= owj_ab_bis - 5000;
++					OWJ_Button(dx + 160, bottom - 24, 180, 20, frage ? "^1Wirklich? Noch ein Klick" : "Quest abbrechen", OWJ_A_ABBRUCH, 0,
++						frage, font, 0.46f);
++				}
 +			}
 +		}
 +		else if (owj_tab == 1)
@@ -25926,10 +25957,10 @@ index 0000000..a0d9447
 +}
 diff --git a/code/game/g_openworld_journal.h b/code/game/g_openworld_journal.h
 new file mode 100644
-index 0000000..d5b7be5
+index 0000000..e6a9d8e
 --- /dev/null
 +++ b/code/game/g_openworld_journal.h
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,39 @@
 +#pragma once
 +// Holo-Questlog window: rows filled by g_openworld_quest.cpp, drawn and clicked in g_openworld_dialog.cpp
 +
@@ -25966,6 +25997,7 @@ index 0000000..d5b7be5
 +int OWQ_JStatus(owj_row_t* rows, int max);
 +int OWQ_JQuests(owj_quest_t* out, int max, bool done);
 +int OWQ_JDetail(const char* name, owj_row_t* rows, int max);
++const char* OWQ_Abbrechen(const char* name); // v2.62b
 +int OWQ_JDinge(char out[][48], int max);
 +bool OWQ_JIsTracked(const char* name);
 diff --git a/code/game/g_openworld_karte.inc b/code/game/g_openworld_karte.inc
@@ -33689,10 +33721,10 @@ index 0000000..4b536cf
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..5e93d2d
+index 0000000..fcddb56
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,8188 @@
+@@ -0,0 +1,8309 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -34436,7 +34468,8 @@ index 0000000..5e93d2d
 +		if (q.needs[0])
 +		{
 +			const int v = OWQ_Val(q.needs);
-+			return q.needs_end ? v == q.needs_end : v >= 100;
++			const int frueher = v < 100 ? OWS_Wert(va("alt_%s", q.needs)) : 0; // v2.62b: a replay does not take it away
++			return q.needs_end ? v == q.needs_end || frueher == q.needs_end : v >= 100 || frueher >= 100;
 +		}
 +		return true;
 +	}
@@ -39950,6 +39983,7 @@ index 0000000..5e93d2d
 +	return "^7Alle";
 +}
 +
++int OWQ_Frueher(const char* name);
 +int OWQ_JQuests(owj_quest_t* out, const int max, const bool done)
 +{
 +	int n = 0;
@@ -39976,6 +40010,10 @@ index 0000000..5e93d2d
 +			// v2.32: an order of another faction rests (saved, comes back when the player rejoins that faction)
 +			Q_strncpyz(o.title, va("%s^7: [ruht] %s", fuer, q.title), sizeof o.title);
 +			o.tracked = 0;
++		}
++		else if (!done && !q.contract && OWQ_Frueher(q.name))
++		{
++			Q_strncpyz(o.title, va("%s^7: [Wiederholung] %s", fuer, q.title), sizeof o.title); // v2.62b
 +		}
 +	}
 +	return n;
@@ -41357,6 +41395,10 @@ index 0000000..5e93d2d
 +	OWO_Ungone(*q);
 +	if (ows_q_t* st = OWS_Q(q->name, true))
 +	{
++		if (st->val >= 100)
++		{
++			OWS_SetWert(va("alt_%s", q->name), st->val); // v2.62b: a replay does not forget that it was done
++		}
 +		st->val = 0;
 +	}
 +	OWQ_Set(*q, 1);
@@ -41644,6 +41686,113 @@ index 0000000..5e93d2d
 +}
 +
 +extern void OWC_Loeschen(); // v2.59 g_openworld_kontrollpunkt.inc
++
++// v2.62b (Joel: stuck in a loop, "at quest 4 quest 1 starts again and stays in the log"): how this quest ended before.
++// 100..102 = its last end, also while it is played again. 0 = never finished
++int OWQ_Frueher(const char* name)
++{
++	const int v = OWQ_Val(name);
++	if (v >= 100)
++	{
++		return v;
++	}
++	const int alt = OWS_Wert(va("alt_%s", name));
++	if (alt >= 100)
++	{
++		return alt;
++	}
++	// a save from before v2.62b: a later mission of the same campaign is done, so this one was done too
++	const int l = static_cast<int>(strlen(name));
++	if (Q_stricmpn(name, "rm_", 3) || l < 5 || name[l - 1] < '1' || name[l - 1] > '9' || (name[l - 2] >= '0' && name[l - 2] <= '9'))
++	{
++		return 0;
++	}
++	char stamm[32];
++	Q_strncpyz(stamm, name, sizeof stamm);
++	stamm[l - 1] = 0;
++	static const char* kampagnen[] = { "rm_sith", "rm_jedi", "rm_exil", "rm_sithk", "rm_klon" };
++	bool ist = false;
++	for (const char* k : kampagnen)
++	{
++		ist = ist || !Q_stricmp(k, stamm);
++	}
++	for (int n = name[l - 1] - '0' + 1; ist && n <= 9; n++)
++	{
++		if (OWQ_Val(va("%s%d", stamm, n)) >= 100 || OWS_Wert(va("alt_%s%d", stamm, n)) >= 100)
++		{
++			const owq_quest_t* q = OWQ_Find(name);
++			for (int k = 0; q && k < 3; k++)
++			{
++				if (q->has_end[k])
++				{
++					return 100 + k;
++				}
++			}
++			return 102;
++		}
++	}
++	return 0;
++}
++
++extern void OW_DuellReset();
++extern void OW_BesiegtAufstehen();
++// v2.62b: "Quest abbrechen" in the quest log. No penalty: a mission played before is done again, any other can be
++// taken again. Returns the line for the log
++const char* OWQ_Abbrechen(const char* name)
++{
++	owq_quest_t* q = name && name[0] ? OWQ_Find(name) : nullptr;
++	const int v = q ? OWQ_Val(q->name) : 0;
++	if (!q || v <= 0 || v >= 100)
++	{
++		return "Diese Quest laeuft nicht.";
++	}
++	if (!Q_stricmp(OWQ_Tracked(), q->name))
++	{
++		OWQ_SetTracked("");
++	}
++	OW_BesiegtAufstehen();
++	if (owo_duell_q[0] || owe_duell_art)
++	{
++		OW_DuellReset(); // a duel of this quest must not push it on
++		owo_duell_q[0] = 0;
++		owe_duell_art = 0;
++	}
++	if (!Q_stricmpn(q->name, "rm_", 3))
++	{
++		const char* letzte = gi.cvar("ow_letzte_mission", "", 0)->string;
++		if (!Q_stricmp(letzte, q->name + 3))
++		{
++			gi.cvar_set("ow_letzte_mission", "");
++			OWC_Loeschen();
++			OWI_Bleiben();
++		}
++	}
++	if (const owb_auftrag_t* a = OWE_Auftrag(q->name))
++	{
++		if (a->flags & OWE_F_JAGD && OWE_FPlanet(a->flags) >= 0 && OWQ_SpurWert(OWE_FPlanet(a->flags)) < 60)
++		{
++			OWQ_SpurSet(OWE_FPlanet(a->flags), 60); // the trail of a hunt is not lost
++		}
++		OWB_Done(*q, false);
++		OWS_Save();
++		return "Auftrag abgebrochen. Dein Auftraggeber hat einen neuen.";
++	}
++	const int alt = OWQ_Frueher(q->name);
++	if (ows_q_t* st = OWS_Q(q->name, true))
++	{
++		st->val = alt;
++	}
++	OWO_Ungone(*q);
++	OWS_Save();
++	char rolle[64] = { 0 };
++	gi.Cvar_VariableStringBuffer("ow_rolle", rolle, sizeof rolle);
++	if (rolle[0] && !Q_stricmpn(q->name, "o66_", 4))
++	{
++		OWO_Rolle("zurueck");
++	}
++	return alt ? "Wiederholung abgebrochen. Die Quest bleibt erledigt." : "Quest abgebrochen. Du kannst sie spaeter neu annehmen.";
++}
++
 +// ow_mission WORT: start an authored mission from its beginning
 +void OWM_Start(const char* wort)
 +{
@@ -41695,6 +41844,10 @@ index 0000000..5e93d2d
 +	}
 +	if (ows_q_t* st = OWS_Q(q->name, true))
 +	{
++		if (st->val >= 100)
++		{
++			OWS_SetWert(va("alt_%s", q->name), st->val); // v2.62b: a replay does not forget that it was done
++		}
 +		st->val = 0;
 +	}
 +	OWQ_Set(*q, 1);
@@ -43737,10 +43890,10 @@ index 0000000..66c465c
 +}
 diff --git a/code/game/g_openworld_regie.inc b/code/game/g_openworld_regie.inc
 new file mode 100644
-index 0000000..e6c3cfd
+index 0000000..5f69e84
 --- /dev/null
 +++ b/code/game/g_openworld_regie.inc
-@@ -0,0 +1,476 @@
+@@ -0,0 +1,477 @@
 +// ======================================================================
 +// v2.52 (Joel 17.12.2026, Mega-Report der drei KI-Analysen, Whiteboard 2): WELT-REGISSEUR ("Welt-Takt").
 +// Included at the end of g_openworld.cpp (same unit: spawner, syndicates, world scenes).
@@ -43757,6 +43910,7 @@ index 0000000..e6c3cfd
 +// ======================================================================
 +
 +extern int OWQ_WertVon(const char* quest);         // g_openworld_quest.cpp (v2.52)
++extern int OWQ_Frueher(const char* quest);         // v2.62b
 +extern const char* OWQ_TitelVon(const char* quest); // g_openworld_quest.cpp (v2.52)
 +const char* OWW_GeruechtOrt(); // g_openworld_welt.inc (v2.52)
 +bool OWLD_Laeuft(); // v2.53 g_openworld_landung.inc
@@ -43972,7 +44126,7 @@ index 0000000..e6c3cfd
 +			{
 +				const char* q = va("rm_%s%d", c, n);
 +				const char* titel = OWQ_TitelVon(q);
-+				if (titel[0] && OWQ_WertVon(q) < 100)
++				if (titel[0] && !OWQ_Frueher(q)) // v2.62b: a replay does not start the campaign again
 +				{
 +					OWR_HakenAdd(va("[Kampagne] %s (Mission %d von 5)", titel, n), va("ow_mission %s%d", c, n));
 +					break;
@@ -45245,10 +45399,10 @@ index 0000000..9621b2f
 +bool OWX_Konsole(const char* cmd);
 diff --git a/code/game/g_openworld_schwarzerstern.inc b/code/game/g_openworld_schwarzerstern.inc
 new file mode 100644
-index 0000000..9294571
+index 0000000..9904be6
 --- /dev/null
 +++ b/code/game/g_openworld_schwarzerstern.inc
-@@ -0,0 +1,3084 @@
+@@ -0,0 +1,3153 @@
 +// ======================================================================
 +// PROJEKT SCHWARZER STERN: one map, one story, about fifteen minutes (ow_schwarzerstern.bsp, own pk3, can be deleted).
 +// A secret station of the Inquisitors at the Maw. Talk, sneak or fight the way in, two releases for the lift, down to the
@@ -45413,7 +45567,7 @@ index 0000000..9294571
 +		int ent[OWX_N_WACHEN];
 +		int zustand[OWX_N_WACHEN];
 +		float verdacht[OWX_N_WACHEN];
-+		int ziel[OWX_N_WACHEN], warte[OWX_N_WACHEN], geh_um[OWX_N_WACHEN], stimme[OWX_N_WACHEN], fest[OWX_N_WACHEN];
++		int ziel[OWX_N_WACHEN], warte[OWX_N_WACHEN], geh_um[OWX_N_WACHEN], stimme[OWX_N_WACHEN], fest[OWX_N_WACHEN], blind_seit[OWX_N_WACHEN];
 +		vec3_t letzt[OWX_N_WACHEN];
 +		bool gefunden[OWX_N_WACHEN];
 +		// alarm
@@ -45482,7 +45636,7 @@ index 0000000..9294571
 +		}
 +		if (owx.alarm)
 +		{
-+			OWX_Stil(XL_NORM, "g", "g", "g");
++			OWX_Stil(XL_NORM, "k", "k", "k");
 +			OWX_Stil(XL_ALARM, "zzzyvrmhdbaabdhmrvyz", "zzzyvrmhdbaabdhmrvyz", "zzzyvrmhdbaabdhmrvyz");
 +		}
 +		else
@@ -45596,9 +45750,10 @@ index 0000000..9294571
 +	}
 +
 +	// a mortal figure; tag finds it again after a savegame was loaded
-+	gentity_t* OWX_Spawn(const char* typen, const vec3_t at, const float yaw, const char* tag, const char* name)
++	gentity_t* OWX_Spawn(const char* typen, const vec3_t at, const float yaw, const char* tag_va, const char* name)
 +	{
-+		char buf[200];
++		char buf[200], tag[32];
++		Q_strncpyz(tag, tag_va, sizeof tag); // comes from va(), the spawning below uses its buffers up
 +		Q_strncpyz(buf, OW_Aufloesen(typen), sizeof buf);
 +		const char* pick = nullptr;
 +		for (char* t = strtok(buf, "|"); t; t = strtok(nullptr, "|"))
@@ -46109,10 +46264,35 @@ index 0000000..9294571
 +				if (d < 1400 && OWX_Sieht(e, pl))
 +				{
 +					kontakt = true;
++					owx.blind_seit[i] = 0;
++					if (!e->enemy && owx.alarm && !owx.suche)
++					{
++						G_SetEnemy(e, pl);
++					}
 +				}
-+				if (!e->enemy && owx.alarm && !owx.suche)
++				else if (owx.alarm && !owx.suche)
 +				{
-+					G_SetEnemy(e, pl);
++					// the squad AI of the game lets everybody stand who does not see him: they run to where he was seen last
++					if (!owx.blind_seit[i])
++					{
++						owx.blind_seit[i] = level.time + 1200 + 350 * (i % 6);
++					}
++					else if (level.time > owx.blind_seit[i])
++					{
++						if (e->enemy)
++						{
++							G_ClearEnemy(e);
++							owx.geh_um[i] = 0;
++						}
++						if (Distance(owx.zuletzt, e->currentOrigin) > 110)
++						{
++							OWX_Geh(i, e, owx.zuletzt, true);
++						}
++						else
++						{
++							OWX_Stehen(e);
++						}
++					}
 +				}
 +				continue;
 +			}
@@ -46412,8 +46592,8 @@ index 0000000..9294571
 +	{
 +		struct tuer_t { const char* name; float p[3]; int art; }; // art 0 everybody, 1 pass or alarm, 2 station open, 3 act
 +		static const tuer_t T[] = {
-+			{ "x_tor", { 0, -2036, 24 }, 1 }, { "x_gang", { 0, -1628, 24 }, 0 }, { "x_wache", { -124, -1390, 24 }, 0 },
-+			{ "x_besprechung", { 124, -1230, 24 }, 0 }, { "x_ost", { 968, 0, 24 }, 0 }, { "x_west", { -968, 0, 24 }, 0 },
++			{ "x_tor", { 0, -2036, 24 }, 1 }, { "x_gang", { 0, -1628, 24 }, 0 }, { "x_wache", { -148, -1392, 24 }, 0 },
++			{ "x_besprechung", { 148, -1232, 24 }, 0 }, { "x_ost", { 968, 0, 24 }, 0 }, { "x_west", { -968, 0, 24 }, 0 },
 +			{ "x_archiv", { 1584, 0, 24 }, 0 }, { "x_verhoer", { -1584, 0, 24 }, 0 }, { "x_null", { 0, -988, -808 }, 0 },
 +			{ "x_auge", { 0, 1734, -808 }, 3 },
 +		};
@@ -47591,7 +47771,7 @@ index 0000000..9294571
 +		owx.ent[i] = -1;
 +		owx.zustand[i] = XZ_WEG;
 +		owx.verdacht[i] = 0;
-+		owx.ziel[i] = owx.warte[i] = owx.geh_um[i] = owx.stimme[i] = owx.fest[i] = 0;
++		owx.ziel[i] = owx.warte[i] = owx.geh_um[i] = owx.stimme[i] = owx.fest[i] = owx.blind_seit[i] = 0;
 +		owx.gefunden[i] = false;
 +		VectorClear(owx.letzt[i]);
 +	}
@@ -48302,7 +48482,7 @@ index 0000000..9294571
 +	}
 +}
 +
-+// ow_stern: travel; ow_stern akt N, ow_stern key, ow_stern status (for tests)
++// ow_stern: travel; ow_stern akt N, ow_stern key, ow_stern status, wachen, tu ID, wort WORT, treffer N, sterben (for tests)
 +bool OWX_Konsole(const char* cmd)
 +{
 +	if (Q_stricmp(cmd, "ow_stern"))
@@ -48325,6 +48505,49 @@ index 0000000..9294571
 +		owx.s.key1 = owx.s.key2 = owx.s.seherin = 1;
 +		vec3_t at = { 0, 1880, -808 }, ang = { 0, 90, 0 };
 +		TeleportPlayer(&g_entities[0], at, ang);
++	}
++	else if (!Q_stricmp(a, "wachen")) // one line per guard: where, what he does, what he thinks of you
++	{
++		for (int i = 0; i < OWX_N_WACHEN; i++)
++		{
++			if (const gentity_t* e = OWX_Lebt(owx.ent[i]))
++			{
++				gi.Printf("  %d ent %d %s (%d %d %d) Zustand %d Verdacht %.2f Leben %d sieht dich %d Feind %d blickt %d Ziel %d wartet %d fest %d Tempo %d\n", i, e->s.number, e->NPC_type,
++					static_cast<int>(e->currentOrigin[0]), static_cast<int>(e->currentOrigin[1]), static_cast<int>(e->currentOrigin[2]),
++					owx.zustand[i], owx.verdacht[i], e->health, OWX_Sieht(e, &g_entities[0]), e->enemy == &g_entities[0],
++					static_cast<int>(e->client->ps.viewangles[YAW]), owx.ziel[i], owx.warte[i] ? owx.warte[i] - level.time : 0, owx.fest[i],
++					static_cast<int>(VectorLength(e->client->ps.velocity)));
++			}
++		}
++	}
++	else if (!Q_stricmp(a, "tu")) // use the thing number N wherever you stand
++	{
++		OWX_Tun(&g_entities[0], atoi(gi.argv(2)), atoi(gi.argv(3)));
++	}
++	else if (!Q_stricmp(a, "sterben"))
++	{
++		gentity_t* pl = &g_entities[0];
++		G_Damage(pl, nullptr, nullptr, nullptr, pl->currentOrigin, 5000, DAMAGE_NO_PROTECTION, MOD_CRUSH);
++	}
++	else if (!Q_stricmp(a, "wort")) // an answer of a dialogue
++	{
++		OWX_Befehl(gi.argv(2), owx.boss);
++	}
++	else if (!Q_stricmp(a, "treffer")) // N points of damage: on the crystals in the first phase, then on the keeper
++	{
++		gentity_t* pl = &g_entities[0];
++		for (int j = 0; j < 4; j++)
++		{
++			if (gentity_t* k = owx.s.phase == 1 ? G_Find(nullptr, FOFS(targetname), va("x_pylon%d", j)) : nullptr)
++			{
++				G_Damage(k, pl, pl, nullptr, k->currentOrigin, atoi(gi.argv(2)), 0, MOD_SABER);
++			}
++		}
++		if (gentity_t* e = OWX_Lebt(owx.boss))
++		{
++			G_Damage(e, pl, pl, nullptr, e->currentOrigin, atoi(gi.argv(2)), DAMAGE_NO_ARMOR, MOD_SABER);
++			gi.Printf("[Schwarzer Stern] Hueter %d von %d\n", e->health, e->max_health);
++		}
 +	}
 +	else
 +	{
