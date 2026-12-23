@@ -108,3 +108,9 @@ Nur angehaengt, nichts oben geaendert. Plan, noch nicht gebaut.
 - Der Crush ist kurz und hart. Der umgedrehte Kopf ist selten, damit er jedes Mal ueberrascht.
 - Iron Sight ist eine Wahl, keine Pflicht.
 - Naechstes: v2.66 Paket 4 (Reisen, Kopfgeld, Funk).
+
+## STAND 23.12. v2.66 Reisen, Kopfgeld, Funk
+- Vision: Zwischen zwei Sternen liegt eine Strecke. Manchmal ist sie still, manchmal klopft jemand an. Und wer dich jagt, ruft vorher an.
+- Kreislauf: Eine Nachricht bringt ein Gerücht, das Gerücht ein Ziel, das Ziel einen Gefangenen, und der sitzt danach in deinem Schiff und redet.
+- Höchstens eine Sache je Flug, höchstens ein Gefangener, höchstens eine Legende.
+- Nächstes: v2.66b (Bars, Cantinas und Läden beleben), dann v2.67 Klinge und Erbe. Joels neue Notiz hat Vorrang.
