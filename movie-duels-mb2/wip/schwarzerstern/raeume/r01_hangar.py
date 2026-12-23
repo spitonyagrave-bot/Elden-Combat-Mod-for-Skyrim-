@@ -84,4 +84,3 @@ b.wand('x', hx0 - 60, hx0 - 48, hy0 - 24, hy1 + 24, -24, hh + 24, 'x_caulk', [to
 b.punkt('info_player_start', (60, -2700, 40), angle=90)
 # light where the gallery throws its shadow
 for p, e, f in (((300, -2990, 90), 130, KALT), ((240, -3080, 130), 130, KALT), ((500, -3120, 330), 110, KALT), ((400, -2620, 330), 130, KALT), ((470, -2160, 200), 150, WARM), ((-560, -3100, 200), 130, BERN), ((-480, -2140, 220), 140, KALT)): b.licht(p, e, f, S_NORM if f == KALT else None)
-oeffnung('r01', 'r12', 576, -2300, -24, 620, -2180, 80)

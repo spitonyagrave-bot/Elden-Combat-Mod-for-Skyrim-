@@ -140,3 +140,42 @@ def hilt(b, x, y, z, yaw=0, art=0, steht=False, sh=None):
 
 def kristall(b, x, y, z, h=10, r=2.4, yaw=0, neig=0, sh='m_kyber'):
     with b.an(x, y, z, yaw, neig): b.dreh(sh, [(0, 0), (r, h * .2), (r * .85, h * .75), (0, h)], 6, (32, 32), False)
+
+def banner(b, x, y, z, yaw=0, w=56, h=150, sh='m_rot', zeichen='z_rad'):
+    """cloth hanging from a bar, slightly wavy"""
+    with b.an(x, y, z, yaw):
+        n = 6; P = lambda i: (-w / 2 + w * i / n, -4 - 2.2 * math.sin(i * 1.7))
+        for i in range(n):
+            (a, p), (c, q) = P(i), P(i + 1); b.quad(sh, (a, p, -h), (c, q, -h), (c, q, 0), (a, p, 0), (i / n, 0, (i + 1) / n, 2), fein=60)
+        b.rohr('m_stahl', [(-w / 2 - 4, -4, 1), (w / 2 + 4, -4, 1)], 2, 8, kappen=True); b.quad(zeichen, (-w * .36, -7, -h * .28 - w * .36), (w * .36, -7, -h * .28 - w * .36), (w * .36, -7, -h * .28 + w * .36), (-w * .36, -7, -h * .28 + w * .36), (0, 0, 1, 1))
+
+def karten(b, x, y, z, yaw=0, n=5):
+    """a hand of cards, thrown on a table"""
+    for i in range(n):
+        with b.an(x + i * 3.1, y + (i * 5 % 4), z + .15 * i, yaw + i * 23 - 40): b.quad('s_grund' if i % 2 else 's_gruen3', (-2, -3, .2), (2, -3, .2), (2, 3, .2), (-2, 3, .2), (0, 0, .3, .4))
+
+def pritsche(b, x, y, z=0, yaw=0, zwei=False, l=88, t=34):
+    with b.an(x, y, z, yaw):
+        for h in ((20, 76) if zwei else (20,)):
+            b.kasten('m_dunkel', -l / 2, -t / 2, h - 6, l / 2, t / 2, h, 1.2); b.kasten('m_stoff', -l / 2 + 2, -t / 2 + 1, h, l / 2 - 2, t / 2 - 1, h + 5, 2); b.kasten('m_hell', l / 2 - 22, -t / 2 + 4, h + 5, l / 2 - 5, t / 2 - 4, h + 9, 2)
+        for a in (-1, 1):
+            for c in (-1, 1): b.kasten('m_stahl', a * (l / 2 - 2) - 2, c * (t / 2 - 2) - 2, 0, a * (l / 2 - 2) + 2, c * (t / 2 - 2) + 2, 98 if zwei else 20, .5)
+        clip(b, -l / 2, -t / 2, 0, l / 2, t / 2, 82 if zwei else 25)
+
+def uniform(b, x, y, z=0, yaw=0):
+    """officer's uniform on a stand: coat, belt, cap"""
+    with b.an(x, y, z, yaw):
+        b.dreh('m_schwarz', [(0, 0), (14, 0), (14, 2), (2, 3), (2, 60), (0, 60)], 12); b.dreh('m_stoff', [(12, 20), (13, 22), (11, 38), (9.5, 42), (12, 54), (13.5, 60), (11, 65), (5, 67), (4.5, 70), (0, 70)], 16)
+        b.dreh('m_leder', [(10.4, 39), (11, 39), (11, 43), (10.2, 43)], 16); b.kasten('m_stahl', -2.5, -12, 39, 2.5, -10, 43, .5)
+        for s in (-1, 1): b.rohr('m_stoff', [(s * 11, 0, 62), (s * 15, 0, 52), (s * 15, -1, 36)], [4.5, 4, 3.4], 8, kappen=True)
+        b.quad('p_konsole', (3, -12.6, 54), (9, -10.6, 54), (9, -10.6, 58), (3, -12.6, 58), (.1, .1, .35, .2)); b.dreh('m_stoff', [(0, 71), (6.4, 71), (6.4, 74), (8.4, 77.5), (0, 79)], 14); b.kasten('m_leder', -4.5, -10, 70.6, 4.5, -5, 71.6, .3)
+        clip(b, -13, -13, 0, 13, 13, 76)
+
+def gewehre(b, x, y, z, yaw=0, n=4):
+    """rack with blaster rifles"""
+    with b.an(x, y, z, yaw):
+        b.kasten('m_dunkel', -n * 9 - 4, -4, 0, n * 9 + 4, 0, 10, 1); b.kasten('m_dunkel', -n * 9 - 4, -4, 34, n * 9 + 4, 0, 40, 1); b.kasten('l_rot', n * 9 - 4, -5, 36, n * 9, -4, 38, 0)
+        for i in range(n):
+            a = (i - n / 2 + .5) * 17
+            if i == 2: continue
+            b.kasten('m_schwarz', a - 1.8, -8, 4, a + 1.8, -3, 20, .8); b.kasten('m_schwarz', a - 1.5, -8, 18, a + 1.5, -4, 44, .5); b.rohr('m_dunkel', [(a, -6, 42), (a, -6, 54)], 1.1, 6, kappen=True); b.kasten('m_schwarz', a - .8, -12, 26, a + .8, -8, 31, .2); b.rohr('m_schwarz', [(a - 2.6, -6, 24), (a - 2.6, -6, 36)], 1, 6, kappen=True)

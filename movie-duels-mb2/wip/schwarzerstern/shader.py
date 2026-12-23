@@ -31,7 +31,7 @@ def bauen(base):
     for n in ('z_rad', 'z_nr0', 'z_nr1', 'z_nr2', 'z_nr3'):
         sh(n, 'polygonOffset', 'surfaceparm trans', 'surfaceparm nonsolid', 'surfaceparm nomarks', st(f'map {P}{n}', 'blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA', 'rgbGen exactVertex'))
     durch = ['surfaceparm trans', 'surfaceparm nonopaque', 'surfaceparm nonsolid', 'surfaceparm nomarks', 'surfaceparm nolightmap', 'cull none']
-    for f, c in (('rot', '.5 .05 .025'), ('blau', '.06 .15 .33'), ('gold', '1 .62 .2')):
+    for f, c in (('rot', '.36 .035 .02'), ('blau', '.06 .15 .33'), ('gold', '.42 .22 .06')):
         sh('x_feld_' + f, *durch, 'surfaceparm forcefield', st(f'map {P}x_feld', 'blendFunc GL_ONE GL_ONE', f'rgbGen const ( {c} )', 'tcMod scroll 0 .07'), st(f'map {P}x_dunst', 'blendFunc GL_ONE GL_ONE', f'rgbGen const ( {c} )', 'tcMod scroll .11 -.17', 'tcMod turb 0 .1 0 .3'), bild='x_feld')
     for n, c in (('x_strahl', '.55 .55 .6'), ('x_strahl_warm', '1 1 1')):
         sh(n, *durch, 'q3map_notjunc', st(f'clampmap {P}{n}', 'blendFunc GL_ONE GL_ONE', f'rgbGen const ( {c} )'))
@@ -39,9 +39,9 @@ def bauen(base):
     sh('x_dunst', *durch, st(f'map {P}x_dunst', 'blendFunc GL_ONE GL_ONE', 'rgbGen const ( .5 .4 .3 )', 'tcMod scroll .013 .008'), st(f'map {P}x_dunst', 'blendFunc GL_ONE GL_ONE', 'rgbGen const ( .3 .3 .4 )', 'tcMod scale .7 .7', 'tcMod scroll -.009 .017'))
     # lamps: one shader per colour, bright in themselves
     for f, c, k in (('weiss', '1 1 1', ''), ('kalt', '.72 .88 1', ''), ('bern', '1 .66 .27', ''), ('rot', '1 .16 .09', ''), ('gruen', '.4 1 .5', ''), ('alarm', '1 .1 .05', 'w'), ('energie', '1 .75 .4', 'w')):
-        sh('l_' + f, 'surfaceparm nomarks', 'surfaceparm nolightmap', st('map $whiteimage', f'rgbGen const ( {c} )' if not k else 'rgbGen wave sin .72 .28 0 .9', 'glow'), *([st('map $whiteimage', 'blendFunc GL_DST_COLOR GL_ZERO', f'rgbGen const ( {c} )')] if k else []), bild='x_schein')
+        sh('l_' + f, 'cull none', 'surfaceparm nomarks', 'surfaceparm nolightmap', st('map $whiteimage', f'rgbGen const ( {c} )' if not k else 'rgbGen wave sin .72 .28 0 .9', 'glow'), *([st('map $whiteimage', 'blendFunc GL_DST_COLOR GL_ZERO', f'rgbGen const ( {c} )')] if k else []), bild='x_schein')
         sh('h_' + f, *durch, st(f'clampmap {P}x_schein', 'blendFunc GL_ONE GL_ONE', f"rgbGen const ( {' '.join('%g' % (float(x or 0) * .42) for x in c.split())} )"), bild='x_schein')
-    sh('x_glas', 'surfaceparm trans', 'surfaceparm nonopaque', 'surfaceparm nolightmap', 'cull none', st(f'map {P}x_spiegel', 'tcGen environment', 'blendFunc GL_ONE GL_ONE', 'rgbGen const ( .13 .15 .18 )'), bild='x_spiegel')
+    sh('x_glas', 'surfaceparm trans', 'surfaceparm nonopaque', 'surfaceparm nolightmap', 'cull none', st(f'map {P}x_spiegel', 'tcGen environment', 'blendFunc GL_ONE GL_ONE', 'rgbGen const ( .035 .04 .05 )'), bild='x_spiegel')
     sh('x_stern', 'surfaceparm nolightmap', st('map $whiteimage', 'rgbGen const ( .05 .03 .02 )'), st(f'map {P}x_energie', 'blendFunc GL_ONE GL_ONE', 'tcMod scroll .05 .02', 'tcMod turb 0 .06 0 .2', 'glow'), st(f'map {P}x_energie', 'blendFunc GL_ONE GL_ONE', 'tcMod scale 1.7 1.7', 'tcMod scroll -.07 .04', 'rgbGen const ( .8 .5 .3 )', 'glow'), st(f'map {P}x_spiegel_warm', 'tcGen environment', 'blendFunc GL_ONE GL_ONE', 'rgbGen const ( .3 .3 .3 )'), bild='x_energie')
     sh('x_energie', *durch, st(f'map {P}x_energie', 'blendFunc GL_ONE GL_ONE', 'tcMod scale 1 2', 'tcMod scroll .1 -1.1', 'glow'), st(f'map {P}x_energie', 'blendFunc GL_ONE GL_ONE', 'tcMod scale 2 1', 'tcMod scroll -.2 -.7', 'rgbGen const ( .6 .4 .3 )'))
     sh('x_holo', *durch, st(f'map {P}x_feld', 'blendFunc GL_ONE GL_ONE', 'rgbGen wave noise .5 .12 0 8', 'tcMod scale 1 4', 'tcMod scroll 0 .3', 'glow'), st('map $whiteimage', 'blendFunc GL_DST_COLOR GL_ZERO', 'rgbGen const ( .35 .75 1 )'), bild='x_feld')
