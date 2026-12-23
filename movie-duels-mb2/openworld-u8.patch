@@ -1,5 +1,5 @@
 diff --git a/code/cgame/cg_draw.cpp b/code/cgame/cg_draw.cpp
-index 855d1a4..cc463a5 100644
+index 855d1a4..8a605ee 100644
 --- a/code/cgame/cg_draw.cpp
 +++ b/code/cgame/cg_draw.cpp
 @@ -6514,6 +6514,10 @@ static void CG_DrawOverheadBars(const qboolean drawHealth, const qboolean drawBl
@@ -204,7 +204,22 @@ index 855d1a4..cc463a5 100644
  void CG_AddBlockPointBarEnt(const int entNum)
  {
  	if (cg_numBlockPointBarEnts >= MAX_BLOCKPOINT_BAR_ENTS)
-@@ -9148,6 +9336,7 @@ qboolean cg_usingInFrontOf = qfalse;
+@@ -6900,6 +7088,14 @@ static void CG_DrawCrosshair(vec3_t world_point)
+ 		w = h = cg_crosshairSize.value;
+ 	}
+ 
++	{
++		// v2.65b iron sight: only a small dot over the front sight
++		extern float OWE_Visier();
++		const float visier = OWE_Visier();
++		w *= 1.0f - 0.7f * visier;
++		h *= 1.0f - 0.7f * visier;
++	}
++
+ 	// pulse the size of the crosshair when picking up items
+ 	float f = cg.time - cg.itemPickupBlendTime;
+ 
+@@ -9148,6 +9344,7 @@ qboolean cg_usingInFrontOf = qfalse;
  qboolean CanUseInfrontOf(const gentity_t*);
  qboolean G_GonkCanGiveBacta(const gentity_t* gonk);
  
@@ -212,7 +227,7 @@ index 855d1a4..cc463a5 100644
  static void CG_UseIcon()
  {
  	cg_usingInFrontOf = CanUseInfrontOf(cg_entities[cg.snap->ps.clientNum].gent);
-@@ -9160,7 +9349,8 @@ static void CG_UseIcon()
+@@ -9160,7 +9357,8 @@ static void CG_UseIcon()
  		show_hint = cg.crosshairClientTime == cg.time && cg.crosshairclientNum > 0 && cg.crosshairclientNum < ENTITYNUM_WORLD
  			&& G_GonkCanGiveBacta(&g_entities[cg.crosshairclientNum]) ? qtrue : qfalse;
  	}
@@ -222,7 +237,7 @@ index 855d1a4..cc463a5 100644
  	{
  		cgi_R_SetColor(nullptr);
  
-@@ -9172,7 +9362,7 @@ static void CG_UseIcon()
+@@ -9172,7 +9370,7 @@ static void CG_UseIcon()
  		// Only show hint if within 256 units (the gonk under the crosshair). CanUseInfrontOf already only finds things
  		// within reach (64 units, or a USE_BUTTON trigger the player stands in), and in front of a console or in a trigger
  		// the crosshair entity is the world or something far away, so the distance check hid the icon there.
@@ -231,7 +246,7 @@ index 855d1a4..cc463a5 100644
  		{
  			if (cg_SerenityJediEngineHudMode.integer == 4)
  			{
-@@ -10040,6 +10230,10 @@ static void CG_Draw2D()
+@@ -10040,6 +10238,10 @@ static void CG_Draw2D()
  	{
  		//still draw the saber clash flare, but nothing else
  		CG_SaberClashFlare();
@@ -242,7 +257,7 @@ index 855d1a4..cc463a5 100644
  		if (cg_pazaakPrintTime && cg.centerPrintTime == cg_pazaakPrintTime)
  		{
  			CG_DrawCenterString(); // "Pazaak is unavailable at this time"
-@@ -10307,6 +10501,10 @@ static void CG_Draw2D()
+@@ -10307,6 +10509,10 @@ static void CG_Draw2D()
  
  	// the radial weapon / force wheel, while its key is held (cg_main.cpp)
  	CG_DrawMDWheel();
@@ -253,8 +268,816 @@ index 855d1a4..cc463a5 100644
  }
  
  /*
+diff --git a/code/cgame/cg_ego.inc b/code/cgame/cg_ego.inc
+new file mode 100644
+index 0000000..ec68a52
+--- /dev/null
++++ b/code/cgame/cg_ego.inc
+@@ -0,0 +1,802 @@
++// v2.65b (Joel 23.12.): the modern first person view. Included by cg_players.cpp.
++//
++//  - The camera sits at the eyes of the player's own body, calmed (no head bobbing of the animation), and looks exactly
++//    where the player aims. The head is switched off only while the picture is drawn, so nothing of it is in the way and
++//    nothing of it reaches the save game or the third person view.
++//  - With a gun the arms always hold it ready (OWE_PoseAnim, used by bg_panimate.cpp and bg_pmove.cpp).
++//  - Iron sight (ow_visier 1): hold the alt attack button. The whole body is turned and moved as one piece until the
++//    line of sight on top of the gun runs through the middle of the picture, so the arms keep their natural pose.
++//  - ow_visier 0: no iron sight, the alt attack button is the second fire mode as before. ow_ego 0: the old view.
++
++static cvar_t* ow_ego = nullptr;
++static cvar_t* ow_visier = nullptr;
++
++static struct
++{
++	int poseSeit; // since when the arms are in the pose that holds the gun
++	bool ziel; // the player holds the gun to his eye
++	float t; // 0 hip .. 1 sight
++	float halt; // 0 the animation alone .. 1 the gun lies where it belongs in the picture
++	int zeit; // cg.time of the last frame
++	bool frisch; // no history yet
++	float auge[3]; // smoothed eye point: forward, left, up of the player's origin
++	vec3_t waffe[3]; // smoothed gun axes, in the axes of the view
++	float punkt[3]; // smoothed eye point on the gun's line of sight, in the axes of the view, from the camera
++	int waffenNr;
++	bool dreh; // the body is turned this frame
++	vec3_t dMatrix[3]; // rotation (rows)
++	vec3_t dMitte, dVersatz;
++	short kopf[96]; // the surfaces switched off for this picture (numbers in the head list)
++	int kopfZahl;
++	int kopfModell;
++} owe;
++
++static void OWE_Cvars()
++{
++	if (!ow_ego)
++	{
++		ow_ego = gi.cvar("ow_ego", "1", CVAR_ARCHIVE);
++		ow_visier = gi.cvar("ow_visier", "1", CVAR_ARCHIVE);
++	}
++}
++
++// 0 none, 1 pistol, 2 rifle, 3 heavy gun (from the hip, no sight), 4 a gun in each hand, 5 rifle with its own scope
++static int OWE_Art(const gentity_t* ent)
++{
++	switch (ent->client->ps.weapon)
++	{
++	case WP_BRYAR_PISTOL:
++	case WP_BLASTER_PISTOL:
++	case WP_REY:
++	case WP_JANGO:
++	case WP_CLONEPISTOL:
++	case WP_REBELBLASTER:
++	case WP_DUAL_PISTOL:
++	case WP_DUAL_CLONEPISTOL:
++		return ent->weaponModel[1] > 0 ? 4 : 1;
++	case WP_BLASTER:
++	case WP_BOWCASTER:
++	case WP_REPEATER:
++	case WP_BATTLEDROID:
++	case WP_THEFIRSTORDER:
++	case WP_CLONECARBINE:
++	case WP_CLONERIFLE:
++	case WP_CLONECOMMANDO:
++	case WP_REBELRIFLE:
++	case WP_BOBA:
++		return 2;
++	case WP_DISRUPTOR:
++		return 5;
++	case WP_DEMP2:
++	case WP_FLECHETTE:
++	case WP_ROCKET_LAUNCHER:
++	case WP_CONCUSSION:
++	case WP_Z6_ROTARY_CANNON:
++		return 3;
++	default:;
++	}
++	return 0;
++}
++
++// the player walks around on his own feet in first person and sees himself
++static bool OWE_Aktiv()
++{
++	OWE_Cvars();
++	const gentity_t* ent = &g_entities[0];
++	if (!ow_ego->integer || !cg_trueguns.integer || !cg_truebobbing.integer || !cg.snap || cg.renderingThirdPerson
++		|| cg.zoomMode || in_camera || !ent->client || ent->health <= 0 || cg.snap->ps.viewEntity
++		|| ent->client->ps.eFlags & EF_LOCKED_TO_WEAPON || ent->s.m_iVehicleNum)
++	{
++		return false;
++	}
++	switch (ent->client->NPC_class)
++	{
++	case CLASS_ATST:
++	case CLASS_DROIDEKA:
++	case CLASS_SBD:
++	case CLASS_RANCOR:
++	case CLASS_WAMPA:
++	case CLASS_VEHICLE:
++		return false;
++	default:;
++	}
++	return ent->client->ps.weapon != WP_SABER && ent->client->ps.weapon != WP_MELEE;
++}
++
++// the pose that holds the gun up in first person, -1: leave the animation alone
++int OWE_PoseAnim(const gentity_t* ent)
++{
++	if (!ent || ent->s.number || !OWE_Aktiv())
++	{
++		return -1;
++	}
++	switch (OWE_Art(ent))
++	{
++	case 1:
++		return BOTH_ATTACK2;
++	case 2:
++	case 5:
++		return BOTH_ATTACK4;
++	case 3:
++		return BOTH_ATTACK3;
++	case 4:
++		return BOTH_ATTACK_DUAL;
++	default:;
++	}
++	return -1;
++}
++
++bool OWE_Zielt()
++{
++	return owe.ziel;
++}
++
++// field of view and crosshair: 0 hip .. 1 sight
++float OWE_Visier()
++{
++	return OWE_Aktiv() ? owe.t : 0.0f;
++}
++
++// ClientThink of the player: the alt attack button raises the sight. The second fire mode is on the block key meanwhile.
++void OWE_Eingabe(const gentity_t* ent, usercmd_t* ucmd)
++{
++	OWE_Cvars();
++	owe.ziel = false;
++	if (ow_ego->integer && (!cg_trueguns.integer || !cg_truebobbing.integer))
++	{
++		gi.cvar("ow_ego_vorher", "", CVAR_ARCHIVE);
++		gi.cvar_set("ow_ego_vorher", va("%d%d", cg_trueguns.integer ? 1 : 0, cg_truebobbing.integer ? 1 : 0));
++		cgi_Cvar_Set("cg_trueguns", "1"); // the body instead of the pair of floating hands
++		cgi_Cvar_Set("cg_truebobbing", "1");
++	}
++	else if (!ow_ego->integer)
++	{
++		// back to the old view: also its two settings as they were
++		const cvar_t* vorher = gi.cvar("ow_ego_vorher", "", CVAR_ARCHIVE);
++		if (strlen(vorher->string) == 2)
++		{
++			cgi_Cvar_Set("cg_trueguns", vorher->string[0] == '0' ? "0" : "1");
++			cgi_Cvar_Set("cg_truebobbing", vorher->string[1] == '0' ? "0" : "1");
++			gi.cvar_set("ow_ego_vorher", "");
++		}
++	}
++	if (!ow_visier->integer || !(ucmd->buttons & BUTTON_ALT_ATTACK) || !OWE_Aktiv())
++	{
++		return;
++	}
++	const int art = OWE_Art(ent);
++	if (art != 1 && art != 2 && art != 4)
++	{
++		return; // the scope of the sniper rifle and the second fire mode of the heavy guns stay on the button
++	}
++	ucmd->buttons &= ~BUTTON_ALT_ATTACK;
++	if (ent->client->ps.forcePowersActive & (1 << FP_GRIP | 1 << FP_GRASP | 1 << FP_LIGHTNING | 1 << FP_DRAIN)
++		|| ent->client->ps.weaponstate == WEAPON_RAISING || ent->client->ps.weaponstate == WEAPON_DROPPING
++		|| ent->client->ps.torsoAnim == BOTH_PISTOLFAIL || ent->client->ps.torsoAnim == BOTH_RIFLEFAIL)
++	{
++		return;
++	}
++	owe.ziel = true;
++	if (ucmd->buttons & BUTTON_BLOCK)
++	{
++		ucmd->buttons &= ~BUTTON_BLOCK;
++		if (ucmd->buttons & BUTTON_ATTACK)
++		{
++			ucmd->buttons = ucmd->buttons & ~BUTTON_ATTACK | BUTTON_ALT_ATTACK;
++		}
++	}
++	ucmd->buttons &= ~BUTTON_GRAPPLE; // no sprint
++	ucmd->forwardmove = static_cast<signed char>(ucmd->forwardmove * 0.55f);
++	ucmd->rightmove = static_cast<signed char>(ucmd->rightmove * 0.55f);
++}
++
++// a shot through the sight scatters much less
++void OWE_Schuss(const gentity_t* owner, vec3_t dir)
++{
++	if (!owner || owner->s.number || !owe.ziel || !owner->client)
++	{
++		return;
++	}
++	vec3_t vf, d;
++	AngleVectors(owner->client->ps.viewangles, vf, nullptr, nullptr);
++	VectorCopy(dir, d);
++	VectorNormalize(d);
++	if (DotProduct(vf, d) < 0.94f)
++	{
++		return; // not a shot along the view
++	}
++	for (int i = 0; i < 3; i++)
++	{
++		dir[i] = d[i] * 0.3f + vf[i] * 0.7f;
++	}
++	VectorNormalize(dir);
++}
++
++// ---------------------------------------------------------------- the shape of a gun
++
++struct oweWaffe_t
++{
++	char name[MAX_QPATH];
++	bool ok;
++	float muendung[3]; // the *flash tag
++	float hoehe; // the line of sight, above the hand
++	float seite; // the middle of the upper edge
++	float hinten; // how far the upper part reaches back
++};
++
++// All guns of the game are built alike: the hand at 0 0 0, the barrel along -Y, up is +Z.
++static const oweWaffe_t* OWE_Waffe(const char* datei)
++{
++	static oweWaffe_t liste[24];
++	static int naechste = 0;
++	for (const oweWaffe_t& w : liste)
++	{
++		if (w.name[0] && !Q_stricmp(w.name, datei))
++		{
++			return &w;
++		}
++	}
++	oweWaffe_t& w = liste[naechste];
++	naechste = (naechste + 1) % 24;
++	memset(&w, 0, sizeof w);
++	Q_strncpyz(w.name, datei, sizeof w.name);
++
++	char pfad[MAX_QPATH];
++	Q_strncpyz(pfad, datei, sizeof pfad);
++	if (!strstr(pfad, ".glm"))
++	{
++		Q_strcat(pfad, sizeof pfad, ".glm");
++	}
++	byte* d = nullptr;
++	const int len = gi.FS_ReadFile(pfad, reinterpret_cast<void**>(&d));
++	if (len < 164 || !d)
++	{
++		if (d)
++		{
++			gi.FS_FreeFile(d);
++		}
++		return &w;
++	}
++	const auto zahl = [&](const int o) -> int
++	{
++		int v = 0;
++		if (o >= 0 && o + 4 <= len)
++		{
++			memcpy(&v, d + o, 4);
++		}
++		return v;
++	};
++	const auto komma = [&](const int o) -> float
++	{
++		float v = 0.0f;
++		if (o >= 0 && o + 4 <= len)
++		{
++			memcpy(&v, d + o, 4);
++		}
++		return v;
++	};
++	// mdxmHeader_t: ident, version, name[64], animName[64], animIndex, numBones, numLODs, ofsLODs, numSurfaces, ofsHier
++	const int ofsLOD = zahl(148);
++	const int flaechen = zahl(152);
++	bool hat = false;
++	if (zahl(0) == 'MLG2' || !memcmp(d, "2LGM", 4))
++	{
++		float oben = -999.0f;
++		static float mitte[1024]; // the vertices of the upper edge, sideways
++		int anzahl = 0;
++		for (int lauf = 0; lauf < 4 && flaechen > 0 && flaechen < 200; lauf++)
++		{
++			// 0: the muzzle, 1: the upper edge near the middle, 2: its middle and its rear end, 3: done
++			for (int s = 0; s < flaechen; s++)
++			{
++				const int o = ofsLOD + 4 + zahl(ofsLOD + 4 + s * 4);
++				const int nr = zahl(o + 4), verts = zahl(o + 12), ofsV = zahl(o + 16);
++				if (nr < 0 || nr >= flaechen || verts <= 0 || verts > 20000)
++				{
++					continue;
++				}
++				const int h = 164 + zahl(164 + nr * 4);
++				if (h < 0 || h + 68 > len)
++				{
++					continue;
++				}
++				const char* name = reinterpret_cast<const char*>(d + h);
++				const bool tag = name[0] == '*';
++				if (lauf == 0 ? Q_stricmpn(name, "*flash", 6) != 0 : tag || zahl(h + 64) & 2)
++				{
++					continue;
++				}
++				for (int v = 0; v < (lauf == 0 && verts > 3 ? 3 : verts); v++)
++				{
++					const int p = o + ofsV + v * 32 + 12;
++					const float x = komma(p), y = komma(p + 4), z = komma(p + 8);
++					if (lauf == 0)
++					{
++						// the corner of the tag's right angle: the one the matrix of the bolt has as origin (vertex 2)
++						if (v == 2 || !hat)
++						{
++							VectorSet(w.muendung, x, y, z);
++							hat = true;
++						}
++					}
++					else if (lauf == 1)
++					{
++						if (fabs(x - w.muendung[0]) < 2.2f && z > oben)
++						{
++							oben = z;
++						}
++					}
++					else if (lauf == 2 && z > oben - 0.25f && fabs(x - w.muendung[0]) < 2.2f)
++					{
++						if (anzahl < 1024)
++						{
++							mitte[anzahl++] = x;
++						}
++					}
++					if (lauf == 3 && z > oben - 1.6f && fabs(x - w.muendung[0]) < 2.2f && y > w.hinten)
++					{
++						w.hinten = y;
++					}
++				}
++			}
++			if (!hat)
++			{
++				break;
++			}
++		}
++		if (hat && oben > -50.0f)
++		{
++			w.ok = true;
++			w.hoehe = oben;
++			std::sort(mitte, mitte + anzahl);
++			w.seite = w.muendung[0];
++			if (anzahl)
++			{
++				// the middle of the edge; wider than a sight (a lever on one side): the median
++				const float m = mitte[anzahl - 1] - mitte[0] < 1.4f ? (mitte[0] + mitte[anzahl - 1]) * 0.5f : mitte[anzahl / 2];
++				if (fabs(m - w.muendung[0]) < 1.0f)
++				{
++					w.seite = m;
++				}
++			}
++		}
++	}
++	gi.FS_FreeFile(d);
++	return &w;
++}
++
++// ---------------------------------------------------------------- picture
++
++static float OWE_Weich(const float dt, const float zeit)
++{
++	return 1.0f - exp(-dt / zeit);
++}
++
++static void OWE_Rechtwinklig(vec3_t a[3])
++{
++	VectorNormalize(a[0]);
++	VectorMA(a[1], -DotProduct(a[0], a[1]), a[0], a[1]);
++	VectorNormalize(a[1]);
++	CrossProduct(a[0], a[1], a[2]);
++}
++
++// a point of the body in the picture: turned and moved with it
++static void OWE_Punkt(vec3_t p)
++{
++	if (!owe.dreh)
++	{
++		return;
++	}
++	vec3_t d;
++	VectorSubtract(p, owe.dMitte, d);
++	for (int i = 0; i < 3; i++)
++	{
++		p[i] = DotProduct(owe.dMatrix[i], d) + owe.dMitte[i] + owe.dVersatz[i];
++	}
++}
++
++static void OWE_Richtung(vec3_t r)
++{
++	if (!owe.dreh)
++	{
++		return;
++	}
++	vec3_t d;
++	VectorCopy(r, d);
++	for (int i = 0; i < 3; i++)
++	{
++		r[i] = DotProduct(owe.dMatrix[i], d);
++	}
++}
++
++// ---------------------------------------------------------------- the head
++
++struct oweKopf_t
++{
++	char name[MAX_QPATH];
++	int zahl;
++	char flaeche[96][64];
++};
++
++// All surfaces of a player model that belong to the head (hair, helmet, teeth, breathing mask ...). The models of the
++// mod name them freely, so the place decides: in the model's rest pose they lie above the neck.
++static const oweKopf_t* OWE_Kopfliste(const char* datei)
++{
++	static oweKopf_t liste[6];
++	static int naechste = 0;
++	for (const oweKopf_t& k : liste)
++	{
++		if (k.name[0] && !Q_stricmp(k.name, datei))
++		{
++			return &k;
++		}
++	}
++	oweKopf_t& k = liste[naechste];
++	naechste = (naechste + 1) % 6;
++	memset(&k, 0, sizeof k);
++	Q_strncpyz(k.name, datei, sizeof k.name);
++
++	char pfad[MAX_QPATH];
++	Q_strncpyz(pfad, datei, sizeof pfad);
++	if (!strstr(pfad, ".glm"))
++	{
++		Q_strcat(pfad, sizeof pfad, ".glm");
++	}
++	byte* d = nullptr;
++	const int len = gi.FS_ReadFile(pfad, reinterpret_cast<void**>(&d));
++	if (!d)
++	{
++		return &k;
++	}
++	const auto zahl = [&](const int o) -> int
++	{
++		int v = 0;
++		if (o >= 0 && o + 4 <= len)
++		{
++			memcpy(&v, d + o, 4);
++		}
++		return v;
++	};
++	const auto komma = [&](const int o) -> float
++	{
++		float v = 0.0f;
++		if (o >= 0 && o + 4 <= len)
++		{
++			memcpy(&v, d + o, 4);
++		}
++		return v;
++	};
++	const int ofsLOD = zahl(148), flaechen = zahl(152);
++	float augen = 0.0f;
++	if (len > 164 && !memcmp(d, "2LGM", 4) && flaechen > 0 && flaechen < 1000)
++	{
++		for (int lauf = 0; lauf < 2; lauf++)
++		{
++			for (int s = 0; s < flaechen; s++)
++			{
++				const int o = ofsLOD + 4 + zahl(ofsLOD + 4 + s * 4);
++				const int nr = zahl(o + 4), verts = zahl(o + 12), ofsV = zahl(o + 16);
++				const int h = nr >= 0 && nr < flaechen ? 164 + zahl(164 + nr * 4) : -1;
++				if (h < 0 || h + 68 > len || verts <= 0 || verts > 20000)
++				{
++					continue;
++				}
++				const char* name = reinterpret_cast<const char*>(d + h);
++				if (lauf == 0)
++				{
++					if (!Q_stricmp(name, "*head_eyes") || !augen && !Q_stricmp(name, "*head_front"))
++					{
++						augen = komma(o + ofsV + 12 + 8);
++					}
++					continue;
++				}
++				if (name[0] == '*' || zahl(h + 64) & 2 || k.zahl >= 96)
++				{
++					continue;
++				}
++				bool kopf = !Q_stricmpn(name, "head", 4);
++				if (!kopf && augen > 1.0f)
++				{
++					int oben = 0;
++					for (int v = 0; v < verts; v++)
++					{
++						oben += komma(o + ofsV + v * 32 + 12 + 8) > augen * 0.9f; // 0.9 of the height of the eyes: the chin
++					}
++					kopf = oben * 10 > verts * 7;
++				}
++				if (kopf)
++				{
++					Q_strncpyz(k.flaeche[k.zahl++], name, sizeof k.flaeche[0]);
++				}
++			}
++		}
++	}
++	gi.FS_FreeFile(d);
++	return &k;
++}
++
++// the end of the picture: the head is back (cg_view.cpp)
++void OWE_BildEnde()
++{
++	if (owe.kopfZahl)
++	{
++		gentity_t* ent = &g_entities[0];
++		if (ent->inuse && owe.kopfModell >= 0 && ent->ghoul2.size() > owe.kopfModell)
++		{
++			CGhoul2Info* g2 = &ent->ghoul2[owe.kopfModell];
++			const oweKopf_t* k = OWE_Kopfliste(g2->mFileName);
++			for (int i = 0; i < owe.kopfZahl; i++)
++			{
++				gi.G2API_SetSurfaceOnOff(g2, k->flaeche[owe.kopf[i]], 0);
++			}
++		}
++		owe.kopfZahl = 0;
++	}
++}
++
++static void OWE_KopfAus(const centity_t* cent)
++{
++	OWE_BildEnde();
++	const int m = cent->gent->playerModel;
++	if (m < 0 || cent->gent->ghoul2.size() <= m)
++	{
++		return;
++	}
++	CGhoul2Info* g2 = &cent->gent->ghoul2[m];
++	const oweKopf_t* k = OWE_Kopfliste(g2->mFileName);
++	owe.kopfModell = m;
++	for (int i = 0; i < k->zahl; i++)
++	{
++		if (!gi.G2API_GetSurfaceRenderStatus(g2, k->flaeche[i]) // only what is to be seen now
++			&& gi.G2API_SetSurfaceOnOff(g2, k->flaeche[i], 0x2))
++		{
++			owe.kopf[owe.kopfZahl++] = static_cast<short>(i);
++		}
++	}
++}
++
++// Camera and body for this picture. ent: the body as the game has it, bild: the body as it is drawn.
++// false: the old view does it (rolls, flips and other moves that turn the head).
++static bool OWE_Bild(const centity_t* cent, const vec3_t temp_angles, const refEntity_t& ent, refEntity_t& bild)
++{
++	owe.dreh = false;
++	if (cent->currentState.number || !cent->gent || !cent->gent->client)
++	{
++		return false; // the others must not touch the history of the player's picture
++	}
++	if (!OWE_Aktiv())
++	{
++		owe.zeit = 0;
++		return false;
++	}
++	gentity_t* gent = cent->gent;
++	float dt = (cg.time - owe.zeit) * 0.001f;
++	owe.frisch = !owe.zeit || dt < 0.0f || dt > 0.4f;
++	owe.zeit = cg.time;
++	if (owe.frisch)
++	{
++		dt = 0.0f;
++	}
++
++	vec3_t eye_angles;
++	VectorCopy(cg.refdefViewAngles, eye_angles);
++	if (SmoothTrueView(eye_angles))
++	{
++		owe.zeit = 0;
++		owe.t = 0.0f;
++		return false;
++	}
++
++	// --- the eyes
++	mdxaBone_t m;
++	vec3_t auge;
++	int bolt = gi.G2API_AddBolt(&gent->ghoul2[gent->playerModel], "*head_eyes");
++	if (bolt < 0)
++	{
++		bolt = gi.G2API_AddBolt(&gent->ghoul2[gent->playerModel], "*head_front");
++	}
++	if (bolt < 0)
++	{
++		bolt = gi.G2API_AddBolt(&gent->ghoul2[gent->playerModel], "reye");
++	}
++	if (bolt < 0 || !gi.G2API_GetBoltMatrix(gent->ghoul2, gent->playerModel, bolt, &m, temp_angles, ent.origin, cg.time,
++		cgs.model_draw, cent->currentState.modelScale))
++	{
++		owe.zeit = 0;
++		return false;
++	}
++	gi.G2API_GiveMeVectorFromMatrix(m, ORIGIN, auge);
++
++	vec3_t yf, yl, rel;
++	{
++		const vec3_t ya = { 0, cg.refdefViewAngles[YAW], 0 };
++		AngleVectors(ya, yf, yl, nullptr);
++		VectorScale(yl, -1, yl);
++	}
++	VectorSubtract(auge, cent->lerpOrigin, rel);
++	const float neu[3] = {
++		Com_Clamp(-4.0f, 14.0f, DotProduct(rel, yf)), Com_Clamp(-3.0f, 3.0f, DotProduct(rel, yl)), rel[2]
++	};
++	for (int i = 0; i < 3; i++)
++	{
++		const float k = owe.frisch ? 1.0f : OWE_Weich(dt, i == 2 ? 0.07f : 0.16f);
++		owe.auge[i] += (neu[i] - owe.auge[i]) * k;
++	}
++
++	const float runter = Com_Clamp(0.0f, 1.0f, AngleNormalize180(cg.refdefViewAngles[PITCH]) / 75.0f);
++	vec3_t cam, start;
++	VectorMA(cent->lerpOrigin, owe.auge[0] + 1.5f - 1.0f * runter, yf, cam);
++	VectorMA(cam, owe.auge[1], yl, cam);
++	cam[2] += owe.auge[2] + 1.0f;
++	{
++		// never through a wall
++		const vec3_t mi = { -3, -3, -3 }, ma = { 3, 3, 3 };
++		trace_t tr;
++		VectorCopy(cent->lerpOrigin, start);
++		start[2] = cam[2];
++		CG_Trace(&tr, start, mi, ma, cam, cg.snap->ps.clientNum, MASK_SOLID | CONTENTS_PLAYERCLIP);
++		if (!tr.startsolid && !tr.allsolid && tr.fraction < 1.0f)
++		{
++			VectorCopy(tr.endpos, cam);
++		}
++	}
++	VectorCopy(cam, cg.refdef.vieworg);
++	AnglesToAxis(cg.refdefViewAngles, cg.refdef.viewaxis);
++
++	// --- the gun
++	const int art = OWE_Art(gent);
++	const int wm = gent->weaponModel[0];
++	const oweWaffe_t* w = nullptr;
++	if (art && wm > 0 && gent->ghoul2.size() > wm && gent->ghoul2[wm].mModelindex != -1)
++	{
++		w = OWE_Waffe(gent->ghoul2[wm].mFileName);
++	}
++	vec3_t gun[3], lauf, sicht; // gun: forward, left, up
++	bool haelt = false;
++	if (w && w->ok)
++	{
++		gi.G2API_GetBoltMatrix(gent->ghoul2, wm, 0, &m, temp_angles, ent.origin, cg.time, cgs.model_draw,
++			cent->currentState.modelScale);
++		gi.G2API_GiveMeVectorFromMatrix(m, ORIGIN, lauf);
++		gi.G2API_GiveMeVectorFromMatrix(m, NEGATIVE_Y, gun[0]);
++		vec3_t hoch;
++		gi.G2API_GiveMeVectorFromMatrix(m, POSITIVE_Z, hoch);
++		if (DotProduct(hoch, cg.refdef.viewaxis[2]) < 0)
++		{
++			VectorScale(hoch, -1, hoch);
++		}
++		const int wl = gent->weaponModel[1];
++		const bool zwei = art == 4 && gent->ghoul2.size() > wl && gent->ghoul2[wl].mModelindex != -1;
++		if (zwei)
++		{
++			// one in each hand: the line in the middle between both counts
++			vec3_t lauf2, vor2;
++			gi.G2API_GetBoltMatrix(gent->ghoul2, wl, 0, &m, temp_angles, ent.origin, cg.time, cgs.model_draw,
++				cent->currentState.modelScale);
++			gi.G2API_GiveMeVectorFromMatrix(m, ORIGIN, lauf2);
++			gi.G2API_GiveMeVectorFromMatrix(m, NEGATIVE_Y, vor2);
++			VectorAdd(lauf, lauf2, lauf);
++			VectorScale(lauf, 0.5f, lauf);
++			VectorAdd(gun[0], vor2, gun[0]);
++			VectorNormalize(gun[0]);
++			VectorSet(hoch, 0, 0, 1);
++		}
++		CrossProduct(hoch, gun[0], gun[1]);
++		OWE_Rechtwinklig(gun);
++		haelt = DotProduct(gun[0], cg.refdef.viewaxis[0]) > (zwei ? 0.3f : 0.6f);
++
++		const float s = cent->currentState.modelScale[0] ? cent->currentState.modelScale[0] : 1.0f;
++		// where the eye belongs: on the line over the gun, behind the hand
++		const float hinten = zwei ? 19.0f : art == 1 ? 15.0f : Com_Clamp(9.5f, 11.5f, w->hinten + 5.5f);
++		VectorMA(lauf, (w->muendung[1] - hinten) * s, gun[0], sicht); // muendung[1] is negative
++		if (!zwei)
++		{
++			VectorMA(sicht, (w->seite - w->muendung[0]) * s, gun[1], sicht);
++		}
++		VectorMA(sicht, (w->hoehe + 0.2f - w->muendung[2]) * s, gun[2], sicht);
++	}
++	const float soll = owe.ziel && (art == 4 || haelt) ? 1.0f : 0.0f;
++	const float schritt = dt / (soll > owe.t ? 0.20f : 0.16f);
++	owe.t = owe.frisch ? soll : soll > owe.t ? fminf(soll, owe.t + schritt) : fmaxf(soll, owe.t - schritt);
++
++	// the gun lies steady only while he really holds it up (not while drawing, reloading, using the force)
++	{
++		// the animations are blended for a moment: wait until the arms have arrived in the pose
++		if (gent->client->ps.torsoAnim != OWE_PoseAnim(gent) || owe.poseSeit > cg.time)
++		{
++			owe.poseSeit = cg.time;
++		}
++		const bool ruhig = haelt && gent->client->ps.torsoAnim == OWE_PoseAnim(gent) && cg.time - owe.poseSeit >= 160
++			&& gent->client->ps.weaponstate != WEAPON_RAISING && gent->client->ps.weaponstate != WEAPON_DROPPING;
++		const float s = dt / 0.25f;
++		owe.halt = owe.frisch ? ruhig ? 1.0f : 0.0f : ruhig ? fminf(1.0f, owe.halt + s) : fmaxf(0.0f, owe.halt - s);
++	}
++
++	if (w && w->ok)
++	{
++		vec3_t ab;
++		VectorSubtract(sicht, cam, ab);
++		const bool neuGreifen = owe.frisch || owe.waffenNr != cent->currentState.weapon || owe.halt < 0.6f;
++		owe.waffenNr = cent->currentState.weapon;
++		// slower than the animation of a shot and of the steps: both stay visible in the picture
++		const float k = neuGreifen ? 1.0f : OWE_Weich(dt, 0.2f);
++		for (int a = 0; a < 3; a++)
++		{
++			owe.punkt[a] += (DotProduct(ab, cg.refdef.viewaxis[a]) - owe.punkt[a]) * k;
++			for (int b = 0; b < 3; b++)
++			{
++				owe.waffe[a][b] += (DotProduct(gun[a], cg.refdef.viewaxis[b]) - owe.waffe[a][b]) * k;
++			}
++		}
++		OWE_Rechtwinklig(owe.waffe);
++
++		if (owe.halt > 0.0f)
++		{
++			const float t = owe.t * owe.t * (3.0f - 2.0f * owe.t);
++			const float h = owe.halt * owe.halt * (3.0f - 2.0f * owe.halt);
++			// where the gun lies at the hip (forward, left, up of the line of sight) and how strictly it is laid there
++			static const float huefte[6][3] = {
++				{ 0, 0, 0 }, { 2.0f, -4.4f, -3.9f }, { 1.5f, -4.2f, -3.4f }, { 0.0f, -5.5f, -5.0f }, { 0.0f, 0.0f, -5.0f },
++				{ 1.5f, -4.2f, -3.4f }
++			};
++			const float dreh = h * (0.85f + 0.15f * t);
++			const float ort = h * (0.92f + 0.08f * t);
++			// the kick of a shot
++			const float seit = static_cast<float>(level.time - gent->client->ps.lastShotTime);
++			const float stoss = seit >= 0 && seit < 260 ? exp(-seit / 70.0f) : 0.0f;
++
++			// the smoothed gun in the world, and where it should be
++			vec3_t g[3], q, platz;
++			VectorCopy(cam, q);
++			VectorCopy(cam, platz);
++			for (int b = 0; b < 3; b++)
++			{
++				VectorMA(q, owe.punkt[b], cg.refdef.viewaxis[b], q);
++				float p = huefte[art][b] * (1.0f - (art == 4 ? 0.4f : 1.0f) * t); // two guns: look between them
++				if (b == 0)
++				{
++					p -= stoss * (1.6f - 0.7f * t);
++				}
++				VectorMA(platz, p, cg.refdef.viewaxis[b], platz);
++				VectorClear(g[b]);
++				for (int c = 0; c < 3; c++)
++				{
++					VectorMA(g[b], owe.waffe[b][c], cg.refdef.viewaxis[c], g[b]);
++				}
++			}
++			// where its axes go: from the gun towards the view
++			vec3_t zielAchse[3];
++			for (int b = 0; b < 3; b++)
++			{
++				for (int c = 0; c < 3; c++)
++				{
++					zielAchse[b][c] = g[b][c] * (1.0f - dreh) + cg.refdef.viewaxis[b][c] * dreh;
++				}
++			}
++			VectorMA(zielAchse[0], stoss * (0.05f - 0.03f * t), cg.refdef.viewaxis[2], zielAchse[0]);
++			OWE_Rechtwinklig(zielAchse);
++			for (int i = 0; i < 3; i++)
++			{
++				for (int j = 0; j < 3; j++)
++				{
++					owe.dMatrix[i][j] = zielAchse[0][i] * g[0][j] + zielAchse[1][i] * g[1][j] + zielAchse[2][i] * g[2][j];
++				}
++			}
++			VectorCopy(q, owe.dMitte);
++			for (int i = 0; i < 3; i++)
++			{
++				owe.dVersatz[i] = (platz[i] - q[i]) * ort;
++			}
++			owe.dreh = true;
++			OWE_Punkt(bild.origin);
++			VectorCopy(bild.origin, bild.oldorigin);
++			for (int b = 0; b < 3; b++)
++			{
++				OWE_Richtung(bild.axis[b]);
++			}
++		}
++	}
++
++	OWE_KopfAus(cent);
++	return true;
++}
 diff --git a/code/cgame/cg_players.cpp b/code/cgame/cg_players.cpp
-index 8bab9fb..bc271f2 100644
+index 8bab9fb..33d5c1c 100644
 --- a/code/cgame/cg_players.cpp
 +++ b/code/cgame/cg_players.cpp
 @@ -37,6 +37,44 @@ constexpr auto LOOK_SWING_SCALE = 0.5f;
@@ -302,7 +1125,18 @@ index 8bab9fb..bc271f2 100644
  #include <cmath>
  #include <qcommon/q_platform.h>
  #include <qcommon/q_shared.h>
-@@ -2865,8 +2903,132 @@ Handles seperate torso motion
+@@ -2748,6 +2786,10 @@ static void CG_G2ClientNeckAngles(const centity_t* cent, const vec3_t look_angle
+ 			thoracic_angles[PITCH] = 0;
+ 		}
+ 	}
++	{
++		extern void OWF_Kopf(int nummer, vec3_t kopf, vec3_t hals);
++		OWF_Kopf(cent->currentState.number, head_angles, neck_angles); // v2.65b Force Crush
++	}
+ 	if (G_ClassHasBadBones(cent->gent->client->NPC_class))
+ 	{
+ 		Eorientations o_up, o_rt, o_fwd;
+@@ -2865,8 +2907,132 @@ Handles seperate torso motion
  extern int PM_TurnAnimForLegsAnim(const gentity_t* gent, int anim);
  extern float pm_get_time_scale_mod(const gentity_t* gent);
  
@@ -435,7 +1269,7 @@ index 8bab9fb..bc271f2 100644
  	vec3_t thoracic_angles = { 0, 0, 0 };
  	vec3_t look_angles, view_angles;
  	float look_angle_speed = LOOK_TALKING_SPEED; //shut up the compiler
-@@ -5859,6 +6021,15 @@ void CG_AddRefEntityWithPowerups(refEntity_t* ent, int powerups, centity_t* cent
+@@ -5859,6 +6025,15 @@ void CG_AddRefEntityWithPowerups(refEntity_t* ent, int powerups, centity_t* cent
  		cgi_R_AddRefEntityToScene(ent);
  		return;
  	}
@@ -451,7 +1285,30 @@ index 8bab9fb..bc271f2 100644
  	if (gent->client->ps.powerups[PW_DISRUPTION] < cg.time)
  	{
  		//disruptor
-@@ -15835,6 +16006,17 @@ void CG_Player(centity_t* cent)
+@@ -15329,7 +15504,8 @@ float CG_GetSelfTorsoAnimPoint()
+  ===============
+  */
+ 
+-static void SmoothTrueView(vec3_t eye_angles)
++// returns whether a move (roll, flip, wall run) turns the view itself
++static qboolean SmoothTrueView(vec3_t eye_angles)
+ {
+ 	const float leg_anim_point = CG_GetSelfLegAnimPoint();
+ 	const float torso_anim_point = CG_GetSelfTorsoAnimPoint();
+@@ -15723,8 +15899,12 @@ static void SmoothTrueView(vec3_t eye_angles)
+ 			}
+ 		}
+ 	}
++	return did_special;
+ }
+ 
++#include <algorithm>
++#include "cg_ego.inc" // v2.65b the modern first person view and the iron sight
++
+ /*
+ ===============
+ CG_Player
+@@ -15835,6 +16015,17 @@ void CG_Player(centity_t* cent)
  	{
  		return;
  	}
@@ -469,7 +1326,7 @@ index 8bab9fb..bc271f2 100644
  
  	//make sure this thing has a gent and client
  	if (!cent->gent)
-@@ -15858,7 +16040,8 @@ void CG_Player(centity_t* cent)
+@@ -15858,7 +16049,8 @@ void CG_Player(centity_t* cent)
  	//Get the player's light level for stealth calculations
  	CG_GetPlayerLightLevel(cent);
  
@@ -479,7 +1336,41 @@ index 8bab9fb..bc271f2 100644
  	{
  		return;
  	}
-@@ -17260,7 +17443,9 @@ void CG_Player(centity_t* cent)
+@@ -16283,7 +16475,10 @@ void CG_Player(centity_t* cent)
+ 			}
+ 		}
+ 
+-		CG_AddRefEntityWithPowerups(&ent, cent->currentState.powerups, cent);
++		// v2.65b first person: camera at the eyes, the body may be moved to bring the gun's sight before the eye
++		refEntity_t ego_bild = ent;
++		const bool ego = OWE_Bild(cent, tempAngles, ent, ego_bild);
++		CG_AddRefEntityWithPowerups(ego ? &ego_bild : &ent, cent->currentState.powerups, cent);
+ 		VectorCopy(tempAngles, cent->renderAngles);
+ 
+ 		//Initialize all these to *some* valid data
+@@ -16364,7 +16559,7 @@ void CG_Player(centity_t* cent)
+ 			// this model's eye position from trueview.cfg (looked up again when the model changes)
+ 			CG_TrueViewCheckModel(cent->gent && cent->gent->client ? cent->gent->client->renderInfo.legsModelName : "");
+ 
+-			if (!cg.renderingThirdPerson &&
++			if (!ego && !cg.renderingThirdPerson &&
+ 				(cg_trueguns.integer || cent->currentState.weapon == WP_SABER || cent->currentState.weapon == WP_MELEE) &&
+ 				!cg.zoomMode)
+ 			{
+@@ -16989,6 +17184,12 @@ void CG_Player(centity_t* cent)
+ 					AngleVectors(cent->gent->client->renderInfo.eyeAngles, cent->gent->client->renderInfo.muzzleDir,
+ 						nullptr, nullptr);
+ 				}
++				if (ego)
++				{
++					// the muzzle is where the picture shows it
++					OWE_Punkt(cent->gent->client->renderInfo.muzzlePoint);
++					OWE_Richtung(cent->gent->client->renderInfo.muzzleDir);
++				}
+ 				cent->gent->client->renderInfo.mPCalcTime = cg.time;
+ 			}
+ 
+@@ -17260,7 +17461,9 @@ void CG_Player(centity_t* cent)
  				CG_ForceElectrocution(cent, ent.origin, tempAngles, cgs.media.drainShader, qtrue);
  			}
  
@@ -510,10 +1401,21 @@ index 3bc0a2e..eafa2f9 100644
  }
  
 diff --git a/code/cgame/cg_view.cpp b/code/cgame/cg_view.cpp
-index f44cd4e..9fae24d 100644
+index f44cd4e..3a155e9 100644
 --- a/code/cgame/cg_view.cpp
 +++ b/code/cgame/cg_view.cpp
-@@ -3175,6 +3175,14 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
+@@ -1900,6 +1900,10 @@ static qboolean CG_CalcFov()
+ 		{
+ 			fov_x = cg_fov.value;
+ 		}
++		{
++			extern float OWE_Visier();
++			fov_x *= 1.0f - 0.3f * OWE_Visier(); // v2.65b iron sight
++		}
+ 		if (fov_x < 1)
+ 		{
+ 			fov_x = 1;
+@@ -3175,6 +3179,14 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
  	}
  
  	cg.renderingThirdPerson = (third_person == qtrue) ? qtrue : qfalse;
@@ -528,7 +1430,7 @@ index f44cd4e..9fae24d 100644
  
  	// -------------------------------------------------------------------------
  	// Camera / view calculation.
-@@ -3184,6 +3192,11 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
+@@ -3184,6 +3196,11 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
  	{
  		// The scripted camera takes over the view.
  		CGCam_RenderScene();
@@ -540,7 +1442,7 @@ index f44cd4e..9fae24d 100644
  	}
  	else
  	{
-@@ -3192,6 +3205,25 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
+@@ -3192,6 +3209,25 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
  
  		// Build cg.refdef (view origin, angles, FOV, etc.).
  		inwater = CG_CalcViewValues();
@@ -566,7 +1468,7 @@ index f44cd4e..9fae24d 100644
  	}
  
  	// Zoom‑based fog handling.
-@@ -3295,6 +3327,10 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
+@@ -3295,6 +3331,10 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
  	if (cg.hyperspace == qfalse)
  	{
  		CG_AddLocalEntities();
@@ -577,6 +1479,17 @@ index f44cd4e..9fae24d 100644
  	}
  
  	// Copy areamask from snapshot into refdef.
+@@ -3331,6 +3371,10 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
+ 		// Actually issue the rendering calls.
+ 		CG_DrawActive(stereo_view);
+ 	}
++	{
++		extern void OWE_BildEnde();
++		OWE_BildEnde(); // v2.65b first person: the player has his head back
++	}
+ }
+ 
+ //Checks to see if the current camera position is valid based on the last known safe location.  If it's not safe, place
 diff --git a/code/cgame/cg_weapons.cpp b/code/cgame/cg_weapons.cpp
 index 34e3839..3a14471 100644
 --- a/code/cgame/cg_weapons.cpp
@@ -746,11 +1659,68 @@ index e0ab625..d4edf00 100644
  	//Must not be me
  	if (enemy == self)
  		return qfalse;
+diff --git a/code/game/bg_panimate.cpp b/code/game/bg_panimate.cpp
+index a85e608..9e615d4 100644
+--- a/code/game/bg_panimate.cpp
++++ b/code/game/bg_panimate.cpp
+@@ -10252,6 +10252,27 @@ void PM_TorsoAnimation()
+ 		return;
+ 	}
+ 
++	{
++		// v2.65b modern first person: the player always holds his gun up, so that he sees it and his arms
++		extern int OWE_PoseAnim(const gentity_t* ent);
++		const int ego_pose = OWE_PoseAnim(pm->gent);
++		if (ego_pose >= 0
++			&& pm->ps->weaponstate != WEAPON_RAISING && pm->ps->weaponstate != WEAPON_DROPPING
++			&& pm->ps->weaponstate != WEAPON_RELOADING
++			&& !(pm->ps->PlayerEffectFlags & (1 << PEF_SPRINTING | 1 << PEF_WEAPONSPRINTING))
++			&& !(pm->ps->forcePowersActive & (1 << FP_GRIP | 1 << FP_GRASP | 1 << FP_LIGHTNING | 1 << FP_DRAIN))
++			&& pm->ps->torsoAnim != BOTH_BUTTON_HOLD && pm->ps->torsoAnim != BOTH_BUTTON_RELEASE
++			&& pm->ps->torsoAnim != BOTH_PISTOLFAIL && pm->ps->torsoAnim != BOTH_RIFLEFAIL
++			&& pm->ps->torsoAnim != BOTH_2PISTOLFAIL && pm->ps->torsoAnim != BOTH_ROCKETFAIL
++			&& pm->ps->torsoAnim != BOTH_RELOAD_FAIL_MINIGUN
++			&& !PM_InSpecialJump(pm->ps->legsAnim) && !PM_FlippingAnim(pm->ps->legsAnim)
++			&& !PM_SwimmingAnim(pm->ps->legsAnim))
++		{
++			PM_HoldTorsoAimPose(pm, ego_pose);
++			return;
++		}
++	}
++
+ 	qboolean weaponBusy = qfalse;
+ 	// this is the ammount of time the gun is considered busy and stays in position after the last shot was fired
+ 
+diff --git a/code/game/bg_pmove.cpp b/code/game/bg_pmove.cpp
+index da8903b..8800817 100644
+--- a/code/game/bg_pmove.cpp
++++ b/code/game/bg_pmove.cpp
+@@ -12401,6 +12401,7 @@ static qboolean PM_JetpackGunPose()
+ 
+ // The guns the player can aim (walk + block) on the ground, as PM_CanAimGun in bg_panimate: aiming works while
+ // jetpacking too (the aim camera zooms in as on the ground)
++extern int OWE_PoseAnim(const gentity_t* ent); // v2.65b cg_ego.inc
+ static qboolean PM_JetpackCanAimGun()
+ {
+ 	switch (pm->ps->weapon)
+@@ -32353,6 +32354,12 @@ static void PM_Weapon()
+ 				}
+ 			}
+ 		}
++		else if (OWE_PoseAnim(pm->gent) >= 0)
++		{
++			// v2.65b modern first person: the shot plays in the pose that holds the gun up
++			PM_SetAnim(pm, SETANIM_TORSO, OWE_PoseAnim(pm->gent),
++				SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD | SETANIM_FLAG_RESTART);
++		}
+ 		else
+ 		{
+ 			switch (pm->ps->weapon)
 diff --git a/code/game/g_active.cpp b/code/game/g_active.cpp
-index 7a7ef9b..65303a3 100644
+index 7a7ef9b..299ad32 100644
 --- a/code/game/g_active.cpp
 +++ b/code/game/g_active.cpp
-@@ -11726,6 +11726,11 @@ void ClientThink(const int clientNum, usercmd_t* ucmd)
+@@ -11726,6 +11726,15 @@ void ClientThink(const int clientNum, usercmd_t* ucmd)
  	{
  		ucmd->buttons &= ~(BUTTON_ATTACK | BUTTON_ALT_ATTACK);
  	}
@@ -758,6 +1728,10 @@ index 7a7ef9b..65303a3 100644
 +	{
 +		extern void OW_DialogInput(gentity_t* ent, usercmd_t* ucmd);
 +		OW_DialogInput(ent, ucmd); // open world: talk to NPCs (g_openworld_dialog.cpp)
++		extern void OWF_Eingabe(gentity_t* pl, usercmd_t* ucmd);
++		OWF_Eingabe(ent, ucmd); // v2.65b Force Crush: attack while someone is choked (g_openworld_crush.inc)
++		extern void OWE_Eingabe(const gentity_t* ent, usercmd_t* ucmd);
++		OWE_Eingabe(ent, ucmd); // v2.65b iron sight in first person (cg_ego.inc)
 +	}
  
  	qboolean restore_ucmd = qfalse;
@@ -930,10 +1904,10 @@ index a9fa1dd..d92bcf8 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..770aaff
+index 0000000..ac62cb6
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,12581 @@
+@@ -0,0 +1,12582 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -13514,6 +14488,7 @@ index 0000000..770aaff
 +#include "g_openworld_leben.inc" // v2.63 Leben an Orten, Schiff, Ila, Spuren
 +#include "g_openworld_rollen.inc" // v2.64 Leben je Rolle
 +#include "g_openworld_laden.inc" // v2.65 Laeden, Dienste, Gegenstaende
++#include "g_openworld_crush.inc" // v2.65b Force Crush
 +#include "g_openworld_schwarzerstern.inc" // Projekt Schwarzer Stern (own map and pk3)
 diff --git a/code/game/g_openworld_absturz.cpp b/code/game/g_openworld_absturz.cpp
 new file mode 100644
@@ -14791,12 +15766,242 @@ index 0000000..9f1e822
 +	}
 +	return true;
 +}
+diff --git a/code/game/g_openworld_crush.inc b/code/game/g_openworld_crush.inc
+new file mode 100644
+index 0000000..2dff5ae
+--- /dev/null
++++ b/code/game/g_openworld_crush.inc
+@@ -0,0 +1,224 @@
++// v2.65b (Joel 23.12.): Force Crush. While the player holds someone in the choke (FP_GRIP or FP_GRASP), the attack button
++// crushes the throat or snaps the neck: instantly deadly, with a loud crack. Droids can be held too now; the crush makes
++// them blow up or drop as a limp body. People the story still needs keep their protection (G_Damage), they go down only.
++
++extern void WP_ForcePowerStop(gentity_t* self, forcePowers_t force_power);
++
++enum
++{
++	OWF_KEHLE, // the throat
++	OWF_GENICK, // the neck
++	OWF_DROIDE
++};
++
++static struct
++{
++	int opfer; // entity, 0: nobody
++	int beginn, tod; // level.time
++	int art;
++	float seite; // the neck: to the left or to the right
++	bool taste; // attack was down
++	bool loslassen; // after a crush: the grip only starts again with a new press
++} owf;
++
++// droids the choke did not work on before
++qboolean OWF_DroideGreifbar(const gentity_t* self, const gentity_t* e)
++{
++	if (!self || self->s.number || !e || !e->client || !e->NPC)
++	{
++		return qfalse;
++	}
++	switch (e->client->NPC_class)
++	{
++	case CLASS_DROIDEKA:
++		return e->flags & FL_SHIELDED ? qfalse : qtrue; // not through the shield
++	case CLASS_GONK:
++	case CLASS_R2D2:
++	case CLASS_R5D2:
++	case CLASS_MARK2:
++	case CLASS_MOUSE:
++	case CLASS_PROTOCOL:
++	case CLASS_SABER_DROID:
++	case CLASS_ASSASSIN_DROID:
++	case CLASS_PROBE:
++	case CLASS_SEEKER:
++	case CLASS_REMOTE:
++	case CLASS_SENTRY:
++	case CLASS_INTERROGATOR:
++		return qtrue;
++	default:;
++	}
++	return qfalse;
++}
++
++static bool OWF_Droide(const gentity_t* e)
++{
++	return OWF_DroideGreifbar(&g_entities[0], e) || e->client->NPC_class == CLASS_SBD || e->client->NPC_class == CLASS_BATTLEDROID
++		|| e->client->NPC_class == CLASS_DROIDEKA || e->client->NPC_class == CLASS_MARK1;
++}
++
++// cg_players.cpp, the head of someone: snaps round (or back) while he is crushed, and stays that way
++void OWF_Kopf(const int nummer, vec3_t kopf, vec3_t hals)
++{
++	if (!owf.opfer || nummer != owf.opfer || owf.art == OWF_DROIDE || level.time > owf.tod + 1500)
++	{
++		return;
++	}
++	const float dauer = static_cast<float>(owf.tod - owf.beginn);
++	float t = dauer > 0 ? (level.time - owf.beginn) / dauer : 1.0f;
++	t = Com_Clamp(0.0f, 1.0f, t);
++	t = t * t * t; // slowly at first, then with a jerk
++	if (owf.art == OWF_GENICK)
++	{
++		kopf[YAW] += owf.seite * 80.0f * t;
++		hals[YAW] += owf.seite * 25.0f * t;
++		hals[ROLL] += owf.seite * 18.0f * t;
++	}
++	else
++	{
++		kopf[PITCH] -= 30.0f * t;
++		hals[PITCH] -= 22.0f * t;
++	}
++}
++
++static void OWF_Ende(gentity_t* pl, gentity_t* v)
++{
++	vec3_t von, ort;
++	VectorSubtract(v->currentOrigin, pl->currentOrigin, von);
++	VectorNormalize(von);
++	VectorCopy(v->client->renderInfo.headPoint, ort);
++	if (DistanceSquared(ort, v->currentOrigin) > 100 * 100)
++	{
++		VectorCopy(v->currentOrigin, ort);
++	}
++	const bool droide = owf.art == OWF_DROIDE;
++	// v->health + 200: also through the lighter damage of the difficulty levels
++	G_Damage(v, pl, pl, von, ort, v->health * 2 + 200, DAMAGE_NO_ARMOR | DAMAGE_NO_HIT_LOC, MOD_CRUSH);
++	const bool tot = v->health <= 0;
++	if (g_developer->integer) Com_Printf("Force Crush: %s, art %d, %s\n", v->NPC_type ? v->NPC_type : "?", owf.art, tot ? "tot" : "geschuetzt");
++
++	if (tot)
++	{
++		if (droide)
++		{
++			const int klang = G_SoundIndex(va("sound/openworld/crush_metall%d.wav", Q_irand(1, 2)));
++			G_Sound(v, klang);
++			G_Sound(pl, klang);
++			if (Q_irand(0, 1))
++			{
++				// it bursts
++				G_PlayEffect("explosions/droidexplosion1", v->currentOrigin);
++				G_PlayEffect("env/med_explode", v->currentOrigin);
++				v->s.eFlags |= EF_NODRAW;
++				v->client->ps.eFlags |= EF_NODRAW;
++				v->contents = 0;
++				v->takedamage = qfalse;
++				gi.linkentity(v);
++			}
++			else
++			{
++				G_PlayEffect("sparks/spark_explosion", ort);
++				v->s.powerups |= 1 << PW_SHOCKED;
++				v->client->ps.powerups[PW_SHOCKED] = level.time + 1500;
++			}
++		}
++		else
++		{
++			// at the victim and at the player: loud, wherever he stands
++			const int klang = G_SoundIndex(va("sound/openworld/crush_knochen%d.wav", Q_irand(1, 3)));
++			G_Sound(v, klang);
++			G_Sound(pl, klang);
++		}
++		CGCam_Shake(droide ? 1.2f : 0.7f, 220);
++	}
++
++	if (pl->client->ps.forcePowersActive & 1 << FP_GRIP)
++	{
++		WP_ForcePowerStop(pl, FP_GRIP);
++	}
++	if (pl->client->ps.forcePowersActive & 1 << FP_GRASP)
++	{
++		WP_ForcePowerStop(pl, FP_GRASP);
++	}
++	if (tot)
++	{
++		// he falls where he hung, he does not fly away
++		VectorScale(v->client->ps.velocity, 0.25f, v->client->ps.velocity);
++	}
++	NPC_SetAnim(pl, SETANIM_TORSO, BOTH_FORCEGRIP_RELEASE, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
++	pl->client->ps.weaponTime = 350;
++	owf.loslassen = true;
++}
++
++// ClientThink of the player
++void OWF_Eingabe(gentity_t* pl, usercmd_t* ucmd)
++{
++	if (!pl || !pl->client)
++	{
++		return;
++	}
++	const bool druck = (ucmd->buttons & BUTTON_ATTACK) != 0;
++	if (owf.beginn > level.time + 1000 || owf.opfer && level.time > owf.tod + 2000)
++	{
++		owf.opfer = 0; // another map or a loaded game, or long over
++	}
++	if (owf.loslassen)
++	{
++		if (!(ucmd->buttons & (BUTTON_FORCEGRIP | BUTTON_FORCEGRASP | BUTTON_USE_FORCE | BUTTON_ATTACK)))
++		{
++			owf.loslassen = false;
++		}
++		ucmd->buttons &= ~(BUTTON_FORCEGRIP | BUTTON_FORCEGRASP | BUTTON_USE_FORCE | BUTTON_ATTACK);
++	}
++
++	// one is being crushed
++	if (owf.opfer && owf.tod > owf.beginn && level.time < owf.tod + 1000 && owf.art >= 0)
++	{
++		gentity_t* v = &g_entities[owf.opfer];
++		if (v->inuse && v->client && v->health > 0)
++		{
++			ucmd->buttons &= ~(BUTTON_ATTACK | BUTTON_ALT_ATTACK);
++			if (level.time >= owf.tod)
++			{
++				if (pl->health > 0)
++				{
++					OWF_Ende(pl, v);
++				}
++				if (v->health > 0)
++				{
++					owf.opfer = 0; // protected: he lives, his head turns back
++				}
++			}
++			owf.taste = true;
++			return;
++		}
++	}
++
++	const int n = pl->client->ps.forceGripEntityNum;
++	const bool haelt = pl->health > 0 && !in_camera
++		&& pl->client->ps.forcePowersActive & (1 << FP_GRIP | 1 << FP_GRASP) && n > 0 && n < ENTITYNUM_WORLD
++		&& g_entities[n].inuse && g_entities[n].client && g_entities[n].health > 0;
++	if (haelt)
++	{
++		gentity_t* v = &g_entities[n];
++		if (druck && !owf.taste && v->client->NPC_class != CLASS_VEHICLE && v->client->NPC_class != CLASS_OBJECT)
++		{
++			const bool droide = OWF_Droide(v);
++			owf.opfer = n;
++			owf.beginn = level.time;
++			// the twist of the head is a rare surprise (Joel: like the odd reloads of Battlefield 4), about every 12th crush
++			owf.art = droide ? OWF_DROIDE : Q_irand(1, 12) == 1 ? OWF_GENICK : OWF_KEHLE;
++			owf.seite = Q_irand(0, 1) ? 1.0f : -1.0f;
++			owf.tod = level.time + (owf.art == OWF_GENICK ? 420 : 180);
++			pl->client->ps.forcePowerDuration[FP_GRIP] = level.time + 1000;
++			pl->client->ps.forcePowerDuration[FP_GRASP] = level.time + 1000;
++			if (!droide)
++			{
++				G_SoundOnEnt(v, CHAN_VOICE, "*choke3.wav");
++			}
++		}
++		// the button belongs to the crush: no saber swing that would break the choke
++		ucmd->buttons &= ~BUTTON_ATTACK;
++	}
++	owf.taste = druck;
++}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..e0c5339
+index 0000000..f421e04
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,4379 @@
+@@ -0,0 +1,4395 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -15942,6 +17147,22 @@ index 0000000..e0c5339
 +			else if (!Q_stricmp(w1, "hud"))
 +			{
 +				gi.cvar_set("ow_hud_groesse", !Q_stricmp(w2, "aus") ? "0" : !Q_stricmp(w2, "gross") ? "2" : "1"); // v2.59
++			}
++			else if (!Q_stricmp(w1, "ansicht"))
++			{
++				// v2.65b first person: "ansicht ego|aussen" (camera), "ansicht neu|alt" (arms and body), "ansicht mit|ohne" (iron sight)
++				if (!Q_stricmp(w2, "ego") || !Q_stricmp(w2, "aussen"))
++				{
++					gi.cvar_set("cg_thirdPerson", !Q_stricmp(w2, "ego") ? "0" : "1");
++				}
++				else if (!Q_stricmp(w2, "neu") || !Q_stricmp(w2, "alt"))
++				{
++					gi.cvar_set("ow_ego", !Q_stricmp(w2, "neu") ? "1" : "0");
++				}
++				else
++				{
++					gi.cvar_set("ow_visier", !Q_stricmp(w2, "mit") ? "1" : "0");
++				}
 +			}
 +			else if (!Q_stricmp(w1, "credits"))
 +			{
@@ -42634,10 +43855,10 @@ index 0000000..4b536cf
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..9486b0a
+index 0000000..cc0fb7f
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,8361 @@
+@@ -0,0 +1,8371 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -47968,6 +49189,16 @@ index 0000000..9486b0a
 +			Com_sprintf(stand, sizeof stand, "%s. %s%s", OWU_Text(), da ? "Ziel: " : "Kein Auftrag verfolgt.", da ? was : "");
 +			rep = stand;
 +			skip = 10;
++		}
++		else if (!Q_stricmpn(p, "$ansicht", 8))
++		{
++			// v2.65b: what is switched on
++			const bool neu = gi.cvar("ow_ego", "1", CVAR_ARCHIVE)->integer != 0;
++			static char ansicht[120];
++			Com_sprintf(ansicht, sizeof ansicht, "Ego-Ansicht: %s. Iron Sight: %s.", neu ? "neu" : "alt",
++				!neu ? "nur in der neuen" : gi.cvar("ow_visier", "1", CVAR_ARCHIVE)->integer ? "mit" : "ohne");
++			rep = ansicht;
++			skip = 8;
 +		}
 +		else if (!Q_stricmpn(p, "$uhr", 4))
 +		{
@@ -64236,8 +65467,23 @@ index 85788a4..6a85b2b 100644
  		{//Kill them, too
  			G_Damage(pilot, nullptr, nullptr, nullptr, pilot->s.origin, 10000, 0, MOD_SUICIDE);
  		}
+diff --git a/code/game/g_weapon.cpp b/code/game/g_weapon.cpp
+index 814bdfe..437577e 100644
+--- a/code/game/g_weapon.cpp
++++ b/code/game/g_weapon.cpp
+@@ -148,6 +148,10 @@ gentity_t* CreateMissile(vec3_t org, vec3_t dir, const float vel, const int life
+ 	const qboolean alt_fire)
+ 	//-----------------------------------------------------------------------------
+ {
++	{
++		extern void OWE_Schuss(const gentity_t* owner, vec3_t dir);
++		OWE_Schuss(owner, dir); // v2.65b a shot through the iron sight scatters less
++	}
+ 	gentity_t* missile = G_Spawn();
+ 
+ 	missile->nextthink = level.time + life;
 diff --git a/code/game/wp_saber.cpp b/code/game/wp_saber.cpp
-index 8058d78..3f57244 100644
+index 8058d78..17d07b7 100644
 --- a/code/game/wp_saber.cpp
 +++ b/code/game/wp_saber.cpp
 @@ -32583,6 +32583,10 @@ static void ForceRepulseThrow(gentity_t* self, int charge_time, const qboolean b
@@ -64251,3 +65497,56 @@ index 8058d78..3f57244 100644
  		if (push_target[x]->client)
  		{
  			//SIGH band-aid...
+@@ -34377,6 +34381,7 @@ void ForceTelepathy(gentity_t* self)
+ 
+ void ForceAbsorb(gentity_t* self);
+ 
++extern qboolean OWF_DroideGreifbar(const gentity_t* self, const gentity_t* e); // g_openworld_crush.inc
+ void ForceGrip(gentity_t* self)
+ {
+ 	trace_t tr;
+@@ -34634,7 +34639,7 @@ void ForceGrip(gentity_t* self)
+ 			return;
+ 		}
+ 
+-		switch (traceEnt->client->NPC_class)
++		switch (OWF_DroideGreifbar(self, traceEnt) ? CLASS_NONE : traceEnt->client->NPC_class) // v2.65b: droids too
+ 		{
+ 		case CLASS_GALAKMECH: //cant grip him, he's in armor
+ 			G_AddVoiceEvent(traceEnt, Q_irand(EV_PUSHED1, EV_PUSHED3), Q_irand(3000, 5000));
+@@ -34794,7 +34799,7 @@ void ForceGrip(gentity_t* self)
+ 			jedi_jedi_master_high(traceEnt))
+ 		{
+ 			//if we pick up & carry, drop their weap
+-			if (traceEnt->s.weapon
++			if (traceEnt->s.weapon && !OWF_DroideGreifbar(self, traceEnt)
+ 				&& traceEnt->client->NPC_class != CLASS_ROCKETTROOPER
+ 				&& traceEnt->client->NPC_class != CLASS_VEHICLE
+ 				&& traceEnt->client->NPC_class != CLASS_HAZARD_TROOPER
+@@ -42981,7 +42986,7 @@ void ForceGrasp(gentity_t* self)
+ 			return;
+ 		}
+ 
+-		switch (traceEnt->client->NPC_class)
++		switch (OWF_DroideGreifbar(self, traceEnt) ? CLASS_NONE : traceEnt->client->NPC_class) // v2.65b: droids too
+ 		{
+ 		case CLASS_GALAKMECH: //cant grip him, he's in armor
+ 			G_AddVoiceEvent(traceEnt, Q_irand(EV_PUSHED1, EV_PUSHED3), Q_irand(3000, 5000));
+@@ -43136,7 +43141,7 @@ void ForceGrasp(gentity_t* self)
+ 		if (self->client->ps.forcePowerLevel[FP_GRASP] > FORCE_LEVEL_2 || traceEnt->s.weapon == WP_SABER)
+ 		{
+ 			//if we pick up & carry, drop their weap
+-			if (traceEnt->s.weapon
++			if (traceEnt->s.weapon && !OWF_DroideGreifbar(self, traceEnt)
+ 				&& traceEnt->client->NPC_class != CLASS_ROCKETTROOPER
+ 				&& traceEnt->client->NPC_class != CLASS_VEHICLE
+ 				&& traceEnt->client->NPC_class != CLASS_HAZARD_TROOPER
+@@ -45582,7 +45587,7 @@ static void wp_force_power_run(gentity_t* self, forcePowers_t force_power, userc
+ 				}
+ 			}
+ 
+-			if (grip_ent->client && grip_ent->health > 0)
++			if (grip_ent->client && grip_ent->health > 0 && !OWF_DroideGreifbar(self, grip_ent))
+ 			{
+ 				int anim = BOTH_CHOKE3; //left-handed choke
+ 
