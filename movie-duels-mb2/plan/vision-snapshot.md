@@ -153,3 +153,9 @@ Nur angehaengt, nichts oben geaendert. Plan, noch nicht gebaut.
 - Der General steht am Tisch und geht danach selbst mit. Zahlen haben Namen, sobald man ihnen welche gibt.
 - Droiden steuern bleibt ein kleines Extra.
 - Nächstes: v2.73 Scouts, Elite Squad, Flotte bis Moff.
+
+## STAND 25.12. v2.73 Ersatz und Kurs
+- Vision: Drei Arten, dem Imperium zu dienen: zusehen, zupacken, befehlen. Keine ist unschuldig, keine ist ohne Komik.
+- Was du schreibst, wen du verschonst und welchen Kurs du hältst, verändert dieselbe Karte, auf der alle kämpfen.
+- Ganz oben wird es stiller, nicht lauter: ein Schreibtisch, eine Adjutantin, ein Sektor voller Leute.
+- Nächstes: v2.74 Unterwelt, eigene Gang, Level 1313.
