@@ -21,3 +21,10 @@ zeit_klinge, zeit_hilfe, pfad_preis (1/2), pfad_ruf (1 Spieler, 2 Lyra), reb_bun
 - „karte X reise" reist einmal von selbst. Ohne „reise" fliegt der Spieler.
 - Eine Karte ohne Liste in openworld/ bekommt keine Figuren, auch keine aus Missionen.
 - Neue Orte in `nk_ort` nur ans Ende: `nk_mission` zeigt mit Nummern darauf.
+
+## Für den Zusammenbau mit v2.70b (macht der Thread zu v2.70c)
+1. Branch enthält v2.70c schon, `openworld-u8.patch` und die DLL ebenfalls.
+2. `g_openworld_galaxis_daten.inc`: v2.70b nimmt „Dach beim Kanzler" (Index 8 ab 0) aus `nk_ort`. Danach sind meine fünf Nummern in `nk_mission` 32, 79, 32, 19, 32 statt 33, 80, 33, 20, 33, und `NK_ORTE` ist um eins kleiner als 103. Mit den Namen in `nk_ort` gegenprüfen: Telos-, Tantive- und Dantooine-Einträge müssen zur Startkarte der Mission passen.
+3. Daten neu bauen: `A=<Daten-pk3 mit v2.70b und v2.70c> bash wip/v272/tools/mach.sh`, Ergebnis `/tmp/neu.pk3`. Vorsicht: `openworld/duel_tantiveiv.txt` ist eine ganze Datei, nicht nur ein Zusatz.
+4. Ins Paket gehört `spieldateien/zzz_OpenWorld_TraktSieben.pk3` (fertig, Texturen geprüft). Karte neu packen nur bei Änderungen (`bau/trakt-base.tgz` ist der fertige Bauordner).
+5. `wip/v272/tools/paket.sh` und `wip/v272/paket/LIESMICH-v270d.txt` als Vorlage. Der Abschnitt „So geht es los" ist spoilerfrei und soll so bleiben.
