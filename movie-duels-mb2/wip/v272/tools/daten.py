@@ -5,7 +5,20 @@ rd = lambda p: open(p, encoding='latin-1', newline='').read().replace('\r\n', '\
 def wr(n, t): open(f'{Z}/{n}', 'w', encoding='latin-1', newline='\n').write(t)
 def ersetz(t, a, b): assert t.count(a) == 1, (a, t.count(a)); return t.replace(a, b)
 teile = lambda e: ''.join('\n' + rd(p).rstrip('\n') + '\n' for p in sorted(glob.glob(T + '*.' + e)))
-for n, e in (('dialoge_dienste.txt', 'dlg'), ('szenen.txt', 'szn'), ('quests_dienst.txt', 'qst'), ('funk.txt', 'fnk')):
+# Antworten fuer eine vorhandene Seite muessen VOR dem ersten eingefuegten Knoten derselben Seite stehen (danach gehoeren sie zu ihm)
+zeilen = (rd(f'{Q}/dialoge_dienste.txt').rstrip('\n') + '\n').split('\n'); kopf, rest, letzt, imknoten = [], [], None, False
+for z in teile('dlg').split('\n'):
+    w = z.split(' ', 4)
+    if w[0] != 'einfuegen': letzt = None; rest.append(z); continue
+    if (w[1], w[2]) != letzt: letzt, imknoten = (w[1], w[2]), False
+    imknoten |= w[3] == 'knoten'; (rest if imknoten else kopf).append(z)
+for z in kopf:
+    v = ' '.join(z.split(' ', 3)[:3]) + ' knoten '; i = next((i for i, x in enumerate(zeilen) if x.startswith(v)), None)
+    if i is None: rest.insert(0, z)
+    else: zeilen.insert(i, z)
+wr('dialoge_dienste.txt', '\n'.join(zeilen) + '\n' + '\n'.join(rest) + '\n')
+g = {tuple(z.split()[1:3]) for z in zeilen + rest if z.startswith(('einfuegen ', 'ersetzen '))}; print('Einfuege-Ziele (Grenze 64):', len(g)); assert len(g) <= 64
+for n, e in (('szenen.txt', 'szn'), ('quests_dienst.txt', 'qst'), ('funk.txt', 'fnk')):
     wr(n, rd(f'{Q}/{n}').rstrip('\n') + '\n' + teile(e))
 d = rd(f'{Q}/dienst.txt'); k = [x for x in d.split('\n') if x.startswith('geschichte exil5 |')][0]
 g = ['geschichte zeit | Jahre im Versteck | braucht rolle exil; braucht aera order66; braucht quest rm_exil5 fertig',

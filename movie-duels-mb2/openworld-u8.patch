@@ -2221,10 +2221,10 @@ index a9fa1dd..16039f0 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..1d09908
+index 0000000..a1f7ca5
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,12916 @@
+@@ -0,0 +1,12925 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -2917,12 +2917,19 @@ index 0000000..1d09908
 +	}
 +
 +	void OW_PlaceAutoFix(int i, const gentity_t* player);
++	int OW_Fraktion();
 +
 +	void OW_AddFixedImpl(const char* alts, const char* name, const char* show, const vec3_t pos, const float yaw,
 +		const bool autopos, const char* role, const char* seite, const bool einzig, const int quest, const int ab,
 +		const int bis, const char* near = nullptr)
 +	{
 +		if (ow_num_fix >= OW_MAX_FIX || ow_num_types >= OW_MAX_TYPES)
++		{
++			return;
++		}
++		// v2.70d: a Jedi in exile meets Mon Mothma and Luke only after the alliance
++		if (quest < 0 && name && (!Q_stricmp(name, "geber_mothma") || !Q_stricmp(name, "luke")) && OW_Fraktion() == 3 &&
++			OWS_GetWert("reb_bund") < 2)
 +		{
 +			return;
 +		}
@@ -12773,7 +12780,9 @@ index 0000000..1d09908
 +	{
 +		return fk == 3 || fk == 4;
 +	}
-+	return !Q_stricmp(w, names[fk]) || (!Q_stricmp(w, "rebell") && fk == 2);
++	// v2.70d: a Jedi in exile with the alliance (reb_bund 2) stays exile and counts as a friend of the Rebellion
++	const bool bund = fk == 3 && OWS_GetWert("reb_bund") >= 2 && (!Q_stricmp(w, "rebell") || !Q_stricmp(w, "rebellen"));
++	return bund || !Q_stricmp(w, names[fk]) || (!Q_stricmp(w, "rebell") && fk == 2);
 +}
 +
 +bool OW_SeiteIs(const char* w)
@@ -20795,10 +20804,10 @@ index 0000000..e0d9d5e
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..ebe3a62
+index 0000000..4ebc264
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,4855 @@
+@@ -0,0 +1,4865 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -21397,6 +21406,7 @@ index 0000000..ebe3a62
 +	constexpr const char* OWD_OSSUS = "openworld/dialoge_ossus.txt"; // v2.67b Die Kammer unter Ossus (own pk3)
 +
 +	constexpr const char* OWD_NARSH = "openworld/dialoge_narshaddaa.txt"; // v2.68 Nar Shaddaa (own pk3)
++	constexpr const char* OWD_TRAKT = "openworld/dialoge_trakt.txt"; // v2.70d Trakt Sieben (own pk3)
 +
 +	// all files with "einfuegen" lines, one after the other
 +	template <typename F>
@@ -21405,7 +21415,8 @@ index 0000000..ebe3a62
 +		const bool a = OWD_Datei(OWD_STERN, fn); // first, so that its line stands on top of the menu
 +		const bool b = OWD_Datei(OWD_OSSUS, fn);
 +		const bool c = OWD_Datei(OWD_NARSH, fn);
-+		return OWD_Datei(OWD_ZWEITE, fn) || a || b || c;
++		const bool d = OWD_Datei(OWD_TRAKT, fn);
++		return OWD_Datei(OWD_ZWEITE, fn) || a || b || c || d;
 +	}
 +
 +	void OWD_Einfuegen()
@@ -21776,6 +21787,10 @@ index 0000000..ebe3a62
 +					{
 +						r = OWOS_Check(arg); // v2.67b Die Kammer unter Ossus
 +					}
++					else if (!Q_stricmp(what, "trakt"))
++					{
++						r = OWTS_Check(arg); // v2.70c Trakt Sieben
++					}
 +					else if (!Q_stricmp(what, "ns"))
 +					{
 +						r = OWNS_Check(arg); // v2.68 Nar Shaddaa
@@ -22084,6 +22099,10 @@ index 0000000..ebe3a62
 +			else if (!Q_stricmp(w1, "ossus"))
 +			{
 +				OWOS_Befehl(w2, npc_num); // v2.67b Die Kammer unter Ossus
++			}
++			else if (!Q_stricmp(w1, "trakt"))
++			{
++				OWTS_Befehl(w2, npc_num); // v2.70c Trakt Sieben
 +			}
 +			else if (!Q_stricmp(w1, "ns"))
 +			{
@@ -35455,10 +35474,10 @@ index 0000000..e79a74a
 +int OWQ_SternkartenZiele(nk_ziel_t* out, int max);
 diff --git a/code/game/g_openworld_galaxis.inc b/code/game/g_openworld_galaxis.inc
 new file mode 100644
-index 0000000..c59b399
+index 0000000..46d3004
 --- /dev/null
 +++ b/code/game/g_openworld_galaxis.inc
-@@ -0,0 +1,1596 @@
+@@ -0,0 +1,1600 @@
 +// ======================================================================
 +// Neue Sternkarte (Joel 23.12.2026: "gestreched", "die fonts wie die dialog box. die boxen wie die dialog box",
 +// "Quest objective zu sehen", "uebersichtlicher und mit nummern", "routings von funktionen").
@@ -35734,6 +35753,10 @@ index 0000000..c59b399
 +
 +	bool NK_Zeigen(const int i)
 +	{
++		if (!Q_stricmp(nk_ort[i].karte, "ow_sterntrakt") && !OWS_GetWert("trakt_fertig"))
++		{
++			return false; // v2.70d: nobody knows it before the story leads there
++		}
 +		return nk_da[i] || !NK_Eigen(nk_ort[i]);
 +	}
 +
@@ -35744,7 +35767,7 @@ index 0000000..c59b399
 +
 +	bool NK_Offen(const int i)
 +	{
-+		return i >= 0 && nk_da[i] && NK_InAera(i);
++		return i >= 0 && nk_da[i] && NK_InAera(i) && NK_Zeigen(i);
 +	}
 +
 +	bool NK_PlanetDa(const int p)
@@ -37057,10 +37080,10 @@ index 0000000..c59b399
 +}
 diff --git a/code/game/g_openworld_galaxis_daten.inc b/code/game/g_openworld_galaxis_daten.inc
 new file mode 100644
-index 0000000..f0f4965
+index 0000000..839a868
 --- /dev/null
 +++ b/code/game/g_openworld_galaxis_daten.inc
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,186 @@
 +// erzeugt von wip/sternkarte-neu/mach.py (daten.py, orte.py): Planeten, Orte und Missionen der neuen Sternkarte
 +struct nk_planet_t { const char *key, *name, *gegend, *herr[2], *heute[2], *unterwelt[2]; float u, v; };
 +struct nk_ort_t { short planet; const char *viertel, *name, *karte; short zeichen, aeren; const char* satz; };
@@ -37201,6 +37224,7 @@ index 0000000..f0f4965
 +	{ 27, "Kampfstation", "Todesstern (TFU)", "duel_deathstar_tfu", 2, 6, "Beobachtungsraum ueber dem Superlaser." },
 +	{ 28, "Ohne Eintrag", "Ohne Kennung", "ow_schwarzerstern", 2, 6, "Eine Station ohne Kennung zwischen schwarzen Loechern." },
 +	{ 29, "Alte Bibliothek", "Kammer unter Ossus", "ow_ossus", 2, 7, "Ein Riss im Fels, darunter eine Kammer, die niemand oeffnen sollte." },
++	{ 28, "Ohne Eintrag", "Rueckseite", "ow_sterntrakt", 2, 2, "Die Rueckseite der Station ohne Kennung. Hier ist es sehr still." },
 +};
 +const nk_mission_t nk_mission[] = {
 +	{ "jedi1", "Funken ueber Geonosis", 48, 0 },
@@ -37218,6 +37242,11 @@ index 0000000..f0f4965
 +	{ "exil3", "Passage nach Bespin", 73, 3 },
 +	{ "exil4", "Hondos Preis", 77, 3 },
 +	{ "exil5", "Die Festung", 22, 3 },
++	{ "zeit", "Jahre im Versteck", 33, 3 },
++	{ "pfad1", "Die leere Station", 80, 3 },
++	{ "pfad2", "Unter dem Auge", 33, 3 },
++	{ "pfad3", "Zu viele fuer ein Schiff", 20, 3 },
++	{ "pfad4", "Zwei Feuer", 33, 3 },
 +	{ "klon1", "Die letzte Pruefung", 69, 2 },
 +	{ "klon2", "Sand von Geonosis", 46, 2 },
 +	{ "klon3", "Landurlaub", 15, 2 },
@@ -37240,7 +37269,7 @@ index 0000000..f0f4965
 +};
 +const short nk_route[][2] = { { 10, 3 }, { 3, 13 }, { 13, 12 }, { 3, 0 }, { 3, 14 }, { 0, 4 }, { 4, 23 }, { 23, 22 }, { 0, 2 }, { 2, 15 }, { 15, 16 }, { 14, 16 }, { 16, 20 }, { 10, 29 } };
 +const struct { const char* name; float u, v; } nk_gegend[] = { { "Hydianischer Weg", 0.400f, 0.240f }, { "Rimma-Handelsroute", 0.075f, 0.950f }, { "Unbekannte Regionen", 0.080f, 0.620f } };
-+constexpr int NK_PLANETEN = 30, NK_ORTE = 102, NK_MISSIONEN = 34;
++constexpr int NK_PLANETEN = 30, NK_ORTE = 103, NK_MISSIONEN = 39;
 diff --git a/code/game/g_openworld_galaxis_welt.inc b/code/game/g_openworld_galaxis_welt.inc
 new file mode 100644
 index 0000000..9595a05
@@ -76031,10 +76060,10 @@ index 0000000..8e38393
 +}
 diff --git a/code/game/g_openworld_schwarzerstern.h b/code/game/g_openworld_schwarzerstern.h
 new file mode 100644
-index 0000000..6837c30
+index 0000000..1d0f838
 --- /dev/null
 +++ b/code/game/g_openworld_schwarzerstern.h
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,48 @@
 +// what the HUD of "Projekt Schwarzer Stern" shows (filled by g_openworld_schwarzerstern.inc, drawn by ..._hud.inc)
 +#pragma once
 +
@@ -76058,6 +76087,10 @@ index 0000000..6837c30
 +	float skiff;         // ns: how far the skiff has got, -1 = it stays
 +	int n_marken;
 +	vec3_t marke[12];
++	// Trakt Sieben
++	bool tr, ruf_sicher;  // ruf_sicher: he stands behind felt
++	int ruf_art, stimmen; // 0 quiet, 1 it is about to call, 2 it calls; bits of the freed voices, 16 = show them
++	float ruf;            // 0..1
 +	float marke_rest[12]; // 1 = just announced, 0 = now
 +};
 +
@@ -76072,6 +76105,8 @@ index 0000000..6837c30
 +void OWX_Befehl(const char* w, int npc);
 +int OWOS_Check(const char* w);              // v2.67b, g_openworld_ossus.inc
 +void OWOS_Befehl(const char* w, int npc);
++int OWTS_Check(const char* w);              // v2.70c, g_openworld_trakt.inc
++void OWTS_Befehl(const char* w, int npc);
 +int OWNS_Check(const char* w);              // v2.68, g_openworld_narshaddaa.inc
 +void OWNS_Befehl(const char* w, int npc);
 +bool OWX_Marker(vec3_t pos, bool& here, const char*& text);
@@ -76079,10 +76114,10 @@ index 0000000..6837c30
 +bool OWX_Konsole(const char* cmd);
 diff --git a/code/game/g_openworld_schwarzerstern.inc b/code/game/g_openworld_schwarzerstern.inc
 new file mode 100644
-index 0000000..ab2d4b7
+index 0000000..9126548
 --- /dev/null
 +++ b/code/game/g_openworld_schwarzerstern.inc
-@@ -0,0 +1,3478 @@
+@@ -0,0 +1,3623 @@
 +// ======================================================================
 +// PROJEKT SCHWARZER STERN: one map, one story, about fifteen minutes (ow_schwarzerstern.bsp, own pk3, can be deleted).
 +// A secret station of the Inquisitors at the Maw. Talk, sneak or fight the way in, two releases for the lift, down to the
@@ -76106,6 +76141,7 @@ index 0000000..ab2d4b7
 +
 +#define OWX_KARTE "ow_schwarzerstern"
 +#define OWOS_KARTE "ow_ossus" // v2.67b: "Die Kammer unter Ossus" runs on the same guards, points and camera (g_openworld_ossus.inc)
++#define OWTS_KARTE "ow_sterntrakt" // v2.70c: "Trakt Sieben" (g_openworld_trakt.inc)
 +#define OWNS_KARTE "ow_narshaddaa" // v2.68: only the frame of it is used there (g_openworld_narshaddaa.inc)
 +
 +bool OWNS_Konsole(const char* cmd);
@@ -76251,12 +76287,13 @@ index 0000000..ab2d4b7
 +		int hilfen = 0, holo = 0, kristall = 0, felder = 0, seherin = 0, phase = 0, pylone = 0, boden = 0, zeit = 0, tode = 0;
 +		int plan = 0, akte = 0, enttarnt = 0, welle = 0, hueter = 0, auge = 0, uhr = 0, funk = 0, still = 0, lohn = 0, uebung = 0;
 +		int klingen = 255, linse = 0, siegel = 0, orun = 0, fund = 0, echo = 0, gezogen = 0; // Ossus
++		int stimmen = 0, platz = 0, ohren = 0, pegel = 0, schuhe = 0, namen = 0, brett = 0, chor = 0, lauf_ruf = 0, lauf_heim = 0; // Trakt Sieben
 +	};
 +	constexpr int OWX_N_STAND = sizeof(owx_stand_t) / sizeof(int);
 +
 +	struct owx_t
 +	{
-+		bool hier = false, bereit = false, dirty = false, ossus = false, ns = false;
++		bool hier = false, bereit = false, dirty = false, ossus = false, ns = false, tr = false;
 +		owx_stand_t s;
 +		int next = 0, sek = 0, start = 0;
 +		// guards
@@ -76323,6 +76360,21 @@ index 0000000..ab2d4b7
 +	void OWOS_Tueren(const gentity_t* pl);
 +	extern const char* const OWOS_T_HILFE;
 +
++	// Trakt Sieben, behind Ossus (g_openworld_trakt.inc)
++	void OWTS_Licht();
++	bool OWTS_Verboten();
++	bool OWTS_WacheTaub(int i, gentity_t* e);
++	float OWTS_Sicht(const gentity_t* pl);
++	bool OWTS_PunktGilt(int id, char* text, int gr);
++	void OWTS_Tun(gentity_t* pl, int id);
++	void OWTS_Falle(gentity_t* pl);
++	void OWTS_Zurueck();
++	void OWTS_Anflug(gentity_t* pl);
++	void OWTS_Bereit();
++	void OWTS_Akt(gentity_t* pl);
++	void OWTS_Tueren(const gentity_t* pl);
++	void OWTS_Ort(int k, vec3_t innen, vec3_t vorn, float& yaw);
++
 +	// Nar Shaddaa, behind the crew (g_openworld_narshaddaa.inc)
 +	extern const owx_punkt_t owns_punkte[];
 +	extern const int owns_n_punkte;
@@ -76362,6 +76414,11 @@ index 0000000..ab2d4b7
 +		if (owx.ns)
 +		{
 +			OWNS_Licht();
++			return;
++		}
++		if (owx.tr)
++		{
++			OWTS_Licht();
 +			return;
 +		}
 +		if (owx.ossus)
@@ -76686,6 +76743,10 @@ index 0000000..ab2d4b7
 +	// may he be here, the way he looks?
 +	bool OWX_Verboten(const gentity_t* pl, const int raum)
 +	{
++		if (owx.tr)
++		{
++			return OWTS_Verboten();
++		}
 +		if (owx.ossus)
 +		{
 +			return OWOS_Verboten(pl, raum);
@@ -76878,7 +76939,7 @@ index 0000000..ab2d4b7
 +			if (owx_posten[i].welle == w)
 +			{
 +				OWX_WacheSetzen(i);
-+				if (w == 3 && (!owx.ossus || owx.alarm))
++				if (w == 3 && !owx.tr && (!owx.ossus || owx.alarm))
 +				{
 +					OWX_Kampf(i);
 +				}
@@ -77052,6 +77113,10 @@ index 0000000..ab2d4b7
 +				OWX_Halten(e, BOTH_DEATH1);
 +				continue;
 +			}
++			if (owx.tr && OWTS_WacheTaub(i, e))
++			{
++				continue; // it calls: hands on his ears
++			}
 +			const float d = Distance(e->currentOrigin, pl->currentOrigin);
 +			vec3_t zu, vorn;
 +			VectorSubtract(pl->currentOrigin, e->currentOrigin, zu);
@@ -77109,7 +77174,7 @@ index 0000000..ab2d4b7
 +				if (blick && OWX_Bewaffnet(pl) && d < 420 && !owx.gefunden[i])
 +				{
 +					owx.gefunden[i] = true;
-+					OWX_Sagt("Dr. Ansa Korr", "Nicht schiessen! Ich rufe niemanden. Reden Sie mit mir.");
++					OWX_Sagt(e->fullName ? e->fullName : "Dr. Ansa Korr", "Nicht schiessen! Ich rufe niemanden. Reden Sie mit mir.");
 +				}
 +				if (d < 260)
 +				{
@@ -77123,7 +77188,7 @@ index 0000000..ab2d4b7
 +				dazu = 0.1f / (0.35f + d / 1200.0f * 2.6f);
 +				dazu *= duckt ? 0.45f : 1.0f;
 +				dazu *= owx.suche || owx.s.alarme > 1 ? 1.5f : 1.0f;
-+				dazu *= owx.ossus ? OWOS_Sicht(pl) : 1.0f;
++				dazu *= owx.tr ? OWTS_Sicht(pl) : owx.ossus ? OWOS_Sicht(pl) : 1.0f;
 +				if (raum == XR_HANGAR && !OWX_Bewaffnet(pl))
 +				{
 +					dazu *= 0.5f;
@@ -77134,7 +77199,7 @@ index 0000000..ab2d4b7
 +			{
 +				dazu = owx.verdacht[i] < 0.62f ? 0.02f : 0.0f; // he looks at your face for a long time
 +			}
-+			else if (!blick && d < 230 && tempo > 160 && !duckt && verboten && fabs(zu[2]) < 0.4f)
++			else if (!owx.tr && !blick && d < 230 && tempo > 160 && !duckt && verboten && fabs(zu[2]) < 0.4f)
 +			{
 +				dazu = owx.verdacht[i] < 0.6f ? 0.035f : 0.0f; // steps behind him
 +				VectorCopy(pl->currentOrigin, owx.zuletzt);
@@ -77275,7 +77340,7 @@ index 0000000..ab2d4b7
 +		if (level.time > owx.sirene)
 +		{
 +			owx.sirene = level.time + 2600;
-+			if (!owx.ossus)
++			if (!owx.ossus && !owx.tr) // the quiet wing has no siren, only red light
 +			{
 +				OWX_Ton("sound/vehicles/common/impactalarm.wav");
 +			}
@@ -77394,6 +77459,11 @@ index 0000000..ab2d4b7
 +	// ------------------------------------------------------------------ doors
 +	void OWX_Tueren(const gentity_t* pl)
 +	{
++		if (owx.tr)
++		{
++			OWTS_Tueren(pl);
++			return;
++		}
 +		if (owx.ossus)
 +		{
 +			OWOS_Tueren(pl);
@@ -77714,7 +77784,11 @@ index 0000000..ab2d4b7
 +		}
 +		owx.alarm = owx.suche = false;
 +		OWX_Licht();
-+		if (owx.ossus)
++		if (owx.tr)
++		{
++			OWTS_Zurueck();
++		}
++		else if (owx.ossus)
 +		{
 +			OWOS_Zurueck(pl);
 +		}
@@ -77745,15 +77819,33 @@ index 0000000..ab2d4b7
 +			"Eine Seherin darf nicht waehlen, was kommt. Ich tue es trotzdem.",
 +			"Schon wieder du. Gut. Ich hatte mich an die Stille gewoehnt.",
 +		};
++		static const char* worte_trakt[] = {
++			"Hoer mir zu. Nur mir. Steh auf, ich zaehle bis drei. Eins.",
++			"Nicht hinhoeren. Atmen. Der Filz ist dein Freund.",
++			"Ich habe hier draussen sonst niemanden. Also bitte.",
++			"Du bist noch da. Gut. Dann weiter.",
++		};
 +		vec4_t zu = { 0, 0, 0, 1 }, klar = { 0, 0, 0, 0 };
 +		CGCam_Fade(zu, klar, 1200);
-+		OWX_Sagt(owx.ossus ? "Eine Stimme im Holz" : owx.s.seherin ? "Nira Thal" : "Eine Stimme", (owx.ossus ? worte_ossus : worte)[owx.s.tode % 4]);
++		if (owx.tr)
++		{
++			OWX_Sagt("Lyra (Funk)", worte_trakt[owx.s.tode % 4]);
++		}
++		else
++		{
++			OWX_Sagt(owx.ossus ? "Eine Stimme im Holz" : owx.s.seherin ? "Nira Thal" : "Eine Stimme", (owx.ossus ? worte_ossus : worte)[owx.s.tode % 4]);
++		}
 +		owx.s.tode++;
 +		owx.dirty = true;
 +	}
 +
 +	void OWX_Falle(gentity_t* pl)
 +	{
++		if (owx.tr)
++		{
++			OWTS_Falle(pl);
++			return;
++		}
 +		if (owx.ossus)
 +		{
 +			OWOS_Falle(pl);
@@ -77889,7 +77981,7 @@ index 0000000..ab2d4b7
 +	{
 +		char von[64] = { 0 };
 +		gi.Cvar_VariableStringBuffer("ow_stern_von", von, sizeof von);
-+		if (!von[0] || !Q_stricmp(von, OWX_KARTE) || !Q_stricmp(von, OWOS_KARTE) || !Q_stricmp(von, OWNS_KARTE))
++		if (!von[0] || !Q_stricmp(von, OWX_KARTE) || !Q_stricmp(von, OWOS_KARTE) || !Q_stricmp(von, OWNS_KARTE) || !Q_stricmp(von, OWTS_KARTE))
 +		{
 +			Q_strncpyz(von, "ffa_ns_streets", sizeof von);
 +		}
@@ -77915,6 +78007,11 @@ index 0000000..ab2d4b7
 +		{
 +			Q_strncpyz(text, p.text, gr);
 +			return OWNS_PunktGilt(p.id, pl, text, gr);
++		}
++		if (owx.tr)
++		{
++			Q_strncpyz(text, p.text, gr);
++			return OWTS_PunktGilt(p.id, text, gr);
 +		}
 +		if (owx.ossus)
 +		{
@@ -78021,6 +78118,12 @@ index 0000000..ab2d4b7
 +		if (owx.ns)
 +		{
 +			OWNS_Tun(pl, id);
++			return;
++		}
++		if (owx.tr && id != XP_STILL)
++		{
++			OWTS_Tun(pl, id);
++			owx.dirty = true;
 +			return;
 +		}
 +		if (owx.ossus && id != XP_STILL && id != XP_ARENA)
@@ -78375,6 +78478,10 @@ index 0000000..ab2d4b7
 +	void OWX_Bereit(gentity_t* pl)
 +	{
 +		owx.bereit = true;
++		if (owx.tr)
++		{
++			OWTS_Bereit();
++		}
 +		if (owx.ossus)
 +		{
 +			OWOS_Bereit();
@@ -78428,6 +78535,11 @@ index 0000000..ab2d4b7
 +
 +	void OWX_Anflug(gentity_t* pl)
 +	{
++		if (owx.tr)
++		{
++			OWTS_Anflug(pl);
++			return;
++		}
 +		if (owx.ossus)
 +		{
 +			OWOS_Anflug(pl);
@@ -78464,6 +78576,11 @@ index 0000000..ab2d4b7
 +
 +	void OWX_AktFrame(gentity_t* pl)
 +	{
++		if (owx.tr)
++		{
++			OWTS_Akt(pl);
++			return;
++		}
 +		if (owx.ossus)
 +		{
 +			OWOS_Akt(pl);
@@ -78630,6 +78747,7 @@ index 0000000..ab2d4b7
 +}
 +
 +#include "g_openworld_ossus.inc" // v2.67b
++#include "g_openworld_trakt.inc" // v2.70c
 +
 +namespace
 +{
@@ -78646,6 +78764,30 @@ index 0000000..ab2d4b7
 +		owx_raeume = ossus ? owo_raeume : owx_raeume_stern;
 +		owx_n_raeume = static_cast<int>(ossus ? std::size(owo_raeume) : std::size(owx_raeume_stern));
 +		owx_sicher = ossus ? owo_sicher : owx_sicher_stern;
++		if (owx.tr)
++		{
++			owx_posten = owt_posten;
++			OWX_N_POSTEN = static_cast<int>(std::size(owt_posten));
++			owx_hilfe_ort = owt_hilfe_ort;
++			owx_n_hilfe = static_cast<int>(std::size(owt_hilfe_ort));
++			static owx_punkt_t punkte[std::size(owt_punkte)];
++			for (int i = 0; i < static_cast<int>(std::size(owt_punkte)); i++)
++			{
++				punkte[i] = owt_punkte[i];
++				if (punkte[i].id >= XU_STIMME0)
++				{
++					vec3_t in, vor;
++					float yaw;
++					OWTS_Ort(punkte[i].id - XU_STIMME0, in, vor, yaw);
++					VectorCopy(vor, punkte[i].p);
++				}
++			}
++			owx_punkte = punkte;
++			owx_n_punkte = static_cast<int>(std::size(owt_punkte));
++			owx_raeume = owt_raeume;
++			owx_n_raeume = static_cast<int>(std::size(owt_raeume));
++			owx_sicher = owt_sicher;
++		}
 +	}
 +}
 +
@@ -78693,11 +78835,13 @@ index 0000000..ab2d4b7
 +		e = -1;
 +	}
 +	const bool ossus = !Q_stricmp(level.mapname, OWOS_KARTE);
++	owx.tr = !Q_stricmp(level.mapname, OWTS_KARTE);
 +	OWX_Tabellen(ossus);
 +	owx.ns = !Q_stricmp(level.mapname, OWNS_KARTE);
-+	owx.hier = ossus || owx.ns || !Q_stricmp(level.mapname, OWX_KARTE);
++	owx.hier = ossus || owx.ns || owx.tr || !Q_stricmp(level.mapname, OWX_KARTE);
 +	OWOS_MapInit();
 +	OWNS_MapInit();
++	OWTS_MapInit();
 +	if (owx.ns)
 +	{
 +		owx_punkte = owns_punkte;
@@ -78737,13 +78881,20 @@ index 0000000..ab2d4b7
 +	if (g_eSavedGameJustLoaded == eFULL)
 +	{
 +		OWX_Lesen();
-+		if (ossus)
++		if (owx.tr)
++		{
++			owx.gezeigt = owx.s.sicher >= 2 ? 1 : 0;
++		}
++		else if (ossus)
 +		{
 +			owx.gezeigt = owx.s.akt > XA_REIN ? 1 : 0;
 +			gi.Printf("[Ossus] %d Posten, Akt %d\n", OWX_N_POSTEN, owx.s.akt);
 +			return;
 +		}
-+		owx.gezeigt = owx.s.akt > XA_DRIN || owx.s.sicher >= 2 ? 1 : 0;
++		else
++		{
++			owx.gezeigt = owx.s.akt > XA_DRIN || owx.s.sicher >= 2 ? 1 : 0;
++		}
 +	}
 +	for (const char* s : { "sound/vehicles/common/impactalarm.wav", "sound/movers/sec_panel_pass.mp3", "sound/movers/sec_panel_fail.mp3",
 +		"sound/weapons/force/see.mp3", "sound/weapons/explosions/cargoexplode.wav", "sound/weapons/force/repulsepush.mp3" })
@@ -78783,6 +78934,7 @@ index 0000000..ab2d4b7
 +				return;
 +			}
 +			OWOS_Neues(pl);
++			OWTS_Neues(pl);
 +			if (OWS_GetWert("stern_neu") && !OW_DialogOffen() && !OWZ_Laeuft() && !pl->enemy)
 +			{
 +				OWS_PutWert("stern_neu", 0);
@@ -78849,8 +79001,15 @@ index 0000000..ab2d4b7
 +		OWNS_Frame(pl, film, ms);
 +		return;
 +	}
-+	OWX_Sog(pl, ms);
++	if (!owx.tr)
++	{
++		OWX_Sog(pl, ms);
++	}
 +	OWX_Falle(pl);
++	if (owx.tr && !OW_DialogOffen() && !film && !OWZ_Laeuft())
++	{
++		OWTS_Ruf(pl);
++	}
 +	if (film || level.time < owx.next || pl->health <= 0 || OWZ_Laeuft())
 +	{
 +		return;
@@ -78873,6 +79032,10 @@ index 0000000..ab2d4b7
 +		OWX_Wachen(pl);
 +		break;
 +	case XA_KAMPF:
++		if (owx.tr)
++		{
++			break; // OWTS_Akt does it
++		}
 +		if (owx.ossus)
 +		{
 +			OWOS_Boss(pl);
@@ -78890,13 +79053,17 @@ index 0000000..ab2d4b7
 +		OWX_Flucht(pl);
 +		break;
 +	case XA_HERR:
++		if (owx.tr)
++		{
++			break;
++		}
 +		OWX_HerrWachen(pl);
 +		OWX_Echos(pl);
 +		break;
 +	default:
 +		break;
 +	}
-+	if (owx.s.akt == XA_ENDE || (owx.s.akt == XA_KAMPF && !owx.ossus))
++	if (owx.s.akt == XA_ENDE || (owx.s.akt == XA_KAMPF && !owx.ossus && !owx.tr))
 +	{
 +		owx.punkt = -1;
 +	}
@@ -79070,6 +79237,10 @@ index 0000000..ab2d4b7
 +	if (owx.ns)
 +	{
 +		return OWNS_DialogName(ent);
++	}
++	if (owx.tr)
++	{
++		return OWTS_DialogName(ent);
 +	}
 +	if (owx.ossus)
 +	{
@@ -79340,6 +79511,10 @@ index 0000000..ab2d4b7
 +	{
 +		return OWNS_Marker(pos, text);
 +	}
++	if (owx.tr)
++	{
++		return OWTS_Marker(pos, text);
++	}
 +	if (owx.ossus)
 +	{
 +		return OWOS_Marker(pos, text);
@@ -79463,6 +79638,11 @@ index 0000000..ab2d4b7
 +		h.tode = owx.s.tode;
 +		h.fund = owx.s.fund;
 +	}
++	if (owx.tr)
++	{
++		OWTS_Hud(h);
++		return;
++	}
 +	if (owx.ns)
 +	{
 +		OWNS_Hud(h);
@@ -79486,7 +79666,7 @@ index 0000000..ab2d4b7
 +// ow_stern: travel; ow_stern akt N, ow_stern key, ow_stern status, wachen, tu ID, wort WORT, treffer N, sterben (for tests)
 +bool OWX_Konsole(const char* cmd)
 +{
-+	if (OWOS_Konsole(cmd) || OWNS_Konsole(cmd))
++	if (OWOS_Konsole(cmd) || OWNS_Konsole(cmd) || OWTS_Konsole(cmd))
 +	{
 +		return true;
 +	}
@@ -79563,16 +79743,17 @@ index 0000000..ab2d4b7
 +}
 diff --git a/code/game/g_openworld_schwarzerstern_hud.inc b/code/game/g_openworld_schwarzerstern_hud.inc
 new file mode 100644
-index 0000000..47c8d52
+index 0000000..41230f0
 --- /dev/null
 +++ b/code/game/g_openworld_schwarzerstern_hud.inc
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,237 @@
 +// ======================================================================
 +// HUD of "Projekt Schwarzer Stern" (see g_openworld_schwarzerstern.inc). Included by g_openworld_dialog.cpp behind
 +// g_openworld_hud.inc, whose drawing helpers it uses. Same rule as there: small, at the edge, only while it says something.
 +// ======================================================================
 +namespace
 +{
++	const vec4_t owxh_lila = { 0.72f, 0.48f, 1.0f, 1.0f };
 +	const vec4_t owxh_rot = { 0.95f, 0.25f, 0.18f, 1.0f };
 +
 +	// a line in the middle, returns its width
@@ -79601,7 +79782,7 @@ index 0000000..47c8d52
 +		OWHUD_Farbe(owhud_weiss, a, w);
 +		OWHUD_Farbe(owhud_grau, a, n);
 +		OWHUD_Feld(170, 92, 300, 268, 12, owhud_bg, owhud_rand);
-+		OWXH_Mitte(320, 104, h.ns ? "NAR SHADDAA" : h.ossus ? "DIE KAMMER UNTER OSSUS" : "PROJEKT SCHWARZER STERN", n, 0.4f);
++		OWXH_Mitte(320, 104, h.tr ? "TRAKT SIEBEN" : h.ns ? "NAR SHADDAA" : h.ossus ? "DIE KAMMER UNTER OSSUS" : "PROJEKT SCHWARZER STERN", n, 0.4f);
 +		OWXH_Mitte(320, 122, h.titel, g, 0.8f);
 +		static const char* auge[4] = { "", "Das Auge ist zerstoert.", "Die Kraft des Auges ist in dir.", "Die Station gehoert dir." };
 +		static const char* hueter[4] = { "", "Varrik Dhoon ist tot.", "Varrik Dhoon ist frei.", "Varrik Dhoon dient dir." };
@@ -79630,7 +79811,7 @@ index 0000000..47c8d52
 +			const char* g = va("%+d Credits", h.fund);
 +			OWHUD_Text(440.0f - static_cast<float>(cgi_R_Font_StrLenPixels(g, cgs.media.qhFontMedium, 0.5f)), 158.0f + 17.0f, g, w, 0.5f);
 +		}
-+		if (h.ende_ms > 3000 && h.ns)
++		if (h.ende_ms > 3000 && (h.ns || h.tr))
 +		{
 +			for (int i = 0; i < 3; i++)
 +			{
@@ -79708,6 +79889,23 @@ index 0000000..47c8d52
 +		if (h.wachsam && h.tarn && !h.alarm)
 +		{
 +			OWHUD_Text(14, 330, h.ossus ? "Gilt als Kaeufer" : h.tarn == 2 ? "Uniform" : "Passierschein", owhud_blau, 0.4f);
++		}
++		if (h.stimmen) // the choir: what the call still has
++		{
++			OWXH_Mitte(320, 26, "DER RUF", owhud_weiss, 0.44f);
++			for (int j = 0; j < 4; j++)
++			{
++				OWXH_Balken(320.0f - 50.0f + static_cast<float>(j) * 26.0f, 42, 22, 5, h.stimmen & 1 << j ? 0.0f : 1.0f, owxh_lila);
++			}
++		}
++		if (h.tr && h.ruf_art)
++		{
++			const float b = 70.0f * (h.ruf < 0 ? 0 : h.ruf > 1 ? 1 : h.ruf);
++			const vec4_t bg = { 0, 0, 0, 0.4f };
++			CG_FillRect(320 - 71, 79.5f, 142, 5, bg);
++			CG_FillRect(320 - b, 80, 2 * b, 4, owxh_lila);
++			OWXH_Mitte(320, 86, h.ruf_art == 1 ? h.stimmen && !h.ruf_sicher ? "GLEICH RUFT ES: HINTER FILZ!" : "GLEICH RUFT ES" : h.stimmen ? h.ruf_sicher ? "DER FILZ HAELT" : "ES TRIFFT DICH" :
++				"ES RUFT: NIEMAND SIEHT DICH", owxh_lila, 0.4f);
 +		}
 +		if (h.boss > 0)
 +		{
@@ -80466,7 +80664,7 @@ index 0000000..aa5f455
 +}
 diff --git a/code/game/g_openworld_sternkarte.inc b/code/game/g_openworld_sternkarte.inc
 new file mode 100644
-index 0000000..f4729a1
+index 0000000..5b6f086
 --- /dev/null
 +++ b/code/game/g_openworld_sternkarte.inc
 @@ -0,0 +1,203 @@
@@ -80509,7 +80707,7 @@ index 0000000..f4729a1
 +	{ "mp_Imp_Exec", "flotte" }, { "duel_executor", "flotte" }, { "duel_profundity", "flotte" }, { "duel_tantiveiv", "flotte" },
 +	{ "ffa_44", "flotte" }, { "ffa_45", "flotte" }, { "yt2000e", "flotte" }, { "ffa_sdstar", "todesstern" },
 +	{ "duel_deathstar", "todesstern" }, { "duel_emperor", "todesstern" }, { "ffa_deathstar", "todesstern" }, { "duel_deathstar_tfu", "todesstern" },
-+	{ "ow_schwarzerstern", "schlund" }, { "ow_ossus", "ossus" },
++	{ "ow_schwarzerstern", "schlund" }, { "ow_ossus", "ossus" }, { "ow_sterntrakt", "schlund" },
 +};
 +
 +const char* OWM_KarteVon(const char* wort); // g_openworld_quest.cpp (v2.54)
@@ -82094,6 +82292,1064 @@ index 0000000..10f67ac
 +			s = neu;
 +		}
 +		s.schon = false;
++	}
++}
+diff --git a/code/game/g_openworld_trakt.inc b/code/game/g_openworld_trakt.inc
+new file mode 100644
+index 0000000..d0f891b
+--- /dev/null
++++ b/code/game/g_openworld_trakt.inc
+@@ -0,0 +1,1052 @@
++// ======================================================================
++// v2.70c TRAKT SIEBEN: the quiet wing of the station at the Maw (ow_sterntrakt.bsp, own pk3, can be deleted).
++// "Here everybody keeps silent, and one room calls." Lock, felt corridor, three rooms, the choir, the way home.
++//
++// - Runs on the guards, points, camera and checkpoints of the station (g_openworld_schwarzerstern.inc, which includes this file).
++// - THE CALL: every 15 seconds, 1.8 s of warning, 5 s long (style 34, violet). While it goes the guards hold their ears: they
++//   neither see nor hear. So he walks when it is loud and hides when it is quiet. The door of the choir only opens for it.
++// - Felt on the floor: nobody hears steps here. The way home has a floor of steel, there one does.
++// - The choir: the call hits whoever is not behind one of the six felt screens, guards too. Four voices are let out of their
++//   places, then the fifth place, the empty one, lights up; the panel at the shaft ends it. No boss.
++// - After that they can hear again: the last guards put their weapons down and let everybody pass.
++// - Light styles: 32 normal, 33 alarm, 34 the call, 35 the warm light after it, 36..39 the four voices, 40 the empty place, 41 way home.
++// - What stays: values trakt_* (OWS_GetWert). Dialogues: openworld/dialoge_trakt.txt in the same pk3.
++// ======================================================================
++void OWQ_Command(const char* name, const char* arg, const char* arg2);
++bool OWQ_Check(const char* name, const char* what);
++extern qboolean PM_HasAnimation(const gentity_t* ent, int animation);
++
++namespace
++{
++	enum { XT_SCHLEUSE, XT_GANG, XT_KLEIDER, XT_SCHACHT, XT_HOER, XT_KREUZ, XT_BETTEN, XT_CHOR, XT_HEIM };
++	enum { XU_SCHIFF = 200, XU_SCHUHE, XU_OHREN, XU_BRETT, XU_NAMEN, XU_KRISTALL, XU_AUS, XU_STIMME0 = 210 };
++	constexpr int OWTS_KLEIDER_PAARE = 11;
++
++	const char* const OWTS_T_FENK = "ImpWorker|ImpWorker2|ImpOfficer|ST_Officer";
++
++	// checked against walk.txt (wip/trakt/wegpruefung.py)
++	const owx_posten_t owt_posten[] = {
++		{ XB_WACHE, 0, OWX_T_TRUPP, "Stille Wache", 2, { { 30, -620, 24 }, { 30, -880, 24 } }, 0 },
++		{ XB_WACHE, 0, OWX_T_TRUPP, "Stille Wache", 1, { { -40, -580, 24 } }, 90 },
++		{ XB_FORSCHER, 1, OWTS_T_FENK, "Tonmeister Fenk Orsoll", 1, { { 420, -790, 24 } }, 0 }, // index 2: the one who talks
++		{ XB_WACHE, 1, OWX_T_TRUPP, "Stille Wache", 2, { { 250, -930, 24 }, { 250, -650, 24 } }, 0 },
++		{ XB_WACHE, 1, OWX_T_TRUPP, "Stille Wache", 2, { { -480, -392, 24 }, { 400, -392, 24 } }, 0 },
++		{ XB_ELITE, 1, OWX_T_ELITE, "Torwache", 1, { { 60, -345, 24 } }, 270 },
++		{ XB_OFFIZIER, 1, OWX_T_OFF, "Aufseher", 2, { { -1040, -410, 24 }, { -740, -410, 24 } }, 0 },
++		{ XB_ELITE, 2, OWX_T_ELITE, "Saeuberungstruppler", 1, { { 0, -350, 24 } }, 90 }, // the choir: one after the other
++		{ XB_ELITE, 2, OWX_T_ELITE, "Saeuberungstruppler", 1, { { 0, -350, 24 } }, 90 },
++		{ XB_ELITE, 2, OWX_T_ELITE, "Saeuberungstruppler", 1, { { 0, -350, 24 } }, 90 },
++		{ XB_ELITE, 2, OWX_T_ELITE, "Saeuberungstruppler", 1, { { 0, -350, 24 } }, 90 },
++		{ XB_ELITE, 2, OWX_T_ELITE, "Saeuberungstruppler", 1, { { 0, -350, 24 } }, 90 },
++		{ XB_WACHE, 3, OWX_T_TRUPP, "Stille Wache", 1, { { 910, -250, 24 } }, 90 }, // they can hear again
++		{ XB_WACHE, 3, OWX_T_TRUPP, "Stille Wache", 1, { { 850, -330, 24 } }, 70 },
++	};
++	constexpr int OWTS_CHOR0 = 7, OWTS_CHOR = 5;
++	static_assert(std::size(owt_posten) + OWX_HILFEN <= OWX_N_WACHEN, "more guards than room");
++
++	const float owt_hilfe_ort[][3] = {
++		{ 0, -1100, 24 }, { 0, -430, 24 }, { 500, -392, 24 }, { -500, -392, 24 }, { -400, -930, 24 }, { 640, -700, 24 }, { -1100, -300, 24 },
++	};
++
++	const owx_punkt_t owt_punkte[] = {
++		{ XU_SCHIFF, { 0, -1500, 24 }, 74, 1200, "Zum Schiff" },
++		{ XU_SCHUHE, { -400, -700, 24 }, 120, 700, "Die Schuhe ansehen" },
++		{ XU_OHREN, { -196, -1040, 24 }, 74, 900, "Ohrenschutz nehmen" },
++		{ XU_BRETT, { 500, -392, 24 }, 84, 700, "Zaehlwerk lesen" },
++		{ XU_NAMEN, { -960, -400, 24 }, 90, 900, "Die Namen ueber den Betten lesen" },
++		{ XU_KRISTALL, { -1150, -404, 24 }, 66, 800, "Kristall nehmen" },
++		{ XU_AUS, { 0, 160, 24 }, 74, 2600, "Den Ruf abschalten" },
++		{ XU_STIMME0, { -388, 12, 24 }, 84, 1500, "" }, { XU_STIMME0 + 1, { -388, 788, 24 }, 84, 1500, "" },
++		{ XU_STIMME0 + 2, { -548, 400, 24 }, 84, 1500, "" }, { XU_STIMME0 + 3, { -388, 788, 24 }, 84, 1500, "" }, // filled in OWTS_Ort
++	};
++
++	const owx_ort_t owt_raeume[] = {
++		{ XT_SCHLEUSE, { -190, -1580, -60 }, { 190, -1180, 300 } }, { XT_GANG, { -124, -1180, -60 }, { 124, -500, 300 } },
++		{ XT_KLEIDER, { -660, -1160, -60 }, { -124, -630, 300 } }, { XT_SCHACHT, { -1010, -760, -60 }, { -660, -600, 100 } },
++		{ XT_HOER, { 124, -1130, -60 }, { 740, -550, 300 } }, { XT_KREUZ, { -580, -500, -60 }, { 580, -240, 300 } },
++		{ XT_BETTEN, { -1220, -600, -60 }, { -580, -50, 300 } }, { XT_CHOR, { -740, -240, -400 }, { 740, 1160, 800 } },
++		{ XT_HEIM, { 190, -1520, -60 }, { 980, 560, 300 } },
++	};
++
++	const float owt_sicher[][4] = {
++		{ 0, -1440, 24, 90 }, { 0, -1240, 24, 90 }, { 0, -450, 24, 90 }, { 0, -130, 24, 90 }, { 830, 400, 24, 270 },
++	};
++
++	struct owt_stimme_t
++	{
++		const char* typen;
++		const char* name;
++		const char* satz;
++	};
++	const owt_stimme_t owt_stimmen[4] = {
++		{ "Elder2|Elder|human_merc", "Marn Obeck", "Ich habe Dachziegel gebrannt. Dreissig Jahre. Und dann ruft mich jemand, und ich lasse den Ofen an." },
++		{ "ow_z_kauffrau_f1|jedi_f|human_merc", "Ysa Telgar", "Es war so freundlich. Verstehst du? Niemand hat uns geholt. Wir sind gegangen." },
++		{ "ow_z_dock_m1|human_merc", "Dorrin Kehl", "Hinter dem Filz bist du sicher. Das haben sie fuer die Wachen gebaut, nicht fuer uns." },
++		{ "ow_z_kauffrau_f2|jedi_f|human_merc", "Schwester Aleth", "Zaehl die Plaetze. Wir sind vier. Es sind fuenf. Der letzte wird jeden Tag geputzt." },
++	};
++	const float owt_stimme_az[4] = { 225, 135, 90, 45 }; // filled from the map: side i stands at 22.5 * i - 90
++
++	// what is new in a run and need not be saved
++	struct owts_t
++	{
++		int ruf_um = 0, ruf_ab = 0, ruf_bis = 0; // next warning; since when, until when it goes
++		int schlag_um = 0, zaehler = 0, naechster_um = 0, satz_um = 0, satz = 0;
++		bool warn = false, laut = false;
++		int licht = -1;
++	} owts;
++
++	// where the voice k has its place: innen where he kneels, vorn where one stands to open it
++	void OWTS_Ort(const int k, vec3_t innen, vec3_t vorn, float& yaw)
++	{
++		static const int seite[4] = { 14, 10, 8, 6 };
++		const float w = DEG2RAD(22.5f * static_cast<float>(seite[k])), c = cosf(w), s = sinf(w);
++		// side i of the choir lies at the angle 22.5 * i seen from its middle (0, 400)
++		VectorSet(innen, 672 * c, 400 + 672 * s, 32);
++		VectorSet(vorn, 560 * c, 400 + 560 * s, 24);
++		yaw = AngleNormalize360(22.5f * static_cast<float>(seite[k]) + 180.0f);
++	}
++
++	int OWTS_Offen()
++	{
++		int n = 0;
++		for (int k = 0; k < 4; k++)
++		{
++			n += owx.s.stimmen & 1 << k ? 1 : 0;
++		}
++		return n;
++	}
++
++	// ------------------------------------------------------------------ light
++	void OWTS_Stil(const int stil, const char* s)
++	{
++		OWX_Stil(stil, s, s, s);
++	}
++
++	void OWTS_Licht()
++	{
++		const bool still = owx.s.akt == XA_NACH || owx.s.akt == XA_ENDE || owx.s.akt == XA_HERR;
++		OWTS_Stil(32, owx.s.akt == XA_KAMPF ? owts.laut ? "e" : "k" : still ? "m" : owx.alarm ? "k" : owts.laut ? "l" : "z");
++		OWTS_Stil(33, owx.alarm && !still ? "zzzyvrmhdbaabdhmrvyz" : "a");
++		OWTS_Stil(34, still ? "a" : owts.laut ? "rtvxzzzxvtrtvxzzzxvt" : owts.warn ? "defghijklmnopqrstu" : "bcdcb");
++		OWTS_Stil(35, still ? "z" : "a");
++		for (int k = 0; k < 4; k++)
++		{
++			OWTS_Stil(36 + k, still ? "m" : owx.s.stimmen & 1 << k ? "a" : owts.laut ? "zyxzyxzz" : "moqsqo");
++		}
++		OWTS_Stil(40, still ? "a" : owx.s.platz ? "zzzyzzzx" : "a");
++		OWTS_Stil(41, still ? "z" : "a");
++	}
++
++	// ------------------------------------------------------------------ the call
++	bool OWTS_Laut()
++	{
++		return owx.tr && owts.laut;
++	}
++
++	// behind felt: a screen between him and the middle, or deep in one of the places
++	bool OWTS_Gedeckt(const vec3_t p)
++	{
++		static const float wand[6] = { 292.5f, 247.5f, 202.5f, 157.5f, 90.0f, 22.5f };
++		const float dx = p[0], dy = p[1] - 400.0f, r = sqrtf(dx * dx + dy * dy);
++		if (r > 612)
++		{
++			return true;
++		}
++		for (const float w : wand)
++		{
++			const float a = DEG2RAD(w), tief = dx * cosf(a) + dy * sinf(a), quer = -dx * sinf(a) + dy * cosf(a);
++			if (tief > 340 && fabsf(quer) < 82.0f * tief / 340.0f - 10.0f)
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
++	void OWTS_RufAn(gentity_t* pl)
++	{
++		owts.laut = true;
++		owts.warn = false;
++		owts.zaehler++;
++		owts.schlag_um = level.time + 350;
++		OWX_Licht();
++		OWX_Ton("sound/weapons/force/drain.mp3");
++		CGCam_Shake(owx.s.akt == XA_KAMPF ? 2.2f : 0.7f, 1400);
++		if (owx.s.akt == XA_KAMPF)
++		{
++			for (int i = OWTS_CHOR0; i < OWTS_CHOR0 + OWTS_CHOR; i++)
++			{
++				gentity_t* e = OWX_Lebt(owx.ent[i]);
++				if (e && owx.zustand[i] == XZ_KAMPF && OWX_Raum(e->currentOrigin) == XT_CHOR && !OWTS_Gedeckt(e->currentOrigin))
++				{
++					vec3_t ab = { e->currentOrigin[0], e->currentOrigin[1] - 400.0f, 0 };
++					VectorNormalize(ab);
++					ab[2] = 0.2f;
++					G_Knockdown(e, pl, ab, 190, qtrue);
++				}
++			}
++			return;
++		}
++		if (owts.zaehler == 1 && owx.s.akt <= XA_DRIN && !owx.s.lauf_ruf)
++		{
++			owx.s.lauf_ruf = 1;
++			owx.dirty = true;
++			OWX_Cp("^5Es ruft.^7\nSie halten sich die Ohren zu. Jetzt sieht dich niemand.");
++		}
++	}
++
++	void OWTS_RufAus()
++	{
++		owts.laut = false;
++		OWX_Licht();
++		for (int i = 0; i < OWX_N_WACHEN; i++)
++		{
++			gentity_t* e = OWX_Lebt(owx.ent[i]);
++			if (e && owx.zustand[i] != XZ_WEG && e->svFlags & SVF_ICARUS_FREEZE)
++			{
++				e->svFlags &= ~SVF_ICARUS_FREEZE;
++				e->client->ps.torsoAnimTimer = e->client->ps.legsAnimTimer = 0;
++				owx.geh_um[i] = 0;
++			}
++		}
++	}
++
++	void OWTS_Ruf(gentity_t* pl)
++	{
++		const bool kampf = owx.s.akt == XA_KAMPF;
++		if (owx.s.akt < XA_REIN || (owx.s.akt > XA_GRUND && !kampf))
++		{
++			if (owts.laut)
++			{
++				OWTS_RufAus();
++			}
++			return;
++		}
++		if (owts.laut)
++		{
++			if (level.time >= owts.ruf_bis)
++			{
++				OWTS_RufAus();
++				owts.ruf_um = level.time + (!kampf ? 9000 : owx.s.platz ? 4200 : 6800);
++				return;
++			}
++			if (kampf && level.time >= owts.schlag_um)
++			{
++				owts.schlag_um = level.time + 500;
++				if (!OWTS_Gedeckt(pl->currentOrigin) && !owx.tod_um)
++				{
++					int schaden = owx.s.ohren ? 6 : 10;
++					schaden = owx.s.pegel ? schaden * 6 / 10 : schaden;
++					G_Damage(pl, nullptr, nullptr, nullptr, pl->currentOrigin, schaden, DAMAGE_NO_KNOCKBACK | DAMAGE_NO_ARMOR, MOD_CRUSH);
++					pl->client->ps.forcePower = pl->client->ps.forcePower > 15 ? pl->client->ps.forcePower - 15 : 0;
++					CGCam_Shake(2.0f, 400);
++				}
++			}
++			return;
++		}
++		if (!owts.warn && level.time >= owts.ruf_um)
++		{
++			owts.warn = true;
++			owts.ruf_ab = level.time + (kampf ? 1700 : 1900);
++			OWX_Ton("sound/weapons/force/see.mp3");
++			OWX_Licht();
++		}
++		if (owts.warn && level.time >= owts.ruf_ab)
++		{
++			owts.ruf_bis = level.time + (kampf ? 2800 : 5200);
++			OWTS_RufAn(pl);
++		}
++	}
++
++	// a guard while it calls: hands on his ears. true = he does nothing else
++	bool OWTS_WacheTaub(const int i, gentity_t* e)
++	{
++		if (!OWTS_Laut())
++		{
++			return false;
++		}
++		const float v = owx.verdacht[i] - 0.02f;
++		owx.verdacht[i] = v < 0 ? 0 : v;
++		if (owx.zustand[i] == XZ_STUTZT || owx.zustand[i] == XZ_SUCHT)
++		{
++			owx.zustand[i] = XZ_RUHE;
++			owx.warte[i] = level.time + 1500;
++		}
++		OWX_Halten(e, PM_HasAnimation(e, BOTH_SONICPAIN_HOLD) ? BOTH_SONICPAIN_HOLD : BOTH_KNEES1);
++		return true;
++	}
++
++	bool OWTS_Verboten()
++	{
++		return owx.s.akt != XA_HERR && owx.s.akt != XA_NACH && owx.s.akt != XA_ENDE;
++	}
++
++	float OWTS_Sicht(const gentity_t* pl)
++	{
++		const int raum = OWX_Raum(pl->currentOrigin);
++		return raum == XT_SCHACHT ? 0.2f : raum == XT_BETTEN ? 0.6f : 1.0f;
++	}
++
++	// ------------------------------------------------------------------ doors
++	void OWTS_Tueren(const gentity_t* pl)
++	{
++		struct tuer_t { const char* name; float p[3], r; int art; }; // art 0 everybody, 1 only while it calls, 2 after the silence, 3 not any more once he is in the choir
++		static const tuer_t T[] = {
++			{ "x_ein", { 0, -1176, 24 }, 130, 0 }, { "x_kleid", { -136, -896, 24 }, 110, 0 }, { "x_hoer", { 136, -736, 24 }, 110, 0 },
++			{ "x_kreuz", { 0, -504, 24 }, 120, 0 }, { "x_betten", { -584, -392, 24 }, 120, 0 }, { "x_chor", { 0, -252, 24 }, 190, 1 },
++			{ "x_aus", { 660, 400, 24 }, 150, 2 }, { "x_heim", { 200, -1416, 24 }, 130, 2 },
++		};
++		static int naechst[std::size(T)];
++		const bool still = owx.s.akt == XA_NACH || owx.s.akt == XA_HERR || owx.s.akt == XA_ENDE;
++		for (int k = 0; k < static_cast<int>(std::size(T)); k++)
++		{
++			if (level.time < naechst[k] && naechst[k] < level.time + 5000)
++			{
++				continue;
++			}
++			bool auf = Distance(pl->currentOrigin, T[k].p) < T[k].r;
++			if (T[k].art == 1)
++			{
++				auf = auf && (still || (owts.laut && owx.s.akt < XA_KAMPF));
++			}
++			else if (T[k].art == 2)
++			{
++				auf = auf && still;
++			}
++			for (int i = 0; i < OWX_N_WACHEN && !auf && T[k].art != 2; i++)
++			{
++				const gentity_t* e = OWX_Lebt(owx.ent[i]);
++				auf = e && owx.zustand[i] != XZ_WEG && Distance(e->currentOrigin, T[k].p) < 120 &&
++					(T[k].art == 0 ? VectorLengthSquared(e->client->ps.velocity) > 100 : i >= OWTS_CHOR0 && i < OWTS_CHOR0 + OWTS_CHOR);
++			}
++			if (auf)
++			{
++				naechst[k] = level.time + 700;
++				gentity_t* d = OWX_Mover(T[k].name);
++				if (d && d->moverState != MOVER_1TO2)
++				{
++					GEntity_UseFunc(d, &g_entities[0], &g_entities[0]);
++				}
++			}
++		}
++	}
++
++	// ------------------------------------------------------------------ the four voices
++	void OWTS_StimmenSetzen()
++	{
++		for (int k = 0; k < 4; k++)
++		{
++			if (OWX_Lebt(owx.echo[k]))
++			{
++				continue;
++			}
++			vec3_t in, vor;
++			float yaw;
++			OWTS_Ort(k, in, vor, yaw);
++			gentity_t* e = OWX_Spawn(owt_stimmen[k].typen, in, yaw, va("owx_e%d", k), owt_stimmen[k].name);
++			owx.echo[k] = e ? e->s.number : -1;
++			if (e)
++			{
++				G_SetWeapon(e, WP_MELEE);
++				e->flags |= FL_UNDYING | FL_NOTARGET;
++				e->takedamage = qfalse;
++				if (!(owx.s.stimmen & 1 << k))
++				{
++					OWX_Halten(e, BOTH_KNEES1);
++				}
++			}
++		}
++	}
++
++	void OWTS_StimmeFrei(const int k)
++	{
++		owx.s.stimmen |= 1 << k;
++		owx.dirty = true;
++		OWX_FeldAus(va("x_stimme%d", k));
++		OWX_Licht();
++		OWX_Ton("sound/movers/sec_panel_pass.mp3");
++		if (gentity_t* e = OWX_Lebt(owx.echo[k]))
++		{
++			OWX_Halten(e, BOTH_STAND1);
++		}
++		OWX_Sagt(owt_stimmen[k].name, owt_stimmen[k].satz);
++		const int n = OWTS_Offen();
++		if (n < 4)
++		{
++			OWX_Cp(va("^5Der Ruf verliert eine Stimme.^7\nNoch %d.", 4 - n));
++			return;
++		}
++		owx.s.platz = 1;
++		owts.satz_um = level.time + 6500;
++		owts.satz = 0;
++		OWX_Licht();
++		OWX_Cp("^3Es hoert nicht auf.^7\nIm Osten geht ein fuenfter Platz an.");
++	}
++
++	void OWTS_ChorBeginn(gentity_t* pl)
++	{
++		owx.s.akt = XA_KAMPF;
++		owx.s.sicher = 3;
++		owx.alarm = owx.suche = false;
++		owx.dirty = true;
++		for (const int w : { 0, 1, 9 })
++		{
++			OWX_WelleWeg(w, true);
++		}
++		if (owts.laut)
++		{
++			OWTS_RufAus();
++		}
++		OWTS_StimmenSetzen();
++		OWX_Licht();
++		owts.warn = false;
++		owts.ruf_um = level.time + 11500;
++		owts.naechster_um = level.time + 16000;
++		level.dmState = DM_ACTION;
++		gi.SetConfigstring(CS_MUSIC, "kor2");
++		OWX_Kamera(0, -120, 90, -300, 20, 260, 0, 400, 330, 0, 400, 220, 8200);
++		const int w = OWS_GetWert("exil2_wahl");
++		OWX_Sagt("Lyra (Funk)", w == 1 ? "Das ist das Leuchtfeuer von Dantooine. Das, das du brennen liessest. Sie haben nur die Warnung herausgeschnitten: Vertraut keinem Ruf." :
++			w == 2 ? "So klang das Leuchtfeuer von Dantooine. Du hast es zerstoert, sie haben es nachgebaut. Ein Satz fehlt: Vertraut keinem Ruf." :
++			"Ich kenne das. So rief der Tempel, als ich klein war. Kommt heim. Sie haben es einfach nachgebaut.", 8200);
++		pl->client->ps.forcePower = pl->client->ps.forcePowerMax;
++	}
++
++	void OWTS_Stille(gentity_t* pl)
++	{
++		owx.s.akt = XA_NACH;
++		owx.s.sicher = 4;
++		owx.dirty = true;
++		if (owts.laut)
++		{
++			OWTS_RufAus();
++		}
++		owts.warn = false;
++		OWX_WelleWeg(2, true);
++		OWX_Licht();
++		OWX_Ton("sound/weapons/force/absorb.mp3");
++		CGCam_Shake(3.0f, 1800);
++		level.dmState = DM_EXPLORE;
++		gi.SetConfigstring(CS_MUSIC, "kor1");
++		owx.s.welle &= ~8;
++		OWX_Welle(3);
++		OWX_Kamera(-150, 60, 120, 260, 120, 150, 0, 400, 300, 560, 400, 90, 6500);
++		OWX_Sagt("Schwester Aleth", "Hoert ihr das? Nein. Genau. Niemand ruft mehr.", 6000);
++		pl->client->ps.forcePower = pl->client->ps.forcePowerMax;
++	}
++
++	// the freed ones wait in the lock
++	void OWTS_ZurSchleuse()
++	{
++		if (owx.s.lauf_heim)
++		{
++			return;
++		}
++		owx.s.lauf_heim = 1;
++		owx.dirty = true;
++		static const float platz[4][3] = { { -110, -1300, 24 }, { -120, -1390, 24 }, { 90, -1290, 24 }, { 40, -1250, 24 } };
++		for (int k = 0; k < 4; k++)
++		{
++			if (gentity_t* e = OWX_Lebt(owx.echo[k]))
++			{
++				vec3_t at;
++				VectorCopy(platz[k], at);
++				OW_MoveNpcTo(e, at);
++				e->svFlags &= ~SVF_ICARUS_FREEZE;
++				e->client->ps.torsoAnimTimer = e->client->ps.legsAnimTimer = 0;
++				const vec3_t tuer = { 180, -1416, 24 };
++				OWX_Dreh(e, tuer);
++			}
++		}
++	}
++
++	// ------------------------------------------------------------------ the choir, ten times a second
++	void OWTS_Chor(gentity_t* pl)
++	{
++		level.dmState = DM_ACTION;
++		OWTS_StimmenSetzen();
++		for (int k = 0; k < 4; k++)
++		{
++			if (gentity_t* e = OWX_Lebt(owx.echo[k]))
++			{
++				OWX_Halten(e, owx.s.stimmen & 1 << k ? BOTH_STAND1 : BOTH_KNEES1);
++			}
++		}
++		int da = 0, naechster = -1;
++		for (int i = OWTS_CHOR0; i < OWTS_CHOR0 + OWTS_CHOR; i++)
++		{
++			if (gentity_t* e = OWX_Lebt(owx.ent[i]))
++			{
++				da++;
++				if (owx.zustand[i] != XZ_KAMPF)
++				{
++					OWX_Kampf(i);
++				}
++				else if (!e->enemy)
++				{
++					G_SetEnemy(e, pl);
++				}
++				// one who does not see him does not stand about: he goes where he is
++				if (OWX_Raum(e->currentOrigin) != XT_CHOR || !OWX_Sieht(e, pl))
++				{
++					OWX_Geh(i, e, pl->currentOrigin, true);
++				}
++			}
++			else if (owx.ent[i] >= 0)
++			{
++				owx.ent[i] = -1;
++				owx.zustand[i] = XZ_WEG;
++				owx.s.getoetet++;
++				owx.s.chor++;
++				owx.dirty = true;
++				owts.naechster_um = level.time + 5500;
++			}
++			else if (naechster < 0)
++			{
++				naechster = i;
++			}
++		}
++		// one after the other through the south door, and never more than there are left in the table
++		const int schwer = g_spskill ? g_spskill->integer : 1;
++		if (da < (schwer >= 2 ? 2 : 1) && naechster >= 0 && owx.s.chor + da < OWTS_CHOR && level.time > owts.naechster_um)
++		{
++			owts.naechster_um = level.time + 9000;
++			OWX_WacheSetzen(naechster);
++			OWX_Kampf(naechster);
++		}
++		if (owx.s.platz && owts.satz_um && level.time > owts.satz_um && level.time > owx.stimme_bis)
++		{
++			const int w = OWS_GetWert("exil2_wahl");
++			const char* const satz[3] = {
++				w == 1 ? "Der fuenfte Platz. Da steht kein Name. Da steht: Der, der das Feuer brennen liess." :
++					w == 2 ? "Der fuenfte Platz. Da steht kein Name. Da steht: Der, der das Feuer geloescht hat." :
++					"Der fuenfte Platz. Da steht kein Name. Da steht: Der, der nicht gekommen ist.",
++				"Sie haben auf dich gewartet. Die ganze Zeit. Er war fuer dich.",
++				"Am Schacht, unter der Glocke. Da ist das Pult. Mach es aus. Bitte.",
++			};
++			OWX_Sagt("Lyra (Funk)", satz[owts.satz]);
++			owts.satz_um = owts.satz < 2 ? level.time + 7500 : 0;
++			owts.satz++;
++		}
++	}
++
++	// ------------------------------------------------------------------ after it: nobody fights any more
++	void OWTS_Nach(gentity_t* pl)
++	{
++		const int raum = OWX_Raum(pl->currentOrigin);
++		for (int i = OWTS_CHOR0 + OWTS_CHOR; i < OWX_N_POSTEN; i++)
++		{
++			gentity_t* e = OWX_Lebt(owx.ent[i]);
++			if (!e)
++			{
++				if (owx.ent[i] >= 0)
++				{
++					owx.ent[i] = -1;
++					owx.s.getoetet++;
++				}
++				continue;
++			}
++			OWX_Halten(e, BOTH_STAND1);
++			OWX_Dreh(e, pl->currentOrigin);
++			if (e->client->ps.weapon != WP_MELEE)
++			{
++				G_SetWeapon(e, WP_MELEE);
++			}
++			if (Distance(e->currentOrigin, pl->currentOrigin) < 300 && !(owx.gezeigt & 4))
++			{
++				owx.gezeigt |= 4;
++				OWX_Sagt("Stille Wache", "Nicht schiessen. Ich habe seit vier Monaten nichts gehoert ausser dem. Gehen Sie. Ich habe Sie nicht gesehen.", 6500);
++			}
++		}
++		if (raum == XT_HEIM)
++		{
++			OWTS_ZurSchleuse();
++		}
++		if (raum == XT_SCHLEUSE && !(owx.gezeigt & 8))
++		{
++			owx.gezeigt |= 8;
++			OWX_Sagt("Ysa Telgar", "Elf Paar Schuhe standen da. Wir haben jeder eins genommen. Der Rest gehoert denen, die schon weg sind.", 6500);
++		}
++	}
++
++	// ------------------------------------------------------------------ what stands in front of him
++	bool OWTS_PunktGilt(const int id, char* text, const int gr)
++	{
++		const bool vor = owx.s.akt >= XA_REIN && owx.s.akt <= XA_GRUND, herr = owx.s.akt == XA_HERR;
++		if (id >= XU_STIMME0 && id < XU_STIMME0 + 4)
++		{
++			const int k = id - XU_STIMME0;
++			if (owx.s.akt != XA_KAMPF || owx.s.stimmen & 1 << k)
++			{
++				return false;
++			}
++			Q_strncpyz(text, va("%s losmachen", owt_stimmen[k].name), gr);
++			return true;
++		}
++		switch (id)
++		{
++		case XU_SCHIFF:
++			Q_strncpyz(text, owx.s.akt == XA_NACH ? "Alle an Bord bringen" : herr ? "Abfliegen" : "Abbrechen und abfliegen", gr);
++			return owx.s.akt != XA_ENDE && owx.s.akt != XA_KAMPF;
++		case XU_SCHUHE:
++			return (vor || herr) && !owx.s.schuhe;
++		case XU_OHREN:
++			return vor && !owx.s.ohren;
++		case XU_BRETT:
++			return (vor || herr) && !owx.s.brett;
++		case XU_NAMEN:
++			return (vor || herr) && !owx.s.namen;
++		case XU_KRISTALL:
++			return !owx.s.kristall && !OWS_GetWert("trakt_kristall");
++		case XU_AUS:
++			if (owx.s.akt != XA_KAMPF)
++			{
++				return false;
++			}
++			if (!owx.s.platz)
++			{
++				Q_strncpyz(text, "Gesperrt: vier Stimmen halten den Ruf", gr);
++			}
++			return true;
++		default:
++			return false;
++		}
++	}
++
++	void OWTS_Ende()
++	{
++		if (owx.s.lohn)
++		{
++			return;
++		}
++		owx.s.lohn = 1;
++		owx.s.akt = XA_ENDE;
++		owx.karte_seit = level.time;
++		owx.alarm = false;
++		owx.dirty = true;
++		const int lauf = OWS_GetWert("trakt_laeufe");
++		const int geld = (1600 + (owx.s.alarme == 0 ? 750 : 0)) / (lauf ? 3 : 1);
++		OWS_PutWert("trakt_laeufe", lauf + 1);
++		OWS_PutWert("trakt_fertig", 1);
++		OWS_PutWert("trakt_neu", 1);
++		gi.cvar_set("ow_credits", va("%d", gi.cvar("ow_credits", "0", CVAR_ARCHIVE)->integer + geld));
++		if (!lauf)
++		{
++			OW_RufWortAdd("jedi", 10);
++			OW_RufWortAdd("rebellen", 10);
++			OW_RufWortAdd("imperium", -12);
++		}
++		OWX_Titel(owx.s.alarme == 0 && owx.s.getoetet == 0 ? "STILLE" : owx.s.alarme == 0 ? "LEISE SCHRITTE" : owx.s.getoetet >= 12 ? "STURM" : "DIE ANTWORT");
++		OWX_Ton("sound/interface/secret_area.wav");
++		if (OWQ_Check("rm_pfad2", "3")) // the quest that sent him here
++		{
++			OWQ_Command("rm_pfad2", "weiter", "");
++		}
++	}
++
++	void OWTS_Tun(gentity_t* pl, const int id)
++	{
++		if (id >= XU_STIMME0 && id < XU_STIMME0 + 4)
++		{
++			OWTS_StimmeFrei(id - XU_STIMME0);
++			return;
++		}
++		switch (id)
++		{
++		case XU_SCHIFF:
++			if (owx.s.akt == XA_NACH)
++			{
++				OWTS_Ende();
++				return;
++			}
++			OWX_Abflug();
++			break;
++		case XU_SCHUHE:
++			owx.s.schuhe = 1;
++			OWX_Kamera(-560, -760, 60, -260, -760, 50, -560, -656, 16, -260, -656, 16, 5200);
++			OWX_Sagt("Du", "Elf Paar Schuhe. Geputzt, nach Groesse sortiert. Kein Kampf, keine Schramme. Wer hier hereinkam, hat sie selbst ausgezogen.", 6500);
++			break;
++		case XU_OHREN:
++			owx.s.ohren = 1;
++			OWX_Ton("sound/weapons/key_pkup.wav");
++			OWX_Cp("^2Ohrenschutz der Wachen.^7\nDer Ruf trifft dich weniger hart.");
++			break;
++		case XU_BRETT:
++			owx.s.brett = 1;
++			OWX_Ton("sound/movers/camera_on.mp3");
++			OWX_Sagt("Zaehlwerk", "Gerufen: 4119 Mal. Gekommen: 19. Wieder gegangen: 0. Heute erwartet: 1.", 6500);
++			break;
++		case XU_NAMEN:
++			owx.s.namen = 1;
++			OWX_Sagt("Du", "Marn. Ysa. Dorrin. Aleth. Ueber den anderen Betten hat jemand die Namen abgeschraubt. Die Decken sind glatt gestrichen.", 6500);
++			break;
++		case XU_KRISTALL:
++			owx.s.kristall = 1;
++			OWS_PutWert("trakt_kristall", 1);
++			OWS_AddDing("Kyberkristall", 1);
++			OWX_Ton("sound/weapons/key_pkup.wav");
++			OWX_Cp("Ein Kyberkristall hinter dem letzten Bett.\nJemand hat ihn dem Ruf nicht gegeben.");
++			break;
++		case XU_AUS:
++			if (!owx.s.platz)
++			{
++				OWX_Ton("sound/movers/sec_panel_fail.mp3");
++				return;
++			}
++			OWTS_Stille(pl);
++			break;
++		default:
++			break;
++		}
++	}
++
++	// ------------------------------------------------------------------ falls, death, savegames
++	void OWTS_Falle(gentity_t* pl)
++	{
++		const vec3_t& p = pl->currentOrigin;
++		if (pl->client->ps.groundEntityNum != ENTITYNUM_NONE && p[2] > -10 && p[2] < 60 && !owx.kam_ms)
++		{
++			VectorCopy(p, owx.fest_pos);
++		}
++		if (p[2] < -70 && !owx.tod_um)
++		{
++			vec3_t at, ang = { 0, pl->client->ps.viewangles[YAW], 0 }, weg = { owx.fest_pos[0], owx.fest_pos[1] - 400.0f, 0 };
++			VectorCopy(owx.fest_pos, at);
++			VectorNormalize(weg);
++			at[0] += weg[0] * 40;
++			at[1] += weg[1] * 40;
++			at[2] += 4;
++			TeleportPlayer(pl, at, ang);
++			OWX_Ton("sound/weapons/force/pull.wav");
++			OWX_Cp("Der Schall aus dem Schacht wirft dich zurueck.");
++		}
++	}
++
++	void OWTS_Zurueck()
++	{
++		if (owts.laut)
++		{
++			OWTS_RufAus();
++		}
++		owts.warn = false;
++		owts.ruf_um = level.time + 7000;
++		if (owx.s.akt == XA_KAMPF)
++		{
++			for (int i = OWTS_CHOR0; i < OWTS_CHOR0 + OWTS_CHOR; i++) // he comes in again through the door, after a while
++			{
++				if (OWX_Lebt(owx.ent[i]))
++				{
++					OWX_Weg(owx.ent[i]);
++				}
++				owx.ent[i] = -1;
++				owx.zustand[i] = XZ_WEG;
++			}
++			owts.naechster_um = level.time + 9000;
++		}
++	}
++
++	void OWTS_Bereit()
++	{
++		owts = owts_t();
++		owts.ruf_um = level.time + 7000;
++		owts.naechster_um = level.time + 6000;
++		owts.satz_um = owx.s.platz ? level.time + 5000 : 0;
++		if (owx.s.akt == XA_NACH)
++		{
++			owx.gezeigt |= 2;
++		}
++	}
++
++	void OWTS_Anflug(gentity_t* pl)
++	{
++		owx.s.zeit = level.time / 1000;
++		owx.dirty = true;
++		if (pl->client->ps.weapon == WP_SABER)
++		{
++			pl->client->ps.SaberDeactivate();
++		}
++		if (gi.cvar("ow_aera", "1", CVAR_ARCHIVE)->integer == 1)
++		{
++			gi.cvar_set("ow_aera", "2");
++		}
++		const bool noch = gi.cvar("ow_trakt_erinnern", "0", CVAR_ARCHIVE)->integer;
++		gi.cvar_set("ow_trakt_erinnern", "0");
++		if (OWS_GetWert("trakt_fertig") && !noch)
++		{
++			owx.s.akt = XA_HERR;
++			for (int k = 0; k < 4; k++)
++			{
++				OWX_FeldAus(va("x_stimme%d", k));
++			}
++			OWX_Licht();
++			OWX_Sagt("Trakt Sieben", "Die Tueren stehen offen. In der Kleiderkammer fehlen vier Paar Schuhe. Sonst hat niemand etwas angeruehrt.", 6500);
++			return;
++		}
++		owx.s.akt = XA_REIN;
++		OWX_Welle(0);
++		OWX_Licht();
++		owts.ruf_um = level.time + 14000;
++		OWX_Kamera(130, -1530, 150, 60, -1470, 110, -300, -1420, 110, 0, -1200, 80, 8000);
++		static const char* const an[4] = {
++			"Station am Schlund, Ostseite. Dieser Trakt steht in keinem Plan. An der Tuer haengt ein Schild: Ab hier wird geschwiegen.",
++			"Die Station ist fort. Dieser Trakt nicht. Er treibt allein vor dem schwarzen Loch, und in den Fenstern brennt Licht.",
++			"Das Auge ist leer, die Station halb verlassen. Nur hier wird noch gearbeitet. An der Tuer steht: Ab hier wird geschwiegen.",
++			"Deine Station. Und ein Fluegel, von dem dir niemand erzaehlt hat. An der Tuer steht: Ab hier wird geschwiegen.",
++		};
++		OWX_Sagt(noch ? "Erinnerung" : "Trakt Sieben", noch ? "Du schliesst die Augen, und es ruft noch einmal. Diesmal weisst du, wer da ruft." : an[OWS_GetWert("stern_auge") & 3], 8000);
++	}
++
++	// ------------------------------------------------------------------ acts, ten times a second
++	void OWTS_Akt(gentity_t* pl)
++	{
++		const int raum = OWX_Raum(pl->currentOrigin);
++		const float y = pl->currentOrigin[1];
++		if (owx.s.akt == XA_REIN && raum != XT_SCHLEUSE)
++		{
++			owx.s.akt = XA_DRIN;
++			owx.s.sicher = 1;
++			owx.dirty = true;
++			if (!owts.zaehler)
++			{
++				owts.ruf_um = level.time + 2500;
++				OWX_Sagt("Lyra (Funk)", "Der Boden schluckt deine Schritte. Meine Stimme hoerst nur du. Wenn es ruft, bleib nicht stehen.", 5500);
++			}
++		}
++		if (owx.s.akt == XA_DRIN && y > -1010)
++		{
++			OWX_Welle(1);
++		}
++		if (owx.s.akt == XA_DRIN && raum == XT_KREUZ && !(owx.gezeigt & 1))
++		{
++			owx.gezeigt |= 1;
++			owx.s.sicher = 2;
++			owx.dirty = true;
++			OWX_WelleWeg(0, false);
++			if (!owx.alarm)
++			{
++				OWX_Kamera(-250, -430, 150, 0, -455, 90, 0, -304, 110, 0, -304, 180, 5200);
++				OWX_Sagt("Lyra (Funk)", "Kein Griff, kein Schloss. Schau auf die Hoerner. Das Tor geht nur auf, solange es ruft.", 5500);
++			}
++		}
++		if ((owx.s.akt == XA_DRIN || owx.s.akt == XA_REIN) && raum == XT_CHOR && y > -165)
++		{
++			OWTS_ChorBeginn(pl);
++			return;
++		}
++		if (owx.s.akt == XA_KAMPF)
++		{
++			OWTS_Chor(pl);
++		}
++		else if (owx.s.akt == XA_NACH)
++		{
++			OWTS_Nach(pl);
++		}
++	}
++
++	const char* OWTS_DialogName(const int ent)
++	{
++		if (owx.s.akt > XA_GRUND || owx.ent[2] != ent || owx.zustand[2] == XZ_WEG)
++		{
++			return nullptr;
++		}
++		owx.reden = 2;
++		return "trakt_fenk";
++	}
++
++	bool OWTS_Marker(vec3_t pos, const char*& text)
++	{
++		switch (owx.s.akt)
++		{
++		case XA_REIN:
++			VectorSet(pos, 0, -1176, 50);
++			text = "Geh in den stillen Gang.";
++			return true;
++		case XA_DRIN:
++			VectorSet(pos, 0, -304, 70);
++			text = !(owx.gezeigt & 1) ? "Geh, wenn es ruft. Versteck dich, wenn es still ist." :
++				"Das Tor oeffnet sich nur, solange es ruft. Die Raeume am Gang koennen helfen.";
++			return true;
++		case XA_KAMPF:
++			if (owx.s.platz)
++			{
++				VectorSet(pos, 0, 196, 50);
++				text = "Schalte den Ruf am Pult ab. Stell dich vorher hinter Filz.";
++				return true;
++			}
++			for (int k = 0; k < 4; k++)
++			{
++				if (!(owx.s.stimmen & 1 << k))
++				{
++					vec3_t in;
++					float yaw;
++					OWTS_Ort(k, in, pos, yaw);
++					pos[2] += 40;
++					text = "Mach die vier Stimmen los. Wenn es ruft: hinter eine Filzwand.";
++					return true;
++				}
++			}
++			return false;
++		case XA_NACH:
++			if (OWX_Raum(g_entities[0].currentOrigin) == XT_CHOR)
++			{
++				VectorSet(pos, 660, 400, 50);
++			}
++			else
++			{
++				VectorSet(pos, 0, -1500, 50);
++			}
++			text = "Bring alle zum Schiff.";
++			return true;
++		default:
++			return false;
++		}
++	}
++
++	void OWTS_Hud(owx_hud_t& h)
++	{
++		h.tr = true;
++		if (owx.s.akt >= XA_REIN && owx.s.akt <= XA_KAMPF && owx.s.akt != XA_ENDE)
++		{
++			h.ruf_art = owts.laut ? 2 : owts.warn ? 1 : 0;
++			const float rest = static_cast<float>(owts.laut ? owts.ruf_bis - level.time : owts.warn ? owts.ruf_ab - level.time : owts.ruf_um - level.time);
++			h.ruf = owts.laut ? rest / (owx.s.akt == XA_KAMPF ? 2800.0f : 5200.0f) : owts.warn ? 1.0f - rest / 1900.0f : 0.0f;
++			h.ruf_sicher = owx.s.akt == XA_KAMPF && OWTS_Gedeckt(g_entities[0].currentOrigin);
++		}
++		if (owx.s.akt == XA_KAMPF)
++		{
++			h.stimmen = owx.s.stimmen | 16;
++		}
++		h.befreit = OWTS_Offen();
++		h.gefangene = 4;
++		h.ende[0] = "Marn, Ysa, Dorrin und Aleth sind frei.";
++		h.ende[1] = "Der Ruf ist verstummt.";
++		h.ende[2] = "Der fuenfte Platz bleibt leer.";
++	}
++
++	// ------------------------------------------------------------------ the other maps
++	void OWTS_MapInit()
++	{
++		gi.cvar("ow_trakt_erinnern", "0", CVAR_ARCHIVE);
++		owts = owts_t();
++		if (!owx.hier && gi.FS_ReadFile("maps/" OWTS_KARTE ".bsp", nullptr) > 0)
++		{
++			gi.cvar_set("ow_stern_von", level.mapname);
++		}
++	}
++
++	void OWTS_Neues(const gentity_t* pl)
++	{
++		if (!OWS_GetWert("trakt_neu") || OW_DialogOffen() || OWZ_Laeuft() || pl->enemy)
++		{
++			return;
++		}
++		OWS_PutWert("trakt_neu", 0);
++		OW_Holonetz("HOLONETZ: Auf mehreren Welten berichten Leute, ein Traum habe aufgehoert. Sie koennen nicht sagen, welcher. Sie schlafen wieder.");
++	}
++
++	bool OWTS_Konsole(const char* cmd)
++	{
++		if (Q_stricmp(cmd, "ow_trakt"))
++		{
++			return false;
++		}
++		const char* a = gi.argc() > 1 ? gi.argv(1) : "";
++		gentity_t* pl = &g_entities[0];
++		if (!owx.tr || !owx.hier)
++		{
++			OWF_Reise(OWTS_KARTE);
++		}
++		else if (!Q_stricmp(a, "chor"))
++		{
++			owx.s.akt = XA_DRIN;
++			vec3_t at = { 0, -130, 24 }, ang = { 0, 90, 0 };
++			TeleportPlayer(pl, at, ang);
++		}
++		else if (!Q_stricmp(a, "stimme"))
++		{
++			OWTS_StimmeFrei(atoi(gi.argv(2)) & 3);
++		}
++		else if (!Q_stricmp(a, "ruf"))
++		{
++			owts.ruf_um = level.time;
++		}
++		else
++		{
++			gi.Printf("[Trakt] Akt %d Raum %d Stimmen %d Platz %d Ruf %d Zaehler %d Ohren %d Pegel %d Alarme %d getoetet %d betaeubt %d Chor %d gedeckt %d Leben %d sicher %d\n",
++				owx.s.akt, OWX_Raum(pl->currentOrigin), owx.s.stimmen, owx.s.platz, owts.laut ? 2 : owts.warn ? 1 : 0, owts.zaehler, owx.s.ohren, owx.s.pegel,
++				owx.s.alarme, owx.s.getoetet, owx.s.betaeubt, owx.s.chor, OWTS_Gedeckt(pl->currentOrigin), pl->health, owx.s.sicher);
++		}
++		return true;
++	}
++}
++
++// "braucht trakt WORT": 1 yes, 0 no
++int OWTS_Check(const char* w)
++{
++	if (!Q_stricmp(w, "karte"))
++	{
++		return gi.FS_ReadFile("maps/" OWTS_KARTE ".bsp", nullptr) > 0 && !owx.hier ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "war"))
++	{
++		return OWS_GetWert("trakt_fertig") ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "trick"))
++	{
++		return g_entities[0].client && g_entities[0].client->ps.forcePowerLevel[FP_TELEPATHY] > 0 ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "schuhe"))
++	{
++		return owx.s.schuhe ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "namen"))
++	{
++		return owx.s.namen ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "leise")) // he has not given it yet
++	{
++		return owx.s.pegel ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "ohren"))
++	{
++		return owx.s.ohren ? 1 : 0;
++	}
++	return 0;
++}
++
++// "trakt WORT" in a dialogue
++void OWTS_Befehl(const char* w, const int npc)
++{
++	(void)npc;
++	if (!Q_stricmp(w, "reise") || !Q_stricmp(w, "erinnern"))
++	{
++		gi.cvar_set("ow_trakt_erinnern", !Q_stricmp(w, "erinnern") ? "1" : "0");
++		OWF_Reise(OWTS_KARTE);
++		return;
++	}
++	if (!owx.tr || !owx.hier)
++	{
++		return;
++	}
++	owx.dirty = true;
++	if (!Q_stricmp(w, "pegel"))
++	{
++		owx.s.pegel = 1;
++		OWX_Ton("sound/movers/sec_panel_pass.mp3");
++		OWX_Cp("^2Der Regler steht auf der Haelfte.^7\nIm Chor trifft dich der Ruf weniger hart.");
++	}
++	else if (!Q_stricmp(w, "daempfer"))
++	{
++		owx.s.ohren = 1;
++		OWX_Ton("sound/weapons/key_pkup.wav");
++	}
++	else if (!Q_stricmp(w, "still"))
++	{
++		owx.s.still = 1;
++		OWX_Cp("^2Der stille Alarm ist abgeklemmt.^7\nVerstaerkung kommt keine mehr.");
++	}
++	else if (!Q_stricmp(w, "alarm"))
++	{
++		OWX_Alarm("Der Tonmeister drueckt einen Knopf. Es macht kein Geraeusch.");
 +	}
 +}
 diff --git a/code/game/g_openworld_triumph.inc b/code/game/g_openworld_triumph.inc
