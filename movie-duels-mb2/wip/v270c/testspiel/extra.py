@@ -1,0 +1,7 @@
+p='code/game/g_openworld_dialog.cpp';s=open(p).read()
+s=s.replace('gi.Printf("[T]   %d %s [%s]%s\\n", i, OWD_A(owd_vis[i]).text,','char tx[400]; OWB_Expand(OWD_A(owd_vis[i]).text, tx, sizeof tx, owd_npc); gi.Printf("[T]   %d %s [%s]%s\\n", i, tx,')
+s=s.replace('for (int i = 0; owd_active && i < owd_nvis; i++) if (Q_stristr(OWD_A(owd_vis[i]).text, knoten))','for (int i = 0; owd_active && i < owd_nvis; i++) if (char tx[400]; OWB_Expand(OWD_A(owd_vis[i]).text, tx, sizeof tx, owd_npc), Q_stristr(tx, knoten))')
+open(p,'w').write(s)
+p='code/game/g_openworld_wege.inc';s=open(p).read()
+s=s.replace('for (const char* t : { "officer",','if (g_entities[npc].inuse) return true;\n\tfor (const char* t : { "officer",',1)
+open(p,'w').write(s)
