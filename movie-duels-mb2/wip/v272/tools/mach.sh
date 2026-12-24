@@ -8,4 +8,4 @@ for v in openworld shaders models gfx effects textures sound music maps; do [ -d
 cp -r /tmp/paket72/. /tmp/pk/
 python3 $W/tools/packen.py $A /tmp/neu.pk3 | grep -v "^neu\|^dazu"
 cd /tmp/pk/openworld && python3 $W/tools/check72.py /mnt/project-files/spieldateien/openworld/dialoge.txt /mnt/project-files/spieldateien/openworld/quests.txt 2>&1 | grep -v "x_tanz\|x_band\|z_bith\|z_band" | tail -${N:-20} | cut -c1-300
-CODE=/home/user/md/code/game/ python3 -I $W/../v270c/tools/checkwege.py | tail -5
+CODE=${CODE:-/home/user/work/ow2/code/game/} python3 -I $W/../v270c/tools/checkwege.py | tail -5
