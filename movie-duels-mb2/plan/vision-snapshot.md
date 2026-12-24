@@ -114,3 +114,10 @@ Nur angehaengt, nichts oben geaendert. Plan, noch nicht gebaut.
 - Kreislauf: Eine Nachricht bringt ein Gerücht, das Gerücht ein Ziel, das Ziel einen Gefangenen, und der sitzt danach in deinem Schiff und redet.
 - Höchstens eine Sache je Flug, höchstens ein Gefangener, höchstens eine Legende.
 - Nächstes: v2.66b (Bars, Cantinas und Läden beleben), dann v2.67 Klinge und Erbe. Joels neue Notiz hat Vorrang.
+
+## STAND 24.12. v2.68 Deine Crew
+- Vision: Deine Leute sind keine Leibwächter. Sie haben eine Meinung, einen Preis und eine Grenze.
+- Nar Shaddaa bei Nacht: dreckig, bunt, charmant. Das Licht führt, das Casino verführt, und oben auf dem Dach wird es ernst.
+- Das Schiff lebt: Bei jedem Besuch ist Ila woanders, und manchmal schläft sie einfach.
+- Wer in der Welt wichtig ist, bleibt dort auch nach seiner Geschichte stehen (Palpatine).
+- Nächstes: v2.69 Dienst (Imperium und ISB).
