@@ -18,7 +18,8 @@ isb4_satz, isb4_pelk, isb5_wahl, isb6_wahl, isb7_bote, isb7_wahl, isb8_fest, isb
 ## Im Testspiel gelaufen
 Schlacht cwtp Angriff mit Anführer und Urteil, rm_sturm4 von der Schlacht bis zum Ende, Epiloge aller ISB-Missionen und Sturmtruppen 1, 3, 4, Dialogbox mit Verhör, Tank in wbsc.
 Auch gelaufen: Gespräch nach der Erholung (er_danach), Ende von sturm2 und das dritte Ende von ISB 8, erste Station von sturm1.
-Nicht gelaufen: Verteidigung bis zum letzten Abschnitt, die übrigen Stationen der neuen Missionen.
+Verteidigung cwtp bis zum Sieg (Abschnitt 3 direkt gestartet).
+Nicht gelaufen: die übrigen Stationen der neuen Missionen.
 
 ## Fallen
 Typenlisten in front.txt mit Komma, der Code wandelt sie in `|` um. Texte: Sprecher nie doppelt nennen, die Box zeigt den Namen.

@@ -121,3 +121,10 @@ Nur angehaengt, nichts oben geaendert. Plan, noch nicht gebaut.
 - Das Schiff lebt: Bei jedem Besuch ist Ila woanders, und manchmal schläft sie einfach.
 - Wer in der Welt wichtig ist, bleibt dort auch nach seiner Geschichte stehen (Palpatine).
 - Nächstes: v2.69 Dienst (Imperium und ISB).
+
+## STAND 24.12. v2.70 Akte Nachbar
+- Vision: Das Imperium ist kein Monster, sondern ein Haus voller Leute, die ihre Arbeit gut machen. Das ist das Unheimliche.
+- Jede Entscheidung liegt später wieder auf dem Tisch. Wer spielt, soll sich an seine eigenen Worte erinnern.
+- Schlachten: drei Abschnitte, jeder Raum macht etwas anderes, am Ende steht ein Mensch und kein Balken.
+- Niemand aus dem eigenen Hub ist für immer weg. Er liegt im Tank, kommt zurück und erinnert sich.
+- Nächstes: Brücke vom Exil zur Rebellion, dann v2.71 Der Funke.
