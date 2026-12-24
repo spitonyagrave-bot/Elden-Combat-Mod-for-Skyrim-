@@ -59,11 +59,16 @@ for o in roh:
     regie=[umlaut.satz(x).strip(' .') for x in re.findall(r'\(([^)]*)\)',t)]
     sp=re.sub(r'\s+',' ',re.sub(r'\([^)]*\)','',t)).strip()
     if not re.search('[A-Za-z]',sp): weg.append((t,'nur Regie, nichts zu sprechen')); continue
+    roh_sp=sp
+    gross=[g for g in re.findall(r'[A-Z]{2,}',sp) if g not in('BX','HA')]     # GROSS wuerde ein Sprachprogramm buchstabieren
+    NOM=('KAFFEE','MINUTEN','GELD','MENSCHEN')
+    sp=re.sub(r'[A-Z]{2,}',lambda m:m[0] if m[0]=='BX' else m[0].capitalize() if m[0] in NOM+('HA',) or m.start()==0 or sp[:m.start()].rstrip()[-1:] in '.!?' else m[0].lower(),sp)
     n=[]
     for a,b in notiz:
-        if sp.startswith(a) or t.startswith(a): n.append(b); benutzt.add(a); break
+        if roh_sp.startswith(a) or t.startswith(a): n.append(b); benutzt.add(a); break
     if s=='ilad': n.insert(0,'dunkle Ila: kalt, stolz')
     n+=[('kurze Pause' if r.lower()=='pause' else 'Regie: '+r) for r in regie]
+    if gross: n.append('laut oder stark betont: '+umlaut.satz(' '.join(gross)).lower())
     if p=='gedanke' and not n: n.append('nach innen gesprochen, leise')
     z.append(dict(pk=pk,v=v,t=t,sp=umlaut.satz(sp).replace('BX-41','BX einundvierzig').replace('212.','Zweihundertzwölfte').replace('1313','dreizehn-dreizehn'),art=art,n='; '.join(n)))
 # doppelte Saetze einmal, dann die Frauenfassung
