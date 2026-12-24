@@ -10,19 +10,19 @@ def galerie(x0, y0, x1, y1, z, kanten, licht='warm'):
     for p, q in kanten: gelaender(b, (*p, z), (*q, z), 42, 'm_rohr'); 
     m = ((x0 + x1) / 2, (y0 + y1) / 2); lang = y1 - y0 > x1 - x0
     for t in np.arange((y0 if lang else x0) + 110, (y1 if lang else x1) - 60, 300): p = (m[0], t) if lang else (t, m[1]); lampe(b, (p[0] - (0 if lang else 34), p[1] - (34 if lang else 0), z - 15), (p[0] + (0 if lang else 34), p[1] + (34 if lang else 0), z - 15), 'l_' + licht, 5, 4); b.licht((p[0], p[1], z - 50), 230, N[licht])
-galerie(-720, -800, -560, 900, G1, [((-562, -640), (-562, 250)), ((-562, 370), (-562, 896))]); galerie(560, -800, 720, 900, G1, [((562, 370), (562, 896)), ((562, -250), (562, 250)), ((562, -640), (562, -370))], 'kalt')
+galerie(-720, -800, -560, 900, G1, [((-562, -640), (-562, 250)), ((-562, 370), (-562, 440)), ((-562, 532), (-562, 896))]); galerie(560, -800, 720, 900, G1, [((562, 370), (562, 896)), ((562, -370), (562, 250)), ((562, -640), (562, -470))], 'kalt')
 galerie(-560, -800, 560, -640, G1, [((-558, -642), (558, -642))]); galerie(-560, 250, 560, 370, G1, [((-560, 252), (560, 252)), ((560, 368), (-560, 368))], 'kalt')
 galerie(-720, -800, -590, 700, G2, [((-592, -800), (-592, 700)), ((-592, 698), (-718, 698))], 'warm'); galerie(610, -800, 720, 500, G2, [((612, -800), (612, 500)), ((612, 498), (718, 498))], 'kalt')
-b.treppe(-560, -640 + 0, -470, -640, 0, 0, 1, 'x_caulk') if False else None
-b.treppe(562, -640, 652, -640, 0, 0, 1, 'x_caulk') if False else None
 # Treppen: im Suedwesten an der Suedwand hinauf nach Westen, im Osten entlang der Galerie
-b.treppe(-560, -790, -200, -700, 0, G1, 15, 'm_dunkel', 'w') if False else None
 b.gruppe = 'treppen'
-b.treppe(470, -370, 556, -20, 0, G1, 15, 'm_dunkel', 's'); gelaender(b, (468, -20, 14), (468, -366, G1), 40, 'm_rohr'); b.box(464, -372, 0, 470, -20, G1 + 40, 'x_clip'); b.box(470, -396, G1 - 14, 562, -370, G1, 'm_dunkel', o='f_gitter'); gelaender(b, (470, -394, G1), (560, -394, G1), 40, 'm_rohr'); gelaender(b, (470, -394, G1), (470, -372, G1), 40, 'm_rohr')
-b.treppe(-556, 400 + 50, -470, 800, 0, G1, 15, 'm_dunkel', 's') if False else b.treppe(-558, 420, -472, 770, 0, G1, 15, 'm_dunkel', 's'); gelaender(b, (-470, 770, 14), (-470, 424, G1), 40, 'm_rohr'); b.box(-472, 420, 0, -466, 770, G1 + 40, 'x_clip'); b.box(-560, 368, G1 - 14, -466, 420, G1, 'm_dunkel', o='f_gitter')
+def aufgang(s, y0, y1, y2):   # stairs with a landing at the gallery: landing y0..y1 (height G1), steps go down north to y2; s = side (-1 west, 1 east). Clear of the masts, wide enough for the game's paths
+    x0, x1 = sorted((s * 400, s * 506)); g0, g1 = sorted((s * 400, s * 562)); b.treppe(x0, y1, x1, y2, 0, G1, 15, 'm_dunkel', 's'); b.box(g0, y0, G1 - 14, g1, y1, G1, 'm_dunkel', o='f_gitter')
+    for x in (s * 398, s * 508): gelaender(b, (x, y2, 14), (x, y1 + 4, G1), 40, 'm_rohr'); b.box(x - 2, y1, 0, x + 2, y2, G1 + 40, 'x_clip')
+    gelaender(b, (s * 400, y0 + 2, G1), (s * 560, y0 + 2, G1), 40, 'm_rohr'); gelaender(b, (s * 402, y0 + 4, G1), (s * 402, y1 - 2, G1), 40, 'm_rohr'); gelaender(b, (s * 510, y1 - 2, G1), (s * 560, y1 - 2, G1), 40, 'm_rohr')
+aufgang(1, -470, -370, -10); aufgang(-1, 440, 532, 892)
 # Fels bricht im Nordwesten und Suedosten durch die Verkleidung
 b.gruppe = 'fels'
-felswand(b, (-470, 900), (-722, 700), 0, HH, 60, 3); felswand(b, (-722, 760), (-722, 420), G1 + 4, HH, 46, 4, 6); felswand(b, (722, 700), (470, 900), G1, HH, 60, 5, 6); b.box(-720, 780, 0, -600, 900, HH, 'x_clip'); felswand(b, (-560, 900), (560, 900), HH - 120, HH + 30, 60, 6, 2) if False else None
+felswand(b, (-560, 900), (-722, 740), 0, HH, 50, 3); felswand(b, (-722, 760), (-722, 420), G1 + 4, HH, 46, 4, 6); felswand(b, (722, 700), (470, 900), G1, HH, 60, 5, 6); b.box(-720, 780, 0, -600, 900, HH, 'x_clip'); felswand(b, (-560, 900), (560, 900), HH - 120, HH + 30, 60, 6, 2) if False else None
 felswand(b, (560, 902), (1200, 902), -40, HH, 60, 7, 7); felswand(b, (-1200, 902), (-560, 902), -40, HH, 60, 8, 7)
 b.gruppe = 'rohre'
 for x, z, rr in ((-330, 700, 26), (-250, 712, 14), (300, 704, 22), (360, 716, 12)): b.rohr('m_rohr', [(x, y, z) for y in range(-800, 901, 170)], rr, 10, (160, 96), fein=220)

@@ -19,6 +19,7 @@ for f in sorted(glob.glob(f'{HIER}/{TEIL}/r*.py')):
     n = os.path.basename(f)[1]
     if NUR and n not in NUR: continue
     exec(compile(open(f).read(), f, 'exec'))
+for n in ('wege', 'klang'): exec(compile(open(f'{HIER}/{n}.py').read(), n, 'exec'))
 print(shader.bauen(BASE), 'shaders'); print(b.schreiben(BASE, NAME, WELT, INNEN))
 n = 0
 with open(f'{BASE}/modelle_{NAME}.txt', 'w') as f:
