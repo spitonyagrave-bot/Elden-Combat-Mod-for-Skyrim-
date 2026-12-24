@@ -19213,7 +19213,7 @@ new file mode 100644
 index 0000000..3e39fbe
 --- /dev/null
 +++ b/code/game/g_openworld_crew.inc
-@@ -0,0 +1,953 @@
+@@ -0,0 +1,968 @@
 +// ======================================================================
 +// v2.61 (Joel 22.12.2026): DIE CREW. Included at the end of g_openworld.cpp.
 +//
@@ -19239,6 +19239,7 @@ index 0000000..3e39fbe
 +void OWCR_Befehl(const char* w2, const char* w3, const char* w4, int npc);
 +int OWCR_Check(const char* w, int npc);
 +const char* OWCR_DialogName(int ent);
++int OWST_Sprich(int n, const char* text); // v2.72s voices, g_openworld_holo.inc
 +
 +namespace
 +{
@@ -19287,6 +19288,8 @@ index 0000000..3e39fbe
 +	bool owcr_gemeldet = false;
 +	char owcr_antwort[220] = { 0 }; // the second half of a talk between two of them
 +	int owcr_antwort_um = 0;
++	int owcr_antwort_ent = -1; // v2.72s: who says it, for the voice
++	char owcr_antwort_roh[96] = { 0 };
 +
 +	bool OWCR_ImSchiff()
 +	{
@@ -19538,6 +19541,13 @@ index 0000000..3e39fbe
 +		return OWSch_Licht() ? "ila" : "ilad";
 +	}
 +
++	int OWCR_StimmeVon(const char* wer) // v2.72s
++	{
++		const int k = OWCR_Idx(wer);
++		const gentity_t* e = !Q_stricmpn(wer, "ila", 3) ? OWSch_Ent() : k >= 0 ? OWCR_Ent(k) : nullptr;
++		return e ? e->s.number : -1;
++	}
++
 +	// who is here and can speak
 +	bool OWCR_Hoerbar(const char* wer)
 +	{
@@ -19630,12 +19640,16 @@ index 0000000..3e39fbe
 +			}
 +			Q_strncpyz(owcr_antwort, va("^5%s:^7 \"%s\"", OWCR_Name(zu), q), sizeof owcr_antwort);
 +			owcr_antwort_um = level.time + 4500;
++			owcr_antwort_ent = OWCR_StimmeVon(zu);
++			Q_strncpyz(owcr_antwort_roh, q, sizeof owcr_antwort_roh);
 +			while (antwort > text && antwort[-1] == ' ')
 +			{
 +				antwort--;
 +			}
 +			*antwort = 0;
 +		}
++		const int ms = OWST_Sprich(OWCR_StimmeVon(von), text); // v2.72s
++		owcr_antwort_um = antwort && ms ? level.time + ms + 400 : owcr_antwort_um;
 +		OW_Holonetz(va("^5%s:^7 \"%s\"", OWCR_Name(von), text));
 +		return true;
 +	}
@@ -19840,6 +19854,7 @@ index 0000000..3e39fbe
 +	{
 +		owcr_antwort_um = 0;
 +		OW_Holonetz(owcr_antwort);
++		OWST_Sprich(owcr_antwort_ent, owcr_antwort_roh);
 +	}
 +	// on board: somebody has something on his mind
 +	if (schiff && !owcr_gemeldet && level.time - owcr_seit > 9000)
@@ -21299,7 +21314,7 @@ new file mode 100644
 index 0000000..1f50915
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,4971 @@
+@@ -0,0 +1,4978 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -21511,6 +21526,7 @@ index 0000000..1f50915
 +// Prototyp Runde 10 (g_openworld_holo.inc, end of this file)
 +void OW_HoloOnClose();
 +void OW_HoloOnNode(int dialog, const char* node, int npc);
++int OWST_Sprich(int n, const char* text); // v2.72s g_openworld_holo.inc
 +bool OW_HoloKeepOpen(int npc);
 +void OW_HoloDrawHead(float box_y, float box_x);
 +int OWQ_FigurZiel(const char* fig); // g_openworld_quest.cpp (v2.42e)
@@ -23416,6 +23432,8 @@ index 0000000..1f50915
 +				Q_strcat(owd_said, sizeof owd_said, n.text);
 +			}
 +		}
++		char roh[96]; // v2.72s: the line as it stands in the file, for its voice
++		Q_strncpyz(roh, owd_said, sizeof roh);
 +		OWR_DialogKnoten(); // v2.52: fresh next steps ($haken1..3, wert haken1..3) before text and answers are built
 +		{
 +			char tmp[700];
@@ -23426,7 +23444,10 @@ index 0000000..1f50915
 +		OWD_SplitSpeakers();
 +		OWD_BuildVisible();
 +		OWGD_Knoten(owd_npc, owd_dialogs[owd_dialog].roles, !Q_stricmp(owd_nodes[node].name, "start")); // v2.63 a thought behind the words
-+		OW_HoloOnNode(owd_dialog, owd_nodes[node].name, owd_npc); // Prototyp: spoken line, if a sound file exists
++		if (!OWST_Sprich(owd_npc, roh))
++		{
++			OW_HoloOnNode(owd_dialog, owd_nodes[node].name, owd_npc); // Prototyp: spoken line, if a sound file exists
++		}
 +		// first selectable answer
 +		for (int i = 0; i < owd_nvis; i++)
 +		{
@@ -23725,6 +23746,7 @@ index 0000000..1f50915
 +			if (const char* nein = OWCH_Nein(owd_npc, methode))
 +			{
 +				Q_strncpyz(owd_said, nein, sizeof owd_said);
++				OWST_Sprich(owd_npc, owd_said);
 +				OWD_SplitSpeakers();
 +				OWD_Feedback("Das zieht hier nicht. Versuch es anders.");
 +				OWGD_Knoten(owd_npc, owd_dialogs[owd_dialog].roles, true);
@@ -38019,7 +38041,7 @@ new file mode 100644
 index 0000000..e9fa3e4
 --- /dev/null
 +++ b/code/game/g_openworld_gedanken.inc
-@@ -0,0 +1,502 @@
+@@ -0,0 +1,513 @@
 +// ======================================================================
 +// v2.63 CHARACTERS AND THOUGHTS (Joel 23.12., whiteboard 4: 6.3 and 6.4)
 +//
@@ -38091,6 +38113,7 @@ index 0000000..e9fa3e4
 +	// the thought in the open conversation
 +	char owgd_text[110];
 +	int owgd_ab = 0, owgd_bis = 0;
++	int owgd_ton = -1; // v2.72s: his thought still has to be heard
 +
 +	void OWGD_Laden()
 +	{
@@ -38408,6 +38431,7 @@ index 0000000..e9fa3e4
 +		Q_strncpyz(owgd_text, t, sizeof owgd_text);
 +		owgd_ab = level.time + (v > 0 ? 500 : 1100);
 +		owgd_bis = owgd_ab + 9000;
++		owgd_ton = npc;
 +	}
 +}
 +
@@ -38440,6 +38464,15 @@ index 0000000..e9fa3e4
 +		owgd_frei = level.time + 9000;
 +	}
 +	owgd_letzt = level.time;
++	owst_bis = owst_bis > level.time + 60000 ? 0 : owst_bis; // a new map
++	if (owgd_ton >= 0 && level.time >= owgd_ab && level.time >= owst_bis) // v2.72s: the thought behind the words, when he has finished speaking
++	{
++		if (owgd_text[0] && level.time < owgd_bis && OW_DialogOffen())
++		{
++			OWST_Sprich(owgd_ton, owgd_text);
++		}
++		owgd_ton = -1;
++	}
 +	if (level.time < owgd_next)
 +	{
 +		return;
@@ -39683,7 +39716,7 @@ new file mode 100644
 index 0000000..c0eb1f6
 --- /dev/null
 +++ b/code/game/g_openworld_gespraech.inc
-@@ -0,0 +1,847 @@
+@@ -0,0 +1,856 @@
 +// ======================================================================
 +// v2.62b SIDE DIALOGUE (Joel 23.12., picture 14): people talk to each other, small text over their heads above the life bar.
 +//
@@ -39700,6 +39733,9 @@ index 0000000..c0eb1f6
 +// ======================================================================
 +
 +int OWGE_Stufe(); // g_openworld_gesicht.inc
++int OWST_Such(int n, const char* text, char* path, int size); // v2.72s voices, g_openworld_holo.inc
++int OWST_Sprich(int n, const char* text);
++extern int owst_bis;
 +
 +namespace
 +{
@@ -39963,6 +39999,8 @@ index 0000000..c0eb1f6
 +		b.sicht = true;
 +		b.gedanke = false;
 +		Q_strncpyz(b.text, text, sizeof b.text);
++		const int ms = OWST_Sprich(n, text); // v2.72s: the text stays as long as the voice
++		b.bis = ms && b.bis < ab + ms + 500 ? ab + ms + 500 : b.bis;
 +	}
 +
 +	int OWSD_Dauer(const char* text)
@@ -40081,9 +40119,13 @@ index 0000000..c0eb1f6
 +			w = 1 + l.zeile / 2 % (l.n - 1); // in a group somebody else answers each time
 +		}
 +		w = w < l.n ? w : 1;
-+		const int d = OWSD_Dauer(t.text[l.zeile]);
++		int d = OWSD_Dauer(t.text[l.zeile]);
++		char ton[MAX_QPATH];
++		const int ms = OWST_Such(l.ent[w], t.text[l.zeile], ton, sizeof ton);
++		d = ms ? ms + 350 : d; // v2.72s: with a voice the other one answers when it is over
 +		if (l.n > 2)
 +		{
++			OWST_Sprich(l.ent[w], t.text[l.zeile]);
 +			OWSD_Box(l, l.ent[w], t.text[l.zeile], d);
 +		}
 +		else
@@ -41582,7 +41624,7 @@ new file mode 100644
 index 0000000..bf6e85c
 --- /dev/null
 +++ b/code/game/g_openworld_holo.inc
-@@ -0,0 +1,785 @@
+@@ -0,0 +1,855 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: Prototyp Runde 10 (15.12.2026), included at the end of g_openworld_dialog.cpp
@@ -42004,6 +42046,76 @@ index 0000000..bf6e85c
 +	// v2.62b (Joel: the child on Ilum closes at once): the figures of tombs and trials are no citizens, so the check
 +	// "is he one of ours" shut every talk with them in the next frame
 +	return npc >= 0 && (OWMP_Figur(npc) || OWX_Figur(npc) || npc == ow_holo_ent || (ow_erg_state == 2 && npc == ow_erg_ent));
++}
++
++// ---------------- v2.72s: a voice for every line (Joel 24.12.) ----------------
++// Any line said over a head, thought, said by the crew or in a dialogue box is looked up by its own text:
++//   sound/ow_stimme/t/KEY.mp3      KEY = FNV-1a over the first 90 characters, as in wip/stimmen/liste.py
++//   KEY_m.mp3 and KEY_w.mp3        the same line for a man and for a woman. No file: the text alone, as before
++// Played through cgame on purpose: G_SoundIndex would use up one of the few sound slots of the map for every line.
++// Files are 64 kbit/s, so the length is known from the size. Off: ow_stimmen 0
++namespace
++{
++	bool OWST_Frau(const gentity_t* e)
++	{
++		static const char* wort[] = { "fem", "_f1", "_f2", "_f3", "_f4", "_f_", "JediF", "frau", "schmugglerin", "tanz", "2ndsister", "7thsister", "9thsister",
++			"mothma", "leia", "padme", "ahsoka", "shaak", "luminara", "barriss", "ventress", "bokatan", "bo_katan" };
++		for (const char* w : wort)
++		{
++			if (e->NPC_type && Q_stristr(e->NPC_type, w))
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
++	int OWST_Laenge(const char* path) // ms, 0 = no such file
++	{
++		fileHandle_t f = 0;
++		const int len = gi.FS_FOpenFile(path, &f, FS_READ);
++		if (f)
++		{
++			gi.FS_FCloseFile(f);
++		}
++		return len > 0 ? len / 8 : 0;
++	}
++}
++
++// the recording of this line for this figure. Returns its length in ms, 0 = none
++int OWST_Such(const int n, const char* text, char* path, const int size)
++{
++	if (n < MAX_CLIENTS || n >= MAX_GENTITIES || !g_entities[n].inuse || !text || !text[0] || !gi.cvar("ow_stimmen", "1", CVAR_ARCHIVE)->integer)
++	{
++		return 0;
++	}
++	unsigned int h = 0x811c9dc5u;
++	for (int i = 0; text[i] && i < 90; i++)
++	{
++		h = (h ^ static_cast<unsigned char>(text[i])) * 0x01000193u;
++	}
++	Com_sprintf(path, size, "sound/ow_stimme/t/%08x_%c.mp3", h, OWST_Frau(&g_entities[n]) ? 'w' : 'm');
++	int ms = OWST_Laenge(path);
++	if (!ms)
++	{
++		Com_sprintf(path, size, "sound/ow_stimme/t/%08x.mp3", h);
++		ms = OWST_Laenge(path);
++	}
++	return ms;
++}
++
++int owst_bis = 0; // the last voice is over then
++
++int OWST_Sprich(const int n, const char* text)
++{
++	char path[MAX_QPATH];
++	const int ms = OWST_Such(n, text, path, sizeof path);
++	if (ms)
++	{
++		cgi_S_StartSound(nullptr, n, CHAN_VOICE, cgi_S_RegisterSound(path));
++		owst_bis = level.time + ms;
++	}
++	return ms;
 +}
 +
 +// a new dialogue screen: its spoken line, sound/ow_stimme/<dialog>_<knoten>.mp3
