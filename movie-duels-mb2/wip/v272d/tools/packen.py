@@ -1,4 +1,4 @@
-# baut die Daten-pk3 aus einer alten und den Ordnern von wip/v272 (ow_schutz.shader bleibt letzte Datei). packen.py ALT NEU
+# baut die Daten-pk3 aus einer alten und den Ordnern von wip/v272d (ow_schutz.shader bleibt letzte Datei). packen.py ALT NEU
 import zipfile,os,io,sys
 from PIL import Image
 alt,neu=sys.argv[1:3]; D="/tmp/paket72/"

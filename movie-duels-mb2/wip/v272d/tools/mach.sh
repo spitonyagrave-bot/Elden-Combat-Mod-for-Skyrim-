@@ -1,5 +1,5 @@
 #!/bin/bash
-# baut die Daten: Vorgaenger A (Daten-pk3 mit v2.70c darin) + wip/v272 -> /tmp/pk und /tmp/neu.pk3, dann pruefen.
+# baut die Daten: Vorgaenger A (Daten-pk3 mit v2.70c darin) + wip/v272d -> /tmp/pk und /tmp/neu.pk3, dann pruefen.
 W=$(readlink -f $(dirname $0)/..); A=${A:-/tmp/v270c.pk3}; H=/tmp/a72_$(md5sum $A | cut -c1-8)
 [ -d $H ] || { mkdir -p $H; (cd $H; unzip -q $A); }
 rm -rf /tmp/pk /tmp/paket72; cp -r $H /tmp/pk; mkdir -p /tmp/paket72/openworld
