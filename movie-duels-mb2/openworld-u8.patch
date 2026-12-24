@@ -2078,7 +2078,7 @@ index 2c2d5e2..4e09004 100644
  	{
  		if (!targ->client || !attacker->client)
 diff --git a/code/game/g_main.cpp b/code/game/g_main.cpp
-index a9fa1dd..d92bcf8 100644
+index a9fa1dd..16039f0 100644
 --- a/code/game/g_main.cpp
 +++ b/code/game/g_main.cpp
 @@ -1130,6 +1130,12 @@ static void InitGame(const char* mapname, const char* spawntarget, const int che
@@ -2103,7 +2103,19 @@ index a9fa1dd..d92bcf8 100644
  	// write all the client session data so we can get it back
  	G_WriteSessionData();
  
-@@ -2652,6 +2660,8 @@ void G_RunFrame(const int level_time)
+@@ -2637,6 +2645,11 @@ void G_RunFrame(const int level_time)
+ 	level.framenum++;
+ 	level.previousTime = level.time;
+ 	level.time = level_time;
++	extern bool OWNK_Halt();
++	if (OWNK_Halt())
++	{
++		return; // open world: the star map is open, the world waits
++	}
+ 	G_Pazaak_RunFrame(); // a Pazaak match starts once the player sits
+ 	g_entities[0].nearAllies = ENTITYNUM_NONE;
+ 
+@@ -2652,6 +2665,8 @@ void G_RunFrame(const int level_time)
  	Pilot_Update();
  	extern void G_FighterRoute_Frame();
  	G_FighterRoute_Frame(); // ship_wp_show
@@ -2114,10 +2126,10 @@ index a9fa1dd..d92bcf8 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..340d8f4
+index 0000000..936284e
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,12760 @@
+@@ -0,0 +1,12767 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -12348,6 +12360,12 @@ index 0000000..340d8f4
 +		OWO_Start(gi.argc() > 1 ? gi.argv(1) : "");
 +		return true;
 +	}
++	if (!Q_stricmp(cmd, "ow_sternkarte"))
++	{
++		extern void OWNK_Konsole(const char* was);
++		OWNK_Konsole(gi.argc() > 1 ? gi.argv(1) : ""); // new star map (g_openworld_galaxis.inc)
++		return true;
++	}
 +	if (!Q_stricmp(cmd, "ow_haken"))
 +	{
 +		OWSK_Haken(gi.argc() > 1 ? atoi(gi.argv(1)) : 1); // v2.54 star map: start a next step
@@ -14869,6 +14887,7 @@ index 0000000..340d8f4
 +#include "g_openworld_meister.inc" // v2.63 der Jedi-Meister
 +#include "g_openworld_leben.inc" // v2.63 Leben an Orten, Schiff, Ila, Spuren
 +#include "g_openworld_rollen.inc" // v2.64 Leben je Rolle
++#include "g_openworld_galaxis_welt.inc" // neue Sternkarte
 +#include "g_openworld_laden.inc" // v2.65 Laeden, Dienste, Gegenstaende
 +#include "g_openworld_crush.inc" // v2.65b Force Crush
 +#include "g_openworld_schwarzerstern.inc" // Projekt Schwarzer Stern (own map and pk3)
@@ -20532,10 +20551,10 @@ index 0000000..e0d9d5e
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..5777601
+index 0000000..144c30a
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,4667 @@
+@@ -0,0 +1,4693 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -20582,6 +20601,7 @@ index 0000000..5777601
 +#include "b_local.h"
 +#include "g_functions.h"
 +#include "g_openworld_journal.h"
++#include "g_openworld_schrift.inc" // neue Schrift fuer alles, was diese Datei zeichnet
 +extern const char* OWC_Befehl(const char* was); // v2.59 g_openworld_kontrollpunkt.inc
 +extern int OWC_Check(const char* was, const char* arg);
 +extern void OWC_AbschnittNeu();
@@ -20754,6 +20774,11 @@ index 0000000..5777601
 +void OW_HoloFrame(gentity_t* player);
 +
 +bool OWZ_Laeuft(); // v2.42 g_openworld_szene.inc
++bool OWNK_Eingabe(gentity_t* pl, usercmd_t* ucmd, int neu); // neue Sternkarte: g_openworld_galaxis.inc
++bool OWNK_Zeichnen();
++bool OWNK_Marker(bool& here, const char*& text);
++bool OWNK_Zahl(int n);
++bool OWNK_Rad(int richtung);
 +bool OWES_Tot(int n); // v2.62b g_openworld_ensemble.inc
 +bool OWL_ObjektVorn(const gentity_t* player); // v2.62b g_openworld_level.inc
 +int OWL_FigurVorn(const gentity_t* player, const float* fwd, int getroffen); // v2.62b g_openworld_level.inc
@@ -24037,6 +24062,12 @@ index 0000000..5777601
 +	}
 +	const int buttons = ucmd->buttons;
 +	const int pressed = buttons & ~owd_prev_buttons;
++	if (OWNK_Eingabe(ent, ucmd, pressed)) // the star map is open
++	{
++		owd_prev_buttons = buttons;
++		owd_eat_buttons = true;
++		return;
++	}
 +	{
 +		extern void OW_FunkrufFrame(gentity_t * player, int buttons, bool blocked);
 +		OW_FunkrufFrame(ent, buttons, owd_active); // v2.32 radio call (+button17)
@@ -24518,6 +24549,10 @@ index 0000000..5777601
 +void OW_DrawSzene();
 +void OW_DrawDialog()
 +{
++	if (OWNK_Zeichnen()) // the star map covers everything
++	{
++		return;
++	}
 +	if (OWDJ_Offen()) // v2.68
 +	{
 +		OWDJ_Zeichnen();
@@ -24575,7 +24610,8 @@ index 0000000..5777601
 +			OWHUD_Echo(mp, echo); // v2.62b: in a tomb the Force leads you, not the quest marker
 +		}
 +		else if (!OWMP_Aktiv() && !(owd_active && owd_journal) && pl->client &&
-+			(OWX_Marker(mp, here, mt) || OWRB_Marker(mp, here, mt) || OWBE_Marker(mp, here, mt) || (!OWX_Hier() && OWQ_Marker(mp, here, mt, kopf)) || OWBG_Marker(mp, here, mt)))
++			(OWX_Marker(mp, here, mt) || OWRB_Marker(mp, here, mt) || OWBE_Marker(mp, here, mt) || (!OWX_Hier() && OWQ_Marker(mp, here, mt, kopf)) || OWBG_Marker(mp, here, mt) ||
++				(!OWX_Hier() && OWNK_Marker(here, mt))))
 +		{
 +			// bounty tracker: beeps faster the closer the target is
 +			static int next_beep = 0;
@@ -24913,6 +24949,10 @@ index 0000000..5777601
 +// v2.64c, cgame: the mouse wheel (weapnext, weapprev) and the number keys (weapon N) belong to an open box. true = taken
 +bool OW_DialogRad(const int richtung)
 +{
++	if (OWNK_Rad(richtung))
++	{
++		return true;
++	}
 +	if (!owd_active)
 +	{
 +		extern bool OWVS_Rad(int richtung);
@@ -24924,6 +24964,10 @@ index 0000000..5777601
 +
 +bool OW_DialogZahl(const int n)
 +{
++	if (OWNK_Zahl(n))
++	{
++		return true;
++	}
 +	if (!owd_active)
 +	{
 +		return false;
@@ -24939,6 +24983,7 @@ index 0000000..5777601
 +}
 +
 +#include "g_openworld_holo.inc"
++#include "g_openworld_galaxis.inc" // neue Sternkarte
 +
 +// v2.41 (Expertenrunde 11): a pulsing gold light at the goal of this map, so the eye finds it in the open world
 +// (not for bounty targets: those are hunted with the tracker). Called while the 3D scene is built (cg_view.cpp).
@@ -31326,6 +31371,1847 @@ index 0000000..af427d8
 +		OWFU_Legende() ? OWFU_Legende()->name.c_str() : "-");
 +	return true;
 +}
+diff --git a/code/game/g_openworld_galaxis.h b/code/game/g_openworld_galaxis.h
+new file mode 100644
+index 0000000..e79a74a
+--- /dev/null
++++ b/code/game/g_openworld_galaxis.h
+@@ -0,0 +1,12 @@
++#pragma once
++// a running quest as the star map shows it (g_openworld_quest_karte.inc -> g_openworld_galaxis.inc)
++struct nk_ziel_t
++{
++	char name[32];
++	char titel[64];
++	char text[200];
++	char karte[48];
++	int schritt, schritte;
++	bool kopfgeld, verfolgt;
++};
++int OWQ_SternkartenZiele(nk_ziel_t* out, int max);
+diff --git a/code/game/g_openworld_galaxis.inc b/code/game/g_openworld_galaxis.inc
+new file mode 100644
+index 0000000..0dfb100
+--- /dev/null
++++ b/code/game/g_openworld_galaxis.inc
+@@ -0,0 +1,1577 @@
++// ======================================================================
++// Neue Sternkarte (Joel 23.12.2026: "gestreched", "die fonts wie die dialog box. die boxen wie die dialog box",
++// "Quest objective zu sehen", "uebersichtlicher und mit nummern", "routings von funktionen").
++// Draft: bilder/Entwurf-Sternkarte-neu.png. Included by g_openworld_dialog.cpp.
++//
++// The old map was a menu of the engine: always 640x480 pulled to the window, only fonts and boxes of the engine.
++// This one is drawn by the game like the workbench. M opens the menu "sternkarte" as before, which only runs
++// "ow_sternkarte" (wip/sternkarte-neu/mach.py). The world stands still meanwhile: a tiny timescale and
++// G_RunFrame stops early (OWNK_Halt). The mouse comes from the view angles, like at the workbench.
++//
++// Its own measure: NK.h units high (720 on a wide screen), square on every screen. Points are x, y from the top left.
++// Everything it starts are the commands of the old map (ow_reise, ow_mission, ow_kartell, ow_o66 ...).
++// Tables: g_openworld_galaxis_daten.inc (generated). Nothing here is saved except
++//   ow_sk_filter  what the map shows (bits, NKF_*)      ow_sk_merk  a place to remember (map name)
++//   ow_sk_front   1 = the buttons for "Mein Sitz" and "Front" (they come with a later version)
++// ======================================================================
++#include "g_openworld_galaxis.h"
++#include "g_openworld_galaxis_daten.inc"
++
++void OWSK_Jetzt(); // g_openworld_galaxis_welt.inc
++int OWSK_HakenZahl();
++const char* OWSK_HakenText(int i, const char*& planet);
++const char* OWSK_PlanetDerKarte(const char* karte);
++const char* OWSK_Geruecht();
++bool OWSK_Heute(int& fertig, int& ganz);
++extern bool OWQ_Check(const char* name, const char* what);
++void OWWB_Oeffnen(int seite, bool bank);
++
++namespace
++{
++	constexpr float NK_ZEIT = 0.0123f; // the timescale while the map is open; also how we know it was ours
++	enum { NKF_ZIELE = 1, NKF_MISSIONEN = 2, NKF_UNTERWELT = 4, NKF_LAEDEN = 8, NKF_KOPFGELD = 16 };
++	enum nk_seite_t { NKS_KARTE, NKS_KAMPAGNEN, NKS_KARTELLE, NKS_ORDER66 };
++	// what a click does
++	enum nk_tat_t { NKT_NICHTS, NKT_ZU, NKT_PLANET, NKT_ORT, NKT_FLUG, NKT_MERKEN, NKT_MISSION, NKT_HAKEN, NKT_FILTER, NKT_BEFEHL, NKT_SEITE, NKT_KNOTEN, NKT_WERKBANK };
++
++	struct nk_feld_t // a place that can be clicked
++	{
++		float x, y, w, h;
++		int tat, wert;
++		const char* text;
++	};
++
++	const vec4_t nk_gold = { 1.0f, 0.82f, 0.36f, 1.0f };
++	const vec4_t nk_rand = { 0.80f, 0.60f, 0.24f, 1.0f };
++	const vec4_t nk_duenn = { 0.80f, 0.60f, 0.24f, 0.40f };
++	const vec4_t nk_bg = { 0.047f, 0.086f, 0.118f, 0.95f };
++	const vec4_t nk_weiss = { 0.95f, 0.97f, 0.98f, 1.0f };
++	const vec4_t nk_hell = { 0.80f, 0.85f, 0.89f, 1.0f };
++	const vec4_t nk_grau = { 0.62f, 0.69f, 0.74f, 1.0f };
++	const vec4_t nk_matt = { 0.40f, 0.46f, 0.51f, 1.0f };
++	const vec4_t nk_knopf = { 0.094f, 0.157f, 0.20f, 1.0f };
++	const vec4_t nk_knopf_an = { 0.16f, 0.25f, 0.31f, 1.0f };
++	const vec4_t nk_gruen = { 0.37f, 0.88f, 0.55f, 1.0f };
++	const vec4_t nk_dunkel = { 0.05f, 0.08f, 0.10f, 1.0f };
++	const vec4_t nk_rot = { 1.0f, 0.50f, 0.38f, 1.0f };
++	const char* const nk_aera[3] = { "Klonkriege", "Imperium", "Nach Order 66" };
++	const char* const nk_kampagne[6] = { "Jedi", "Sith, Klonkriege", "Klon", "Jedi im Exil", "Sith, Imperium", "Schiffe und Stationen" };
++
++	bool nk_offen = false, nk_frisch = false, nk_los = false;
++	int nk_seite = NKS_KARTE, nk_planet_wahl = 0, nk_ort_wahl = -1, nk_auf_seit = 0, nk_hp = 0;
++	int nk_zahl = 0, nk_zahl_seit = 0, nk_rad = 0;
++	float nk_mx = 0, nk_my = 0;
++	bool nk_da[NK_ORTE] = { false };
++	bool nk_da_geprueft = false;
++	nk_ziel_t nk_ziel[32];
++	int nk_ziele = 0;
++	char nk_hier[24] = { 0 };
++	nk_feld_t nk_feld[160];
++	int nk_felder = 0;
++	struct { float w, h, s, kx, ky; } NK; // size in units, real pixels per unit, units -> 640x480
++
++	cvar_t* NK_Cv(const char* name, const char* wert)
++	{
++		return gi.cvar(name, wert, CVAR_ARCHIVE);
++	}
++
++	int NK_Aera()
++	{
++		const int a = NK_Cv("ow_aera", "1")->integer;
++		return a >= 1 && a <= 3 ? a - 1 : 0;
++	}
++
++	// ------------------------------------------------------------------ pencil
++	void NK_Mass()
++	{
++		const float vw = static_cast<float>(cgs.glconfig.vidWidth), vh = static_cast<float>(cgs.glconfig.vidHeight), seite = vw / vh;
++		const float mind = seite >= 1.55f ? 1480.0f : 1240.0f; // the panels need this width
++		NK.h = mind / seite > 720.0f ? mind / seite : 720.0f;
++		NK.w = NK.h * seite;
++		NK.s = vh / NK.h;
++		NK.kx = 640.0f / NK.w;
++		NK.ky = 480.0f / NK.h;
++	}
++
++	void NK_Voll(const float x, const float y, const float w, const float h, const vec4_t c)
++	{
++		CG_FillRect(x * NK.kx, y * NK.ky, w * NK.kx, h * NK.ky, c);
++	}
++
++	void NK_Bild(const char* name, const float x, const float y, const float w, const float h, const vec4_t c, const float s1 = 0, const float t1 = 0,
++		const float s2 = 1, const float t2 = 1)
++	{
++		cgi_R_SetColor(c);
++		cgi_R_DrawStretchPic(x * NK.kx, y * NK.ky, w * NK.kx, h * NK.ky, s1, t1, s2, t2, cgi_R_RegisterShaderNoMip(va("gfx/ow/nk/%s", name)));
++		cgi_R_SetColor(nullptr);
++	}
++
++	void NK_Mitte(const char* name, const float x, const float y, const float g, const vec4_t c)
++	{
++		NK_Bild(name, x - g * 0.5f, y - g * 0.5f, g, g, c);
++	}
++
++	// the frame of the dialogue box: cut corners, a thin golden line
++	void NK_Kasten(const float x, const float y, const float w, const float h, const float e = 14.0f, const float* bg = nk_bg, const float* rand = nk_rand)
++	{
++		NK_Voll(x + e, y, w - 2 * e, h, bg);
++		NK_Voll(x, y + e, e, h - 2 * e, bg);
++		NK_Voll(x + w - e, y + e, e, h - 2 * e, bg);
++		for (int k = 0; k < 4; k++)
++		{
++			const bool r = k & 1, u = k & 2;
++			const float ex = r ? x + w - e : x, ey = u ? y + h - e : y;
++			NK_Bild("ecke", ex, ey, e, e, bg, r ? 1.0f : 0.0f, u ? 1.0f : 0.0f, r ? 0.0f : 1.0f, u ? 0.0f : 1.0f);
++			NK_Bild("eckl", ex, ey, e, e, rand, r ? 1.0f : 0.0f, u ? 1.0f : 0.0f, r ? 0.0f : 1.0f, u ? 0.0f : 1.0f);
++		}
++		const float d = 1.5f * e / 14.0f < 1.0f ? 1.0f : 1.5f * e / 14.0f;
++		NK_Voll(x + e, y, w - 2 * e, d, rand);
++		NK_Voll(x + e, y + h - d, w - 2 * e, d, rand);
++		NK_Voll(x, y + e, d, h - 2 * e, rand);
++		NK_Voll(x + w - d, y + e, d, h - 2 * e, rand);
++	}
++
++	void NK_Rahmen(const float x, const float y, const float w, const float h, const vec4_t c, const float d = 1.0f)
++	{
++		NK_Voll(x, y, w, d, c);
++		NK_Voll(x, y + h - d, w, d, c);
++		NK_Voll(x, y + d, d, h - 2 * d, c);
++		NK_Voll(x + w - d, y + d, d, h - 2 * d, c);
++	}
++
++	float NK_Breite(const char* t, const float g, const int face = OWT_TEXT)
++	{
++		return OWT_BreitePx(face, g * NK.s, OWT_Deutsch(t), face == OWT_TEXT ? 0 : g * NK.s * 0.03f) / NK.s;
++	}
++
++	// y = base line; lage 0 left, 1 middle, 2 right. Gives back the width
++	float NK_Text(const char* t, const float x, const float y, const float g, const vec4_t c, const int face = OWT_TEXT, const int lage = 0, const bool schatten = false)
++	{
++		const float b = NK_Breite(t, g, face);
++		OWT_ZeichnePx(face, g * NK.s, (x - b * 0.5f * static_cast<float>(lage)) * NK.s, y * NK.s, OWT_Deutsch(t), c, schatten, face == OWT_TEXT ? 0 : g * NK.s * 0.03f);
++		return b;
++	}
++
++	// as large as it fits
++	float NK_Passend(const char* t, const float x, const float y, const float g, const float breit, const vec4_t c, const int face = OWT_TEXT, const int lage = 0)
++	{
++		const float b = NK_Breite(t, g, face);
++		return NK_Text(t, x, y, b > breit ? g * breit / b : g, c, face, lage);
++	}
++
++	// writes over several lines, gives back the y below
++	float NK_Absatz(const char* t, const float x, float y, const float breit, const float g, const float zeile, const vec4_t c, const int max = 4)
++	{
++		char rest[512];
++		Q_strncpyz(rest, t, sizeof rest);
++		char* p = rest;
++		for (int n = 0; n < max && *p; n++)
++		{
++			char* ende = p + strlen(p);
++			while (ende > p)
++			{
++				const char alt = *ende;
++				*ende = 0;
++				const bool passt = NK_Breite(p, g) <= breit;
++				*ende = alt;
++				if (passt)
++				{
++					break;
++				}
++				char* leer = ende - 1;
++				while (leer > p && *leer != ' ')
++				{
++					leer--;
++				}
++				if (leer <= p)
++				{
++					break;
++				}
++				ende = leer;
++			}
++			const bool mehr = *ende != 0;
++			*ende = 0;
++			NK_Text(n == max - 1 && mehr ? va("%s ...", p) : p, x, y, g, c);
++			y += zeile;
++			p = mehr ? ende + 1 : ende;
++		}
++		return y;
++	}
++
++	// ------------------------------------------------------------------ clicks
++	bool NK_Drauf(const float x, const float y, const float w, const float h)
++	{
++		return nk_mx >= x && nk_mx <= x + w && nk_my >= y && nk_my <= y + h;
++	}
++
++	// remembers a place for the next click; true = the mouse is on it now
++	bool NK_Feld(const float x, const float y, const float w, const float h, const int tat, const int wert = 0, const char* text = "")
++	{
++		if (nk_felder < static_cast<int>(sizeof nk_feld / sizeof nk_feld[0]))
++		{
++			nk_feld[nk_felder++] = { x, y, w, h, tat, wert, text };
++		}
++		return NK_Drauf(x, y, w, h);
++	}
++
++	// a button, gives back its width
++	float NK_Knopf(const char* t, const float x, const float y, const float h, const float g, const int tat, const int wert, const char* text, const bool haupt = false,
++		const bool gold = false, const float luft = 12.0f)
++	{
++		const float w = NK_Breite(t, g, OWT_HALB) + 2 * luft;
++		const bool auf = NK_Feld(x, y, w, h, tat, wert, text);
++		if (haupt)
++		{
++			const vec4_t c = { auf ? 1.0f : 0.89f, auf ? 0.82f : 0.67f, auf ? 0.42f : 0.27f, 1.0f };
++			NK_Voll(x, y, w, h, c);
++		}
++		else
++		{
++			NK_Voll(x, y, w, h, auf ? nk_knopf_an : nk_knopf);
++			if (gold || auf)
++			{
++				NK_Rahmen(x, y, w, h, gold ? nk_rand : nk_duenn);
++			}
++		}
++		NK_Text(t, x + luft, y + h * 0.5f + g * 0.34f, g, haupt ? nk_dunkel : gold || auf ? nk_gold : nk_weiss, haupt ? OWT_TITEL : OWT_HALB);
++		return w;
++	}
++
++	// ------------------------------------------------------------------ what there is
++	int NK_PlanetNr(const char* key)
++	{
++		for (int i = 0; key && key[0] && i < NK_PLANETEN; i++)
++		{
++			if (!Q_stricmp(nk_planet[i].key, key))
++			{
++				return i;
++			}
++		}
++		return -1;
++	}
++
++	int NK_PlanetKarte(const char* karte)
++	{
++		return NK_PlanetNr(OWSK_PlanetDerKarte(karte));
++	}
++
++	int NK_OrtNr(const char* karte)
++	{
++		for (int i = 0; i < NK_ORTE; i++)
++		{
++			if (!Q_stricmp(nk_ort[i].karte, karte))
++			{
++				return i;
++			}
++		}
++		return -1;
++	}
++
++	bool NK_Eigen(const nk_ort_t& o) // comes in a file of its own: a player without it does not see an empty promise
++	{
++		return !Q_stricmpn(o.karte, "ow_", 3);
++	}
++
++	bool NK_Zeigen(const int i)
++	{
++		return nk_da[i] || !NK_Eigen(nk_ort[i]);
++	}
++
++	bool NK_InAera(const int i)
++	{
++		return (nk_ort[i].aeren & 1 << NK_Aera()) != 0;
++	}
++
++	bool NK_Offen(const int i)
++	{
++		return i >= 0 && nk_da[i] && NK_InAera(i);
++	}
++
++	bool NK_PlanetDa(const int p)
++	{
++		for (int i = 0; i < NK_ORTE; i++)
++		{
++			if (nk_ort[i].planet == p && NK_Zeigen(i))
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
++	int NK_ErsterOrt(const int p) // the first one you can fly to
++	{
++		int n = -1;
++		for (int i = 0; i < NK_ORTE; i++)
++		{
++			if (nk_ort[i].planet == p && NK_Zeigen(i))
++			{
++				if (NK_Offen(i))
++				{
++					return i;
++				}
++				n = n < 0 ? i : n;
++			}
++		}
++		return n;
++	}
++
++	int NK_Nummer(const int ort) // 1.. within its planet
++	{
++		int n = 0;
++		for (int i = 0; i <= ort; i++)
++		{
++			n += nk_ort[i].planet == nk_ort[ort].planet && NK_Zeigen(i) ? 1 : 0;
++		}
++		return n;
++	}
++
++	bool NK_MissionFertig(const nk_mission_t& m)
++	{
++		return OWQ_Check(va("rm_%s", m.wort), "fertig");
++	}
++
++	bool NK_MissionLaeuft(const nk_mission_t& m)
++	{
++		return OWQ_Check(va("rm_%s", m.wort), "aktiv");
++	}
++
++	bool NK_ZielHier(const char* karte)
++	{
++		for (int i = 0; i < nk_ziele; i++)
++		{
++			if (!Q_stricmp(nk_ziel[i].karte, karte))
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
++	const char* NK_Merk()
++	{
++		return NK_Cv("ow_sk_merk", "")->string;
++	}
++
++	// the goal in the headline: the followed quest, else the first one that leads away from here, else any
++	const nk_ziel_t* NK_Hauptziel()
++	{
++		const nk_ziel_t* weg = nullptr;
++		for (int i = 0; i < nk_ziele; i++)
++		{
++			if (nk_ziel[i].verfolgt)
++			{
++				return &nk_ziel[i];
++			}
++			if (!weg && nk_ziel[i].karte[0] && Q_stricmp(nk_ziel[i].karte, level.mapname))
++			{
++				weg = &nk_ziel[i];
++			}
++		}
++		return weg ? weg : nk_ziele ? &nk_ziel[0] : nullptr;
++	}
++
++	void NK_Waehle(const int planet, const int ort = -1)
++	{
++		if (planet < 0)
++		{
++			return;
++		}
++		nk_planet_wahl = planet;
++		nk_ort_wahl = ort >= 0 ? ort : -1;
++		if (nk_ort_wahl < 0) // the place with a goal first
++		{
++			for (int i = 0; i < NK_ORTE && nk_ort_wahl < 0; i++)
++			{
++				if (nk_ort[i].planet == planet && NK_Offen(i) && (NK_ZielHier(nk_ort[i].karte) || !Q_stricmp(nk_ort[i].karte, NK_Merk())))
++				{
++					nk_ort_wahl = i;
++				}
++			}
++			nk_ort_wahl = nk_ort_wahl >= 0 ? nk_ort_wahl : NK_ErsterOrt(planet);
++		}
++		nk_zahl = 0;
++	}
++
++	void NK_Zeit(const bool langsam)
++	{
++		gi.cvar_set("timescale", langsam ? va("%g", NK_ZEIT) : "1");
++	}
++
++	void NK_Klang(const char* datei)
++	{
++		cgi_S_StartLocalSound(cgi_S_RegisterSound(datei), CHAN_LOCAL_SOUND);
++	}
++
++	void NK_Zu()
++	{
++		if (nk_offen)
++		{
++			nk_offen = false;
++			NK_Zeit(false);
++		}
++	}
++
++	void NK_Befehl(const char* cmd)
++	{
++		char z[256];
++		Q_strncpyz(z, cmd, sizeof z);
++		Q_strcat(z, sizeof z, "\n");
++		NK_Zu();
++		gi.SendConsoleCommand(z);
++	}
++
++	void NK_Flieg(const int ort)
++	{
++		if (!NK_Offen(ort))
++		{
++			return;
++		}
++		const char* k = nk_ort[ort].karte;
++		if (!Q_stricmp(k, "ow_narshaddaa") && !NK_ZielHier(k))
++		{
++			gi.cvar_set("ow_ns_art", "0"); // v2.68: a visit, not the evening of the kidnapping
++		}
++		NK_Klang("sound/interface/button1.wav");
++		NK_Befehl(va("ow_reise \"%s\"", k));
++	}
++
++	void NK_Oeffnen()
++	{
++		const gentity_t* pl = &g_entities[0];
++		if (!pl->client || pl->health <= 0 || in_camera || owd_active || OWZ_Laeuft() || OWWB_Offen() || OWDJ_Offen())
++		{
++			return;
++		}
++		OWSK_Jetzt();
++		if (!nk_da_geprueft)
++		{
++			nk_da_geprueft = true;
++			for (int i = 0; i < NK_ORTE; i++)
++			{
++				nk_da[i] = gi.FS_ReadFile(va("maps/%s.bsp", nk_ort[i].karte), nullptr) > 0;
++			}
++		}
++		nk_ziele = OWQ_SternkartenZiele(nk_ziel, sizeof nk_ziel / sizeof nk_ziel[0]);
++		Q_strncpyz(nk_hier, OWSK_PlanetDerKarte(level.mapname), sizeof nk_hier);
++		if (!Q_stricmp(NK_Merk(), level.mapname))
++		{
++			gi.cvar_set("ow_sk_merk", ""); // arrived
++		}
++		nk_offen = nk_frisch = true;
++		nk_los = false;
++		nk_seite = NKS_KARTE;
++		nk_auf_seit = cgi_Milliseconds();
++		nk_zahl = nk_rad = 0;
++		nk_hp = pl->health;
++		const int hier = NK_PlanetNr(nk_hier);
++		NK_Waehle(hier >= 0 ? hier : 0, NK_OrtNr(level.mapname));
++		NK_Mass();
++		nk_mx = NK.w * 0.5f;
++		nk_my = NK.h * 0.55f;
++		NK_Zeit(true);
++		NK_Klang("sound/interface/menuroam.wav");
++	}
++
++	void NK_Tu(const nk_feld_t& f)
++	{
++		switch (f.tat)
++		{
++		case NKT_ZU:
++			if (nk_seite != NKS_KARTE)
++			{
++				nk_seite = NKS_KARTE;
++			}
++			else
++			{
++				NK_Zu();
++			}
++			return;
++		case NKT_PLANET:
++			NK_Klang("sound/interface/menuroam.wav");
++			NK_Waehle(f.wert);
++			return;
++		case NKT_ORT:
++			NK_Klang("sound/interface/menuroam.wav");
++			nk_ort_wahl = f.wert;
++			return;
++		case NKT_FLUG:
++			NK_Flieg(nk_ort_wahl);
++			return;
++		case NKT_MERKEN:
++			gi.cvar_set("ow_sk_merk", !Q_stricmp(NK_Merk(), nk_ort[nk_ort_wahl].karte) ? "" : nk_ort[nk_ort_wahl].karte);
++			NK_Klang("sound/interface/menuroam.wav");
++			return;
++		case NKT_MISSION:
++			NK_Befehl(va("ow_mission %s", nk_mission[f.wert].wort));
++			return;
++		case NKT_HAKEN:
++			NK_Befehl(va("ow_haken %d", f.wert));
++			return;
++		case NKT_FILTER:
++			gi.cvar_set("ow_sk_filter", va("%d", NK_Cv("ow_sk_filter", "23")->integer ^ f.wert));
++			NK_Klang("sound/interface/menuroam.wav");
++			return;
++		case NKT_BEFEHL:
++			NK_Befehl(f.text);
++			return;
++		case NKT_SEITE:
++			nk_seite = nk_seite == f.wert ? NKS_KARTE : f.wert;
++			NK_Klang("sound/interface/menuroam.wav");
++			return;
++		case NKT_KNOTEN:
++			NK_Befehl(va("ow_sternkarte %s", f.text)); // on the next frame, when the world moves again
++			return;
++		case NKT_WERKBANK:
++			NK_Befehl("ow_sternkarte werkbank");
++			return;
++		default:
++			return;
++		}
++	}
++
++	// ------------------------------------------------------------------ the picture
++	struct nk_lage_t { float x0, y0, x1, y1; } nk_karte; // where the planets are
++	float nk_leiste_y = 0, nk_rechts_x = 0;
++	bool nk_schmal = false;
++
++	void NK_PlanetXY(const int p, float& x, float& y)
++	{
++		x = nk_karte.x0 + nk_planet[p].u * (nk_karte.x1 - nk_karte.x0);
++		y = nk_karte.y0 + nk_planet[p].v * (nk_karte.y1 - nk_karte.y0);
++	}
++
++	float NK_Radius(const int p)
++	{
++		const float r = NK.w > 1600.0f ? 25.0f : 23.0f;
++		return !Q_stricmp(nk_planet[p].key, "coruscant") ? r * 1.28f : r;
++	}
++
++	void NK_Punkte(const float x0, const float y0, const float x1, const float y1, const float bogen, const float abstand, const float dick, const vec4_t c, const float phase = 0)
++	{
++		const float dx = x1 - x0, dy = y1 - y0, l = sqrtf(dx * dx + dy * dy);
++		if (l < 1.0f)
++		{
++			return;
++		}
++		const float mx = (x0 + x1) * 0.5f - dy / l * bogen, my = (y0 + y1) * 0.5f + dx / l * bogen;
++		const int n = static_cast<int>(l / abstand);
++		for (int i = 0; i < n; i++)
++		{
++			const float t = (static_cast<float>(i) + phase) / static_cast<float>(n), a = 1 - t;
++			NK_Mitte("punkt", a * a * x0 + 2 * a * t * mx + t * t * x1, a * a * y0 + 2 * a * t * my + t * t * y1, dick, c);
++		}
++	}
++
++	void NK_ZeichneHimmel()
++	{
++		float cx, cy;
++		NK_PlanetXY(0, cx, cy); // Coruscant: the middle of the galaxy
++		const float s1 = 0.5f - cx / 2400.0f, t1 = 0.5f - cy / 1200.0f;
++		const vec4_t voll = { 1, 1, 1, 1 };
++		NK_Bild("galaxie", 0, 0, NK.w, NK.h, voll, s1, t1, s1 + NK.w / 2400.0f, t1 + NK.h / 1200.0f);
++		const vec4_t linie = { 0.87f, 0.70f, 0.36f, 0.42f };
++		for (const auto& r : nk_route)
++		{
++			if (!NK_PlanetDa(r[0]) || !NK_PlanetDa(r[1]))
++			{
++				continue;
++			}
++			float ax, ay, bx, by;
++			NK_PlanetXY(r[0], ax, ay);
++			NK_PlanetXY(r[1], bx, by);
++			const float l = sqrtf((bx - ax) * (bx - ax) + (by - ay) * (by - ay)), ra = NK_Radius(r[0]) + 9.0f, rb = NK_Radius(r[1]) + 9.0f;
++			if (l > ra + rb)
++			{
++				NK_Punkte(ax + (bx - ax) * ra / l, ay + (by - ay) * ra / l, bx - (bx - ax) * rb / l, by - (by - ay) * rb / l, 0, 6.5f, 2.4f, linie);
++			}
++		}
++		const vec4_t name = { 0.87f, 0.74f, 0.49f, 0.50f };
++		for (const auto& g : nk_gegend)
++		{
++			NK_Text(g.name, nk_karte.x0 + g.u * (nk_karte.x1 - nk_karte.x0), nk_karte.y0 + g.v * (nk_karte.y1 - nk_karte.y0), 14, name, OWT_HALB, 1);
++		}
++	}
++
++	bool NK_CvAn(const char* name)
++	{
++		return gi.cvar(name, "", 0)->integer != 0;
++	}
++
++	void NK_ZeichnePlaneten()
++	{
++		const int filter = NK_Cv("ow_sk_filter", "23")->integer, jetzt = cgi_Milliseconds();
++		const nk_ziel_t* haupt = NK_Hauptziel();
++		const char* zielkarte = haupt && haupt->karte[0] ? haupt->karte : NK_Merk();
++		const int hier = NK_PlanetNr(nk_hier), ziel = zielkarte[0] ? NK_PlanetKarte(zielkarte) : -1;
++		if (filter & NKF_ZIELE && hier >= 0 && ziel >= 0 && hier != ziel)
++		{
++			float ax, ay, bx, by;
++			NK_PlanetXY(hier, ax, ay);
++			NK_PlanetXY(ziel, bx, by);
++			const float l = sqrtf((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
++			const float r = 34.0f / (l > 70.0f ? l : 70.0f);
++			NK_Punkte(ax + (bx - ax) * r, ay + (by - ay) * r, bx - (bx - ax) * r, by - (by - ay) * r, l * 0.10f, 9.0f, 4.6f, nk_gold, static_cast<float>(jetzt % 1200) / 1200.0f);
++		}
++		for (int p = 0; p < NK_PLANETEN; p++)
++		{
++			if (!NK_PlanetDa(p))
++			{
++				continue;
++			}
++			const nk_planet_t& pl = nk_planet[p];
++			float x, y;
++			NK_PlanetXY(p, x, y);
++			const float r = NK_Radius(p);
++			const bool auf = NK_Feld(x - r - 5, y - r - 5, 2 * r + 10, 2 * r + 24, NKT_PLANET, p), wahl = p == nk_planet_wahl;
++			bool offen = false, laden = false;
++			for (int i = 0; i < NK_ORTE; i++)
++			{
++				if (nk_ort[i].planet == p && NK_Offen(i))
++				{
++					offen = true;
++					laden = laden || nk_ort[i].zeichen & NKZ_LADEN;
++				}
++			}
++			if (auf || wahl)
++			{
++				const vec4_t sch = { 1.0f, 0.80f, 0.40f, 0.30f };
++				NK_Mitte("schein", x, y, r * 4.2f, sch);
++			}
++			const vec4_t bild = { offen ? 1.0f : 0.45f, offen ? 1.0f : 0.45f, offen ? 1.0f : 0.48f, 1.0f };
++			NK_Mitte(va("p_%s", pl.key), x, y, 2 * r / 0.91f, bild);
++			// who rules the streets: a ring as full as his share
++			char unterwelt[48] = "";
++			for (const char* u : pl.unterwelt)
++			{
++				const char* t = u[0] ? gi.cvar(va("ow_ku_%s", u), "", 0)->string : "";
++				if (t[0] && !unterwelt[0] && strpbrk(t + 2, "0123456789"))
++				{
++					Q_strncpyz(unterwelt, t, sizeof unterwelt);
++				}
++			}
++			float unten = y + r + 20.0f;
++			const vec4_t matt = { 0.87f, 0.91f, 0.94f, offen ? 1.0f : 0.55f };
++			NK_Text(pl.name, x, unten, wahl ? 17.0f : 14.0f, wahl || auf || p == ziel ? nk_gold : matt, OWT_HALB, 1, true);
++			unten += 15.0f;
++			if (filter & NKF_UNTERWELT && unterwelt[0])
++			{
++				const int anteil = atoi(strpbrk(unterwelt + 2, "0123456789"));
++				const bool bunt = unterwelt[0] == '^';
++				const float* roh = bunt ? g_color_table[ColorIndex(unterwelt[1])] : nk_hell;
++				const vec4_t c = { roh[0] * 0.62f + 0.33f, roh[1] * 0.62f + 0.30f, roh[2] * 0.62f + 0.28f, 1.0f }; // the bare colours of the console are too loud here
++				const vec4_t spur = { 1, 1, 1, 0.14f };
++				const float d = 2 * r + 14.0f;
++				NK_Bild("ringe", x - d * 0.5f, y - d * 0.5f, d, d, spur, 7 / 8.0f, 3 / 4.0f, 1, 1);
++				const int s = anteil >= 100 ? 31 : anteil * 31 / 100;
++				NK_Bild("ringe", x - d * 0.5f, y - d * 0.5f, d, d, c, static_cast<float>(s % 8) / 8.0f, static_cast<float>(s / 8) / 4.0f, static_cast<float>(s % 8 + 1) / 8.0f,
++					static_cast<float>(s / 8 + 1) / 4.0f);
++				NK_Text(bunt ? unterwelt + 2 : unterwelt, x, unten, 12.5f, c, OWT_TEXT, 1, true);
++			}
++			// marks: missions on the right, shops on the left, bounty and legend below them
++			if (filter & NKF_MISSIONEN)
++			{
++				int n = 0;
++				for (const nk_mission_t& m : nk_mission)
++				{
++					n += nk_ort[m.ort].planet == p && nk_da[m.ort] && !NK_MissionFertig(m) ? 1 : 0;
++				}
++				if (n)
++				{
++					NK_Mitte("rautevoll", x + r + 5, y - r + 5, 25, nk_gold);
++					NK_Text(va("%d", n), x + r + 5.5f, y - r + 9.8f, 14, nk_dunkel, OWT_TITEL, 1);
++				}
++			}
++			if (filter & NKF_LAEDEN && laden)
++			{
++				const vec4_t bg = { 0.16f, 0.29f, 0.36f, 1 }, hell = { 0.75f, 0.90f, 0.97f, 1 };
++				NK_Voll(x - r - 13, y - r - 2, 16, 16, bg);
++				NK_Text("L", x - r - 5, y - r + 10.5f, 13, hell, OWT_TITEL, 1);
++			}
++			if (filter & NKF_KOPFGELD)
++			{
++				if (NK_CvAn(va("ow_sk_z_%s", pl.key)))
++				{
++					NK_Mitte("kreuz", x - r - 5, y + r - 6, 18, nk_rot);
++				}
++				if (NK_CvAn(va("ow_sk_l_%s", pl.key)))
++				{
++					const vec4_t lila = { 0.80f, 0.68f, 1.0f, 1 };
++					NK_Mitte("stern", x + r + 5, y + r - 6, 19, lila);
++				}
++			}
++			if (wahl) // four corners
++			{
++				const float e = r + 15.0f, l = 16.0f;
++				for (int k = 0; k < 4; k++)
++				{
++					const float ex = k & 1 ? x + e : x - e, ey = k & 2 ? y + e - 4 : y - e;
++					NK_Voll(k & 1 ? ex - l : ex, ey, l, 2, nk_gold);
++					NK_Voll(k & 1 ? ex - 2 : ex, k & 2 ? ey - l + 2 : ey, 2, l, nk_gold);
++				}
++			}
++		}
++		if (hier >= 0)
++		{
++			float x, y;
++			NK_PlanetXY(hier, x, y);
++			const float w = NK_Breite("DU BIST HIER", 12, OWT_TITEL) + 14, oben = y - NK_Radius(hier) - 34;
++			NK_Voll(x - w * 0.5f, oben, w, 18, nk_gruen);
++			NK_Text("DU BIST HIER", x, oben + 13.2f, 12, nk_dunkel, OWT_TITEL, 1);
++		}
++		if (filter & NKF_ZIELE && ziel >= 0) // the flag
++		{
++			float x, y;
++			NK_PlanetXY(ziel, x, y);
++			const char* t = haupt && haupt->karte[0] ? va("ZIEL ^7%d/%d", haupt->schritt, haupt->schritte) : "GEMERKT";
++			char f[32];
++			Q_strncpyz(f, t, sizeof f);
++			const float w = NK_Breite(f, 14, OWT_TITEL) + 34, fx = x - w * 0.5f;
++			float fy = y - NK_Radius(ziel) - (hier == ziel ? 62.0f : 40.0f);
++			fy = fy < 78.0f ? y + NK_Radius(ziel) + 42.0f : fy; // no room above: under the name
++			const vec4_t bg = { 0.04f, 0.08f, 0.11f, 0.92f };
++			NK_Voll(fx, fy, w, 23, bg);
++			NK_Rahmen(fx, fy, w, 23, nk_rand);
++			NK_Mitte("raute", fx + 14, fy + 11.5f, 13, nk_gold);
++			NK_Text(f, fx + 26, fy + 16.6f, 14, nk_gold, OWT_TITEL);
++		}
++	}
++
++	void NK_ZeichneKopf()
++	{
++		NK_Kasten(16, 12, NK.w - 32, 58);
++		const bool eng = NK.w < 1400;
++		NK_Text("GALAKTISCHE NAVIGATION", 40, 49, eng ? 19.0f : 23.0f, nk_weiss, OWT_TITEL);
++		float x = NK.w - 34;
++		{
++			const bool auf = NK_Feld(x - 30, 24, 34, 34, NKT_ZU);
++			NK_Text("X", x - 13, 48, 20, auf ? nk_gold : nk_grau, OWT_TITEL, 1);
++			x -= 52;
++		}
++		const int st = OW_FahndungSterne();
++		const char* cr = va("^3%s^7 Credits", gi.cvar("ow_credits", "0", CVAR_ARCHIVE)->string);
++		x -= NK_Text(cr, x, 46, 15, nk_grau, OWT_TEXT, 2) + 24;
++		x -= NK_Text(st > 0 ? va("Fahndung ^1%d von 5", st) : "Fahndung ^7keine", x, 46, 15, nk_grau, OWT_TEXT, 2) + 24;
++		x -= NK_Text(nk_aera[NK_Aera()], x, 46, 15, nk_grau, OWT_TEXT, 2);
++		// the goal, like the line on top of the screen in the game
++		const nk_ziel_t* z = NK_Hauptziel();
++		const int merk = NK_Merk()[0] ? NK_OrtNr(NK_Merk()) : -1;
++		char titel[96], rest[160] = "";
++		if (z)
++		{
++			char gross[64];
++			Q_strncpyz(gross, OWT_Deutsch(z->titel), sizeof gross);
++			for (char* c = gross; *c; c++)
++			{
++				*c = *c >= 'a' && *c <= 'z' ? static_cast<char>(*c - 32) : static_cast<unsigned char>(*c) >= 0xe0 && static_cast<unsigned char>(*c) != 0xf7 ? static_cast<char>(*c - 32) : *c;
++			}
++			Com_sprintf(titel, sizeof titel, "ZIEL: %s", gross);
++			const int p = NK_PlanetKarte(z->karte), o = NK_OrtNr(z->karte);
++			Com_sprintf(rest, sizeof rest, "[%d/%d]  %s", z->schritt, z->schritte, !z->karte[0] ? "" : !Q_stricmp(z->karte, level.mapname) ? "Hier auf dieser Karte"
++				: p >= 0 && o >= 0 ? va("Flug nach %s", nk_ort[o].name) : "");
++		}
++		else if (merk >= 0)
++		{
++			Com_sprintf(titel, sizeof titel, "GEMERKT: %s", nk_ort[merk].name);
++			Q_strncpyz(rest, nk_planet[nk_ort[merk].planet].gegend, sizeof rest);
++		}
++		else
++		{
++			Q_strncpyz(titel, "KEIN ZIEL", sizeof titel);
++			Q_strncpyz(rest, "Such dir einen Planeten aus", sizeof rest);
++		}
++		const float links = 40 + NK_Breite("GALAKTISCHE NAVIGATION", eng ? 19.0f : 23.0f, OWT_TITEL) + 24, platz = x - 24 - links;
++		float g = 19;
++		float bt = NK_Breite(titel, g, OWT_TITEL), br = NK_Breite(rest, 14) + 12;
++		if (bt + br + 24 > platz && !eng)
++		{
++			g = 17;
++			bt = NK_Breite(titel, g, OWT_TITEL);
++		}
++		const bool zwei = bt + br + 24 > platz;
++		if (zwei && bt + 24 > platz)
++		{
++			g *= platz / (bt + 24);
++			bt = NK_Breite(titel, g, OWT_TITEL);
++		}
++		float mitte = NK.w * 0.5f;
++		const float halb = (zwei ? bt + 24 : bt + br + 24) * 0.5f;
++		mitte = mitte - halb < links ? links + halb : mitte + halb > x - 24 ? x - 24 - halb : mitte;
++		const float y = zwei ? 38.0f : 45.0f;
++		NK_Mitte("raute", mitte - halb + 8, y - g * 0.34f, 15, nk_gold);
++		NK_Text(titel, mitte - halb + 24, y, g, nk_gold, OWT_TITEL);
++		if (zwei)
++		{
++			NK_Text(rest, mitte, 56, 14, nk_grau, OWT_TEXT, 1);
++		}
++		else
++		{
++			NK_Text(rest, mitte - halb + 24 + bt + 12, y - 0.5f, 14, nk_grau);
++			NK_Bild("verlauf", mitte - 210, 55, 420, 2.2f, nk_gold);
++		}
++	}
++
++	void NK_ZeichneLinks()
++	{
++		// next steps
++		const float bx = 16, by = nk_schmal ? nk_leiste_y - 176 : 84, bw = nk_schmal ? 420.0f : 240.0f, bh = nk_schmal ? 164.0f : 214.0f;
++		NK_Kasten(bx, by, bw, bh);
++		NK_Text("NAECHSTE SCHRITTE", bx + 19, by + 28, 15, nk_gold, OWT_TITEL);
++		const int n = OWSK_HakenZahl();
++		float y = by + 48;
++		for (int i = 0; i < n && i < 3; i++)
++		{
++			const char* wo = "";
++			const char* roh = OWSK_HakenText(i, wo);
++			char art[40] = "Hinweis", text[160];
++			Q_strncpyz(text, roh, sizeof text);
++			if (roh[0] == '[' && strchr(roh, ']')) // "[Kampagne] title (Mission 3 von 5)"
++			{
++				Q_strncpyz(art, roh + 1, static_cast<int>(strchr(roh, ']') - roh) < 39 ? static_cast<int>(strchr(roh, ']') - roh) : 39);
++				Q_strncpyz(text, strchr(roh, ']') + 1 + (strchr(roh, ']')[1] == ' ' ? 1 : 0), sizeof text);
++			}
++			char* klammer = strrchr(text, '(');
++			if (klammer && klammer > text + 3)
++			{
++				char* zu = strchr(klammer, ')');
++				if (zu)
++				{
++					*zu = 0;
++				}
++				klammer[-1] = 0;
++				Q_strcat(art, sizeof art, va(", %s", klammer + 1));
++			}
++			const float zh = nk_schmal ? 37.0f : 52.0f;
++			const bool auf = NK_Feld(bx + 10, y - 5, bw - 20, zh - 2, NKT_HAKEN, i + 1);
++			if (auf)
++			{
++				const vec4_t h = { 0.85f, 0.65f, 0.25f, 0.16f };
++				NK_Voll(bx + 10, y - 5, bw - 20, zh - 2, h);
++			}
++			NK_Rahmen(bx + 19, y + 1, 21, 21, nk_duenn);
++			NK_Text(va("%d", i + 1), bx + 29.5f, y + 16.5f, 14, nk_gold, OWT_TITEL, 1);
++			NK_Passend(text, bx + 49, y + 11, 15, bw - 66, auf ? nk_gold : nk_weiss);
++			NK_Passend(art, bx + 49, y + 28, 13, bw - 66, nk_grau);
++			y += zh;
++		}
++		if (!n)
++		{
++			NK_Absatz("Gerade ist nichts offen. Waehle einen Planeten oder schau in dein Leben.", bx + 19, y + 12, bw - 38, 14.5f, 19, nk_grau);
++		}
++		// what the map shows
++		static const struct { const char* t; int bit; } filter[] = { { "Ziele und Route", NKF_ZIELE }, { "Missionen", NKF_MISSIONEN }, { "Unterwelt", NKF_UNTERWELT },
++			{ "Laeden und Dienste", NKF_LAEDEN }, { "Kopfgeld und Legenden", NKF_KOPFGELD } };
++		const float fx = nk_schmal ? bx + bw + 12 : 16, fy = nk_schmal ? by : by + bh + 12, fw = nk_schmal ? nk_rechts_x - 12 - fx : 240.0f, fh = nk_schmal ? bh : 190.0f;
++		NK_Kasten(fx, fy, fw, fh);
++		NK_Text("AUF DER KARTE ZEIGEN", fx + 19, fy + 28, 15, nk_gold, OWT_TITEL);
++		const int an = NK_Cv("ow_sk_filter", "23")->integer;
++		const float dz = nk_schmal ? 23.0f : 28.0f;
++		y = fy + 40;
++		for (const auto& f : filter)
++		{
++			const bool ein = an & f.bit, auf = NK_Feld(fx + 10, y, fw - 20, dz, NKT_FILTER, f.bit);
++			NK_Text(f.t, fx + 19, y + dz * 0.5f + 5, 15, auf ? nk_gold : ein ? nk_weiss : nk_matt);
++			if (ein)
++			{
++				const vec4_t sch = { 1.0f, 0.75f, 0.25f, 0.5f };
++				NK_Mitte("schein", fx + fw - 26, y + dz * 0.5f, 26, sch);
++			}
++			NK_Voll(fx + fw - 31, y + dz * 0.5f - 5, 10, 10, ein ? nk_gold : nk_knopf_an);
++			y += dz;
++		}
++		// what the signs mean, under the boxes
++		if (!nk_schmal && fy + fh + 74 < nk_leiste_y)
++		{
++			const vec4_t lb = { 0.16f, 0.29f, 0.36f, 1 }, lh = { 0.75f, 0.90f, 0.97f, 1 }, gb = { 0.36f, 0.17f, 0.13f, 1 }, gh = { 1.0f, 0.72f, 0.65f, 1 };
++			const float ly = fy + fh + 26;
++			NK_Mitte("raute", 27, ly - 5, 13, nk_gold);
++			NK_Text("Mission", 40, ly, 13.5f, nk_grau, OWT_TEXT, 0, true);
++			NK_Mitte("rautevoll", 107, ly - 5, 13, nk_gold);
++			NK_Text("dein Ziel", 120, ly, 13.5f, nk_grau, OWT_TEXT, 0, true);
++			NK_Voll(20, ly + 10, 14, 14, lb);
++			NK_Text("L", 27, ly + 21.5f, 11.5f, lh, OWT_TITEL, 1);
++			NK_Text("Laden", 40, ly + 22, 13.5f, nk_grau, OWT_TEXT, 0, true);
++			NK_Voll(100, ly + 10, 14, 14, gb);
++			NK_Text("!", 107, ly + 21.5f, 11.5f, gh, OWT_TITEL, 1);
++			NK_Text("Gefahr", 120, ly + 22, 13.5f, nk_grau, OWT_TEXT, 0, true);
++			if (ly + 66 < nk_leiste_y)
++			{
++				NK_Text("Zahl tippen: Ort. Benutzen: hinfliegen.", 20, ly + 44, 13.5f, nk_grau, OWT_TEXT, 0, true);
++			}
++		}
++	}
++
++	void NK_ZeichneOrte()
++	{
++		const nk_planet_t& pl = nk_planet[nk_planet_wahl];
++		const float x = nk_rechts_x, y0 = 84, w = NK.w - 16 - x, h = nk_leiste_y - 8 - y0, ix = x + 19, iw = w - 38;
++		const int herr = NK_Aera() == 0 ? 0 : 1;
++		NK_Kasten(x, y0, w, h);
++		const vec4_t voll = { 1, 1, 1, 1 };
++		NK_Bild(va("p_%s", pl.key), x + w - 84, y0 + 12, 68, 68, voll);
++		NK_Passend(pl.name, ix, y0 + 37, 27, iw - 74, nk_weiss, OWT_TITEL);
++		float y = y0 + 58;
++		NK_Passend(va("%s, ^7%s", pl.gegend, pl.herr[herr]), ix, y, 15, iw - 74, nk_grau);
++		y += 20;
++		char uw[128] = "";
++		for (const char* u : pl.unterwelt)
++		{
++			const char* t = u[0] ? gi.cvar(va("ow_ku_%s", u), "", 0)->string : "";
++			if (t[0])
++			{
++				Q_strcat(uw, sizeof uw, va("%s%s", uw[0] ? "^7, " : "", t));
++			}
++		}
++		if (uw[0])
++		{
++			NK_Passend(va("Unterwelt: %s", uw), ix, y, 15, iw - 74, nk_grau);
++			y += 20;
++		}
++		const bool da = !Q_stricmp(pl.key, nk_hier);
++		const char* live = da ? OWSK_Geruecht() : "";
++		y = NK_Absatz(live[0] ? live + (live[0] == ' ' ? 1 : 0) : pl.heute[herr], ix, y, y < y0 + 90 ? iw - 60 : iw, 14.5f, 18, live[0] ? nk_gruen : nk_hell, 2);
++		y += 4;
++		// quarters in two columns
++		struct { const char* name; int von, n; } v[4];
++		int nv = 0, ort[24], no = 0, zeilen = 0;
++		for (int i = 0; i < NK_ORTE && no < 24; i++)
++		{
++			if (nk_ort[i].planet != nk_planet_wahl || !NK_Zeigen(i))
++			{
++				continue;
++			}
++			if (!nv || strcmp(v[nv - 1].name, nk_ort[i].viertel))
++			{
++				if (nv == 4)
++				{
++					break;
++				}
++				v[nv].name = nk_ort[i].viertel;
++				v[nv].von = no;
++				v[nv++].n = 0;
++			}
++			ort[no++] = i;
++			v[nv - 1].n++;
++		}
++		const bool spalten = nv > 1;
++		for (int k = 0; k < nv; k += spalten ? 2 : 1)
++		{
++			const int a = v[k].n, b = spalten && k + 1 < nv ? v[k + 1].n : 0;
++			zeilen += a > b ? a : b;
++		}
++		int nm = 0;
++		for (const nk_mission_t& m : nk_mission)
++		{
++			nm += nk_ort_wahl >= 0 && m.ort == nk_ort_wahl ? 1 : 0;
++		}
++		const float unten = 128.0f + static_cast<float>(nm) * 27.0f; // the part about the place
++		const int bloecke = spalten ? (nv + 1) / 2 : nv;
++		const float koepfe = static_cast<float>(bloecke) * 33.0f;
++		float zh = zeilen ? (y0 + h - y - unten - koepfe) / static_cast<float>(zeilen) : 23.0f;
++		zh = zh > 25.0f ? 25.0f : zh < 16.0f ? 16.0f : zh;
++		const float g = zh >= 21.0f ? 15.0f : zh * 0.71f, sw = spalten ? (iw - 18) * 0.5f : iw;
++		for (int k = 0; k < nv; k += spalten ? 2 : 1)
++		{
++			float tief = y;
++			for (int s = 0; s < (spalten && k + 1 < nv ? 2 : 1); s++)
++			{
++				const auto& q = v[k + s];
++				const float sx = ix + static_cast<float>(s) * (sw + 18);
++				float zy = y + 16;
++				if (nv > 1)
++				{
++					NK_Text(va("%c", 'A' + k + s), sx, zy, 14, nk_weiss, OWT_TITEL);
++					NK_Passend(q.name, sx + 17, zy, 14, sw - 18, nk_gold, OWT_HALB);
++				}
++				else
++				{
++					NK_Text(q.name, sx, zy, 14, nk_gold, OWT_HALB);
++				}
++				NK_Voll(sx, zy + 5, sw, 1, nk_duenn);
++				zy += 9;
++				for (int i = q.von; i < q.von + q.n; i++)
++				{
++					const int o = ort[i];
++					const bool offen = NK_Offen(o), wahl = o == nk_ort_wahl, auf = NK_Feld(sx, zy, sw, zh, NKT_ORT, o);
++					const bool steht = !Q_stricmp(nk_ort[o].karte, level.mapname);
++					if (wahl || auf)
++					{
++						const vec4_t f = { 0.85f, 0.65f, 0.25f, wahl ? 0.27f : 0.12f };
++						NK_Voll(sx, zy, sw, zh, f);
++						if (wahl)
++						{
++							NK_Voll(sx, zy, 2, zh, nk_gold);
++						}
++					}
++					const float ty = zy + zh * 0.5f + g * 0.34f;
++					float rx = sx + sw - 4;
++					auto marke = [&](const char* t, const float r1, const float g1, const float b1, const float r2, const float g2, const float b2)
++					{
++						const vec4_t bg = { r1, g1, b1, offen ? 1.0f : 0.5f }, c = { r2, g2, b2, offen ? 1.0f : 0.5f };
++						NK_Voll(rx - 14, zy + zh * 0.5f - 7, 14, 14, bg);
++						NK_Text(t, rx - 7, zy + zh * 0.5f + 4.2f, 11.5f, c, OWT_TITEL, 1);
++						rx -= 16;
++					};
++					if (nk_ort[o].zeichen & NKZ_GEFAHR)
++					{
++						marke("!", 0.36f, 0.17f, 0.13f, 1.0f, 0.72f, 0.65f);
++					}
++					if (nk_ort[o].zeichen & NKZ_LADEN)
++					{
++						marke("L", 0.16f, 0.29f, 0.36f, 0.75f, 0.90f, 0.97f);
++					}
++					bool mission = false;
++					for (const nk_mission_t& m : nk_mission)
++					{
++						mission = mission || (m.ort == o && !NK_MissionFertig(m));
++					}
++					const bool ziel = NK_ZielHier(nk_ort[o].karte) || !Q_stricmp(nk_ort[o].karte, NK_Merk());
++					if (ziel || mission)
++					{
++						NK_Mitte(ziel ? "rautevoll" : "raute", rx - 7, zy + zh * 0.5f, 13, nk_gold);
++						rx -= 18;
++					}
++					NK_Text(va("%d", i + 1), sx + 20, ty, g, wahl ? nk_gold : nk_grau, OWT_HALB, 2);
++					NK_Passend(nk_ort[o].name, sx + 27, ty, g, rx - sx - 29, !offen ? nk_matt : steht ? nk_gruen : wahl || auf ? nk_gold : nk_weiss);
++					zy += zh;
++				}
++				tief = zy > tief ? zy : tief;
++			}
++			y = tief + 8;
++		}
++		// the place
++		const int o = nk_ort_wahl;
++		if (o < 0)
++		{
++			return;
++		}
++		NK_Voll(ix, y + 2, iw, 1, nk_duenn);
++		y += 27;
++		NK_Passend(va("%d  %s", NK_Nummer(o), nk_ort[o].name), ix, y, 18, iw, nk_weiss, OWT_TITEL);
++		y = NK_Absatz(nk_ort[o].satz, ix, y + 20, iw, 14.5f, 18, nk_hell, 2);
++		for (int i = 0; i < NK_MISSIONEN; i++)
++		{
++			const nk_mission_t& m = nk_mission[i];
++			if (m.ort != o)
++			{
++				continue;
++			}
++			const bool fertig = NK_MissionFertig(m), laeuft = NK_MissionLaeuft(m), kann = nk_da[o];
++			const bool auf = kann && NK_Feld(ix, y - 9, iw, 24, NKT_MISSION, i);
++			NK_Voll(ix, y - 9, iw, 24, auf ? nk_knopf_an : nk_knopf);
++			NK_Mitte(fertig ? "haken" : laeuft ? "rautevoll" : "raute", ix + 13, y + 3, 13, fertig ? nk_gruen : nk_gold);
++			const float re = NK_Text(fertig ? "geschafft, noch einmal" : laeuft ? "laeuft, von vorn" : "Mission starten", ix + iw - 9, y + 8, 13, auf ? nk_gold : nk_grau, OWT_TEXT, 2);
++			NK_Passend(m.titel, ix + 26, y + 8, 15, iw - re - 48, kann ? auf ? nk_gold : nk_weiss : nk_matt);
++			y += 27;
++		}
++		y += 1;
++		if (NK_Offen(o))
++		{
++			const bool steht = !Q_stricmp(nk_ort[o].karte, level.mapname), merk = !Q_stricmp(nk_ort[o].karte, NK_Merk());
++			float bx = ix;
++			bx += NK_Knopf(steht ? "Neu landen" : "Hinfliegen", bx, y, 30, 15.5f, NKT_FLUG, 0, "", true) + 8;
++			if (!steht)
++			{
++				bx += NK_Knopf(merk ? "Nicht mehr merken" : "Als Ziel merken", bx, y, 30, 15.5f, NKT_MERKEN, 0, "", false, true) + 8;
++			}
++			else
++			{
++				NK_Text("Hier bist du gerade.", bx + 4, y + 20, 14.5f, nk_gruen);
++			}
++		}
++		else if (!nk_da[o])
++		{
++			NK_Text("Diese Karte ist bei dir nicht installiert.", ix, y + 20, 14.5f, nk_rot);
++		}
++		else
++		{
++			char t[96] = "Nur in der Aera ";
++			bool erst = true;
++			for (int a = 0; a < 3; a++)
++			{
++				if (nk_ort[o].aeren & 1 << a)
++				{
++					Q_strcat(t, sizeof t, va("%s%s", erst ? "" : " oder ", nk_aera[a]));
++					erst = false;
++				}
++			}
++			NK_Text(va("%s.", t), ix, y + 20, 14.5f, nk_rot);
++		}
++	}
++
++	// ------------------------------------------------------------------ the bar below: every function has its place
++	void NK_ZeichneLeiste()
++	{
++		struct nk_knopf_t { const char* gruppe; const char* t; int tat, wert; const char* text; bool neu; };
++		static const nk_knopf_t knopf[] = {
++			{ "Spielen", "Mein Leben", NKT_KNOTEN, 0, "leben", true }, { "", "Kampagnen", NKT_SEITE, NKS_KAMPAGNEN, "", false }, { "", "Kartelle", NKT_SEITE, NKS_KARTELLE, "", false },
++			{ "", "Order 66", NKT_SEITE, NKS_ORDER66, "", false },
++			{ "Reisen", "Zum Schiff", NKT_BEFEHL, 0, "ow_reise yt2000e", false }, { "", "Mein Sitz", NKT_KNOTEN, 1, "sitz", true }, { "", "Front", NKT_KNOTEN, 1, "front", true },
++			{ "Wissen", "Holonetz", NKT_BEFEHL, 0, "ow_holo", false }, { "", "Funk", NKT_KNOTEN, 0, "m_funk", true }, { "", "Questlog", NKT_BEFEHL, 0, "ow_tagebuch", false },
++			{ "", "Listen", NKT_BEFEHL, 0, "uimenu sternkarte1", false }, { "", "Bericht", NKT_BEFEHL, 0, "ow_bericht", false },
++			{ "Ich", "Charakter", NKT_BEFEHL, 0, "uimenu sternkarte8", false }, { "", "Helden", NKT_BEFEHL, 0, "uimenu sternkarte10", false }, { "", "Crew", NKT_KNOTEN, 0, "crewspur", true },
++			{ "", "Ausruestung", NKT_WERKBANK, 0, "", true },
++			{ "System", "Werkzeuge", NKT_BEFEHL, 0, "uimenu sternkarte9", false } };
++		constexpr int N = sizeof knopf / sizeof knopf[0];
++		const bool front = NK_Cv("ow_sk_front", "0")->integer != 0;
++		NK_Kasten(16, nk_leiste_y, NK.w - 32, 76);
++		float g = 15.5f, luft = 12, summe = 0, spalt = 0;
++		const float platz = NK.w - 32 - 44;
++		for (int runde = 0; runde < 2; runde++)
++		{
++			summe = 0;
++			int gruppen = 0;
++			for (int i = 0; i < N; i++)
++			{
++				if (knopf[i].wert == 1 && knopf[i].tat == NKT_KNOTEN && !front)
++				{
++					continue; // comes with a later version: no dead buttons
++				}
++				gruppen += knopf[i].gruppe[0] ? 1 : 0;
++				summe += NK_Breite(knopf[i].t, g, OWT_HALB) + 2 * luft + (knopf[i].gruppe[0] ? 0.0f : 6.0f);
++			}
++			spalt = (platz - summe) / static_cast<float>(gruppen - 1);
++			if (spalt >= 14 || runde)
++			{
++				break;
++			}
++			const float k = (platz - 14.0f * static_cast<float>(gruppen - 1)) / summe;
++			g *= k;
++			luft *= k;
++		}
++		spalt = spalt > 90 ? 90 : spalt;
++		float x = 38;
++		for (int i = 0; i < N; i++)
++		{
++			if (knopf[i].wert == 1 && knopf[i].tat == NKT_KNOTEN && !front)
++			{
++				continue;
++			}
++			if (knopf[i].gruppe[0])
++			{
++				x += i ? spalt : 0.0f;
++				NK_Text(knopf[i].gruppe, x, nk_leiste_y + 21, 13, nk_grau, OWT_HALB);
++			}
++			else
++			{
++				x += 6;
++			}
++			const bool an = knopf[i].tat == NKT_SEITE && nk_seite == knopf[i].wert;
++			x += NK_Knopf(knopf[i].t, x, nk_leiste_y + 30, 32, g, knopf[i].tat, knopf[i].wert, knopf[i].text, an, false, luft);
++		}
++	}
++
++	// ------------------------------------------------------------------ pages over the map
++	void NK_ZeichneSeite()
++	{
++		const float w = 1180.0f < NK.w - 32 ? 1180.0f : NK.w - 32, h = nk_seite == NKS_ORDER66 ? 440.0f : nk_leiste_y - 8 - 84, x = (NK.w - w) * 0.5f, y = 84;
++		NK_Kasten(x, y, w, h);
++		static const char* const titel[] = { "", "KAMPAGNEN", "KARTELLE DER UNTERWELT", "ORDER 66" };
++		static const char* const unter[] = { "", "Jede Mission reist hin und beginnt von vorn. Entscheidungen zaehlen: spaetere Missionen erinnern sich.",
++			"Zehn Raenge je Kartell, dann der Boss. Ab fuenf gefallenen Raengen ist er angreifbar.",
++			"Eine Sicht startet die Nacht aus dieser Rolle. Als Anakin oder Klon spielst du eine Leihrolle, danach bist du wieder du." };
++		NK_Text(titel[nk_seite], x + 24, y + 38, 25, nk_weiss, OWT_TITEL);
++		NK_Passend(unter[nk_seite], x + 24, y + 60, 15, w - 200, nk_grau);
++		{
++			const float b = NK_Breite("Zur Karte", 15.5f, OWT_HALB) + 24;
++			NK_Knopf("Zur Karte", x + w - 24 - b, y + 18, 30, 15.5f, NKT_ZU, 0, "", false, true);
++		}
++		const float ix = x + 24, iw = w - 48, oy = y + 82;
++		if (nk_seite == NKS_KAMPAGNEN)
++		{
++			const float sw = (iw - 40) / 3, bh = (y + h - 14 - oy) / 2;
++			for (int k = 0; k < 6; k++)
++			{
++				const float sx = ix + static_cast<float>(k % 3) * (sw + 20), sy = oy + static_cast<float>(k / 3) * bh;
++				int fertig = 0, ganz = 0;
++				for (const nk_mission_t& m : nk_mission)
++				{
++					if (m.kampagne == k)
++					{
++						ganz++;
++						fertig += NK_MissionFertig(m) ? 1 : 0;
++					}
++				}
++				NK_Text(nk_kampagne[k], sx, sy + 16, 17, nk_gold, OWT_TITEL);
++				NK_Text(va("%d von %d", fertig, ganz), sx + sw, sy + 16, 14, fertig == ganz ? nk_gruen : nk_grau, OWT_TEXT, 2);
++				NK_Voll(sx, sy + 23, sw, 1, nk_duenn);
++				float zy = sy + 28;
++				const float zh = (bh - 38) / static_cast<float>(ganz > 5 ? ganz : 5) < 30 ? (bh - 38) / static_cast<float>(ganz > 5 ? ganz : 5) : 30;
++				const float g = zh * 0.62f > 15 ? 15 : zh * 0.62f;
++				int nr = 0;
++				for (int i = 0; i < NK_MISSIONEN; i++)
++				{
++					const nk_mission_t& m = nk_mission[i];
++					if (m.kampagne != k)
++					{
++						continue;
++					}
++					nr++;
++					const bool da = nk_da[m.ort], auf = da && NK_Feld(sx, zy, sw, zh - 2, NKT_MISSION, i), ok = NK_MissionFertig(m), laeuft = NK_MissionLaeuft(m);
++					if (auf || laeuft)
++					{
++						const vec4_t f = { 0.85f, 0.65f, 0.25f, auf ? 0.24f : 0.12f };
++						NK_Voll(sx, zy, sw, zh - 2, f);
++					}
++					const float ty = zy + zh * 0.5f - 1 + g * 0.34f;
++					NK_Text(va("%d", nr), sx + 18, ty, g, nk_grau, OWT_HALB, 2);
++					NK_Mitte(ok ? "haken" : laeuft ? "rautevoll" : "raute", sx + 33, zy + zh * 0.5f - 1, 13, ok ? nk_gruen : nk_gold);
++					const float re = NK_Text(da ? nk_planet[nk_ort[m.ort].planet].name : "Karte fehlt", sx + sw - 4, ty, g * 0.8f, nk_grau, OWT_HALB, 2);
++					NK_Passend(m.titel, sx + 46, ty, g, sw - re - 58, da ? auf ? nk_gold : nk_weiss : nk_matt);
++					zy += zh;
++				}
++			}
++		}
++		else if (nk_seite == NKS_KARTELLE)
++		{
++			static const char* const ka[10][3] = { { "hutten", "Hutten-Kartell", "Klonkriege" }, { "pykes", "Pyke-Syndikat", "Klonkriege" }, { "watch", "Death Watch", "Klonkriege" },
++				{ "hondo", "Ohnaka-Bande", "Klonkriege" }, { "gilde", "Kopfgeldjaeger-Gilde", "Klonkriege" }, { "zyg", "Zygerrianische Sklavenhaendler", "Klonkriege" },
++				{ "sonne", "Schwarze Sonne", "Imperium" }, { "dawn", "Crimson Dawn", "Imperium" }, { "zann", "Zann-Konsortium", "Imperium" }, { "karrde", "Karrdes Organisation", "Imperium" } };
++			static char cmd[20][32];
++			const float sw = (iw - 24) / 2, zh = (y + h - 14 - oy) / 5;
++			for (int k = 0; k < 10; k++)
++			{
++				const float sx = ix + static_cast<float>(k % 2) * (sw + 24), sy = oy + static_cast<float>(k / 2) * zh;
++				const char* stand = gi.cvar(va("ow_kst_%s", ka[k][0]), "", 0)->string;
++				const bool gefallen = Q_stristr(stand, "Boss gefallen") != nullptr;
++				const int raenge = gefallen || Q_stristr(stand, "Alle 10") ? 10 : atoi(stand);
++				NK_Voll(sx, sy, sw, zh - 8, nk_knopf);
++				NK_Text(ka[k][1], sx + 14, sy + 23, 17, nk_weiss, OWT_TITEL);
++				NK_Text(ka[k][2], sx + sw - 14, sy + 22, 13, nk_grau, OWT_TEXT, 2);
++				for (int i = 0; i < 10; i++) // the ten ranks
++				{
++					NK_Voll(sx + 14 + static_cast<float>(i) * 15, sy + 34, 12, 7, i < raenge ? nk_gold : nk_knopf_an);
++				}
++				Com_sprintf(cmd[k * 2], sizeof cmd[0], "ow_kartell %s", ka[k][0]);
++				Com_sprintf(cmd[k * 2 + 1], sizeof cmd[0], "ow_kartell %s boss", ka[k][0]);
++				float bx = sx + sw - 14;
++				if (raenge >= 5) // before that the boss does not show himself
++				{
++					bx -= NK_Breite("Finale", 14.5f, OWT_HALB) + 24;
++					NK_Knopf("Finale", bx, sy + zh - 8 - 34, 27, 14.5f, NKT_BEFEHL, 0, cmd[k * 2 + 1], false, true);
++					bx -= 8;
++				}
++				if (raenge < 10)
++				{
++					bx -= NK_Breite("Naechster Rang", 14.5f, OWT_HALB) + 24;
++					NK_Knopf("Naechster Rang", bx, sy + zh - 8 - 34, 27, 14.5f, NKT_BEFEHL, 0, cmd[k * 2], raenge < 5, true);
++				}
++				if (zh > 66)
++				{
++					NK_Passend(stand[0] ? stand : "Noch kein Rang gefallen.", sx + 14, sy + 59, 14, bx - sx - 26, gefallen ? nk_gruen : nk_grau);
++				}
++			}
++		}
++		else
++		{
++			static const char* const o66[9][3] = { { "Jedi", "Mygeeto. Deine Klone drehen sich um.", "ow_o66 jedi" }, { "Klon", "Utapau. Der Befehl kommt.", "ow_o66 klon" },
++				{ "Anakin", "Der Marsch auf den Tempel.", "ow_o66 anakin" }, { "Separatist", "Mustafar. Der Rat wartet auf seinen neuen Herrn.", "ow_o66 cis" },
++				{ "Sith", "Die Nacht aus der Sicht des Ordens.", "ow_o66 sith" }, { "Fives", "Kamino. Einer weiss zu viel.", "ow_o66 fives" },
++				{ "Saeuberung", "Nach der Nacht: die Tempel leeren sich.", "ow_o66 saeuberung" }, { "Belagerung", "Nach der Nacht: wer noch kaempft.", "ow_o66 belagerung" },
++				{ "Gefangenentransport", "Nach der Nacht: jemand sitzt in Ketten.", "ow_o66 transport" } };
++			const float sw = (iw - 40) / 3, zh = (y + h - 30 - oy) / 4 < 104 ? (y + h - 30 - oy) / 4 : 104;
++			const bool nach = NK_Aera() == 2;
++			NK_Text(nach ? "Aera: Nach Order 66" : "Die unteren drei gibt es nur in der Aera Nach Order 66.", ix, oy + 6, 14, nach ? nk_gruen : nk_grau);
++			for (int i = 0; i < 9; i++)
++			{
++				const bool kann = i < 6 || nach;
++				const float sx = ix + static_cast<float>(i % 3) * (sw + 20), sy = oy + 18 + static_cast<float>(i / 3) * zh;
++				const bool auf = kann && NK_Feld(sx, sy, sw, zh - 10, NKT_BEFEHL, 0, o66[i][2]);
++				NK_Voll(sx, sy, sw, zh - 10, auf ? nk_knopf_an : nk_knopf);
++				NK_Voll(sx, sy, 2, zh - 10, kann ? nk_gold : nk_matt);
++				NK_Text(o66[i][0], sx + 16, sy + 27, 18, kann ? auf ? nk_gold : nk_weiss : nk_matt, OWT_TITEL);
++				NK_Absatz(o66[i][1], sx + 16, sy + 48, sw - 28, 14.5f, 18, kann ? nk_grau : nk_matt, 2);
++			}
++			if (!Q_stricmp(level.mapname, "duel_office") || !Q_stricmp(level.mapname, "md_ch_palp"))
++			{
++				NK_Knopf("Palpatine hierher", ix, oy + 18 + 3 * zh, 30, 15.5f, NKT_BEFEHL, 0, "ow_hierher a_sidious garde1 garde2 ; ow_hierher s_sidious", false, true);
++			}
++		}
++	}
++
++	void NK_Schritt(const int dort) // the next place of the planet
++	{
++		for (int i = nk_ort_wahl + dort; i >= 0 && i < NK_ORTE; i += dort)
++		{
++			if (nk_ort[i].planet == nk_planet_wahl && NK_Zeigen(i))
++			{
++				nk_ort_wahl = i;
++				return;
++			}
++		}
++	}
++
++	void NK_NaechsterPlanet(const int dort) // to the right or left on the picture
++	{
++		int best = -1;
++		float bd = 1e9f;
++		for (int runde = 0; runde < 2 && best < 0; runde++)
++		{
++			for (int p = 0; p < NK_PLANETEN; p++)
++			{
++				const float d = (nk_planet[p].u - nk_planet[nk_planet_wahl].u) * static_cast<float>(dort) + static_cast<float>(runde) * 2.0f;
++				if (p != nk_planet_wahl && NK_PlanetDa(p) && (d > 0.0001f || (d > -0.0001f && p > nk_planet_wahl)) && d < bd)
++				{
++					bd = d;
++					best = p;
++				}
++			}
++		}
++		NK_Waehle(best);
++	}
++}
++
++bool OWNK_Offen()
++{
++	return nk_offen;
++}
++
++// G_RunFrame: the world waits while the map is open
++bool OWNK_Halt()
++{
++	return nk_offen && !nk_frisch;
++}
++
++void OWNK_Neustart() // a new map or a loaded game
++{
++	nk_offen = false;
++}
++
++// console "ow_sternkarte [knoten|werkbank]"
++void OWNK_Konsole(const char* was)
++{
++	cgi_UI_SetActive_Menu(nullptr); // the little menu that called us still holds the mouse
++	if (!was[0])
++	{
++		if (nk_offen)
++		{
++			NK_Zu();
++		}
++		else
++		{
++			NK_Oeffnen();
++		}
++		return;
++	}
++	NK_Zu();
++	if (!Q_stricmp(was, "werkbank"))
++	{
++		OWWB_Oeffnen(2, false);
++		return;
++	}
++	OW_HoloStart(&g_entities[0], "droide");
++	if (!owd_active || owd_dialog < 0)
++	{
++		return;
++	}
++	const char* knoten = was;
++	if (!Q_stricmp(was, "leben"))
++	{
++		knoten = OWLB_Check("an", -1) ? "laufbahn" : OWRL_Check("an") ? "leben" : "start";
++	}
++	const int n = OWD_FindNode(owd_dialog, knoten);
++	if (n >= 0 && Q_stricmp(knoten, "start"))
++	{
++		OWD_EnterNode(n);
++	}
++}
++
++// the place to remember is a goal line in the game when no quest leads you
++bool OWNK_Marker(bool& here, const char*& text)
++{
++	const char* m = NK_Merk();
++	if (!m[0])
++	{
++		return false;
++	}
++	const int o = NK_OrtNr(m);
++	if (o < 0 || !Q_stricmp(m, level.mapname))
++	{
++		gi.cvar_set("ow_sk_merk", "");
++		return false;
++	}
++	static char t[128];
++	Com_sprintf(t, sizeof t, "Reise nach %s", nk_ort[o].name);
++	here = false;
++	text = t;
++	return true;
++}
++
++bool OWNK_Zahl(const int n)
++{
++	if (!nk_offen)
++	{
++		return false;
++	}
++	const int jetzt = cgi_Milliseconds();
++	nk_zahl = jetzt - nk_zahl_seit < 900 && nk_zahl > 0 && nk_zahl < 10 ? nk_zahl * 10 + n % 10 : n % 10;
++	nk_zahl_seit = jetzt;
++	int zweitens = -1;
++	for (int i = 0; i < NK_ORTE; i++)
++	{
++		if (nk_ort[i].planet == nk_planet_wahl && NK_Zeigen(i))
++		{
++			const int nr = NK_Nummer(i);
++			if (nr == nk_zahl)
++			{
++				nk_ort_wahl = i;
++				return true;
++			}
++			zweitens = nr == n % 10 ? i : zweitens;
++		}
++	}
++	if (zweitens >= 0) // no such two digits here: the last one counts
++	{
++		nk_ort_wahl = zweitens;
++		nk_zahl = n % 10;
++	}
++	return true;
++}
++
++bool OWNK_Rad(const int richtung)
++{
++	nk_rad = nk_offen ? richtung : 0;
++	return nk_offen;
++}
++
++bool OWNK_Eingabe(gentity_t* pl, usercmd_t* ucmd, const int neu)
++{
++	if (!nk_offen)
++	{
++		return false;
++	}
++	if (pl->health <= 0 || pl->health < nk_hp || owd_active || in_camera)
++	{
++		NK_Zu();
++		return false;
++	}
++	if (nk_frisch)
++	{
++		nk_frisch = false;
++		VectorCopy(pl->client->ps.viewangles, owd_view);
++		owd_prev_ang[0] = ucmd->angles[PITCH];
++		owd_prev_ang[1] = ucmd->angles[YAW];
++	}
++	const float dp = SHORT2ANGLE(static_cast<short>(ucmd->angles[PITCH] - owd_prev_ang[0]));
++	const float dy = SHORT2ANGLE(static_cast<short>(ucmd->angles[YAW] - owd_prev_ang[1]));
++	owd_prev_ang[0] = ucmd->angles[PITCH];
++	owd_prev_ang[1] = ucmd->angles[YAW];
++	nk_mx = Com_Clamp(0, NK.w - 4, nk_mx - dy * 16.0f);
++	nk_my = Com_Clamp(0, NK.h - 4, nk_my + dp * 16.0f);
++	for (int i = 0; i < 3; i++)
++	{
++		pl->client->ps.delta_angles[i] = ANGLE2SHORT(owd_view[i]) - ucmd->angles[i] & 0xffff;
++	}
++	static int vor_alt = 0, seit_alt = 0;
++	const int vor = ucmd->forwardmove > 20 ? 1 : ucmd->forwardmove < -20 ? -1 : 0, seit = ucmd->rightmove > 20 ? 1 : ucmd->rightmove < -20 ? -1 : 0;
++	const bool sprung = ucmd->upmove > 64;
++	nk_los = nk_los || (!(ucmd->buttons & (BUTTON_ATTACK | BUTTON_USE)) && !sprung);
++	const int hoch = vor != vor_alt ? vor : 0, blick = seit != seit_alt ? seit : 0;
++	vor_alt = vor;
++	seit_alt = seit;
++	ucmd->forwardmove = ucmd->rightmove = ucmd->upmove = 0;
++	ucmd->buttons &= ~(BUTTON_ATTACK | BUTTON_ALT_ATTACK | BUTTON_USE);
++	const int rad = nk_rad;
++	nk_rad = 0;
++	if (!nk_los)
++	{
++		return true;
++	}
++	if (sprung || neu & BUTTON_ALT_ATTACK) // back
++	{
++		nk_los = false;
++		if (nk_seite != NKS_KARTE)
++		{
++			nk_seite = NKS_KARTE;
++		}
++		else
++		{
++			NK_Zu();
++		}
++		return true;
++	}
++	if (neu & BUTTON_ATTACK)
++	{
++		for (int i = nk_felder - 1; i >= 0; i--) // what was drawn last lies on top
++		{
++			if (NK_Drauf(nk_feld[i].x, nk_feld[i].y, nk_feld[i].w, nk_feld[i].h))
++			{
++				const nk_feld_t f = nk_feld[i];
++				NK_Tu(f);
++				return true;
++			}
++		}
++		return true;
++	}
++	if (nk_seite != NKS_KARTE)
++	{
++		return true;
++	}
++	if (hoch || rad)
++	{
++		NK_Schritt(hoch > 0 || rad > 0 ? -1 : 1);
++	}
++	else if (blick)
++	{
++		NK_NaechsterPlanet(blick);
++	}
++	else if (neu & BUTTON_USE)
++	{
++		NK_Flieg(nk_ort_wahl);
++	}
++	return true;
++}
++
++// at the start of OW_DrawDialog. true = the map covers everything
++bool OWNK_Zeichnen()
++{
++	static cvar_t* pause = nullptr; // cg_paused is one picture late: the little menu that opened the map would close it again
++	pause = pause ? pause : gi.cvar("cl_paused", "0", 0);
++	if (nk_offen && pause->integer) // ESC: the menu of the game came up. It goes away again, and so does the map
++	{
++		NK_Zu();
++		cgi_UI_SetActive_Menu(nullptr);
++	}
++	if (!nk_offen)
++	{
++		static cvar_t* ts = nullptr;
++		ts = ts ? ts : gi.cvar("timescale", "1", 0);
++		if (fabsf(ts->value - NK_ZEIT) < 0.0001f)
++		{
++			NK_Zeit(false); // a loaded game, a new map: never leave the world standing
++		}
++		return false;
++	}
++	NK_Mass();
++	nk_felder = 0;
++	nk_leiste_y = NK.h - 90;
++	nk_rechts_x = NK.w - 16 - 404;
++	nk_schmal = NK.w < 1400;
++	if (nk_schmal)
++	{
++		nk_karte = { 66, 132, nk_rechts_x - 62, nk_leiste_y - 176 - 62 };
++	}
++	else
++	{
++		nk_karte = { 306, 118 + (NK.h > 760 ? 20.0f : 0.0f), nk_rechts_x - 74, nk_leiste_y - 58 };
++	}
++	NK_ZeichneHimmel();
++	if (nk_seite == NKS_KARTE)
++	{
++		NK_ZeichnePlaneten();
++		NK_ZeichneKopf();
++		NK_ZeichneLinks();
++		NK_ZeichneOrte();
++	}
++	else
++	{
++		NK_ZeichneSeite();
++		NK_ZeichneKopf();
++	}
++	NK_ZeichneLeiste();
++	const vec4_t schwarz = { 0, 0, 0, 0.9f };
++	const float g = 25;
++	NK_Bild("zeigerrand", nk_mx - g * 0.12f, nk_my - g * 0.03f, g, g, schwarz);
++	NK_Bild("zeiger", nk_mx - g * 0.12f, nk_my - g * 0.03f, g, g, nk_gold);
++	return true;
++}
+diff --git a/code/game/g_openworld_galaxis_daten.inc b/code/game/g_openworld_galaxis_daten.inc
+new file mode 100644
+index 0000000..f0f4965
+--- /dev/null
++++ b/code/game/g_openworld_galaxis_daten.inc
+@@ -0,0 +1,180 @@
++// erzeugt von wip/sternkarte-neu/mach.py (daten.py, orte.py): Planeten, Orte und Missionen der neuen Sternkarte
++struct nk_planet_t { const char *key, *name, *gegend, *herr[2], *heute[2], *unterwelt[2]; float u, v; };
++struct nk_ort_t { short planet; const char *viertel, *name, *karte; short zeichen, aeren; const char* satz; };
++struct nk_mission_t { const char *wort, *titel; short ort, kampagne; };
++enum { NKZ_LADEN = 1, NKZ_GEFAHR = 2, NKZ_BAR = 4, NKZ_SCHIFF = 8 };
++const nk_planet_t nk_planet[] = {
++	{ "coruscant", "CORUSCANT", "Kernwelten", { "Galaktische Republik", "Galaktisches Imperium" }, { "Im Senat wird ueber die Militaerreform gestritten.", "Das ISB durchsucht die unteren Ebenen nach Rebellen." }, { "coruscant", "" }, 0.4948f, 0.4321f },
++	{ "byss", "BYSS", "Tiefkern", { "Unbekannt (Tiefkern)", "Der Imperator" }, { "Kein Schiff kommt durch die Tiefkern-Routen.", "Die Imperiale Garde riegelt den Aussenposten ab." }, { "", "" }, 0.3667f, 0.3219f },
++	{ "corellia", "CORELLIA", "Kernwelten", { "Corellianische Sicherheit", "Imperium (Werften)" }, { "In Coronet werden Frachter ohne Fragen umgebaut.", "Die Werften bauen Sternzerstoerer, die Docks sind voll Spitzel." }, { "corellia", "" }, 0.6142f, 0.5732f },
++	{ "garnison", "IMPERIALE GARNISONEN", "Kolonien", { "Republik (Werften)", "Imperiale Armee" }, { "Hier entstehen neue Kasernen fuer die Klonarmee.", "Sturmtruppen ueben fuer die naechste Belagerung." }, { "", "" }, 0.5486f, 0.2143f },
++	{ "onderon", "ONDERON", "Innerer Rand", { "Koenig Dendup / Separatisten", "Imperium" }, { "Rebellen aus dem Dschungel greifen Iziz an.", "Saw Gerreras alte Kaempfer verstecken sich in den Bergen." }, { "onderon", "" }, 0.3420f, 0.5688f },
++	{ "jedha", "JEDHA", "Mittlerer Rand", { "Pilger und Tempelwaechter", "Imperiale Besatzung" }, { "Pilger bringen Kyberkristalle in die Heilige Stadt.", "Das Imperium schafft Kyber aus dem Tempel fort." }, { "jedha", "" }, 0.2344f, 0.4630f },
++	{ "naboo", "NABOO", "Mittlerer Rand", { "Koenigin von Naboo (Republik)", "Imperium (Heimat Palpatines)" }, { "In Theed bereitet man ein Fest vor.", "Imperiale Ehrengarden stehen vor dem Palast." }, { "", "" }, 0.5469f, 0.7593f },
++	{ "taris", "TARIS", "Aeusserer Rand", { "Ruinen (niemand)", "Ruinen (niemand)" }, { "Pluenderer graben in den alten Ruinen.", "Schmuggler nutzen die Ruinen als Versteck." }, { "taris", "" }, 0.1797f, 0.3042f },
++	{ "malachor", "MALACHOR", "Aeusserer Rand", { "Niemand (verfluchte Welt)", "Niemand (verfluchte Welt)" }, { "Kein Navigator fliegt freiwillig hierher.", "Ein Inquisitor soll hier etwas suchen." }, { "", "" }, 0.1511f, 0.1173f },
++	{ "dantooine", "DANTOOINE", "Aeusserer Rand", { "Bauern (Republik)", "Imperium (kaum Truppen)" }, { "In der alten Enklave sieht man nachts Licht.", "Eine Rebellenzelle soll hier gelandet sein." }, { "", "" }, 0.3177f, 0.0494f },
++	{ "mygeeto", "MYGEETO", "Aeusserer Rand", { "Bankenclan / Separatisten", "Imperium" }, { "Die Republik belagert die Kristallstaedte.", "In den Ruinen liegt noch Beute aus dem Krieg." }, { "", "" }, 0.5156f, 0.0123f },
++	{ "yavin", "YAVIN 4", "Aeusserer Rand", { "Niemand (Dschungel)", "Rebellen-Allianz (geheim)" }, { "In den Tempeln sollen alte Jedi trainieren.", "Rebellenjaeger starten nachts aus dem Tempel." }, { "", "" }, 0.7917f, 0.0000f },
++	{ "korriban", "KORRIBAN", "Aeusserer Rand", { "Niemand (Sith-Welt)", "Inquisitorius" }, { "Grabraeuber verschwinden im Tal der Dunklen Lords.", "Inquisitoren bringen Gefangene in die Graeber." }, { "", "" }, 0.9375f, 0.1420f },
++	{ "mandalore", "MANDALORE", "Aeusserer Rand", { "Herzogin Satine (neutral)", "Imperium und Clans" }, { "Death Watch rekrutiert in Sundari.", "Die Clans streiten, wer den Thron verdient." }, { "mandalore", "" }, 0.7427f, 0.1772f },
++	{ "narshaddaa", "NAR SHADDAA", "Hutt-Raum", { "Hutten", "Hutten" }, { "Ein Hutte zahlt doppelt fuer einen Jedi-Kopf.", "Die Gilde sucht Jaeger fuer einen grossen Auftrag." }, { "narshaddaa", "" }, 0.8698f, 0.4321f },
++	{ "geonosis", "GEONOSIS", "Aeusserer Rand", { "Separatisten", "Imperium (Sperrgebiet)" }, { "Die Droidenfabriken laufen Tag und Nacht.", "Niemand darf landen. Man hoert von Bauarbeiten im Orbit." }, { "", "" }, 0.7292f, 0.6481f },
++	{ "tatooine", "TATOOINE", "Aeusserer Rand", { "Hutten (Jabba)", "Hutten (Jabba)" }, { "Jabba sucht Jaeger fuer einen Kopfgeldauftrag.", "Sturmtruppen suchen in Mos Eisley nach zwei Droiden." }, { "tatooine", "" }, 0.9271f, 0.6728f },
++	{ "mustafar", "MUSTAFAR", "Aeusserer Rand", { "Separatisten-Rat (versteckt)", "Inquisitorius / Vader" }, { "Der Rat der Separatisten soll sich hier verstecken.", "In Vaders Festung brennt die ganze Nacht Licht." }, { "", "" }, 0.6875f, 0.8951f },
++	{ "nur", "NUR (FESTUNG)", "Mustafar-System", { "Verlassener Wassermond", "Inquisitorius" }, { "Ein Mond aus Wasser. Niemand landet hier.", "Unter dem Ozean brennt Licht. Dort jagt man Jedi." }, { "", "" }, 0.8178f, 0.9868f },
++	{ "utapau", "UTAPAU", "Aeusserer Rand", { "Separatisten (besetzt)", "Imperium" }, { "General Grievous soll hier gesehen worden sein.", "Klon-Veteranen bewachen die Dolinen." }, { "", "" }, 0.4726f, 0.9242f },
++	{ "scarif", "SCARIF", "Aeusserer Rand", { "Abgelegen, kaum besiedelt", "Imperium (Archiv-Zitadelle)" }, { "Kaum ein Schiff verirrt sich hierher.", "Der Schild um den Planeten ist zu, keiner kommt rein." }, { "", "" }, 0.9688f, 0.9012f },
++	{ "kamino", "KAMINO", "Wilder Raum", { "Kaminoaner (Republik)", "Imperium" }, { "Eine neue Klon-Charge wird ausgeliefert.", "Die Klon-Anlagen werden geschlossen." }, { "", "" }, 0.0625f, 0.6914f },
++	{ "hoth", "HOTH", "Anoat-Sektor", { "Niemand (Eiswelt)", "Rebellen-Allianz (Echo-Basis)" }, { "Nur Wampas und Schnee.", "Ein Suchdroide ist im Eis gelandet." }, { "", "" }, 0.2083f, 0.9259f },
++	{ "bespin", "BESPIN", "Anoat-Sektor", { "Wolkenstadt (neutral)", "Lando Calrissian (Baron)" }, { "In der Wolkenstadt wird um Tibanna-Gas gefeilscht.", "Ein Sternzerstoerer haengt ueber der Stadt." }, { "bespin", "" }, 0.3385f, 0.8519f },
++	{ "ilum", "ILUM", "Unbekannte Regionen", { "Jedi-Orden (heilig)", "Imperium (Kyber-Abbau)" }, { "Junge Jedi suchen ihren Kristall.", "Das Imperium hoehlt den Planeten aus." }, { "", "" }, 0.0000f, 0.3951f },
++	{ "rand", "VERBORGENE WELTEN", "Aeusserer Rand", { "Piraten und Einsiedler", "Piraten und Einsiedler" }, { "Hondo Ohnaka verkauft alles, was nicht festgeschraubt ist.", "Piraten bieten imperiale Ware an." }, { "yalara", "piraten" }, 0.0308f, 0.0000f },
++	{ "flotte", "FLOTTE UND SCHIFFE", "Hyperraum", { "Republik und Separatisten", "Imperiale Flotte" }, { "Die Flotten sammeln sich fuer die naechste Schlacht.", "Die Todesschwadron jagt die Rebellenflotte." }, { "", "" }, 0.7019f, 0.3845f },
++	{ "todesstern", "TODESSTERN", "Tiefraum", { "Noch nicht gebaut", "Imperium" }, { "Geruechte ueber eine geheime Waffe.", "Die Kampfstation ist einsatzbereit." }, { "", "" }, 0.9991f, 0.2531f },
++	{ "schlund", "DER SCHLUND", "Kessel-Sektor", { "Niemand", "Niemand. Offiziell." }, { "Schwarze Loecher und Schweigen.", "Schiffe hoeren hier Stimmen. Eine nennt einen Namen." }, { "", "" }, 1.0087f, 0.4956f },
++	{ "ossus", "OSSUS", "Aeusserer Rand", { "Niemand (Ruinenwelt)", "Niemand (Ruinenwelt)" }, { "Alte Bibliothekare sollen Spuren hinterlassen haben.", "Jemand hat unter den Ruinen etwas geoeffnet." }, { "", "" }, 0.6458f, 0.0494f },
++};
++const nk_ort_t nk_ort[] = {
++	{ 0, "Obere Stadt", "Coruscant Heights", "spice", 1, 7, "Hochhaeuser, Laeden und Speeder. Hier beginnt man, wenn man frisch gelandet ist." },
++	{ 0, "Obere Stadt", "Heights Nightlife", "bacrana", 5, 7, "Bars und Neonlicht auf den mittleren Ebenen. Nachts am schoensten." },
++	{ 0, "Obere Stadt", "Obere Ebenen", "duel_coruscantcity", 0, 7, "Dachterrassen ueber dem Verkehr. Gute Sicht, wenig Zeugen." },
++	{ 0, "Obere Stadt", "Dex' Diner", "dex_club", 5, 7, "Dex kennt jeden und kocht fuer jeden. Fuer ein Geruecht reicht ein Kaf." },
++	{ 0, "Obere Stadt", "Landeplattform", "duel_coruscantlp", 0, 7, "Landeplattform fuer Leute, die nicht durch die Kontrolle wollen." },
++	{ 0, "Senat und Kanzler", "Senatsrotunde", "duel_senate", 0, 7, "Tausende Logen, eine Stimme in der Mitte." },
++	{ 0, "Senat und Kanzler", "Kanzlerbuero", "duel_office", 0, 7, "Das Buero des Kanzlers. Rote Teppiche, wenig Antworten." },
++	{ 0, "Senat und Kanzler", "Palpatines Buero", "md_ch_palp", 0, 7, "Palpatines private Raeume im Senatsgebaeude." },
++	{ 0, "Senat und Kanzler", "Dach beim Kanzler", "EpIIIPalpatineRooftopFinalMap2", 0, 7, "Dach und Fenstersims beim Kanzler. Tief unten der Verkehr." },
++	{ 0, "Jedi-Tempel", "Jedi-Tempel", "duel_jeditemple", 0, 7, "Die grossen Hallen des Ordens." },
++	{ 0, "Jedi-Tempel", "Tempelgarten", "duel_jt_garden", 0, 7, "Baeume, Wasser und Stille mitten in der Stadt." },
++	{ 0, "Jedi-Tempel", "Vor dem Tempel", "duel_jt_outside", 0, 7, "Die breite Treppe vor dem Tempel." },
++	{ 0, "Jedi-Tempel", "Trainingshalle", "duel_jt_training", 0, 7, "Hier ueben Juenglinge den ersten Hieb." },
++	{ 0, "Jedi-Tempel", "Archiv", "duel_jt_tfu", 0, 7, "Das Archiv. Was hier fehlt, gibt es angeblich nicht." },
++	{ 0, "Unterwelt", "Unterwelt, Nacht", "2010_16", 7, 7, "Cantinas, Schmuggler und Schlaeger. Nachts gehoert die Ebene den Kartellen." },
++	{ 0, "Unterwelt", "Unterwelt, Tag", "2010_16a", 5, 7, "Dieselben Gassen bei Tag. Haendler, Bettler, neugierige Augen." },
++	{ 0, "Unterwelt", "Strassen", "CoruscantStreets", 1, 7, "Enge Strassen weit unter der Sonne." },
++	{ 0, "Unterwelt", "Forschungsanlage", "impfact", 2, 6, "The Works: verlassene Fabriken, in denen doch jemand arbeitet." },
++	{ 1, "Landeplaetze", "Byss Aussenposten", "byss_outpost", 2, 6, "Aussenposten im Tiefkern. Die Garde des Imperators fragt nicht zweimal." },
++	{ 2, "Coronet", "Bridge Street", "bridgestreet_tcl", 1, 7, "Einkaufsstrasse unter den Bruecken von Coronet." },
++	{ 2, "Coronet", "Wasserwerk", "cwtp", 2, 7, "Altes Wasserwerk. Unten klopft mehr als nur die Pumpe." },
++	{ 2, "Coronet", "Raumhafen Coronet", "alzoc3", 0, 7, "Raumhafen von Coronet. Frachter, Zoll und offene Haende." },
++	{ 3, "Stuetzpunkte", "Imperiales Lager", "ISF", 2, 6, "Lager der Sturmtruppen mit Mauern, Wachen und Hangar." },
++	{ 3, "Stuetzpunkte", "Imperiale Basis", "JKG_ImperialBase", 2, 6, "Grosse Basis mit Kasernen und Kommandoraum." },
++	{ 3, "Stuetzpunkte", "Belagerung: Festung", "mp/siege_imperial_b4", 2, 6, "Festung auf Fels. Wer hinein will, braucht einen Plan." },
++	{ 3, "Stuetzpunkte", "Belagerung: Anlage", "mp/siege_imperial_facility", 2, 6, "Versiegelte Anlage. Im Register steht nur eine Nummer." },
++	{ 4, "Iziz", "Palast von Iziz", "duel_onderon_palace", 0, 1, "Der Palast ueber der ummauerten Stadt. Draussen beginnt der Dschungel." },
++	{ 5, "Heilige Stadt", "Heilige Stadt", "jedhacity", 1, 7, "Maerkte und Pilger auf dem Tafelberg." },
++	{ 5, "Heilige Stadt", "Jedha (Movie Duels)", "duel_jedhacity", 0, 7, "Die Gassen rund um den Tempel der Whills." },
++	{ 6, "Theed", "Theed", "duel_theed", 0, 7, "Kuppeln, Wasserfaelle und der Hangar unter dem Palast." },
++	{ 7, "Ruinenstadt", "Taris", "duel_taris_horizons", 0, 7, "Zerbrochene Tuerme unter gelbem Himmel." },
++	{ 7, "Ruinenstadt", "Taris Unterstadt", "Taris_RP", 3, 7, "Die Unterstadt. Wer hier lebt, lebt vom Fund." },
++	{ 8, "Unter der Oberflaeche", "Trayus-Akademie", "duel_malachor_trayus_academy", 2, 7, "Die alte Sith-Akademie von Trayus. Die Steine hoeren zu." },
++	{ 9, "Grasland", "Dantooine-Enklave", "duel_dantooine_enclave", 0, 7, "Die verfallene Jedi-Enklave zwischen den Feldern." },
++	{ 10, "Kristallstaedte", "Mygeeto", "duel_mygeeto", 2, 7, "Eisige Bruecken zwischen den Tuermen des Bankenclans." },
++	{ 11, "Dschungel", "Jedi-Tempel (Yavin 4)", "the_academy_v3", 1, 7, "Der grosse Tempel der Massassi. Hier wird gelernt und gehandelt." },
++	{ 11, "Dschungel", "Yavin 4", "duel_yavin", 0, 2, "Lichtung vor den Ruinen im Dschungel." },
++	{ 12, "Tal der Dunklen Lords", "Sith-Akademie", "mp/ffa_korac", 2, 7, "Die Akademie der Sith im roten Fels." },
++	{ 12, "Tal der Dunklen Lords", "Sith-Tempel", "(x-sith)TEMPLE_v4", 2, 7, "Ein Tempel, der mehr nimmt als er gibt." },
++	{ 12, "Tal der Dunklen Lords", "Verlassene Festung", "korriban_holdout", 2, 7, "Verlassene Festung am Rand des Tals." },
++	{ 12, "Tal der Dunklen Lords", "Akademie (Movie Duels)", "duel_korriban_sith_academy", 2, 7, "Vorhof der Akademie, bewacht von Statuen." },
++	{ 13, "Sundari", "Sundari", "duel_mandalore", 0, 7, "Die Kuppelstadt aus Glas und Stahl." },
++	{ 13, "Sundari", "Sundari bei Nacht", "duel_mandalore_night", 2, 7, "Sundari nach der Sperrstunde. Death Watch auch." },
++	{ 14, "Mond der Schmuggler", "Nar Shaddaa, Nachtviertel", "ow_narshaddaa", 7, 7, "Neon, Dreck und Casino. Hier verliert man Geld oder mehr." },
++	{ 14, "Mond der Schmuggler", "Strassen", "ffa_ns_streets", 3, 7, "Strassen zwischen Tuermen, die niemand fertig gebaut hat." },
++	{ 14, "Mond der Schmuggler", "Versteck", "ffa_ns_hideout", 2, 7, "Ein Versteck. Wessen, erfaehrt man meist zu spaet." },
++	{ 15, "Rote Wueste", "Schlachtfeld", "duel_geonosis_battle", 2, 1, "Staub, Wracks und Kanonen vom ersten Tag des Krieges." },
++	{ 15, "Rote Wueste", "Arena", "duel_geonosis_arena", 2, 1, "Die Arena von Petranaki. Die Raenge sind nie leer." },
++	{ 15, "Rote Wueste", "Droidenfabrik", "duel_geonosis_hangar", 2, 1, "Droidenfabrik und Hangar tief im Fels." },
++	{ 16, "Mos Eisley", "Mos Eisley", "mos_eisley_trap_v1", 5, 7, "Raumhafen und Cantina. Man sollte vorsichtig sein." },
++	{ 16, "Mos Eisley", "Arena Mos Eisley", "JKG_Mos_Eisley_Arena", 2, 7, "Eine Grube, Wetten und jemand, der sie eintreibt." },
++	{ 16, "Mos Eisley", "Stadt bei Nacht", "tatooine_nights_v2", 1, 7, "Die Stadt nach Sonnenuntergang, beide Sonnen." },
++	{ 16, "Andere Staedte", "Mos Espa", "duel_mos_espa", 1, 7, "Heimat der Podrenner und der Haendler." },
++	{ 16, "Andere Staedte", "Mos Kreetle", "SJC_JKG_PREVIEW", 0, 7, "Mos Kreetle, klein, heiss und vergessen." },
++	{ 16, "Andere Staedte", "Siedlung", "ff_tatooine_v1", 1, 7, "Eine Siedlung am Rand der Duenen." },
++	{ 16, "Andere Staedte", "Tatooine RPG", "tatooine_rpg", 1, 7, "Grosse Stadt mit Laeden, Werkstatt und Umland." },
++	{ 16, "Hutten und Jawas", "Jabbas Palast", "duel_jabba", 2, 7, "Jabbas Palast. Bitte nicht auf das Gitter treten." },
++	{ 16, "Hutten und Jawas", "Jawa-Festung", "JKG_Jawa_Fortress", 0, 7, "Eine Festung aus Schrott. Alles ist zu verkaufen." },
++	{ 16, "Duenenmeer", "Tusken-Lager", "duel_tusken", 2, 7, "Zelte der Tusken. Sie kommen wieder, und in groesserer Zahl." },
++	{ 16, "Duenenmeer", "Lars-Gehoeft", "duel_lars_homestead_day", 0, 7, "Eine Feuchtfarm, zwei Sonnen, viel Horizont." },
++	{ 16, "Duenenmeer", "Aussenposten", "duel_tatooine_outpost", 1, 7, "Aussenposten fuer Wasser, Teile und Neuigkeiten." },
++	{ 17, "Lavawelt", "Bunker", "duel_mustafar", 2, 7, "Bunker ueber dem Lavastrom." },
++	{ 17, "Lavawelt", "Lavafluss", "duel_mus_both", 2, 7, "Der Lavafluss selbst. Hoeher stehen hilft." },
++	{ 17, "Lavawelt", "Vaders Festung", "duel_vad_castle", 2, 6, "Vaders Festung aus schwarzem Stein." },
++	{ 18, "Unter dem Meer", "Festung Inquisitorius", "wbsc", 2, 6, "Die Festung der Inquisitoren. Fuer Jedi ohne Rueckweg." },
++	{ 19, "Dolinen", "Pau City", "duel_utapau", 0, 7, "Pau City, gebaut in die Wand eines Schlundes." },
++	{ 19, "Dolinen", "Landeplattform", "duel_utapau_lp", 2, 7, "Plattform auf der zehnten Ebene." },
++	{ 20, "Inselwelt", "Zitadelle", "duel_scarif", 2, 2, "Die Zitadelle mit dem Archiv, unter Palmen und Schild." },
++	{ 21, "Tipoca City", "Tipoca City", "duel_kamino", 0, 7, "Weisse Gaenge, Regen und Klone in Reihen." },
++	{ 21, "Tipoca City", "Citadel (Training)", "the_citadel", 0, 7, "Trainingsanlage. Hier wird jede Truppe geprueft." },
++	{ 22, "Echo-Basis", "Echo-Basis", "hoth_assault", 2, 2, "Graeben, Geschuetze und Schildgenerator im Schnee." },
++	{ 22, "Echo-Basis", "Echo-Basis (MD)", "duel_hoth", 0, 2, "Die Gaenge der Basis unter dem Eis." },
++	{ 23, "Wolkenstadt", "Cloud City", "duel_cloudcity", 0, 7, "Frostkammer und Schacht im Bauch der Stadt." },
++	{ 23, "Wolkenstadt", "Cloud City Stadt", "ffa_bespin_city", 5, 7, "Promenade, Laeden und Lounge ueber den Wolken." },
++	{ 23, "Wolkenstadt", "Cloud City Plattform", "FFA_New_bespin", 0, 7, "Landeplattformen im Abendlicht." },
++	{ 24, "Eiswelt", "Kyber-Mine", "mp/ffa_ilum", 0, 7, "Hoehle der Kristalle. Jeder findet, was er fuerchtet." },
++	{ 25, "Abseits der Routen", "Yalara-Stadt", "rpg_yalara_2_5", 1, 7, "Yalara, eine Stadt mit Maerkten und eigenen Regeln." },
++	{ 25, "Abseits der Routen", "Piratennest", "cavrilhu", 6, 7, "Piratennest. Hondo nennt es Gastfreundschaft." },
++	{ 25, "Abseits der Routen", "Rift-Enklave", "rpg_rift", 0, 7, "Die Rift-Enklave, versteckt vor Orden und Imperium." },
++	{ 25, "Abseits der Routen", "Velan Core (Schlucht)", "chasm", 2, 7, "Velan Core, eine Schlucht mit langer Erinnerung." },
++	{ 25, "Abseits der Routen", "Citadel-Station (Telos)", "duel_telos_citadel_station", 0, 7, "Station ueber dem verwundeten Telos." },
++	{ 26, "Dein Schiff", "YT-2000", "yt2000e", 9, 7, "Zu Hause. Crew, Werkbank und Koje warten." },
++	{ 26, "Republik und Separatisten", "Venator", "venator", 0, 7, "Ein Venator der Republik, mit Hangar und Bruecke." },
++	{ 26, "Republik und Separatisten", "Einsatzbruecke", "acclamator_bridge", 0, 7, "Einsatzbruecke eines Truppentransporters." },
++	{ 26, "Republik und Separatisten", "Flaggschiff der CIS", "duel_tradefed", 2, 1, "Flaggschiff der Separatisten." },
++	{ 26, "Republik und Separatisten", "Dookus Schiff", "mp/sith_vessel_mp", 2, 6, "Count Dookus privates Schiff." },
++	{ 26, "Imperiale Flotte", "Executrix", "ROisd1sp", 2, 6, "Die Executrix, Sternzerstoerer der ersten Reihe." },
++	{ 26, "Imperiale Flotte", "Sternzerstoerer", "mp_ImpClass1_SD", 2, 6, "Bruecke eines Sternzerstoerers." },
++	{ 26, "Imperiale Flotte", "Vaders Station", "mp_Imp_Exec", 2, 6, "Vaders Station. Niemand kommt zufaellig her." },
++	{ 26, "Imperiale Flotte", "Executor", "duel_executor", 2, 2, "Die Executor, laenger als manche Stadt." },
++	{ 26, "Imperiale Flotte", "Carrack-Kreuzer", "carrack", 2, 6, "Kreuzer eines Moffs." },
++	{ 26, "Imperiale Flotte", "Dunkle Spirale", "ffa_44", 2, 7, "Dunkle Spirale. In keinem Flottenregister." },
++	{ 26, "Rebellen und Verlorene", "Profundity", "duel_profundity", 0, 2, "Admiral Raddus' Flaggschiff." },
++	{ 26, "Rebellen und Verlorene", "Tantive IV", "duel_tantiveiv", 0, 7, "Weisse Gaenge und eine Botschaft, die hinaus muss." },
++	{ 26, "Rebellen und Verlorene", "Star Trap", "ffa_45", 2, 7, "Star Trap. Der Funkspruch laeuft in Schleife." },
++	{ 27, "Kampfstation", "Todesstern", "ffa_sdstar", 2, 6, "Gaenge, Hangar und Haftblock." },
++	{ 27, "Kampfstation", "Todesstern (MD)", "duel_deathstar", 2, 6, "Nahe am Reaktorschacht." },
++	{ 27, "Kampfstation", "Thronsaal", "duel_emperor", 2, 2, "Der Thronsaal mit Blick auf die Schlacht." },
++	{ 27, "Kampfstation", "Todesstern (Legends)", "ffa_deathstar", 2, 6, "Die Station aus den alten Legenden." },
++	{ 27, "Kampfstation", "Todesstern (TFU)", "duel_deathstar_tfu", 2, 6, "Beobachtungsraum ueber dem Superlaser." },
++	{ 28, "Ohne Eintrag", "Ohne Kennung", "ow_schwarzerstern", 2, 6, "Eine Station ohne Kennung zwischen schwarzen Loechern." },
++	{ 29, "Alte Bibliothek", "Kammer unter Ossus", "ow_ossus", 2, 7, "Ein Riss im Fels, darunter eine Kammer, die niemand oeffnen sollte." },
++};
++const nk_mission_t nk_mission[] = {
++	{ "jedi1", "Funken ueber Geonosis", 48, 0 },
++	{ "jedi2", "Leck in Tipoca", 68, 0 },
++	{ "jedi3", "Der Gouverneur", 29, 0 },
++	{ "jedi4", "Die Nacht von Sundari", 42, 0 },
++	{ "jedi5", "Das Herz des Schattens", 84, 0 },
++	{ "sithk1", "Die Arena", 47, 1 },
++	{ "sithk2", "Der Hutten-Pakt", 56, 1 },
++	{ "sithk3", "Die Todeswache", 41, 1 },
++	{ "sithk4", "Der Holocron-Raub", 9, 1 },
++	{ "sithk5", "Der Befehl", 61, 1 },
++	{ "exil1", "Kein Ort zum Verstecken", 49, 3 },
++	{ "exil2", "Das Leuchtfeuer", 33, 3 },
++	{ "exil3", "Passage nach Bespin", 73, 3 },
++	{ "exil4", "Hondos Preis", 77, 3 },
++	{ "exil5", "Die Festung", 22, 3 },
++	{ "klon1", "Die letzte Pruefung", 69, 2 },
++	{ "klon2", "Sand von Geonosis", 46, 2 },
++	{ "klon3", "Landurlaub", 15, 2 },
++	{ "klon4", "Was Fives wusste", 68, 2 },
++	{ "klon5", "Befehl 66", 65, 2 },
++	{ "sith1", "Das Fluestern im Tal", 40, 4 },
++	{ "sith2", "Der Pass-Schmied", 14, 4 },
++	{ "sith3", "Die Grube von Mos Eisley", 50, 4 },
++	{ "sith4", "Vaders Pruefung", 88, 4 },
++	{ "sith5", "Das Fluestern von Malachor", 32, 4 },
++	{ "ven1", "Erster Alarm", 82, 5 },
++	{ "ven2", "Deck Vier", 82, 5 },
++	{ "ven3", "Die Fregatte", 83, 5 },
++	{ "ven4", "Letzter Start", 82, 5 },
++	{ "star1", "Der Stern, der ruft", 94, 5 },
++	{ "star2", "Das falsche Wort", 94, 5 },
++	{ "dark1", "Alle Namen", 91, 5 },
++	{ "dark2", "Inventur", 91, 5 },
++	{ "golf1", "Was die Schlucht behielt", 79, 5 },
++};
++const short nk_route[][2] = { { 10, 3 }, { 3, 13 }, { 13, 12 }, { 3, 0 }, { 3, 14 }, { 0, 4 }, { 4, 23 }, { 23, 22 }, { 0, 2 }, { 2, 15 }, { 15, 16 }, { 14, 16 }, { 16, 20 }, { 10, 29 } };
++const struct { const char* name; float u, v; } nk_gegend[] = { { "Hydianischer Weg", 0.400f, 0.240f }, { "Rimma-Handelsroute", 0.075f, 0.950f }, { "Unbekannte Regionen", 0.080f, 0.620f } };
++constexpr int NK_PLANETEN = 30, NK_ORTE = 102, NK_MISSIONEN = 34;
+diff --git a/code/game/g_openworld_galaxis_welt.inc b/code/game/g_openworld_galaxis_welt.inc
+new file mode 100644
+index 0000000..9595a05
+--- /dev/null
++++ b/code/game/g_openworld_galaxis_welt.inc
+@@ -0,0 +1,48 @@
++// ======================================================================
++// Neue Sternkarte: what the map (g_openworld_galaxis.inc) wants to know from the open world.
++// Included by g_openworld.cpp behind g_openworld_rollen.inc.
++// ======================================================================
++
++// everything the star map shows is fresh when it opens
++void OWSK_Jetzt()
++{
++	owsk_next = 0;
++	OWSK_Frame();
++}
++
++int OWSK_HakenZahl()
++{
++	return OWR_An() ? owr_haken_n : 0;
++}
++
++// a next step: its text and the planet it leads to ("" = none)
++const char* OWSK_HakenText(const int i, const char*& planet)
++{
++	planet = OWSK_HakenPlanet(i);
++	return owr_haken_text[i];
++}
++
++const char* OWSK_PlanetDerKarte(const char* karte)
++{
++	return OWSK_PlanetVon(karte);
++}
++
++const char* OWSK_Geruecht()
++{
++	return OWR_HeuteHierZusatz();
++}
++
++// the day of the role: how much of it is done
++bool OWSK_Heute(int& fertig, int& ganz)
++{
++	fertig = ganz = 0;
++	for (int i = 0; i < 4; i++)
++	{
++		if (OWRL_Tat(i))
++		{
++			ganz++;
++			fertig += OWRL_Stand(i) >= OWRL_GUT ? 1 : 0;
++		}
++	}
++	return ganz > 0;
++}
 diff --git a/code/game/g_openworld_gedanken.inc b/code/game/g_openworld_gedanken.inc
 new file mode 100644
 index 0000000..44f39c9
@@ -34129,10 +36015,10 @@ index 0000000..5fb1dc3
 +}
 diff --git a/code/game/g_openworld_holo.inc b/code/game/g_openworld_holo.inc
 new file mode 100644
-index 0000000..ce47ead
+index 0000000..b0d683f
 --- /dev/null
 +++ b/code/game/g_openworld_holo.inc
-@@ -0,0 +1,771 @@
+@@ -0,0 +1,773 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: Prototyp Runde 10 (15.12.2026), included at the end of g_openworld_dialog.cpp
@@ -34807,6 +36693,8 @@ index 0000000..ce47ead
 +// new map: everything gone
 +void OW_HoloInit()
 +{
++	extern void OWNK_Neustart();
++	OWNK_Neustart(); // the star map is closed on a new map
 +	ow_holo_ent = -1;
 +	ow_erg_state = 0;
 +	ow_erg_ent = -1;
@@ -49823,10 +51711,10 @@ index 0000000..546929d
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..297b8a8
+index 0000000..e5c2a55
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,8589 @@
+@@ -0,0 +1,8599 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -50413,7 +52301,16 @@ index 0000000..297b8a8
 +		{
 +			if (!Q_stricmp(map, n.map))
 +			{
-+				return n.name;
++				// the hint "[Sternkarte 3: ...]" named a page of the old map; the new one finds and marks the place itself
++				static char ohne[4][96];
++				static int nr = 0;
++				char* o = ohne[nr = (nr + 1) & 3];
++				Q_strncpyz(o, n.name, sizeof ohne[0]);
++				if (char* k = strstr(o, " ["))
++				{
++					*k = 0;
++				}
++				return o;
 +			}
 +		}
 +		return map;
@@ -58416,6 +60313,51 @@ index 0000000..297b8a8
 +	}
 +	return false;
 +}
++#include "g_openworld_quest_karte.inc" // neue Sternkarte
+diff --git a/code/game/g_openworld_quest_karte.inc b/code/game/g_openworld_quest_karte.inc
+new file mode 100644
+index 0000000..6af6dca
+--- /dev/null
++++ b/code/game/g_openworld_quest_karte.inc
+@@ -0,0 +1,38 @@
++// ======================================================================
++// Neue Sternkarte: the running quests for the star map. Included at the end of g_openworld_quest.cpp.
++// ======================================================================
++#include "g_openworld_galaxis.h"
++
++int OWQ_SternkartenZiele(nk_ziel_t* out, const int max)
++{
++	int n = 0;
++	const char* verfolgt = OWQ_Tracked();
++	for (int i = 0; i < owq_num && n < max; i++)
++	{
++		const owq_quest_t& q = owq[i];
++		const int v = OWQ_Val(q.name);
++		if (v <= 0 || v >= 100 || !OWQ_EraOk(q))
++		{
++			continue;
++		}
++		const owq_goal_t* g = OWQ_Goal(q, v);
++		if (!g)
++		{
++			continue;
++		}
++		nk_ziel_t& z = out[n++];
++		memset(&z, 0, sizeof z);
++		Q_strncpyz(z.name, q.name, sizeof z.name);
++		Q_strncpyz(z.titel, q.title, sizeof z.titel);
++		Q_strncpyz(z.text, g->text, sizeof z.text);
++		Q_strncpyz(z.karte, OWQ_GoalMap(*g), sizeof z.karte);
++		for (int k = 0; k < q.num_goals; k++)
++		{
++			z.schritt += q.goals[k].n <= v ? 1 : 0;
++		}
++		z.schritte = q.num_goals;
++		z.kopfgeld = OWF_KindOf(q.name) == 0 && q.contract;
++		z.verfolgt = verfolgt[0] && !Q_stricmp(verfolgt, q.name);
++	}
++	return n;
++}
 diff --git a/code/game/g_openworld_raumhafen.inc b/code/game/g_openworld_raumhafen.inc
 new file mode 100644
 index 0000000..2efa20c
@@ -64429,6 +66371,582 @@ index 0000000..55cbcb5
 +			? owsa.runde >= 2 : !Q_stricmp(w, "lesen") ? !owsa.gelesen : !Q_stricmp(w, "schummeln") ? !owsa.geschummelt : true;
 +	}
 +}
+diff --git a/code/game/g_openworld_schrift.inc b/code/game/g_openworld_schrift.inc
+new file mode 100644
+index 0000000..935df71
+--- /dev/null
++++ b/code/game/g_openworld_schrift.inc
+@@ -0,0 +1,320 @@
++// ======================================================================
++// Neue Schrift (Joel 23.12.: "die fonts wie die dialog box", "leicht gestreched"): Barlow for texts, Rajdhani for titles.
++// Included at the top of g_openworld_dialog.cpp: everything this file draws (talks, HUD, workbench, Holonetz, star map)
++// uses it. The engine's fonts live on a 640x480 screen that is stretched to the window, so letters get wide on 21:9.
++// These here are placed in real pixels and keep their shape on every screen.
++// The texts of the mod are written with ae/oe/ue/ss: OWT_Deutsch turns them into real umlauts while drawing.
++//   ow_schrift 1 = new, 0 = the fonts of the game
++// ======================================================================
++#include "g_openworld_schrift_daten.inc"
++
++enum owt_face_t { OWT_TEXT, OWT_TITEL, OWT_HALB };
++
++namespace
++{
++	cvar_t* owt_cv = nullptr;
++
++	bool OWT_An()
++	{
++		if (!owt_cv)
++		{
++			owt_cv = gi.cvar("ow_schrift", "1", CVAR_ARCHIVE);
++		}
++		return owt_cv->integer != 0;
++	}
++
++	// ------------------------------------------------------------------ ae -> umlaut
++	bool OWT_Beginnt(const char* w, const char* mit)
++	{
++		return !strncmp(w, mit, strlen(mit));
++	}
++
++	// names and words in which ae/oe/ue are two letters
++	bool OWT_Ausnahme(const char* w)
++	{
++		static const char* const beginnt[] = { "kaeden", "kael", "vael", "naev", "saesee", "maelst", "jaesa", "michael", "israel", "praetor",
++			"soeben", "joel", "noel", "poe", "phoen", "koexist", "koeff", "does", "goes", "shoe", "hero", "canoe",
++			"duell", "duels", "statue", "zueinander", "zuerst", "zuerk", "zuende", "aruet", "blue", "movied", "true", "value", "rogue", "fuel", "cruel",
++			"rescue", "league", "avenue", "clue", "glue", "issue", "tissue", "miguel", "manuel", "samuel", "virtuel", "individuel", "aktuel", "eventuel",
++			"visuel", "rituel", "punktuel", "intellektuel", "influen", "guerill", "puert" };
++		static const char* const genau[] = { "tue", "tuen", "tuest", "tuend", "sael", "saels", "rael", "zoe", "joe", "toe", "foe", "sue", "cue", "due" };
++		for (const char* b : beginnt)
++		{
++			if (OWT_Beginnt(w, b))
++			{
++				return true;
++			}
++		}
++		for (const char* g : genau)
++		{
++			if (!strcmp(w, g))
++			{
++				return true;
++			}
++		}
++		return strstr(w, "duell") != nullptr || strstr(w, "statue") != nullptr;
++	}
++
++	// is the "ss" at w[i] a sharp s? The stems are written as in the texts (gross, strasse ...)
++	bool OWT_ScharfesS(const char* w, const int i)
++	{
++		static const char* const stamm[] = { "gross", "groess", "aussen", "ausser", "aeusser", "aeussen", "fuss", "fuess", "gruess", "gruss", "beiss", "bloss",
++			"schliess", "stoss", "stoess", "schiess", "dreiss", "fleiss", "fliess", "buess", "geniess", "giess", "heiss", "hiess", "liess", "maess",
++			"reiss", "schmeiss", "spass", "spaess", "spiess", "strass", "straess", "suess", "schweiss", "weiss", "gemaess", "russig" };
++		static const char* const nicht[] = { "aussend", "preissch", "beweiss", "weissag", "fussel", "kreiss" };
++		for (const char* n : nicht)
++		{
++			const char* p = strstr(w, n);
++			if (p && i >= p - w && i < p - w + static_cast<int>(strlen(n)))
++			{
++				return false;
++			}
++		}
++		for (const char* s : stamm)
++		{
++			const int vor = static_cast<int>(strstr(s, "ss") - s);
++			if (i >= vor && OWT_Beginnt(w + i - vor, s))
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
++	bool OWT_Buchstabe(const char c)
++	{
++		return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
++	}
++
++	const char* OWT_Deutsch(const char* s)
++	{
++		static char aus[4][2048];
++		static int nr = 0;
++		if (!strstr(s, "e") && !strstr(s, "E") && !strstr(s, "ss"))
++		{
++			return s;
++		}
++		char* a = aus[nr = (nr + 1) & 3];
++		int n = 0;
++		while (*s && n < 2040)
++		{
++			if (*s == '^' && s[1] >= '0' && s[1] <= '9')
++			{
++				a[n++] = *s++;
++				a[n++] = *s++;
++				continue;
++			}
++			if (!OWT_Buchstabe(*s))
++			{
++				const bool technisch = *s == '_' || *s == '/' || *s == '\\'; // a map, a file, a cvar: leave it alone
++				a[n++] = *s++;
++				while (technisch && *s && *s != ' ' && n < 2040)
++				{
++					a[n++] = *s++;
++				}
++				continue;
++			}
++			char w[64];
++			int l = 0;
++			while (l < 63 && OWT_Buchstabe(s[l]))
++			{
++				w[l] = static_cast<char>(s[l] | 32);
++				l++;
++			}
++			w[l] = 0;
++			const bool roh = s[l] == '_' || OWT_Ausnahme(w);
++			for (int i = 0; i < l && n < 2040; i++)
++			{
++				if (!roh && i + 1 < l && w[i + 1] == 'e' && (w[i] == 'a' || w[i] == 'o' || (w[i] == 'u' && !(i && (w[i - 1] == 'a' || w[i - 1] == 'e' || w[i - 1] == 'q')))))
++				{
++					const bool gross = s[i] < 'a';
++					a[n++] = w[i] == 'a' ? (gross ? '\304' : '\344') : w[i] == 'o' ? (gross ? '\326' : '\366') : gross ? '\334' : '\374';
++					i++;
++				}
++				else if (!roh && i + 1 < l && s[i] == 's' && s[i + 1] == 's' && OWT_ScharfesS(w, i))
++				{
++					a[n++] = '\337';
++					i++;
++				}
++				else
++				{
++					a[n++] = s[i];
++				}
++			}
++			s += l;
++		}
++		a[n] = 0;
++		return a;
++	}
++
++	// ------------------------------------------------------------------ drawing in real pixels
++	float OWT_BreitePx(const int face, const float px, const char* s, const float luft = 0)
++	{
++		float x = 0, breit = 0;
++		for (; *s; s++)
++		{
++			if (*s == '^' && s[1] >= '0' && s[1] <= '9')
++			{
++				s++;
++				continue;
++			}
++			if (*s == '\n')
++			{
++				x = 0;
++				continue;
++			}
++			const unsigned char c = static_cast<unsigned char>(*s);
++			x += static_cast<float>(owt_adv[face][c] ? owt_adv[face][c] : c > 32 ? owt_adv[face]['.'] : 0) * px * 0.001f + luft;
++			breit = x > breit ? x : breit;
++		}
++		return breit;
++	}
++
++	void OWT_LagePx(const int face, const float px, float x, float y, const char* s, const vec4_t farbe, const bool schatten, const float luft, const float max)
++	{
++		static qhandle_t sh[2] = { 0, 0 };
++		static int frame = -1;
++		if (frame != cg.clientFrame) // a restarted renderer hands out new numbers
++		{
++			frame = cg.clientFrame;
++			sh[0] = cgi_R_RegisterShaderNoMip("gfx/ow/nk/schrift");
++			sh[1] = cgi_R_RegisterShaderNoMip("gfx/ow/nk/schatten");
++		}
++		const float vx = 640.0f / static_cast<float>(cgs.glconfig.vidWidth), vy = 480.0f / static_cast<float>(cgs.glconfig.vidHeight);
++		int g = 0;
++		while (g < OWT_GROESSEN - 1 && static_cast<float>(owt_px[g]) < px - 0.5f)
++		{
++			g++;
++		}
++		const float m = px / static_cast<float>(owt_px[g]), x0 = x;
++		vec4_t f;
++		if (farbe)
++		{
++			VectorCopy4(farbe, f);
++		}
++		else
++		{
++			f[0] = f[1] = f[2] = f[3] = 1.0f;
++		}
++		if (schatten)
++		{
++			const vec4_t s4 = { 0.0f, 0.0f, 0.0f, f[3] * 0.9f };
++			cgi_R_SetColor(s4);
++			y += px * 0.045f;
++		}
++		else
++		{
++			cgi_R_SetColor(f);
++		}
++		for (; *s; s++)
++		{
++			if (*s == '^' && s[1] >= '0' && s[1] <= '9')
++			{
++				s++;
++				if (!schatten)
++				{
++					vec4_t c;
++					VectorCopy4(g_color_table[ColorIndex(*s)], c);
++					c[3] = f[3];
++					cgi_R_SetColor(c);
++				}
++				continue;
++			}
++			if (*s == '\n')
++			{
++				x = x0;
++				y += px * 1.2f;
++				continue;
++			}
++			unsigned char c = static_cast<unsigned char>(*s);
++			if (c <= 32)
++			{
++				x += c == 32 ? static_cast<float>(owt_adv[face][32]) * px * 0.001f + luft : 0;
++				continue;
++			}
++			c = owt_nr[c] < 0 ? '.' : c;
++			const float weiter = static_cast<float>(owt_adv[face][c]) * px * 0.001f + luft;
++			if (max > 0 && x + weiter - x0 > max)
++			{
++				break;
++			}
++			const owt_glyph_t& b = owt_glyph[face][g][static_cast<int>(owt_nr[c])];
++			// on whole pixels the letters stay sharp
++			const float gx = static_cast<float>(static_cast<int>(x + static_cast<float>(b.ox) * m + 0.5f));
++			cgi_R_DrawStretchPic(gx * vx, (y + static_cast<float>(b.oy) * m) * vy, static_cast<float>(b.w) * m * vx, static_cast<float>(b.h) * m * vy,
++				static_cast<float>(b.x) / 2048.0f, static_cast<float>(b.y) / 1024.0f, static_cast<float>(b.x + b.w) / 2048.0f,
++				static_cast<float>(b.y + b.h) / 1024.0f, sh[schatten ? 1 : 0]);
++			x += weiter;
++		}
++		cgi_R_SetColor(nullptr);
++	}
++
++	// y = base line of the letters
++	void OWT_ZeichnePx(const int face, const float px, const float x, const float y, const char* s, const vec4_t farbe, const bool schatten = true, const float luft = 0,
++		const float max = 0)
++	{
++		const float gy = static_cast<float>(static_cast<int>(y + 0.5f));
++		if (schatten)
++		{
++			OWT_LagePx(face, px, x, gy, s, farbe, true, luft, max);
++		}
++		OWT_LagePx(face, px, x, gy, s, farbe, false, luft, max);
++	}
++
++	// ------------------------------------------------------------------ instead of the fonts of the game
++	int OWT_FaceFuer(const char* s) // titles are written in capitals
++	{
++		int klein = 0, gross = 0;
++		for (; *s; s++)
++		{
++			if (*s == '^' && s[1])
++			{
++				s++;
++				continue;
++			}
++			klein += *s >= 'a' && *s <= 'z' ? 1 : 0;
++			gross += *s >= 'A' && *s <= 'Z' ? 1 : 0;
++		}
++		return gross > 2 && klein == 0 ? OWT_TITEL : OWT_TEXT;
++	}
++
++	float OWT_PxFuer(const int font, const float scale, const int face)
++	{
++		const float h = static_cast<float>(cgi_R_Font_HeightPixels(font & 0xffffff, 1.0f)) * scale * static_cast<float>(cgs.glconfig.vidHeight) / 480.0f;
++		return h * (face == OWT_TITEL ? 0.90f : 0.86f);
++	}
++
++	int OWT_StrLen(const char* s, const int font, const float scale = 1.0f)
++	{
++		if (!OWT_An())
++		{
++			return cgi_R_Font_StrLenPixels(s, font, scale);
++		}
++		const int face = OWT_FaceFuer(s);
++		return static_cast<int>(OWT_BreitePx(face, OWT_PxFuer(font, scale, face), OWT_Deutsch(s)) * 640.0f / static_cast<float>(cgs.glconfig.vidWidth) + 0.99f);
++	}
++
++	void OWT_DrawString(const int ox, const int oy, const char* s, const float* farbe, const int font, const int max, const float scale = 1.0f)
++	{
++		if (!OWT_An())
++		{
++			cgi_R_Font_DrawString(ox, oy, s, farbe, font, max, scale);
++			return;
++		}
++		if (font & 0x40000000 && cgi_Milliseconds() >> 7 & 1) // STYLE_BLINK
++		{
++			return;
++		}
++		const int face = OWT_FaceFuer(s);
++		const float px = OWT_PxFuer(font, scale, face), kx = static_cast<float>(cgs.glconfig.vidWidth) / 640.0f, ky = static_cast<float>(cgs.glconfig.vidHeight) / 480.0f;
++		vec4_t f = { 1, 1, 1, 1 };
++		if (farbe)
++		{
++			VectorCopy4(farbe, f);
++		}
++		OWT_ZeichnePx(face, px, static_cast<float>(ox) * kx, static_cast<float>(oy) * ky + px * 0.93f, OWT_Deutsch(s), f, true, 0, max > 0 ? static_cast<float>(max) * kx : 0);
++	}
++}
++
++#define cgi_R_Font_StrLenPixels OWT_StrLen
++#define cgi_R_Font_DrawString OWT_DrawString
+diff --git a/code/game/g_openworld_schrift_daten.inc b/code/game/g_openworld_schrift_daten.inc
+new file mode 100644
+index 0000000..e872b08
+--- /dev/null
++++ b/code/game/g_openworld_schrift_daten.inc
+@@ -0,0 +1,244 @@
++// erzeugt von wip/sternkarte-neu/tools/schrift.py: Masse der Schrift in gfx/ow/nk/schrift.tga (Rajdhani, Barlow Semi Condensed, freie Lizenz OFL)
++constexpr int OWT_NZ = 112; // letters
++constexpr int OWT_GROESSEN = 3, OWT_FACES = 3;
++const short owt_px[OWT_GROESSEN] = { 22, 36, 60 };
++const signed char owt_nr[256] = {
++	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
++	-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30,
++	31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62,
++	63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, -1,
++	-1, -1, -1, -1, 94, 95, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 96, 97, 98, -1, 99, 100, -1, -1, -1, -1, -1, -1, -1, -1, -1,
++	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 101, -1, -1, -1, -1, -1, -1, 102, -1, -1, -1, -1, -1, -1, -1, -1,
++	-1, -1, -1, -1, 103, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 104, 106, -1, -1, -1, -1, 105, -1, -1, 107,
++	-1, -1, -1, -1, 108, -1, -1, -1, -1, 109, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 110, -1, -1, -1, -1, -1, 111, -1, -1, -1,
++};
++const short owt_adv[OWT_FACES][256] = { // width of a letter, 1000 = height of the font
++	{
++		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
++		200, 295, 286, 634, 495, 808, 619, 141, 272, 272, 379, 468, 227, 360, 238, 395, 507, 309, 480, 471, 505, 471, 472, 431, 478, 463, 291, 260, 468, 468, 468, 438,
++		791, 533, 540, 530, 544, 515, 487, 535, 560, 240, 507, 541, 488, 623, 587, 542, 522, 516, 533, 507, 507, 559, 529, 762, 526, 514, 476, 355, 395, 355, 432, 445,
++		202, 471, 492, 470, 492, 478, 326, 483, 487, 233, 227, 467, 213, 742, 487, 490, 497, 497, 341, 437, 322, 485, 445, 659, 449, 432, 408, 313, 169, 313, 492, 0,
++		0, 0, 0, 0, 295, 735, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 155, 155, 294, 0, 305, 417, 0, 0, 0, 0, 0, 0, 0, 0, 0,
++		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 369, 0, 0, 0, 0, 0, 0, 213, 0, 0, 0, 0, 0, 0, 0, 0,
++		0, 0, 0, 0, 533, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 542, 405, 0, 0, 0, 0, 559, 0, 0, 502,
++		0, 0, 0, 0, 470, 0, 0, 0, 0, 477, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 483, 0, 0, 0, 0, 0, 487, 0, 0, 0,
++	},
++	{
++		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
++		220, 238, 353, 669, 527, 741, 618, 188, 306, 306, 398, 565, 204, 312, 204, 409, 536, 334, 493, 509, 541, 506, 525, 431, 542, 525, 204, 204, 563, 567, 567, 466,
++		746, 557, 555, 538, 553, 479, 450, 545, 576, 267, 521, 558, 449, 726, 585, 552, 530, 569, 547, 539, 443, 560, 521, 807, 540, 517, 521, 323, 409, 323, 511, 372,
++		298, 518, 526, 411, 526, 494, 354, 519, 523, 247, 247, 472, 247, 798, 523, 509, 526, 518, 349, 438, 353, 523, 468, 696, 462, 471, 449, 315, 231, 315, 565, 0,
++		0, 0, 0, 0, 349, 607, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 185, 185, 347, 0, 294, 395, 0, 0, 0, 0, 0, 0, 0, 0, 0,
++		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 379, 0, 0, 0, 0, 0, 0, 207, 0, 0, 0, 0, 0, 0, 0, 0,
++		0, 0, 0, 0, 556, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 552, 521, 0, 0, 0, 0, 560, 0, 0, 543,
++		0, 0, 0, 0, 518, 0, 0, 0, 0, 494, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 509, 0, 0, 0, 0, 0, 523, 0, 0, 0,
++	},
++	{
++		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
++		238, 238, 344, 672, 518, 732, 610, 187, 297, 297, 401, 549, 199, 312, 199, 404, 528, 327, 487, 504, 533, 497, 515, 412, 533, 515, 199, 199, 544, 554, 554, 469,
++		749, 548, 552, 540, 555, 480, 454, 543, 574, 253, 513, 548, 450, 715, 583, 552, 528, 564, 542, 548, 434, 557, 513, 802, 526, 508, 506, 309, 404, 309, 494, 372,
++		287, 512, 518, 405, 518, 493, 335, 514, 517, 233, 233, 456, 233, 787, 517, 504, 518, 512, 335, 435, 351, 517, 448, 691, 443, 467, 432, 308, 222, 308, 549, 0,
++		0, 0, 0, 0, 345, 601, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 183, 183, 340, 0, 286, 400, 0, 0, 0, 0, 0, 0, 0, 0, 0,
++		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 348, 0, 0, 0, 0, 0, 0, 207, 0, 0, 0, 0, 0, 0, 0, 0,
++		0, 0, 0, 0, 547, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 552, 510, 0, 0, 0, 0, 557, 0, 0, 542,
++		0, 0, 0, 0, 512, 0, 0, 0, 0, 493, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 504, 0, 0, 0, 0, 0, 517, 0, 0, 0,
++	},
++};
++struct owt_glyph_t { short x, y; unsigned char w, h; signed char ox, oy; };
++const owt_glyph_t owt_glyph[OWT_FACES][OWT_GROESSEN][OWT_NZ] = {
++	{
++		{
++			{ 451, 728, 14, 24, -4, -20 }, { 466, 728, 14, 24, -4, -20 }, { 481, 728, 22, 23, -4, -19 }, { 504, 728, 19, 28, -4, -22 }, { 524, 728, 26, 24, -4, -20 }, { 551, 728, 22, 24, -4, -20 },
++			{ 574, 728, 11, 24, -4, -20 }, { 586, 728, 15, 28, -5, -22 }, { 602, 728, 15, 28, -4, -22 }, { 618, 728, 16, 25, -4, -21 }, { 635, 728, 18, 20, -4, -16 }, { 654, 728, 13, 14, -4, -8 },
++			{ 668, 728, 16, 16, -4, -12 }, { 685, 728, 13, 12, -4, -8 }, { 699, 728, 17, 24, -4, -20 }, { 717, 728, 19, 24, -4, -20 }, { 737, 728, 15, 24, -4, -20 }, { 753, 728, 19, 24, -4, -20 },
++			{ 773, 728, 18, 24, -4, -20 }, { 792, 728, 19, 24, -4, -20 }, { 812, 728, 18, 24, -4, -20 }, { 831, 728, 18, 24, -4, -20 }, { 850, 728, 18, 24, -4, -20 }, { 869, 728, 19, 24, -4, -20 },
++			{ 889, 728, 18, 24, -4, -20 }, { 908, 728, 14, 20, -4, -16 }, { 923, 728, 14, 21, -4, -15 }, { 938, 728, 18, 20, -4, -16 }, { 957, 728, 18, 18, -4, -14 }, { 976, 728, 18, 20, -4, -16 },
++			{ 995, 728, 18, 24, -4, -20 }, { 1014, 728, 25, 25, -4, -19 }, { 1040, 728, 20, 24, -4, -20 }, { 1061, 728, 20, 24, -4, -20 }, { 1082, 728, 20, 24, -4, -20 }, { 1103, 728, 20, 24, -4, -20 },
++			{ 1124, 728, 19, 24, -4, -20 }, { 1144, 728, 19, 24, -4, -20 }, { 1164, 728, 20, 24, -4, -20 }, { 1185, 728, 20, 24, -4, -20 }, { 1206, 728, 13, 24, -4, -20 }, { 1220, 728, 19, 24, -4, -20 },
++			{ 1240, 728, 20, 24, -4, -20 }, { 1261, 728, 19, 24, -4, -20 }, { 1281, 728, 22, 24, -4, -20 }, { 1304, 728, 21, 24, -4, -20 }, { 1326, 728, 20, 24, -4, -20 }, { 1347, 728, 19, 24, -4, -20 },
++			{ 1367, 728, 19, 27, -4, -20 }, { 1387, 728, 20, 24, -4, -20 }, { 1408, 728, 19, 24, -4, -20 }, { 1428, 728, 19, 24, -4, -20 }, { 1448, 728, 20, 24, -4, -20 }, { 1469, 728, 20, 24, -4, -20 },
++			{ 1490, 728, 25, 24, -4, -20 }, { 1516, 728, 20, 24, -4, -20 }, { 1537, 728, 19, 24, -4, -20 }, { 1557, 728, 18, 24, -4, -20 }, { 1576, 728, 16, 29, -4, -22 }, { 1593, 728, 17, 24, -4, -20 },
++			{ 1611, 728, 16, 29, -4, -22 }, { 1628, 728, 18, 24, -4, -20 }, { 1647, 728, 18, 10, -4, -6 }, { 1666, 728, 12, 24, -4, -20 }, { 1679, 728, 18, 20, -4, -16 }, { 1698, 728, 19, 24, -4, -20 },
++			{ 1718, 728, 18, 20, -4, -16 }, { 1737, 728, 19, 24, -4, -20 }, { 1757, 728, 19, 20, -4, -16 }, { 1777, 728, 15, 24, -4, -20 }, { 1793, 728, 19, 24, -4, -16 }, { 1813, 728, 19, 24, -4, -20 },
++			{ 1833, 728, 13, 24, -4, -20 }, { 1847, 728, 14, 28, -5, -20 }, { 1862, 728, 18, 24, -4, -20 }, { 1881, 728, 13, 24, -4, -20 }, { 1895, 728, 24, 20, -4, -16 }, { 1920, 728, 19, 20, -4, -16 },
++			{ 1940, 728, 19, 20, -4, -16 }, { 1960, 728, 19, 24, -4, -16 }, { 1980, 728, 19, 24, -4, -16 }, { 2000, 728, 16, 20, -4, -16 }, { 2017, 728, 18, 20, -4, -16 }, { 2, 771, 15, 23, -4, -19 },
++			{ 18, 771, 19, 20, -4, -16 }, { 38, 771, 18, 20, -4, -16 }, { 57, 771, 23, 20, -4, -16 }, { 81, 771, 18, 20, -4, -16 }, { 100, 771, 18, 24, -4, -16 }, { 119, 771, 17, 20, -4, -16 },
++			{ 137, 771, 15, 29, -4, -22 }, { 153, 771, 12, 27, -4, -21 }, { 166, 771, 15, 29, -4, -22 }, { 182, 771, 19, 16, -4, -12 }, { 202, 771, 15, 13, -4, -7 }, { 218, 771, 24, 12, -4, -8 },
++			{ 243, 771, 12, 24, -4, -20 }, { 256, 771, 12, 24, -4, -20 }, { 269, 771, 15, 24, -4, -20 }, { 285, 771, 15, 17, -4, -13 }, { 301, 771, 17, 16, -4, -12 }, { 319, 771, 16, 27, -4, -23 },
++			{ 336, 771, 13, 17, -4, -13 }, { 350, 771, 20, 29, -4, -25 }, { 371, 771, 20, 29, -4, -25 }, { 392, 771, 20, 29, -4, -25 }, { 413, 771, 17, 19, -4, -15 }, { 431, 771, 19, 24, -4, -20 },
++			{ 451, 771, 18, 25, -4, -21 }, { 470, 771, 19, 24, -4, -20 }, { 490, 771, 19, 25, -4, -21 }, { 510, 771, 19, 25, -4, -21 },
++		},
++		{
++			{ 728, 484, 23, 38, -6, -32 }, { 752, 484, 22, 38, -6, -32 }, { 775, 484, 35, 38, -6, -32 }, { 811, 484, 30, 44, -6, -35 }, { 842, 484, 41, 38, -6, -32 }, { 884, 484, 34, 38, -6, -32 },
++			{ 919, 484, 17, 38, -6, -32 }, { 937, 484, 23, 44, -7, -34 }, { 961, 484, 22, 44, -6, -34 }, { 984, 484, 26, 39, -6, -33 }, { 1011, 484, 29, 31, -6, -25 }, { 1041, 484, 20, 21, -6, -12 },
++			{ 1062, 484, 25, 26, -6, -20 }, { 1088, 484, 21, 18, -6, -12 }, { 1110, 484, 26, 38, -6, -32 }, { 1137, 484, 30, 38, -6, -32 }, { 1168, 484, 23, 38, -6, -32 }, { 1192, 484, 29, 38, -6, -32 },
++			{ 1222, 484, 29, 38, -6, -32 }, { 1252, 484, 30, 38, -6, -32 }, { 1283, 484, 29, 38, -6, -32 }, { 1313, 484, 29, 38, -6, -32 }, { 1343, 484, 28, 38, -6, -32 }, { 1372, 484, 29, 38, -6, -32 },
++			{ 1402, 484, 29, 38, -6, -32 }, { 1432, 484, 22, 30, -6, -24 }, { 1455, 484, 21, 32, -6, -23 }, { 1477, 484, 29, 31, -6, -25 }, { 1507, 484, 29, 29, -6, -23 }, { 1537, 484, 29, 31, -6, -25 },
++			{ 1567, 484, 28, 38, -6, -32 }, { 1596, 484, 40, 39, -6, -30 }, { 1637, 484, 31, 38, -6, -32 }, { 1669, 484, 31, 38, -6, -32 }, { 1701, 484, 31, 38, -6, -32 }, { 1733, 484, 32, 38, -6, -32 },
++			{ 1766, 484, 31, 38, -6, -32 }, { 1798, 484, 30, 38, -6, -32 }, { 1829, 484, 31, 38, -6, -32 }, { 1861, 484, 32, 38, -6, -32 }, { 1894, 484, 21, 38, -6, -32 }, { 1916, 484, 30, 38, -6, -32 },
++			{ 1947, 484, 31, 38, -6, -32 }, { 1979, 484, 30, 38, -6, -32 }, { 2010, 484, 34, 38, -6, -32 }, { 2, 552, 33, 38, -6, -32 }, { 36, 552, 32, 38, -6, -32 }, { 69, 552, 31, 38, -6, -32 },
++			{ 101, 552, 31, 42, -6, -32 }, { 133, 552, 31, 38, -6, -32 }, { 165, 552, 30, 38, -6, -32 }, { 196, 552, 30, 38, -6, -32 }, { 227, 552, 32, 38, -6, -32 }, { 260, 552, 31, 38, -6, -32 },
++			{ 292, 552, 39, 38, -6, -32 }, { 332, 552, 31, 38, -6, -32 }, { 364, 552, 31, 38, -6, -32 }, { 396, 552, 29, 38, -6, -32 }, { 426, 552, 25, 46, -6, -35 }, { 452, 552, 26, 38, -6, -32 },
++			{ 479, 552, 25, 46, -6, -35 }, { 505, 552, 28, 38, -6, -32 }, { 534, 552, 28, 16, -6, -10 }, { 563, 552, 19, 38, -6, -32 }, { 583, 552, 29, 31, -6, -25 }, { 613, 552, 30, 38, -6, -32 },
++			{ 644, 552, 29, 31, -6, -25 }, { 674, 552, 30, 38, -6, -32 }, { 705, 552, 29, 31, -6, -25 }, { 735, 552, 24, 38, -6, -32 }, { 760, 552, 29, 38, -6, -25 }, { 790, 552, 30, 38, -6, -32 },
++			{ 821, 552, 20, 39, -6, -33 }, { 842, 552, 22, 46, -8, -33 }, { 865, 552, 29, 38, -6, -32 }, { 895, 552, 20, 38, -6, -32 }, { 916, 552, 39, 31, -6, -25 }, { 956, 552, 30, 31, -6, -25 },
++			{ 987, 552, 30, 31, -6, -25 }, { 1018, 552, 30, 38, -6, -25 }, { 1049, 552, 30, 38, -6, -25 }, { 1080, 552, 24, 31, -6, -25 }, { 1105, 552, 28, 31, -6, -25 }, { 1134, 552, 24, 36, -6, -30 },
++			{ 1159, 552, 29, 31, -6, -25 }, { 1189, 552, 28, 31, -6, -25 }, { 1218, 552, 36, 31, -6, -25 }, { 1255, 552, 28, 31, -6, -25 }, { 1284, 552, 28, 38, -6, -25 }, { 1313, 552, 27, 31, -6, -25 },
++			{ 1341, 552, 23, 46, -6, -35 }, { 1365, 552, 18, 43, -6, -34 }, { 1384, 552, 23, 46, -6, -35 }, { 1408, 552, 30, 26, -6, -20 }, { 1439, 552, 23, 20, -6, -11 }, { 1463, 552, 38, 18, -6, -12 },
++			{ 1502, 552, 18, 38, -6, -32 }, { 1521, 552, 18, 38, -6, -32 }, { 1540, 552, 23, 38, -6, -32 }, { 1564, 552, 23, 27, -6, -21 }, { 1588, 552, 27, 25, -6, -19 }, { 1616, 552, 25, 42, -6, -36 },
++			{ 1642, 552, 20, 26, -6, -20 }, { 1663, 552, 31, 46, -6, -40 }, { 1695, 552, 32, 46, -6, -40 }, { 1728, 552, 32, 46, -6, -40 }, { 1761, 552, 27, 30, -6, -24 }, { 1789, 552, 30, 38, -6, -32 },
++			{ 1820, 552, 29, 39, -6, -33 }, { 1850, 552, 29, 38, -6, -32 }, { 1880, 552, 29, 39, -6, -33 }, { 1910, 552, 30, 39, -6, -33 },
++		},
++		{
++			{ 2, 2, 34, 58, -8, -50 }, { 37, 2, 33, 58, -8, -50 }, { 71, 2, 54, 58, -8, -50 }, { 126, 2, 46, 69, -8, -56 }, { 173, 2, 64, 58, -8, -50 }, { 238, 2, 53, 58, -8, -50 },
++			{ 292, 2, 24, 58, -8, -50 }, { 317, 2, 33, 68, -9, -54 }, { 351, 2, 33, 68, -8, -54 }, { 385, 2, 39, 61, -8, -53 }, { 425, 2, 44, 47, -8, -39 }, { 470, 2, 30, 31, -8, -18 },
++			{ 501, 2, 38, 37, -8, -29 }, { 540, 2, 30, 24, -8, -16 }, { 571, 2, 40, 58, -8, -50 }, { 612, 2, 46, 58, -8, -50 }, { 659, 2, 35, 58, -8, -50 }, { 695, 2, 45, 58, -8, -50 },
++			{ 741, 2, 44, 58, -8, -50 }, { 786, 2, 46, 58, -8, -50 }, { 833, 2, 44, 58, -8, -50 }, { 878, 2, 44, 58, -8, -50 }, { 923, 2, 42, 58, -8, -50 }, { 966, 2, 45, 58, -8, -50 },
++			{ 1012, 2, 44, 58, -8, -50 }, { 1057, 2, 33, 44, -8, -36 }, { 1091, 2, 32, 49, -8, -36 }, { 1124, 2, 44, 47, -8, -39 }, { 1169, 2, 44, 43, -8, -35 }, { 1214, 2, 44, 47, -8, -39 },
++			{ 1259, 2, 42, 58, -8, -50 }, { 1302, 2, 63, 59, -8, -46 }, { 1366, 2, 48, 58, -8, -50 }, { 1415, 2, 48, 58, -8, -50 }, { 1464, 2, 48, 58, -8, -50 }, { 1513, 2, 49, 58, -8, -50 },
++			{ 1563, 2, 47, 58, -8, -50 }, { 1611, 2, 45, 58, -8, -50 }, { 1657, 2, 48, 58, -8, -50 }, { 1706, 2, 50, 58, -8, -50 }, { 1757, 2, 30, 58, -8, -50 }, { 1788, 2, 46, 58, -8, -50 },
++			{ 1835, 2, 48, 58, -8, -50 }, { 1884, 2, 45, 58, -8, -50 }, { 1930, 2, 53, 58, -8, -50 }, { 1984, 2, 51, 58, -8, -50 }, { 2, 72, 49, 58, -8, -50 }, { 52, 72, 47, 58, -8, -50 },
++			{ 100, 72, 47, 65, -8, -50 }, { 148, 72, 48, 58, -8, -50 }, { 197, 72, 46, 58, -8, -50 }, { 244, 72, 46, 58, -8, -50 }, { 291, 72, 50, 58, -8, -50 }, { 342, 72, 48, 58, -8, -50 },
++			{ 391, 72, 62, 58, -8, -50 }, { 454, 72, 48, 58, -8, -50 }, { 503, 72, 47, 58, -8, -50 }, { 551, 72, 45, 58, -8, -50 }, { 597, 72, 37, 71, -8, -55 }, { 635, 72, 40, 58, -8, -50 },
++			{ 676, 72, 37, 71, -8, -55 }, { 714, 72, 42, 58, -8, -50 }, { 757, 72, 43, 21, -8, -13 }, { 801, 72, 28, 58, -8, -50 }, { 830, 72, 44, 47, -8, -39 }, { 875, 72, 46, 58, -8, -50 },
++			{ 922, 72, 44, 47, -8, -39 }, { 967, 72, 46, 58, -8, -50 }, { 1014, 72, 45, 47, -8, -39 }, { 1060, 72, 36, 58, -8, -50 }, { 1097, 72, 45, 59, -8, -39 }, { 1143, 72, 45, 58, -8, -50 },
++			{ 1189, 72, 30, 58, -8, -50 }, { 1220, 72, 33, 70, -11, -50 }, { 1254, 72, 44, 58, -8, -50 }, { 1299, 72, 29, 58, -8, -50 }, { 1329, 72, 61, 47, -8, -39 }, { 1391, 72, 45, 47, -8, -39 },
++			{ 1437, 72, 45, 47, -8, -39 }, { 1483, 72, 46, 58, -8, -39 }, { 1530, 72, 46, 58, -8, -39 }, { 1577, 72, 36, 47, -8, -39 }, { 1614, 72, 42, 47, -8, -39 }, { 1657, 72, 35, 55, -8, -47 },
++			{ 1693, 72, 45, 47, -8, -39 }, { 1739, 72, 43, 47, -8, -39 }, { 1783, 72, 56, 47, -8, -39 }, { 1840, 72, 43, 47, -8, -39 }, { 1884, 72, 42, 59, -8, -39 }, { 1927, 72, 40, 47, -8, -39 },
++			{ 1968, 72, 35, 71, -8, -55 }, { 2004, 72, 26, 66, -8, -53 }, { 2, 144, 35, 71, -8, -55 }, { 38, 144, 46, 38, -8, -30 }, { 85, 144, 34, 29, -8, -16 }, { 120, 144, 60, 24, -8, -16 },
++			{ 181, 144, 26, 58, -8, -50 }, { 208, 144, 26, 58, -8, -50 }, { 235, 144, 34, 58, -8, -50 }, { 270, 144, 34, 39, -8, -31 }, { 305, 144, 41, 36, -8, -28 }, { 347, 144, 38, 65, -8, -57 },
++			{ 386, 144, 29, 37, -8, -29 }, { 416, 144, 48, 70, -8, -62 }, { 465, 144, 49, 70, -8, -62 }, { 515, 144, 50, 70, -8, -62 }, { 566, 144, 40, 45, -8, -37 }, { 607, 144, 46, 58, -8, -50 },
++			{ 654, 144, 44, 59, -8, -51 }, { 699, 144, 45, 58, -8, -50 }, { 745, 144, 45, 59, -8, -51 }, { 791, 144, 45, 59, -8, -51 },
++		},
++	},
++	{
++		{
++			{ 530, 771, 13, 22, -4, -18 }, { 544, 771, 16, 22, -4, -18 }, { 561, 771, 23, 22, -4, -18 }, { 585, 771, 20, 26, -4, -20 }, { 606, 771, 24, 22, -4, -18 }, { 631, 771, 22, 22, -4, -18 },
++			{ 654, 771, 12, 21, -4, -17 }, { 667, 771, 15, 25, -4, -18 }, { 683, 771, 15, 25, -4, -18 }, { 699, 771, 17, 22, -4, -18 }, { 717, 771, 20, 19, -4, -15 }, { 738, 771, 12, 14, -4, -8 },
++			{ 751, 771, 15, 17, -4, -13 }, { 767, 771, 12, 12, -4, -8 }, { 780, 771, 17, 22, -4, -18 }, { 798, 771, 20, 22, -4, -18 }, { 819, 771, 15, 22, -4, -18 }, { 835, 771, 19, 22, -4, -18 },
++			{ 855, 771, 19, 22, -4, -18 }, { 875, 771, 20, 22, -4, -18 }, { 896, 771, 19, 22, -4, -18 }, { 916, 771, 20, 22, -4, -18 }, { 937, 771, 18, 22, -4, -18 }, { 956, 771, 20, 22, -4, -18 },
++			{ 977, 771, 20, 22, -4, -18 }, { 998, 771, 12, 19, -4, -15 }, { 1011, 771, 12, 22, -4, -15 }, { 1024, 771, 20, 20, -4, -16 }, { 1045, 771, 20, 19, -4, -15 }, { 1066, 771, 20, 20, -4, -16 },
++			{ 1087, 771, 18, 22, -4, -18 }, { 1106, 771, 24, 22, -4, -17 }, { 1131, 771, 20, 22, -4, -18 }, { 1152, 771, 20, 22, -4, -18 }, { 1173, 771, 20, 22, -4, -18 }, { 1194, 771, 20, 22, -4, -18 },
++			{ 1215, 771, 19, 22, -4, -18 }, { 1235, 771, 18, 22, -4, -18 }, { 1254, 771, 20, 22, -4, -18 }, { 1275, 771, 21, 22, -4, -18 }, { 1297, 771, 14, 22, -4, -18 }, { 1312, 771, 19, 22, -4, -18 },
++			{ 1332, 771, 21, 22, -4, -18 }, { 1354, 771, 18, 22, -4, -18 }, { 1373, 771, 24, 22, -4, -18 }, { 1398, 771, 21, 22, -4, -18 }, { 1420, 771, 20, 22, -4, -18 }, { 1441, 771, 20, 22, -4, -18 },
++			{ 1462, 771, 21, 25, -4, -18 }, { 1484, 771, 20, 22, -4, -18 }, { 1505, 771, 20, 22, -4, -18 }, { 1526, 771, 18, 22, -4, -18 }, { 1545, 771, 20, 22, -4, -18 }, { 1566, 771, 20, 22, -4, -18 },
++			{ 1587, 771, 26, 22, -4, -18 }, { 1614, 771, 20, 22, -4, -18 }, { 1635, 771, 20, 22, -4, -18 }, { 1656, 771, 19, 22, -4, -18 }, { 1676, 771, 15, 25, -4, -18 }, { 1692, 771, 17, 22, -4, -18 },
++			{ 1710, 771, 15, 25, -4, -18 }, { 1726, 771, 19, 22, -4, -18 }, { 1746, 771, 17, 11, -4, -4 }, { 1764, 771, 15, 23, -4, -19 }, { 1780, 771, 19, 19, -4, -15 }, { 1800, 771, 20, 23, -4, -19 },
++			{ 1821, 771, 17, 19, -4, -15 }, { 1839, 771, 20, 23, -4, -19 }, { 1860, 771, 19, 19, -4, -15 }, { 1880, 771, 16, 23, -4, -19 }, { 1897, 771, 19, 22, -4, -15 }, { 1917, 771, 20, 23, -4, -19 },
++			{ 1938, 771, 13, 23, -4, -19 }, { 1952, 771, 15, 26, -6, -19 }, { 1968, 771, 19, 23, -4, -19 }, { 1988, 771, 13, 23, -4, -19 }, { 2002, 771, 26, 19, -4, -15 }, { 2, 801, 20, 19, -4, -15 },
++			{ 23, 801, 19, 19, -4, -15 }, { 43, 801, 20, 22, -4, -15 }, { 64, 801, 19, 22, -4, -15 }, { 84, 801, 16, 19, -4, -15 }, { 101, 801, 18, 19, -4, -15 }, { 120, 801, 16, 22, -4, -18 },
++			{ 137, 801, 20, 19, -4, -15 }, { 158, 801, 19, 19, -4, -15 }, { 178, 801, 23, 19, -4, -15 }, { 202, 801, 18, 19, -4, -15 }, { 221, 801, 19, 22, -4, -15 }, { 241, 801, 18, 19, -4, -15 },
++			{ 260, 801, 15, 25, -4, -18 }, { 276, 801, 13, 22, -4, -18 }, { 290, 801, 15, 25, -4, -18 }, { 306, 801, 20, 17, -4, -13 }, { 327, 801, 16, 13, -4, -7 }, { 344, 801, 21, 12, -4, -8 },
++			{ 366, 801, 12, 22, -4, -18 }, { 379, 801, 12, 22, -4, -18 }, { 392, 801, 16, 22, -4, -18 }, { 409, 801, 14, 17, -4, -13 }, { 424, 801, 17, 17, -4, -13 }, { 442, 801, 16, 23, -4, -19 },
++			{ 459, 801, 13, 17, -4, -13 }, { 473, 801, 20, 26, -4, -22 }, { 494, 801, 20, 26, -4, -22 }, { 515, 801, 20, 26, -4, -22 }, { 536, 801, 19, 20, -4, -16 }, { 556, 801, 20, 22, -4, -18 },
++			{ 577, 801, 19, 23, -4, -19 }, { 597, 801, 19, 23, -4, -19 }, { 617, 801, 19, 23, -4, -19 }, { 637, 801, 20, 23, -4, -19 },
++		},
++		{
++			{ 1941, 552, 21, 35, -6, -29 }, { 1963, 552, 25, 35, -6, -29 }, { 1989, 552, 36, 35, -6, -29 }, { 2, 599, 31, 42, -6, -32 }, { 34, 599, 39, 35, -6, -29 }, { 74, 599, 34, 35, -6, -29 },
++			{ 109, 599, 19, 34, -6, -28 }, { 129, 599, 23, 38, -6, -29 }, { 153, 599, 23, 38, -6, -29 }, { 177, 599, 26, 35, -6, -29 }, { 204, 599, 32, 31, -6, -25 }, { 237, 599, 19, 22, -6, -12 },
++			{ 257, 599, 23, 25, -6, -19 }, { 281, 599, 19, 18, -6, -12 }, { 301, 599, 27, 35, -6, -29 }, { 329, 599, 31, 35, -6, -29 }, { 361, 599, 24, 35, -6, -29 }, { 386, 599, 30, 35, -6, -29 },
++			{ 417, 599, 30, 35, -6, -29 }, { 448, 599, 32, 35, -6, -29 }, { 481, 599, 30, 35, -6, -29 }, { 512, 599, 31, 35, -6, -29 }, { 544, 599, 28, 35, -6, -29 }, { 573, 599, 32, 35, -6, -29 },
++			{ 606, 599, 31, 35, -6, -29 }, { 638, 599, 19, 30, -6, -24 }, { 658, 599, 19, 34, -6, -24 }, { 678, 599, 32, 31, -6, -25 }, { 711, 599, 32, 29, -6, -23 }, { 744, 599, 32, 31, -6, -25 },
++			{ 777, 599, 29, 35, -6, -29 }, { 807, 599, 39, 36, -6, -28 }, { 847, 599, 32, 35, -6, -29 }, { 880, 599, 32, 35, -6, -29 }, { 913, 599, 31, 35, -6, -29 }, { 945, 599, 32, 35, -6, -29 },
++			{ 978, 599, 29, 35, -6, -29 }, { 1008, 599, 28, 35, -6, -29 }, { 1037, 599, 32, 35, -6, -29 }, { 1070, 599, 33, 35, -6, -29 }, { 1104, 599, 22, 35, -6, -29 }, { 1127, 599, 31, 35, -6, -29 },
++			{ 1159, 599, 32, 35, -6, -29 }, { 1192, 599, 28, 35, -6, -29 }, { 1221, 599, 38, 35, -6, -29 }, { 1260, 599, 33, 35, -6, -29 }, { 1294, 599, 32, 35, -6, -29 }, { 1327, 599, 31, 35, -6, -29 },
++			{ 1359, 599, 32, 40, -6, -29 }, { 1392, 599, 32, 35, -6, -29 }, { 1425, 599, 31, 35, -6, -29 }, { 1457, 599, 28, 35, -6, -29 }, { 1486, 599, 32, 35, -6, -29 }, { 1519, 599, 31, 35, -6, -29 },
++			{ 1551, 599, 41, 35, -6, -29 }, { 1593, 599, 31, 35, -6, -29 }, { 1625, 599, 31, 35, -6, -29 }, { 1657, 599, 31, 35, -6, -29 }, { 1689, 599, 24, 38, -6, -29 }, { 1714, 599, 27, 35, -6, -29 },
++			{ 1742, 599, 24, 38, -6, -29 }, { 1767, 599, 30, 35, -6, -29 }, { 1798, 599, 26, 16, -6, -6 }, { 1825, 599, 23, 37, -6, -31 }, { 1849, 599, 31, 30, -6, -24 }, { 1881, 599, 31, 37, -6, -31 },
++			{ 1913, 599, 27, 30, -6, -24 }, { 1941, 599, 31, 37, -6, -31 }, { 1973, 599, 30, 30, -6, -24 }, { 2004, 599, 25, 37, -6, -31 }, { 2, 642, 31, 35, -6, -24 }, { 34, 642, 31, 37, -6, -31 },
++			{ 66, 642, 21, 37, -6, -31 }, { 88, 642, 24, 42, -9, -31 }, { 113, 642, 29, 37, -6, -31 }, { 143, 642, 21, 37, -6, -31 }, { 165, 642, 41, 30, -6, -24 }, { 207, 642, 31, 30, -6, -24 },
++			{ 239, 642, 30, 30, -6, -24 }, { 270, 642, 31, 35, -6, -24 }, { 302, 642, 31, 35, -6, -24 }, { 334, 642, 25, 30, -6, -24 }, { 360, 642, 28, 30, -6, -24 }, { 389, 642, 25, 35, -6, -29 },
++			{ 415, 642, 31, 30, -6, -24 }, { 447, 642, 29, 30, -6, -24 }, { 477, 642, 37, 30, -6, -24 }, { 515, 642, 29, 30, -6, -24 }, { 545, 642, 29, 36, -6, -24 }, { 575, 642, 28, 30, -6, -24 },
++			{ 604, 642, 23, 38, -6, -29 }, { 628, 642, 20, 35, -6, -29 }, { 649, 642, 23, 38, -6, -29 }, { 673, 642, 32, 26, -6, -20 }, { 706, 642, 25, 20, -6, -10 }, { 732, 642, 34, 18, -6, -12 },
++			{ 767, 642, 19, 35, -6, -29 }, { 787, 642, 19, 35, -6, -29 }, { 807, 642, 24, 35, -6, -29 }, { 832, 642, 23, 27, -6, -21 }, { 856, 642, 26, 25, -6, -19 }, { 883, 642, 26, 37, -6, -31 },
++			{ 910, 642, 19, 26, -6, -20 }, { 930, 642, 32, 42, -6, -36 }, { 963, 642, 32, 42, -6, -36 }, { 996, 642, 32, 42, -6, -36 }, { 1029, 642, 31, 31, -6, -25 }, { 1061, 642, 32, 35, -6, -29 },
++			{ 1094, 642, 31, 37, -6, -31 }, { 1126, 642, 30, 37, -6, -31 }, { 1157, 642, 30, 37, -6, -31 }, { 1188, 642, 31, 37, -6, -31 },
++		},
++		{
++			{ 837, 144, 30, 55, -8, -47 }, { 868, 144, 37, 55, -8, -47 }, { 906, 144, 56, 55, -8, -47 }, { 963, 144, 48, 67, -8, -53 }, { 1012, 144, 60, 55, -8, -47 }, { 1073, 144, 53, 55, -8, -47 },
++			{ 1127, 144, 27, 53, -8, -45 }, { 1155, 144, 34, 62, -8, -47 }, { 1190, 144, 34, 62, -8, -47 }, { 1225, 144, 40, 55, -8, -47 }, { 1266, 144, 50, 49, -8, -41 }, { 1317, 144, 28, 33, -8, -18 },
++			{ 1346, 144, 35, 39, -8, -31 }, { 1382, 144, 28, 26, -8, -18 }, { 1411, 144, 41, 55, -8, -47 }, { 1453, 144, 48, 55, -8, -47 }, { 1502, 144, 36, 55, -8, -47 }, { 1539, 144, 46, 55, -8, -47 },
++			{ 1586, 144, 47, 55, -8, -47 }, { 1634, 144, 48, 55, -8, -47 }, { 1683, 144, 46, 55, -8, -47 }, { 1730, 144, 48, 55, -8, -47 }, { 1779, 144, 42, 55, -8, -47 }, { 1822, 144, 49, 55, -8, -47 },
++			{ 1872, 144, 48, 55, -8, -47 }, { 1921, 144, 28, 47, -8, -39 }, { 1950, 144, 28, 54, -8, -39 }, { 1979, 144, 50, 48, -8, -40 }, { 2, 216, 50, 45, -8, -37 }, { 53, 216, 50, 48, -8, -40 },
++			{ 104, 216, 44, 55, -8, -47 }, { 149, 216, 61, 57, -8, -45 }, { 211, 216, 49, 55, -8, -47 }, { 261, 216, 49, 55, -8, -47 }, { 311, 216, 48, 55, -8, -47 }, { 360, 216, 49, 55, -8, -47 },
++			{ 410, 216, 45, 55, -8, -47 }, { 456, 216, 43, 55, -8, -47 }, { 500, 216, 49, 55, -8, -47 }, { 550, 216, 51, 55, -8, -47 }, { 602, 216, 32, 55, -8, -47 }, { 635, 216, 47, 55, -8, -47 },
++			{ 683, 216, 50, 55, -8, -47 }, { 734, 216, 43, 55, -8, -47 }, { 778, 216, 60, 55, -8, -47 }, { 839, 216, 51, 55, -8, -47 }, { 891, 216, 49, 55, -8, -47 }, { 941, 216, 48, 55, -8, -47 },
++			{ 990, 216, 50, 63, -8, -47 }, { 1041, 216, 49, 55, -8, -47 }, { 1091, 216, 48, 55, -8, -47 }, { 1140, 216, 43, 55, -8, -47 }, { 1184, 216, 50, 55, -8, -47 }, { 1235, 216, 47, 55, -8, -47 },
++			{ 1283, 216, 64, 55, -8, -47 }, { 1348, 216, 48, 55, -8, -47 }, { 1397, 216, 47, 55, -8, -47 }, { 1445, 216, 47, 55, -8, -47 }, { 1493, 216, 35, 61, -8, -47 }, { 1529, 216, 41, 55, -8, -47 },
++			{ 1571, 216, 35, 61, -8, -47 }, { 1607, 216, 47, 55, -8, -47 }, { 1655, 216, 39, 23, -8, -8 }, { 1695, 216, 34, 59, -8, -51 }, { 1730, 216, 47, 47, -8, -39 }, { 1778, 216, 48, 59, -8, -51 },
++			{ 1827, 216, 41, 47, -8, -39 }, { 1869, 216, 48, 59, -8, -51 }, { 1918, 216, 46, 47, -8, -39 }, { 1965, 216, 37, 59, -8, -51 }, { 2, 280, 47, 57, -8, -39 }, { 50, 280, 47, 59, -8, -51 },
++			{ 98, 280, 31, 59, -8, -51 }, { 130, 280, 36, 69, -13, -51 }, { 167, 280, 45, 59, -8, -51 }, { 213, 280, 31, 59, -8, -51 }, { 245, 280, 64, 47, -8, -39 }, { 310, 280, 47, 47, -8, -39 },
++			{ 358, 280, 47, 47, -8, -39 }, { 406, 280, 48, 56, -8, -39 }, { 455, 280, 47, 56, -8, -39 }, { 503, 280, 37, 47, -8, -39 }, { 541, 280, 42, 47, -8, -39 }, { 584, 280, 37, 55, -8, -47 },
++			{ 622, 280, 47, 47, -8, -39 }, { 670, 280, 44, 47, -8, -39 }, { 715, 280, 58, 47, -8, -39 }, { 774, 280, 44, 47, -8, -39 }, { 819, 280, 44, 58, -8, -39 }, { 864, 280, 43, 47, -8, -39 },
++			{ 908, 280, 35, 62, -8, -47 }, { 944, 280, 30, 55, -8, -47 }, { 975, 280, 35, 62, -8, -47 }, { 1011, 280, 50, 40, -8, -32 }, { 1062, 280, 37, 31, -8, -16 }, { 1100, 280, 52, 26, -8, -18 },
++			{ 1153, 280, 27, 55, -8, -47 }, { 1181, 280, 27, 55, -8, -47 }, { 1209, 280, 37, 55, -8, -47 }, { 1247, 280, 34, 42, -8, -34 }, { 1282, 280, 40, 39, -8, -31 }, { 1323, 280, 39, 59, -8, -51 },
++			{ 1363, 280, 28, 40, -8, -32 }, { 1392, 280, 49, 67, -8, -59 }, { 1442, 280, 49, 67, -8, -59 }, { 1492, 280, 50, 67, -8, -59 }, { 1543, 280, 47, 47, -8, -39 }, { 1591, 280, 49, 55, -8, -47 },
++			{ 1641, 280, 47, 59, -8, -51 }, { 1689, 280, 46, 59, -8, -51 }, { 1736, 280, 47, 59, -8, -51 }, { 1784, 280, 47, 59, -8, -51 },
++		},
++	},
++	{
++		{
++			{ 658, 801, 13, 22, -4, -18 }, { 672, 801, 16, 22, -4, -18 }, { 689, 801, 23, 22, -4, -18 }, { 713, 801, 19, 26, -4, -20 }, { 733, 801, 24, 22, -4, -18 }, { 758, 801, 21, 22, -4, -18 },
++			{ 780, 801, 12, 22, -4, -18 }, { 793, 801, 15, 25, -4, -18 }, { 809, 801, 15, 25, -4, -18 }, { 825, 801, 17, 22, -4, -18 }, { 843, 801, 20, 19, -4, -15 }, { 864, 801, 12, 14, -4, -8 },
++			{ 877, 801, 15, 16, -4, -12 }, { 893, 801, 12, 11, -4, -7 }, { 906, 801, 17, 22, -4, -18 }, { 924, 801, 20, 22, -4, -18 }, { 945, 801, 15, 22, -4, -18 }, { 961, 801, 19, 22, -4, -18 },
++			{ 981, 801, 19, 22, -4, -18 }, { 1001, 801, 20, 22, -4, -18 }, { 1022, 801, 19, 22, -4, -18 }, { 1042, 801, 19, 22, -4, -18 }, { 1062, 801, 17, 22, -4, -18 }, { 1080, 801, 20, 22, -4, -18 },
++			{ 1101, 801, 19, 22, -4, -18 }, { 1121, 801, 12, 19, -4, -15 }, { 1134, 801, 12, 21, -4, -15 }, { 1147, 801, 20, 20, -4, -16 }, { 1168, 801, 20, 18, -4, -14 }, { 1189, 801, 20, 20, -4, -16 },
++			{ 1210, 801, 18, 22, -4, -18 }, { 1229, 801, 24, 23, -4, -18 }, { 1254, 801, 20, 22, -4, -18 }, { 1275, 801, 20, 22, -4, -18 }, { 1296, 801, 20, 22, -4, -18 }, { 1317, 801, 20, 22, -4, -18 },
++			{ 1338, 801, 19, 22, -4, -18 }, { 1358, 801, 18, 22, -4, -18 }, { 1377, 801, 20, 22, -4, -18 }, { 1398, 801, 21, 22, -4, -18 }, { 1420, 801, 14, 22, -4, -18 }, { 1435, 801, 19, 22, -4, -18 },
++			{ 1455, 801, 20, 22, -4, -18 }, { 1476, 801, 18, 22, -4, -18 }, { 1495, 801, 24, 22, -4, -18 }, { 1520, 801, 21, 22, -4, -18 }, { 1542, 801, 20, 22, -4, -18 }, { 1563, 801, 20, 22, -4, -18 },
++			{ 1584, 801, 20, 25, -4, -18 }, { 1605, 801, 20, 22, -4, -18 }, { 1626, 801, 20, 22, -4, -18 }, { 1647, 801, 18, 22, -4, -18 }, { 1666, 801, 20, 22, -4, -18 }, { 1687, 801, 19, 22, -4, -18 },
++			{ 1707, 801, 26, 22, -4, -18 }, { 1734, 801, 20, 22, -4, -18 }, { 1755, 801, 19, 22, -4, -18 }, { 1775, 801, 19, 22, -4, -18 }, { 1795, 801, 15, 25, -4, -18 }, { 1811, 801, 17, 22, -4, -18 },
++			{ 1829, 801, 15, 25, -4, -18 }, { 1845, 801, 19, 22, -4, -18 }, { 1865, 801, 17, 10, -4, -4 }, { 1883, 801, 14, 23, -4, -19 }, { 1898, 801, 19, 19, -4, -15 }, { 1918, 801, 19, 23, -4, -19 },
++			{ 1938, 801, 17, 19, -4, -15 }, { 1956, 801, 19, 23, -4, -19 }, { 1976, 801, 19, 19, -4, -15 }, { 1996, 801, 16, 23, -4, -19 }, { 2013, 801, 19, 22, -4, -15 }, { 2, 828, 19, 23, -4, -19 },
++			{ 22, 828, 13, 23, -4, -19 }, { 36, 828, 15, 26, -6, -19 }, { 52, 828, 18, 23, -4, -19 }, { 71, 828, 13, 23, -4, -19 }, { 85, 828, 25, 19, -4, -15 }, { 111, 828, 19, 19, -4, -15 },
++			{ 131, 828, 19, 19, -4, -15 }, { 151, 828, 19, 22, -4, -15 }, { 171, 828, 19, 22, -4, -15 }, { 191, 828, 16, 19, -4, -15 }, { 208, 828, 18, 19, -4, -15 }, { 227, 828, 16, 22, -4, -18 },
++			{ 244, 828, 19, 19, -4, -15 }, { 264, 828, 18, 19, -4, -15 }, { 283, 828, 23, 19, -4, -15 }, { 307, 828, 18, 19, -4, -15 }, { 326, 828, 18, 22, -4, -15 }, { 345, 828, 18, 19, -4, -15 },
++			{ 364, 828, 15, 25, -4, -18 }, { 380, 828, 13, 22, -4, -18 }, { 394, 828, 15, 25, -4, -18 }, { 410, 828, 20, 16, -4, -12 }, { 431, 828, 16, 13, -4, -7 }, { 448, 828, 21, 11, -4, -7 },
++			{ 470, 828, 12, 22, -4, -18 }, { 483, 828, 12, 22, -4, -18 }, { 496, 828, 15, 22, -4, -18 }, { 512, 828, 14, 17, -4, -13 }, { 527, 828, 17, 16, -4, -12 }, { 545, 828, 16, 23, -4, -19 },
++			{ 562, 828, 13, 16, -4, -12 }, { 576, 828, 20, 26, -4, -22 }, { 597, 828, 20, 26, -4, -22 }, { 618, 828, 20, 26, -4, -22 }, { 639, 828, 19, 20, -4, -16 }, { 659, 828, 20, 22, -4, -18 },
++			{ 680, 828, 19, 23, -4, -19 }, { 700, 828, 19, 23, -4, -19 }, { 720, 828, 19, 23, -4, -19 }, { 740, 828, 19, 23, -4, -19 },
++		},
++		{
++			{ 1220, 642, 21, 35, -6, -29 }, { 1242, 642, 24, 35, -6, -29 }, { 1267, 642, 36, 35, -6, -29 }, { 1304, 642, 31, 42, -6, -32 }, { 1336, 642, 38, 35, -6, -29 }, { 1375, 642, 34, 35, -6, -29 },
++			{ 1410, 642, 19, 34, -6, -28 }, { 1430, 642, 23, 40, -6, -29 }, { 1454, 642, 23, 40, -6, -29 }, { 1478, 642, 26, 35, -6, -29 }, { 1505, 642, 32, 30, -6, -24 }, { 1538, 642, 19, 21, -6, -11 },
++			{ 1558, 642, 23, 26, -6, -20 }, { 1582, 642, 19, 17, -6, -11 }, { 1602, 642, 27, 35, -6, -29 }, { 1630, 642, 31, 35, -6, -29 }, { 1662, 642, 24, 35, -6, -29 }, { 1687, 642, 30, 35, -6, -29 },
++			{ 1718, 642, 30, 35, -6, -29 }, { 1749, 642, 31, 35, -6, -29 }, { 1781, 642, 30, 35, -6, -29 }, { 1812, 642, 31, 35, -6, -29 }, { 1844, 642, 27, 35, -6, -29 }, { 1872, 642, 31, 35, -6, -29 },
++			{ 1904, 642, 31, 35, -6, -29 }, { 1936, 642, 19, 30, -6, -24 }, { 1956, 642, 19, 33, -6, -24 }, { 1976, 642, 32, 31, -6, -25 }, { 2009, 642, 32, 29, -6, -23 }, { 2, 685, 32, 31, -6, -25 },
++			{ 35, 685, 29, 35, -6, -29 }, { 65, 685, 39, 36, -6, -28 }, { 105, 685, 32, 35, -6, -29 }, { 138, 685, 32, 35, -6, -29 }, { 171, 685, 31, 35, -6, -29 }, { 203, 685, 32, 35, -6, -29 },
++			{ 236, 685, 29, 35, -6, -29 }, { 266, 685, 28, 35, -6, -29 }, { 295, 685, 32, 35, -6, -29 }, { 328, 685, 33, 35, -6, -29 }, { 362, 685, 21, 35, -6, -29 }, { 384, 685, 30, 35, -6, -29 },
++			{ 415, 685, 32, 35, -6, -29 }, { 448, 685, 28, 35, -6, -29 }, { 477, 685, 38, 35, -6, -29 }, { 516, 685, 33, 35, -6, -29 }, { 550, 685, 32, 35, -6, -29 }, { 583, 685, 31, 35, -6, -29 },
++			{ 615, 685, 32, 40, -6, -29 }, { 648, 685, 32, 35, -6, -29 }, { 681, 685, 32, 35, -6, -29 }, { 714, 685, 28, 35, -6, -29 }, { 743, 685, 32, 35, -6, -29 }, { 776, 685, 30, 35, -6, -29 },
++			{ 807, 685, 41, 35, -6, -29 }, { 849, 685, 31, 35, -6, -29 }, { 881, 685, 30, 35, -6, -29 }, { 912, 685, 30, 35, -6, -29 }, { 943, 685, 23, 38, -6, -29 }, { 967, 685, 27, 35, -6, -29 },
++			{ 995, 685, 23, 38, -6, -29 }, { 1019, 685, 30, 35, -6, -29 }, { 1050, 685, 26, 16, -6, -6 }, { 1077, 685, 22, 37, -6, -31 }, { 1100, 685, 30, 30, -6, -24 }, { 1131, 685, 31, 37, -6, -31 },
++			{ 1163, 685, 27, 30, -6, -24 }, { 1191, 685, 31, 37, -6, -31 }, { 1223, 685, 30, 30, -6, -24 }, { 1254, 685, 24, 37, -6, -31 }, { 1279, 685, 31, 35, -6, -24 }, { 1311, 685, 31, 37, -6, -31 },
++			{ 1343, 685, 20, 37, -6, -31 }, { 1364, 685, 23, 42, -9, -31 }, { 1388, 685, 29, 37, -6, -31 }, { 1418, 685, 20, 37, -6, -31 }, { 1439, 685, 40, 30, -6, -24 }, { 1480, 685, 31, 30, -6, -24 },
++			{ 1512, 685, 30, 30, -6, -24 }, { 1543, 685, 31, 35, -6, -24 }, { 1575, 685, 30, 35, -6, -24 }, { 1606, 685, 24, 30, -6, -24 }, { 1631, 685, 28, 30, -6, -24 }, { 1660, 685, 25, 35, -6, -29 },
++			{ 1686, 685, 31, 30, -6, -24 }, { 1718, 685, 28, 30, -6, -24 }, { 1747, 685, 37, 30, -6, -24 }, { 1785, 685, 28, 30, -6, -24 }, { 1814, 685, 29, 35, -6, -24 }, { 1844, 685, 28, 30, -6, -24 },
++			{ 1873, 685, 23, 40, -6, -29 }, { 1897, 685, 20, 35, -6, -29 }, { 1918, 685, 23, 40, -6, -29 }, { 1942, 685, 32, 26, -6, -20 }, { 1975, 685, 24, 20, -6, -10 }, { 2000, 685, 34, 17, -6, -11 },
++			{ 2, 728, 19, 35, -6, -29 }, { 22, 728, 19, 35, -6, -29 }, { 42, 728, 24, 35, -6, -29 }, { 67, 728, 22, 27, -6, -21 }, { 90, 728, 26, 26, -6, -20 }, { 117, 728, 25, 37, -6, -31 },
++			{ 143, 728, 19, 25, -6, -19 }, { 163, 728, 32, 42, -6, -36 }, { 196, 728, 32, 42, -6, -36 }, { 229, 728, 32, 42, -6, -36 }, { 262, 728, 30, 31, -6, -25 }, { 293, 728, 32, 35, -6, -29 },
++			{ 326, 728, 30, 37, -6, -31 }, { 357, 728, 30, 37, -6, -31 }, { 388, 728, 30, 37, -6, -31 }, { 419, 728, 31, 37, -6, -31 },
++		},
++		{
++			{ 1832, 280, 30, 55, -8, -47 }, { 1863, 280, 37, 55, -8, -47 }, { 1901, 280, 56, 55, -8, -47 }, { 1958, 280, 47, 67, -8, -53 }, { 2, 350, 60, 55, -8, -47 }, { 63, 350, 53, 55, -8, -47 },
++			{ 117, 350, 27, 54, -8, -46 }, { 145, 350, 34, 62, -8, -47 }, { 180, 350, 34, 62, -8, -47 }, { 215, 350, 40, 55, -8, -47 }, { 256, 350, 49, 48, -8, -40 }, { 306, 350, 28, 33, -8, -18 },
++			{ 335, 350, 35, 38, -8, -30 }, { 371, 350, 28, 26, -8, -18 }, { 400, 350, 40, 55, -8, -47 }, { 441, 350, 48, 55, -8, -47 }, { 490, 350, 36, 55, -8, -47 }, { 527, 350, 45, 55, -8, -47 },
++			{ 573, 350, 46, 55, -8, -47 }, { 620, 350, 48, 55, -8, -47 }, { 669, 350, 46, 55, -8, -47 }, { 716, 350, 47, 55, -8, -47 }, { 764, 350, 41, 55, -8, -47 }, { 806, 350, 48, 55, -8, -47 },
++			{ 855, 350, 47, 55, -8, -47 }, { 903, 350, 28, 47, -8, -39 }, { 932, 350, 28, 54, -8, -39 }, { 961, 350, 49, 47, -8, -39 }, { 1011, 350, 49, 44, -8, -36 }, { 1061, 350, 49, 47, -8, -39 },
++			{ 1111, 350, 44, 55, -8, -47 }, { 1156, 350, 61, 57, -8, -45 }, { 1218, 350, 49, 55, -8, -47 }, { 1268, 350, 49, 55, -8, -47 }, { 1318, 350, 48, 55, -8, -47 }, { 1367, 350, 49, 55, -8, -47 },
++			{ 1417, 350, 45, 55, -8, -47 }, { 1463, 350, 43, 55, -8, -47 }, { 1507, 350, 49, 55, -8, -47 }, { 1557, 350, 50, 55, -8, -47 }, { 1608, 350, 31, 55, -8, -47 }, { 1640, 350, 47, 55, -8, -47 },
++			{ 1688, 350, 49, 55, -8, -47 }, { 1738, 350, 43, 55, -8, -47 }, { 1782, 350, 59, 55, -8, -47 }, { 1842, 350, 51, 55, -8, -47 }, { 1894, 350, 49, 55, -8, -47 }, { 1944, 350, 48, 55, -8, -47 },
++			{ 1993, 350, 50, 63, -8, -47 }, { 2, 414, 49, 55, -8, -47 }, { 52, 414, 49, 55, -8, -47 }, { 102, 414, 42, 55, -8, -47 }, { 145, 414, 49, 55, -8, -47 }, { 195, 414, 47, 55, -8, -47 },
++			{ 243, 414, 64, 55, -8, -47 }, { 308, 414, 48, 55, -8, -47 }, { 357, 414, 46, 55, -8, -47 }, { 404, 414, 46, 55, -8, -47 }, { 451, 414, 35, 61, -8, -47 }, { 487, 414, 40, 55, -8, -47 },
++			{ 528, 414, 35, 61, -8, -47 }, { 564, 414, 46, 55, -8, -47 }, { 611, 414, 39, 23, -8, -8 }, { 651, 414, 33, 59, -8, -51 }, { 685, 414, 47, 47, -8, -39 }, { 733, 414, 47, 59, -8, -51 },
++			{ 781, 414, 40, 47, -8, -39 }, { 822, 414, 47, 59, -8, -51 }, { 870, 414, 46, 47, -8, -39 }, { 917, 414, 36, 59, -8, -51 }, { 954, 414, 47, 57, -8, -39 }, { 1002, 414, 47, 59, -8, -51 },
++			{ 1050, 414, 30, 59, -8, -51 }, { 1081, 414, 34, 69, -12, -51 }, { 1116, 414, 44, 59, -8, -51 }, { 1161, 414, 30, 59, -8, -51 }, { 1192, 414, 63, 47, -8, -39 }, { 1256, 414, 47, 47, -8, -39 },
++			{ 1304, 414, 46, 47, -8, -39 }, { 1351, 414, 47, 56, -8, -39 }, { 1399, 414, 47, 56, -8, -39 }, { 1447, 414, 36, 47, -8, -39 }, { 1484, 414, 42, 47, -8, -39 }, { 1527, 414, 37, 54, -8, -46 },
++			{ 1565, 414, 47, 47, -8, -39 }, { 1613, 414, 43, 47, -8, -39 }, { 1657, 414, 57, 47, -8, -39 }, { 1715, 414, 43, 47, -8, -39 }, { 1759, 414, 44, 57, -8, -39 }, { 1804, 414, 42, 47, -8, -39 },
++			{ 1847, 414, 34, 62, -8, -47 }, { 1882, 414, 29, 55, -8, -47 }, { 1912, 414, 34, 62, -8, -47 }, { 1947, 414, 49, 39, -8, -31 }, { 1997, 414, 37, 31, -8, -16 }, { 2, 484, 52, 26, -8, -18 },
++			{ 55, 484, 27, 55, -8, -47 }, { 83, 484, 27, 55, -8, -47 }, { 111, 484, 36, 55, -8, -47 }, { 148, 484, 33, 41, -8, -33 }, { 182, 484, 40, 38, -8, -30 }, { 223, 484, 37, 59, -8, -51 },
++			{ 261, 484, 28, 40, -8, -32 }, { 290, 484, 49, 67, -8, -59 }, { 340, 484, 49, 67, -8, -59 }, { 390, 484, 49, 67, -8, -59 }, { 440, 484, 47, 47, -8, -39 }, { 488, 484, 49, 55, -8, -47 },
++			{ 538, 484, 47, 59, -8, -51 }, { 586, 484, 46, 59, -8, -51 }, { 633, 484, 46, 59, -8, -51 }, { 680, 484, 47, 59, -8, -51 },
++		},
++	},
++};
 diff --git a/code/game/g_openworld_schueler.inc b/code/game/g_openworld_schueler.inc
 new file mode 100644
 index 0000000..47fe811
@@ -69165,10 +71683,10 @@ index 0000000..47c8d52
 +}
 diff --git a/code/game/g_openworld_sternkarte.inc b/code/game/g_openworld_sternkarte.inc
 new file mode 100644
-index 0000000..e98c91d
+index 0000000..f4729a1
 --- /dev/null
 +++ b/code/game/g_openworld_sternkarte.inc
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,203 @@
 +// ======================================================================
 +// v2.54 Sternkarte v29 (Joel 17.12., Vorlage-Bild): the galaxy map (menu "sternkarte") reads these cvars.
 +// The menu can only test cvars, and the game pauses while it is open, so everything is ready before it opens:
@@ -69180,8 +71698,8 @@ index 0000000..e98c91d
 +//   ow_sk_fahndung           your wanted level as text
 +//   ow_sk_wahl               the selected planet + era digit ("tatooine2"); set to your planet on each new map
 +// ======================================================================
-+// erzeugt von wip/sternkarte-v33/mach_v33.py (daten.py): Karte -> Planet der Sternkarte
-+static const char* const owsk_planeten[] = { "coruscant", "byss", "corellia", "garnison", "onderon", "jedha", "naboo", "taris", "malachor", "dantooine", "mygeeto", "yavin", "korriban", "mandalore", "narshaddaa", "geonosis", "tatooine", "mustafar", "nur", "utapau", "scarif", "kamino", "hoth", "bespin", "ilum", "rand", "flotte", "todesstern", "schlund" };
++// erzeugt von wip/sternkarte-neu/mach.py (daten.py): Karte -> Planet der Sternkarte
++static const char* const owsk_planeten[] = { "coruscant", "byss", "corellia", "garnison", "onderon", "jedha", "naboo", "taris", "malachor", "dantooine", "mygeeto", "yavin", "korriban", "mandalore", "narshaddaa", "geonosis", "tatooine", "mustafar", "nur", "utapau", "scarif", "kamino", "hoth", "bespin", "ilum", "rand", "flotte", "todesstern", "schlund", "ossus" };
 +static const char* const owsk_karten[][2] = {
 +	{ "spice", "coruscant" }, { "bacrana", "coruscant" }, { "2010_16", "coruscant" }, { "2010_16a", "coruscant" },
 +	{ "CoruscantStreets", "coruscant" }, { "dex_club", "coruscant" }, { "EpIIIPalpatineRooftopFinalMap2", "coruscant" }, { "md_ch_palp", "coruscant" },
@@ -69193,21 +71711,22 @@ index 0000000..e98c91d
 +	{ "duel_jedhacity", "jedha" }, { "duel_theed", "naboo" }, { "duel_taris_horizons", "taris" }, { "Taris_RP", "taris" },
 +	{ "duel_malachor_trayus_academy", "malachor" }, { "duel_dantooine_enclave", "dantooine" }, { "duel_mygeeto", "mygeeto" }, { "the_academy_v3", "yavin" },
 +	{ "duel_yavin", "yavin" }, { "mp/ffa_korac", "korriban" }, { "(x-sith)TEMPLE_v4", "korriban" }, { "korriban_holdout", "korriban" },
-+	{ "duel_korriban_sith_academy", "korriban" }, { "duel_mandalore", "mandalore" }, { "duel_mandalore_night", "mandalore" }, { "ffa_ns_streets", "narshaddaa" },
-+	{ "ffa_ns_hideout", "narshaddaa" }, { "duel_geonosis_battle", "geonosis" }, { "duel_geonosis_arena", "geonosis" }, { "duel_geonosis_hangar", "geonosis" },
-+	{ "tatooine_rpg", "tatooine" }, { "duel_mos_espa", "tatooine" }, { "mos_eisley_trap_v1", "tatooine" }, { "SJC_JKG_PREVIEW", "tatooine" },
-+	{ "tatooine_nights_v2", "tatooine" }, { "ff_tatooine_v1", "tatooine" }, { "duel_jabba", "tatooine" }, { "JKG_Jawa_Fortress", "tatooine" },
-+	{ "JKG_Mos_Eisley_Arena", "tatooine" }, { "duel_tusken", "tatooine" }, { "duel_lars_homestead_day", "tatooine" }, { "duel_tatooine_outpost", "tatooine" },
-+	{ "duel_mustafar", "mustafar" }, { "duel_mus_both", "mustafar" }, { "duel_vad_castle", "mustafar" }, { "wbsc", "nur" },
-+	{ "duel_utapau", "utapau" }, { "duel_utapau_lp", "utapau" }, { "duel_scarif", "scarif" }, { "duel_kamino", "kamino" },
-+	{ "the_citadel", "kamino" }, { "hoth_assault", "hoth" }, { "duel_hoth", "hoth" }, { "duel_cloudcity", "bespin" },
-+	{ "ffa_bespin_city", "bespin" }, { "FFA_New_bespin", "bespin" }, { "mp/ffa_ilum", "ilum" }, { "rpg_yalara_2_5", "rand" },
-+	{ "cavrilhu", "rand" }, { "rpg_rift", "rand" }, { "chasm", "rand" }, { "duel_telos_citadel_station", "rand" },
-+	{ "duel_tradefed", "flotte" }, { "mp/sith_vessel_mp", "flotte" }, { "ROisd1sp", "flotte" }, { "mp_ImpClass1_SD", "flotte" },
-+	{ "venator", "flotte" }, { "acclamator_bridge", "flotte" }, { "carrack", "flotte" }, { "mp_Imp_Exec", "flotte" },
-+	{ "duel_executor", "flotte" }, { "duel_profundity", "flotte" }, { "duel_tantiveiv", "flotte" }, { "ffa_44", "flotte" },
-+	{ "ffa_45", "flotte" }, { "yt2000e", "flotte" }, { "ffa_sdstar", "todesstern" }, { "duel_deathstar", "todesstern" },
-+	{ "duel_emperor", "todesstern" }, { "ffa_deathstar", "todesstern" }, { "duel_deathstar_tfu", "todesstern" }, { "ow_schwarzerstern", "schlund" },
++	{ "duel_korriban_sith_academy", "korriban" }, { "duel_mandalore", "mandalore" }, { "duel_mandalore_night", "mandalore" }, { "ow_narshaddaa", "narshaddaa" },
++	{ "ffa_ns_streets", "narshaddaa" }, { "ffa_ns_hideout", "narshaddaa" }, { "duel_geonosis_battle", "geonosis" }, { "duel_geonosis_arena", "geonosis" },
++	{ "duel_geonosis_hangar", "geonosis" }, { "tatooine_rpg", "tatooine" }, { "duel_mos_espa", "tatooine" }, { "mos_eisley_trap_v1", "tatooine" },
++	{ "SJC_JKG_PREVIEW", "tatooine" }, { "tatooine_nights_v2", "tatooine" }, { "ff_tatooine_v1", "tatooine" }, { "duel_jabba", "tatooine" },
++	{ "JKG_Jawa_Fortress", "tatooine" }, { "JKG_Mos_Eisley_Arena", "tatooine" }, { "duel_tusken", "tatooine" }, { "duel_lars_homestead_day", "tatooine" },
++	{ "duel_tatooine_outpost", "tatooine" }, { "duel_mustafar", "mustafar" }, { "duel_mus_both", "mustafar" }, { "duel_vad_castle", "mustafar" },
++	{ "wbsc", "nur" }, { "duel_utapau", "utapau" }, { "duel_utapau_lp", "utapau" }, { "duel_scarif", "scarif" },
++	{ "duel_kamino", "kamino" }, { "the_citadel", "kamino" }, { "hoth_assault", "hoth" }, { "duel_hoth", "hoth" },
++	{ "duel_cloudcity", "bespin" }, { "ffa_bespin_city", "bespin" }, { "FFA_New_bespin", "bespin" }, { "mp/ffa_ilum", "ilum" },
++	{ "rpg_yalara_2_5", "rand" }, { "cavrilhu", "rand" }, { "rpg_rift", "rand" }, { "chasm", "rand" },
++	{ "duel_telos_citadel_station", "rand" }, { "duel_tradefed", "flotte" }, { "mp/sith_vessel_mp", "flotte" }, { "ROisd1sp", "flotte" },
++	{ "mp_ImpClass1_SD", "flotte" }, { "venator", "flotte" }, { "acclamator_bridge", "flotte" }, { "carrack", "flotte" },
++	{ "mp_Imp_Exec", "flotte" }, { "duel_executor", "flotte" }, { "duel_profundity", "flotte" }, { "duel_tantiveiv", "flotte" },
++	{ "ffa_44", "flotte" }, { "ffa_45", "flotte" }, { "yt2000e", "flotte" }, { "ffa_sdstar", "todesstern" },
++	{ "duel_deathstar", "todesstern" }, { "duel_emperor", "todesstern" }, { "ffa_deathstar", "todesstern" }, { "duel_deathstar_tfu", "todesstern" },
++	{ "ow_schwarzerstern", "schlund" }, { "ow_ossus", "ossus" },
 +};
 +
 +const char* OWM_KarteVon(const char* wort); // g_openworld_quest.cpp (v2.54)
