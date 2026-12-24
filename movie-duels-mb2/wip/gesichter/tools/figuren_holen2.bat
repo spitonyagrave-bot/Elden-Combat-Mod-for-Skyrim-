@@ -18,7 +18,8 @@ $pakete = @(
   @('teil2.zip', 'MD\MD_Models_PT.pk3', '^(models/players/(jedi_zm|jedi_female|jedi_hm|jedi_spanki)/|shaders/)'),
   @('teil3.zip', 'MD\MD_Assets2.pk3', '^models/players/_humanoid/'),
   @('teil4.zip', 'MD\MD_Assets.pk3', '^(models/players/jedi_hm/|shaders/|ui/)'),
-  @('teil5.zip', 'MD\MD_Models_OT-ST.pk3', '^(models/players/(imperial|rebel)/|shaders/)')
+  @('teil5.zip', 'MD\MD_Models_OT-ST.pk3', '^(models/players/(imperial|rebel)/|shaders/)'),
+  @('teil6.zip', 'MD\MD_Models_KOTOR.pk3', '^(models/players/(bastila|jedi_kotor_fem)/|shaders/)')
 )
 foreach ($k in $pakete) {
   $quelle = Join-Path $gd $k[1]
