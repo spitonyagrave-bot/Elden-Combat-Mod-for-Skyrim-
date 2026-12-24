@@ -2258,10 +2258,10 @@ index a9fa1dd..16039f0 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..474a3b2
+index 0000000..2df5310
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,13088 @@
+@@ -0,0 +1,13095 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -2522,6 +2522,10 @@ index 0000000..474a3b2
 +void OWKU_MapInit(); // v2.72 g_openworld_separatisten.inc
 +void OWKU_Frame(gentity_t* pl);
 +bool OWKU_Konsole(const char* cmd);
++void OWZW_MapInit(); // v2.73 g_openworld_zweige.inc
++void OWZW_Frame(gentity_t* pl);
++bool OWZW_Konsole(const char* cmd);
++bool OWZW_Posten();
 +bool OWSL_Konsole(const char* cmd);
 +void OWSN_MapInit(); // v2.69 g_openworld_senat.inc
 +void OWSN_Frame(gentity_t* pl);
@@ -9997,6 +10001,7 @@ index 0000000..474a3b2
 +	OWFR_MapInit();
 +	OWRE_MapInit();
 +	OWKU_MapInit(); // v2.72
++	OWZW_MapInit(); // v2.73
 +	OWWE_MapInit(); // v2.70c
 +	OWSN_MapInit();
 +	OWLA_MapInit(); // v2.65: shops, services, things
@@ -11856,6 +11861,7 @@ index 0000000..474a3b2
 +			OWFR_Frame(&g_entities[0]);
 +			OWRE_Frame(&g_entities[0]);
 +			OWKU_Frame(&g_entities[0]); // v2.72
++			OWZW_Frame(&g_entities[0]); // v2.73
 +			OWWE_Frame(&g_entities[0]); // v2.70c
 +			OWSN_Frame(&g_entities[0]);
 +			OWLA_Frame(&g_entities[0]); // v2.65 shops, services, things
@@ -12445,7 +12451,7 @@ index 0000000..474a3b2
 +		OWDJ_Start(gi.argc() > 1 ? gi.argv(1) : "jarek");
 +		return true;
 +	}
-+	if (OWRE_Konsole(cmd) || OWKU_Konsole(cmd) || OWGE_Konsole(cmd) || OWBG_Konsole(cmd) || OWWB_Konsole(cmd) || OWUE_Konsole(cmd) || OWLA_Konsole(cmd) || OWRL_Konsole(cmd) || OWDN_Konsole(cmd) || OWWE_Konsole(cmd) || OWIM_Konsole(cmd) || OWER_Konsole(cmd) || OWFR_Konsole(cmd) || OWSL_Konsole(cmd) || OWSN_Konsole(cmd) || OWLE_Konsole(cmd) || OWCR_Konsole(cmd) || OWGR_Konsole(cmd)) // v2.61: ow_crew, ow_grab_test
++	if (OWRE_Konsole(cmd) || OWKU_Konsole(cmd) || OWZW_Konsole(cmd) || OWGE_Konsole(cmd) || OWBG_Konsole(cmd) || OWWB_Konsole(cmd) || OWUE_Konsole(cmd) || OWLA_Konsole(cmd) || OWRL_Konsole(cmd) || OWDN_Konsole(cmd) || OWWE_Konsole(cmd) || OWIM_Konsole(cmd) || OWER_Konsole(cmd) || OWFR_Konsole(cmd) || OWSL_Konsole(cmd) || OWSN_Konsole(cmd) || OWLE_Konsole(cmd) || OWCR_Konsole(cmd) || OWGR_Konsole(cmd)) // v2.61: ow_crew, ow_grab_test
 +	{
 +		return true;
 +	}
@@ -15347,6 +15353,7 @@ index 0000000..474a3b2
 +#include "g_openworld_front.inc" // v2.70 Schlachten und Frontkarte
 +#include "g_openworld_rebellen.inc" // v2.71 Leben als Rebell, Brueche, Freie Welle
 +#include "g_openworld_separatisten.inc" // v2.72 Leben als Separatist, Lagetisch, Kommandodroide
++#include "g_openworld_zweige.inc" // v2.73 Scouts, Elite Squad, Flotte, Moff
 +#include <map>
 +extern int OWD_Partner(); // g_openworld_dialog.cpp
 +#include "g_openworld_wege.inc" // v2.70c Was kommt zuerst, was danach: Kampagnen, Nebenmissionen, Einstieg je Fraktion
@@ -19210,10 +19217,10 @@ index 0000000..84afc28
 +}
 diff --git a/code/game/g_openworld_crew.inc b/code/game/g_openworld_crew.inc
 new file mode 100644
-index 0000000..3e39fbe
+index 0000000..3baa602
 --- /dev/null
 +++ b/code/game/g_openworld_crew.inc
-@@ -0,0 +1,953 @@
+@@ -0,0 +1,968 @@
 +// ======================================================================
 +// v2.61 (Joel 22.12.2026): DIE CREW. Included at the end of g_openworld.cpp.
 +//
@@ -19239,6 +19246,7 @@ index 0000000..3e39fbe
 +void OWCR_Befehl(const char* w2, const char* w3, const char* w4, int npc);
 +int OWCR_Check(const char* w, int npc);
 +const char* OWCR_DialogName(int ent);
++int OWST_Sprich(int n, const char* text); // v2.72s voices, g_openworld_holo.inc
 +
 +namespace
 +{
@@ -19287,6 +19295,8 @@ index 0000000..3e39fbe
 +	bool owcr_gemeldet = false;
 +	char owcr_antwort[220] = { 0 }; // the second half of a talk between two of them
 +	int owcr_antwort_um = 0;
++	int owcr_antwort_ent = -1; // v2.72s: who says it, for the voice
++	char owcr_antwort_roh[96] = { 0 };
 +
 +	bool OWCR_ImSchiff()
 +	{
@@ -19538,6 +19548,13 @@ index 0000000..3e39fbe
 +		return OWSch_Licht() ? "ila" : "ilad";
 +	}
 +
++	int OWCR_StimmeVon(const char* wer) // v2.72s
++	{
++		const int k = OWCR_Idx(wer);
++		const gentity_t* e = !Q_stricmpn(wer, "ila", 3) ? OWSch_Ent() : k >= 0 ? OWCR_Ent(k) : nullptr;
++		return e ? e->s.number : -1;
++	}
++
 +	// who is here and can speak
 +	bool OWCR_Hoerbar(const char* wer)
 +	{
@@ -19630,12 +19647,16 @@ index 0000000..3e39fbe
 +			}
 +			Q_strncpyz(owcr_antwort, va("^5%s:^7 \"%s\"", OWCR_Name(zu), q), sizeof owcr_antwort);
 +			owcr_antwort_um = level.time + 4500;
++			owcr_antwort_ent = OWCR_StimmeVon(zu);
++			Q_strncpyz(owcr_antwort_roh, q, sizeof owcr_antwort_roh);
 +			while (antwort > text && antwort[-1] == ' ')
 +			{
 +				antwort--;
 +			}
 +			*antwort = 0;
 +		}
++		const int ms = OWST_Sprich(OWCR_StimmeVon(von), text); // v2.72s
++		owcr_antwort_um = antwort && ms ? level.time + ms + 400 : owcr_antwort_um;
 +		OW_Holonetz(va("^5%s:^7 \"%s\"", OWCR_Name(von), text));
 +		return true;
 +	}
@@ -19840,6 +19861,7 @@ index 0000000..3e39fbe
 +	{
 +		owcr_antwort_um = 0;
 +		OW_Holonetz(owcr_antwort);
++		OWST_Sprich(owcr_antwort_ent, owcr_antwort_roh);
 +	}
 +	// on board: somebody has something on his mind
 +	if (schiff && !owcr_gemeldet && level.time - owcr_seit > 9000)
@@ -21296,10 +21318,10 @@ index 0000000..e0d9d5e
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..1f50915
+index 0000000..858797d
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,4971 @@
+@@ -0,0 +1,4988 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -21374,6 +21396,8 @@ index 0000000..1f50915
 +extern void OWRE_Befehl(const char* w, const char* a, int npc);
 +extern int OWKU_Check(const char* w); // v2.72 g_openworld_separatisten.inc
 +extern void OWKU_Befehl(const char* w, const char* a, int npc);
++extern int OWZW_Check(const char* w); // v2.73 g_openworld_zweige.inc
++extern void OWZW_Befehl(const char* w, const char* a, int npc);
 +extern int OWFR_Check(const char* w); // v2.70 g_openworld_front.inc
 +extern void OWFR_Befehl(const char* w, const char* a);
 +extern const char* OWFR_DialogName(int ent);
@@ -21511,6 +21535,7 @@ index 0000000..1f50915
 +// Prototyp Runde 10 (g_openworld_holo.inc, end of this file)
 +void OW_HoloOnClose();
 +void OW_HoloOnNode(int dialog, const char* node, int npc);
++int OWST_Sprich(int n, const char* text); // v2.72s g_openworld_holo.inc
 +bool OW_HoloKeepOpen(int npc);
 +void OW_HoloDrawHead(float box_y, float box_x);
 +int OWQ_FigurZiel(const char* fig); // g_openworld_quest.cpp (v2.42e)
@@ -22369,6 +22394,10 @@ index 0000000..1f50915
 +					{
 +						r = OWKU_Check(arg); // v2.72
 +					}
++					else if (!Q_stricmp(what, "zw"))
++					{
++						r = OWZW_Check(arg); // v2.73
++					}
 +					else if (!Q_stricmp(what, "front"))
 +					{
 +						r = OWFR_Check(arg); // v2.70
@@ -22681,6 +22710,10 @@ index 0000000..1f50915
 +			else if (!Q_stricmp(w1, "kus"))
 +			{
 +				OWKU_Befehl(w2, w3, npc_num); // v2.72
++			}
++			else if (!Q_stricmp(w1, "zw"))
++			{
++				OWZW_Befehl(w2, w3, npc_num); // v2.73
 +			}
 +			else if (!Q_stricmp(w1, "front"))
 +			{
@@ -23416,6 +23449,8 @@ index 0000000..1f50915
 +				Q_strcat(owd_said, sizeof owd_said, n.text);
 +			}
 +		}
++		char roh[96]; // v2.72s: the line as it stands in the file, for its voice
++		Q_strncpyz(roh, owd_said, sizeof roh);
 +		OWR_DialogKnoten(); // v2.52: fresh next steps ($haken1..3, wert haken1..3) before text and answers are built
 +		{
 +			char tmp[700];
@@ -23426,7 +23461,10 @@ index 0000000..1f50915
 +		OWD_SplitSpeakers();
 +		OWD_BuildVisible();
 +		OWGD_Knoten(owd_npc, owd_dialogs[owd_dialog].roles, !Q_stricmp(owd_nodes[node].name, "start")); // v2.63 a thought behind the words
-+		OW_HoloOnNode(owd_dialog, owd_nodes[node].name, owd_npc); // Prototyp: spoken line, if a sound file exists
++		if (!OWST_Sprich(owd_npc, roh))
++		{
++			OW_HoloOnNode(owd_dialog, owd_nodes[node].name, owd_npc); // Prototyp: spoken line, if a sound file exists
++		}
 +		// first selectable answer
 +		for (int i = 0; i < owd_nvis; i++)
 +		{
@@ -23725,6 +23763,7 @@ index 0000000..1f50915
 +			if (const char* nein = OWCH_Nein(owd_npc, methode))
 +			{
 +				Q_strncpyz(owd_said, nein, sizeof owd_said);
++				OWST_Sprich(owd_npc, owd_said);
 +				OWD_SplitSpeakers();
 +				OWD_Feedback("Das zieht hier nicht. Versuch es anders.");
 +				OWGD_Knoten(owd_npc, owd_dialogs[owd_dialog].roles, true);
@@ -26273,10 +26312,10 @@ index 0000000..1f50915
 +}
 diff --git a/code/game/g_openworld_dienst.inc b/code/game/g_openworld_dienst.inc
 new file mode 100644
-index 0000000..cc3856a
+index 0000000..4e6a14c
 --- /dev/null
 +++ b/code/game/g_openworld_dienst.inc
-@@ -0,0 +1,1154 @@
+@@ -0,0 +1,1155 @@
 +// ======================================================================
 +// v2.69 "DIENST": what was there already, put together (B1, B2, B4 to B9). Included at the end of g_openworld.cpp.
 +//
@@ -26456,7 +26495,8 @@ index 0000000..cc3856a
 +		const int f = OW_Fraktion(), a = OWDN_AeraBit();
 +		for (const owdn_sitz_t& s : owdn_sitze)
 +		{
-+			if (s.fraktion == f && (s.aera & a) && !Q_stricmp(s.karte.c_str(), level.mapname) && OWDN_KarteDa(s.karte.c_str()))
++			if (s.fraktion == f && (s.aera & a) && !Q_stricmp(s.karte.c_str(), level.mapname) && OWDN_KarteDa(s.karte.c_str()) &&
++				(s.key != "carrack" || OWS_GetWert("moff"))) // v2.73: the cruiser is his home only when he is the Moff
 +			{
 +				return &s;
 +			}
@@ -33744,10 +33784,10 @@ index 0000000..70ad1a6
 +}
 diff --git a/code/game/g_openworld_front.inc b/code/game/g_openworld_front.inc
 new file mode 100644
-index 0000000..9bec8df
+index 0000000..71e6220
 --- /dev/null
 +++ b/code/game/g_openworld_front.inc
-@@ -0,0 +1,1581 @@
+@@ -0,0 +1,1605 @@
 +// ======================================================================
 +// v2.70 SCHLACHTEN UND FRONTKARTE. Included at the end of g_openworld.cpp. Texts and worlds: openworld/front.txt
 +//
@@ -33773,6 +33813,13 @@ index 0000000..9bec8df
 +bool OWKU_FrontBeschuss();
 +void OWKU_FrontTot();
 +void OWKU_FrontSieg(const char* welt);
++bool OWZW_Schlacht(int seite, int zeit); // v2.73 g_openworld_zweige.inc
++const char* OWZW_FrontTypen();
++const char* OWZW_FrontName(int f);
++int OWZW_FrontRest();
++void OWZW_FrontFreund(gentity_t* e);
++int OWZW_FrontFeinde(int n, const char* raum, const char* welt);
++void OWZW_FrontSieg(const char* welt);
 +
 +namespace
 +{
@@ -34232,7 +34279,8 @@ index 0000000..9bec8df
 +				return;
 +			}
 +			const bool kus = OWKU_Schlacht(gf.seite, gf.zeit); // v2.72: the troops he chose at the table, the first one is "Vierzehn"
-+			const char* eigen = kus && f > 0 ? OWKU_FrontTypen() : "";
++			const bool zw = !kus && OWZW_Schlacht(gf.seite, gf.zeit) && Q_stricmp(owfr_welten[gf.welt].key.c_str(), "sturm4"); // v2.73: his own career comes along
++			const char* eigen = kus && f > 0 ? OWKU_FrontTypen() : zw ? OWZW_FrontTypen() : "";
 +			gentity_t* e = OWL_SpawnOne(eigen[0] ? eigen : kus && !f ? "battledroid|battledroid_comm" : OWFR_Truppe(gf.seite, 0), i + gf.teil, OW_TRUPP, "keine", ort, pl->client->ps.viewangles[YAW], true);
 +			if (!e)
 +			{
@@ -34244,8 +34292,16 @@ index 0000000..9bec8df
 +			{
 +				OWKU_FrontFreund(e, f);
 +			}
++			if (zw)
++			{
++				OWZW_FrontFreund(e);
++				if (const char* s = OWZW_FrontName(f); s[0])
++				{
++					e->fullName = G_NewString(s);
++				}
++			}
 +			// his own squad (v2.70, storm-trooper missions); before that the recruits he drilled (v2.69) come under their names
-+			if (gf.seite == 1 && gf.zeit == 1 && f < 4 && (!owfr_welten[gf.welt].quest.empty() || OWQ_Check("rm_sturm1", "fertig")))
++			else if (gf.seite == 1 && gf.zeit == 1 && f < 4 && (!owfr_welten[gf.welt].quest.empty() || OWQ_Check("rm_sturm1", "fertig")))
 +			{
 +				static const char* trupp[4] = { "Sergeant Kamm", "Nagel", "Mutter", "Stempel" };
 +				e->fullName = G_NewString(trupp[f]);
@@ -34454,6 +34510,10 @@ index 0000000..9bec8df
 +		{
 +			n = OWKU_FrontFeinde(n, gf.raum.c_str(), owfr_welten[gf.welt].key.c_str());
 +		}
++		if (OWZW_Schlacht(gf.seite, gf.zeit))
++		{
++			n = OWZW_FrontFeinde(n, gf.raum.c_str(), owfr_welten[gf.welt].key.c_str());
++		}
 +		gf.linie_gefallen = false;
 +		gf.nachschub = n;
 +		if (gf.art == 1)
@@ -34474,7 +34534,7 @@ index 0000000..9bec8df
 +		{
 +			OWFR_Sagen("luft");
 +		}
-+		gf.freund_rest = OWKU_Schlacht(gf.seite, gf.zeit) ? OWKU_FrontRest() : 7;
++		gf.freund_rest = OWKU_Schlacht(gf.seite, gf.zeit) ? OWKU_FrontRest() : OWZW_Schlacht(gf.seite, gf.zeit) ? OWZW_FrontRest() : 7;
 +		OWFR_Freunde(pl, 4);
 +		OWFR_Teil(pl, Q_max(0, Q_min(2, OWS_GetWert("gf_teil"))));
 +	}
@@ -34544,6 +34604,10 @@ index 0000000..9bec8df
 +		if (OWKU_Schlacht(gf.seite, gf.zeit))
 +		{
 +			OWKU_FrontSieg(w.key.c_str());
++		}
++		if (OWZW_Schlacht(gf.seite, gf.zeit))
++		{
++			OWZW_FrontSieg(w.key.c_str());
 +		}
 +		OWS_PutWert("front_luft", 0);
 +		OWS_PutWert("front_siege", OWS_GetWert("front_siege") + 1);
@@ -38016,10 +38080,10 @@ index 0000000..9595a05
 +}
 diff --git a/code/game/g_openworld_gedanken.inc b/code/game/g_openworld_gedanken.inc
 new file mode 100644
-index 0000000..e9fa3e4
+index 0000000..62a2120
 --- /dev/null
 +++ b/code/game/g_openworld_gedanken.inc
-@@ -0,0 +1,502 @@
+@@ -0,0 +1,513 @@
 +// ======================================================================
 +// v2.63 CHARACTERS AND THOUGHTS (Joel 23.12., whiteboard 4: 6.3 and 6.4)
 +//
@@ -38091,6 +38155,7 @@ index 0000000..e9fa3e4
 +	// the thought in the open conversation
 +	char owgd_text[110];
 +	int owgd_ab = 0, owgd_bis = 0;
++	int owgd_ton = -1; // v2.72s: his thought still has to be heard
 +
 +	void OWGD_Laden()
 +	{
@@ -38408,6 +38473,7 @@ index 0000000..e9fa3e4
 +		Q_strncpyz(owgd_text, t, sizeof owgd_text);
 +		owgd_ab = level.time + (v > 0 ? 500 : 1100);
 +		owgd_bis = owgd_ab + 9000;
++		owgd_ton = npc;
 +	}
 +}
 +
@@ -38440,6 +38506,15 @@ index 0000000..e9fa3e4
 +		owgd_frei = level.time + 9000;
 +	}
 +	owgd_letzt = level.time;
++	owst_bis = owst_bis > level.time + 60000 ? 0 : owst_bis; // a new map
++	if (owgd_ton >= 0 && level.time >= owgd_ab && level.time >= owst_bis) // v2.72s: the thought behind the words, when he has finished speaking
++	{
++		if (owgd_text[0] && level.time < owgd_bis && OW_DialogOffen())
++		{
++			OWST_Sprich(owgd_ton, owgd_text);
++		}
++		owgd_ton = -1;
++	}
 +	if (level.time < owgd_next)
 +	{
 +		return;
@@ -39680,10 +39755,10 @@ index 0000000..c984a5e
 +}
 diff --git a/code/game/g_openworld_gespraech.inc b/code/game/g_openworld_gespraech.inc
 new file mode 100644
-index 0000000..c0eb1f6
+index 0000000..d2f6389
 --- /dev/null
 +++ b/code/game/g_openworld_gespraech.inc
-@@ -0,0 +1,847 @@
+@@ -0,0 +1,856 @@
 +// ======================================================================
 +// v2.62b SIDE DIALOGUE (Joel 23.12., picture 14): people talk to each other, small text over their heads above the life bar.
 +//
@@ -39700,6 +39775,9 @@ index 0000000..c0eb1f6
 +// ======================================================================
 +
 +int OWGE_Stufe(); // g_openworld_gesicht.inc
++int OWST_Such(int n, const char* text, char* path, int size); // v2.72s voices, g_openworld_holo.inc
++int OWST_Sprich(int n, const char* text);
++extern int owst_bis;
 +
 +namespace
 +{
@@ -39963,6 +40041,8 @@ index 0000000..c0eb1f6
 +		b.sicht = true;
 +		b.gedanke = false;
 +		Q_strncpyz(b.text, text, sizeof b.text);
++		const int ms = OWST_Sprich(n, text); // v2.72s: the text stays as long as the voice
++		b.bis = ms && b.bis < ab + ms + 500 ? ab + ms + 500 : b.bis;
 +	}
 +
 +	int OWSD_Dauer(const char* text)
@@ -40081,9 +40161,13 @@ index 0000000..c0eb1f6
 +			w = 1 + l.zeile / 2 % (l.n - 1); // in a group somebody else answers each time
 +		}
 +		w = w < l.n ? w : 1;
-+		const int d = OWSD_Dauer(t.text[l.zeile]);
++		int d = OWSD_Dauer(t.text[l.zeile]);
++		char ton[MAX_QPATH];
++		const int ms = OWST_Such(l.ent[w], t.text[l.zeile], ton, sizeof ton);
++		d = ms ? ms + 350 : d; // v2.72s: with a voice the other one answers when it is over
 +		if (l.n > 2)
 +		{
++			OWST_Sprich(l.ent[w], t.text[l.zeile]);
 +			OWSD_Box(l, l.ent[w], t.text[l.zeile], d);
 +		}
 +		else
@@ -41579,10 +41663,10 @@ index 0000000..a2446de
 +}
 diff --git a/code/game/g_openworld_holo.inc b/code/game/g_openworld_holo.inc
 new file mode 100644
-index 0000000..bf6e85c
+index 0000000..59cb4d6
 --- /dev/null
 +++ b/code/game/g_openworld_holo.inc
-@@ -0,0 +1,785 @@
+@@ -0,0 +1,884 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: Prototyp Runde 10 (15.12.2026), included at the end of g_openworld_dialog.cpp
@@ -42004,6 +42088,105 @@ index 0000000..bf6e85c
 +	// v2.62b (Joel: the child on Ilum closes at once): the figures of tombs and trials are no citizens, so the check
 +	// "is he one of ours" shut every talk with them in the next frame
 +	return npc >= 0 && (OWMP_Figur(npc) || OWX_Figur(npc) || npc == ow_holo_ent || (ow_erg_state == 2 && npc == ow_erg_ent));
++}
++
++// ---------------- v2.72s: a voice for every line (Joel 24.12.) ----------------
++// Any line said over a head, thought, said by the crew or in a dialogue box is looked up by its own text:
++//   sound/ow_stimme/t/KEY.mp3      KEY = FNV-1a over the first 90 characters, as in wip/stimmen/liste.py
++//   KEY_m.mp3 and KEY_w.mp3        the same line for a man and for a woman. No file: the text alone, as before
++// Played through cgame on purpose: G_SoundIndex would use up one of the few sound slots of the map for every line.
++// Files are 64 kbit/s, so the length is known from the size. Off: ow_stimmen 0
++namespace
++{
++	bool OWST_Frau(const gentity_t* e)
++	{
++		static const char* wort[] = { "fem", "_f1", "_f2", "_f3", "_f4", "_f_", "JediF", "frau", "schmugglerin", "tanz", "2ndsister", "7thsister", "9thsister",
++			"mothma", "leia", "padme", "ahsoka", "shaak", "luminara", "barriss", "ventress", "bokatan", "bo_katan" };
++		for (const char* w : wort)
++		{
++			if (e->NPC_type && Q_stristr(e->NPC_type, w))
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
++	// Aliens (Joel 24.12.): the text stays German, the voice is one of a few recordings in their own tongue.
++	// sound/ow_stimme/alien/ART_K_N.mp3   K = kurz, mittel, lang by the length of the text, N = 1..4 by the text: a line always sounds the same
++	const char* OWST_Alien(const gentity_t* e)
++	{
++		static const char* art[][2] = { { "rodian", "rodian" }, { "trando", "trando" }, { "jawa", "jawa" }, { "weequay", "huttisch" }, { "gran", "huttisch" },
++			{ "ithorian", "tief" }, { "aqualish", "tief" }, { "ugnaught", "jawa" }, { "sullustan", "rodian" }, { "bith", "rodian" } };
++		if (!e->NPC_type || (e->fullName && Q_stristr(e->fullName, "Zamba")) || Q_stristr(e->NPC_type, "grand"))
++		{
++			return nullptr; // the crew has voices of its own
++		}
++		for (const auto& a : art)
++		{
++			if (Q_stristr(e->NPC_type, a[0]))
++			{
++				return a[1];
++			}
++		}
++		return nullptr;
++	}
++
++	int OWST_Laenge(const char* path) // ms, 0 = no such file
++	{
++		fileHandle_t f = 0;
++		const int len = gi.FS_FOpenFile(path, &f, FS_READ);
++		if (f)
++		{
++			gi.FS_FCloseFile(f);
++		}
++		return len > 0 ? len / 8 : 0;
++	}
++}
++
++// the recording of this line for this figure. Returns its length in ms, 0 = none
++int OWST_Such(const int n, const char* text, char* path, const int size)
++{
++	if (n < MAX_CLIENTS || n >= MAX_GENTITIES || !g_entities[n].inuse || !text || !text[0] || !gi.cvar("ow_stimmen", "1", CVAR_ARCHIVE)->integer)
++	{
++		return 0;
++	}
++	unsigned int h = 0x811c9dc5u;
++	for (int i = 0; text[i] && i < 90; i++)
++	{
++		h = (h ^ static_cast<unsigned char>(text[i])) * 0x01000193u;
++	}
++	if (const char* art = OWST_Alien(&g_entities[n]))
++	{
++		const int l = static_cast<int>(strlen(text));
++		Com_sprintf(path, size, "sound/ow_stimme/alien/%s_%s_%u.mp3", art, l < 25 ? "kurz" : l < 60 ? "mittel" : "lang", h % 4 + 1);
++		if (const int ms = OWST_Laenge(path))
++		{
++			return ms;
++		}
++	}
++	Com_sprintf(path, size, "sound/ow_stimme/t/%08x_%c.mp3", h, OWST_Frau(&g_entities[n]) ? 'w' : 'm');
++	int ms = OWST_Laenge(path);
++	if (!ms)
++	{
++		Com_sprintf(path, size, "sound/ow_stimme/t/%08x.mp3", h);
++		ms = OWST_Laenge(path);
++	}
++	return ms;
++}
++
++int owst_bis = 0; // the last voice is over then
++
++int OWST_Sprich(const int n, const char* text)
++{
++	char path[MAX_QPATH];
++	const int ms = OWST_Such(n, text, path, sizeof path);
++	if (ms)
++	{
++		cgi_S_StartSound(nullptr, n, CHAN_VOICE, cgi_S_RegisterSound(path));
++		owst_bis = level.time + ms;
++	}
++	return ms;
 +}
 +
 +// a new dialogue screen: its spoken line, sound/ow_stimme/<dialog>_<knoten>.mp3
@@ -43319,7 +43502,7 @@ index 0000000..b2982de
 +}
 diff --git a/code/game/g_openworld_imperium.inc b/code/game/g_openworld_imperium.inc
 new file mode 100644
-index 0000000..7efedd9
+index 0000000..e1dd049
 --- /dev/null
 +++ b/code/game/g_openworld_imperium.inc
 @@ -0,0 +1,1668 @@
@@ -43401,7 +43584,7 @@ index 0000000..7efedd9
 +		}
 +		owim_da = true;
 +		std::string alles;
-+		for (const char* datei : { "openworld/imperium.txt", "openworld/rebellen.txt", "openworld/separatisten.txt" }) // v2.71 rb_ and fw_, v2.72 ku_: the same kind of lines
++		for (const char* datei : { "openworld/imperium.txt", "openworld/rebellen.txt", "openworld/separatisten.txt", "openworld/zweige.txt" }) // v2.71 rb_ and fw_, v2.72 ku_: the same kind of lines
 +		{
 +			char* buf = nullptr;
 +			const int len = gi.FS_ReadFile(datei, reinterpret_cast<void**>(&buf));
@@ -60015,10 +60198,10 @@ index 0000000..b6f7a4b
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..bb9d8f9
+index 0000000..3702e37
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,8628 @@
+@@ -0,0 +1,8635 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -60067,6 +60250,8 @@ index 0000000..bb9d8f9
 +const char* OWRE_Platzhalter(const char* p, int* l); // v2.71 g_openworld_rebellen.inc
 +bool OWRE_Marker(vec3_t pos, char* text, int size);
 +const char* OWKU_Platzhalter(const char* p, int* l); // v2.72 g_openworld_separatisten.inc
++const char* OWZW_Platzhalter(const char* p, int* l); // v2.73 g_openworld_zweige.inc
++bool OWZW_Marker(vec3_t pos, char* text, int size);
 +bool OWQ_Check(const char* name, const char* what);
 +const char* OWH_Platzhalter(const char* p, int* l); // v2.70b
 +const char* OWER_Platzhalter(const char* p, int* l);
@@ -65609,6 +65794,11 @@ index 0000000..bb9d8f9
 +				rep = r26;
 +				skip = l;
 +			}
++			else if (const char* r29 = OWZW_Platzhalter(p, &l)) // v2.73
++			{
++				rep = r29;
++				skip = l;
++			}
 +			else if (const char* r28 = OWKU_Platzhalter(p, &l)) // v2.72
 +			{
 +				rep = r28;
@@ -65959,7 +66149,7 @@ index 0000000..bb9d8f9
 +		extern bool OWL_Marker(vec3_t pos, char* text, int size);
 +		vec3_t lp;
 +		char lt[192];
-+		if (OWFR_Marker(lp, lt, sizeof lt) || OWRE_Marker(lp, lt, sizeof lt) || OWL_Marker(lp, lt, sizeof lt) || OWIM_Marker(lp, lt, sizeof lt) || OWRL_Marker(lp, lt, sizeof lt) || OWDI_Marker(lp, lt, sizeof lt))
++		if (OWFR_Marker(lp, lt, sizeof lt) || OWRE_Marker(lp, lt, sizeof lt) || OWZW_Marker(lp, lt, sizeof lt) || OWL_Marker(lp, lt, sizeof lt) || OWIM_Marker(lp, lt, sizeof lt) || OWRL_Marker(lp, lt, sizeof lt) || OWDI_Marker(lp, lt, sizeof lt))
 +		{
 +			VectorCopy(lp, owq_mk_pos);
 +			Q_strncpyz(owq_mk_text, lt, sizeof owq_mk_text);
@@ -69511,10 +69701,10 @@ index 0000000..2efa20c
 +}
 diff --git a/code/game/g_openworld_raumschlacht.inc b/code/game/g_openworld_raumschlacht.inc
 new file mode 100644
-index 0000000..0d3e416
+index 0000000..0936191
 --- /dev/null
 +++ b/code/game/g_openworld_raumschlacht.inc
-@@ -0,0 +1,1053 @@
+@@ -0,0 +1,1054 @@
 +// ======================================================================
 +// v2.62 IMPERIALE BASEN: the Venator as a station, its bridge, and flying in a space battle (Joel 23.12.2026: "eine mit
 +// Fliegern", "venator als raumstation fuer jedi und klone", "Bruecke als Hub"; the carrack is his ship once he is a Moff).
@@ -70324,10 +70514,11 @@ index 0000000..0d3e416
 +}
 +
 +// ---- the Moff ----
++bool OWZW_MoffReif(); // v2.73 g_openworld_zweige.inc: the top of a career and enough worlds
 +bool OWRS_Moff()
 +{
 +	return OW_Fraktion() == 1 && OW_EraBit() != 1 &&
-+		(OWS_GetWert("moff") > 0 || OWS_GetWert("frang_1") + OWS_GetWert("basen_imp") * 2 >= OWRS_MOFF_AB);
++		(OWS_GetWert("moff") > 0 || OWS_GetWert("frang_1") + OWS_GetWert("basen_imp") * 2 >= OWRS_MOFF_AB || OWZW_MoffReif());
 +}
 +
 +// OW_Init, after the quests
@@ -70570,10 +70761,10 @@ index 0000000..0d3e416
 +}
 diff --git a/code/game/g_openworld_rebellen.inc b/code/game/g_openworld_rebellen.inc
 new file mode 100644
-index 0000000..5e4b252
+index 0000000..59d80af
 --- /dev/null
 +++ b/code/game/g_openworld_rebellen.inc
-@@ -0,0 +1,1490 @@
+@@ -0,0 +1,1520 @@
 +// ======================================================================
 +// v2.71 "DER FUNKE": what only the Rebellion has. Included at the end of g_openworld.cpp, after g_openworld_front.inc.
 +// Texts: openworld/rebellen.txt (same form as imperium.txt, read by OWIM_Laden). Day, ranks: g_openworld_rollen.inc (role "reb").
@@ -70590,6 +70781,7 @@ index 0000000..5e4b252
 +
 +extern int OWQ_WertVon(const char* quest);
 +void OWKU_Eingebrochen(const char* key, int hat); // v2.72 g_openworld_separatisten.inc
++void OWZW_Zugriff(const char* key, int hat, int tote); // v2.73 g_openworld_zweige.inc
 +
 +namespace
 +{
@@ -70624,14 +70816,15 @@ index 0000000..5e4b252
 +	// v2.72: the Separatists use the same break-in ("Infiltration"). Their houses carry the word "kus" in the sixth field, and every
 +	// line rb_X that they say themselves is called ku_X in separatisten.txt
 +	bool OWRE_Kus() { return OWRL_Rolle() == OWRL_KUS; }
++	bool OWRE_Imp() { return OWRL_Rolle() == OWRL_IMP; } // v2.73: the Elite Squad breaks in at the others' (words zg_)
 +	const char* OWRE_Wort(const char* w) // rb_alarm -> ku_alarm
 +	{
 +		static char t[48];
-+		if (!OWRE_Kus() || Q_stricmpn(w, "rb_", 3))
++		if ((!OWRE_Kus() && !OWRE_Imp()) || Q_stricmpn(w, "rb_", 3))
 +		{
 +			return w;
 +		}
-+		Com_sprintf(t, sizeof t, "ku_%s", w + 3);
++		Com_sprintf(t, sizeof t, OWRE_Imp() ? "zg_%s" : "ku_%s", w + 3);
 +		return t;
 +	}
 +	int OWRE_Wert(const char* w) { return OWS_GetWert(w); }
@@ -70683,7 +70876,7 @@ index 0000000..5e4b252
 +		std::vector<int> l;
 +		for (const int i : OWRE_Liste("rb_haus"))
 +		{
-+			if (OWDN_KarteDa(OWIM_Feld(i, 1)) && !OWIM_Feld(i, 5)[0] && (OWRE_Kus() ? !Q_stricmp(OWIM_Feld(i, 6), "kus") : !OWIM_Feld(i, 6)[0]))
++			if (OWDN_KarteDa(OWIM_Feld(i, 1)) && !OWIM_Feld(i, 5)[0] && (OWRE_Kus() ? !Q_stricmp(OWIM_Feld(i, 6), "kus") : OWRE_Imp() ? !Q_stricmp(OWIM_Feld(i, 6), "imp") : !OWIM_Feld(i, 6)[0]))
 +			{
 +				l.push_back(i);
 +			}
@@ -70721,6 +70914,10 @@ index 0000000..5e4b252
 +		if (OWRE_Kus())
 +		{
 +			return "Captain Beleg";
++		}
++		if (OWRE_Imp())
++		{
++			return "Jessa Rul";
 +		}
 +		const int z = OWRE_Wert("rz_rivale"); // he played the raids before: then it is that one
 +		const char* n = z > 0 ? OWIM_Feld(z - 1, 2) : "";
@@ -70942,7 +71139,7 @@ index 0000000..5e4b252
 +			vec3_t ort;
 +			if (OW_FlowSpot(pl, 5, 20, 1, ort))
 +			{
-+				if (gentity_t* e = OWL_SpawnOne(OWRE_Kus() ? "md_clo2_jt|md_clo_212th|md_clo1_jt" : "ImpOfficer|stofficer|stormtrooper", 0, OW_GEGNER, "keine", ort, 0, true))
++				if (gentity_t* e = OWL_SpawnOne(OWRE_Imp() ? "ow_z_schmugglerin_f2|rebel2|rebel" : OWRE_Kus() ? "md_clo2_jt|md_clo_212th|md_clo1_jt" : "ImpOfficer|stofficer|stormtrooper", 0, OW_GEGNER, "keine", ort, 0, true))
 +				{
 +					e->fullName = G_NewString(OWRE_Rivale());
 +					e->health = e->max_health = Q_max(e->max_health, 160 + 30 * OWRE_Wert("rv_stufe"));
@@ -71053,6 +71250,11 @@ index 0000000..5e4b252
 +	void OWRE_BruchFertig(gentity_t* pl)
 +	{
 +		const char* key = OWRE_Key(br.haus);
++		int tote = 0;
++		for (const int n : br.wache)
++		{
++			tote += n >= MAX_CLIENTS && !OWFR_Lebt(n) ? 1 : 0;
++		}
 +		OWRE_BruchWeg();
 +		br.phase = BR_ENDE;
 +		br.um = level.time + 7000;
@@ -71081,6 +71283,16 @@ index 0000000..5e4b252
 +			OWKU_Eingebrochen(key, br.hat);
 +			OWRE_Sagen("rb_danach", key);
 +			OW_RunCommandString("funk tat ku_bruch", -1);
++			return;
++		}
++		if (OWRE_Imp())
++		{
++			OW_RunCommandString(va("ruf imperium +%d; ruf rebellen -%d", 2 + br.hat, br.hat), -1);
++			OWRL_Punkte(1 + br.hat);
++			OWTR_Gross("ZUGRIFF", va("%s: %d von 3. Der Trupp ist draussen.", OWIM_Feld(br.haus, 0), br.hat), va("%d Credits. Die naechste Schlacht dort wird leichter.", lohn));
++			OWZW_Zugriff(key, br.hat, tote);
++			OWRE_Sagen("rb_danach", key);
++			OW_RunCommandString("funk tat zg_zugriff", -1);
 +			return;
 +		}
 +		OWRE_Dazu("rb_topf", br.hat, 12);
@@ -71477,6 +71689,14 @@ index 0000000..5e4b252
 +				w ? OWIM_Feld(OWIM_Zeile("ku_crew", va("%d", w)), 0) : "niemand", OWRE_RausName(a));
 +			return;
 +		}
++		if (OWRE_Imp())
++		{
++			static const char* zin[5] = { "noch offen", "in Zivil, durch die Vordertuer", "ueber das Dach, am Seil", "mit der Sprengladung", "noch offen" };
++			static const char* zaus[4] = { "noch offen", "das Seil", "das Kanonenboot", "der Keller" };
++			Com_sprintf(owre_text, sizeof owre_text, "Hinein: %s. Dabei: %s. Hinaus: %s.", zin[r < 0 || r > 4 ? 0 : r],
++				w ? OWIM_Feld(OWIM_Zeile("zg_crew", va("%d", w)), 0) : "niemand", zaus[a < 0 || a > 3 ? 0 : a]);
++			return;
++		}
 +		Com_sprintf(owre_text, sizeof owre_text, "Hinein: %s. Dabei: %s. Hinaus: %s.", rein[r < 0 || r > 4 ? 0 : r],
 +			w ? OWIM_Feld(OWIM_Zeile(OWRE_Wort("rb_crew"), va("%d", w)), 0) : "niemand", raus[a < 0 || a > 3 ? 0 : a]);
 +	}
@@ -71576,7 +71796,7 @@ index 0000000..5e4b252
 +		return;
 +	}
 +	owre_naechst = level.time + 250;
-+	if (OWRL_Rolle() != OWRL_REB && OWRL_Rolle() != OWRL_EXIL && !OWRE_Kus() && br.phase == BR_AUS)
++	if (OWRL_Rolle() != OWRL_REB && OWRL_Rolle() != OWRL_EXIL && !OWRE_Kus() && !OWRE_Imp() && br.phase == BR_AUS)
 +	{
 +		return;
 +	}
@@ -71585,7 +71805,7 @@ index 0000000..5e4b252
 +		return;
 +	}
 +	OWRE_BruchFrame(pl);
-+	if (br.phase != BR_AUS || OWL_AutorHier() || OWRE_Kus()) // the cellar and its days belong to the Rebellion
++	if (br.phase != BR_AUS || OWL_AutorHier() || OWRE_Kus() || OWRE_Imp()) // the cellar and its days belong to the Rebellion
 +	{
 +		return;
 +	}
@@ -71657,7 +71877,8 @@ index 0000000..5e4b252
 +			pos[2] += 40.0f;
 +			static const char* reb[4] = { "Raus", "Zum Seil", "Zum Taxi", "Zur Luke" };
 +			static const char* kus[4] = { "Raus", "Zur Enterkapsel", "Zur Rettungskapsel", "Zum Muellschacht" };
-+			const char* const* w = OWRE_Kus() ? kus : reb;
++			static const char* imp[4] = { "Raus", "Zum Seil", "Zum Kanonenboot", "In den Keller" };
++			const char* const* w = OWRE_Imp() ? imp : OWRE_Kus() ? kus : reb;
 +			const int s = Q_max(0, (br.ende_um - level.time) / 1000), r = OWRE_Wert("br_raus");
 +			Com_sprintf(text, size, s ? "%s: noch %d:%02d%s" : "%s: LAUF%s%s", w[r < 0 || r > 3 ? 0 : r], s / 60, s % 60, br.hat == 2 && br.ding[2] >= 0 ? " (eins liegt noch da)" : "");
 +			if (!s)
@@ -71812,7 +72033,7 @@ index 0000000..5e4b252
 +		OWRE_BruchWeg();
 +		OWRE_BruchLoeschen();
 +		OWRE_MapInit();
-+		OW_Holonetz(OWRE_Kus() ? "^3TX-44:^7 Einsatz abgebrochen. Ich trage ihn als \"nicht verloren\" ein." : "^3DER PLAN:^7 Abgebrochen. Sefa nennt das den besten Teil jedes Plans.");
++		OW_Holonetz(OWRE_Imp() ? "^3LEITUNG:^7 Zugriff abgebrochen. Er hat nicht stattgefunden. Das ist ab jetzt die Wahrheit." : OWRE_Kus() ? "^3TX-44:^7 Einsatz abgebrochen. Ich trage ihn als \"nicht verloren\" ein." : "^3DER PLAN:^7 Abgebrochen. Sefa nennt das den besten Teil jedes Plans.");
 +	}
 +	else if (!Q_stricmp(w, "hinweis"))
 +	{
@@ -73691,10 +73912,10 @@ index 0000000..47608c2
 +}
 diff --git a/code/game/g_openworld_rollen.inc b/code/game/g_openworld_rollen.inc
 new file mode 100644
-index 0000000..7cf18da
+index 0000000..4bdfd4d
 --- /dev/null
 +++ b/code/game/g_openworld_rollen.inc
-@@ -0,0 +1,2084 @@
+@@ -0,0 +1,2103 @@
 +// ======================================================================
 +// v2.64 (Joel 22.12.2026: "Alle muessen ihr eigenes leben fuehren"): LEBEN JE ROLLE. Included at the end of g_openworld.cpp.
 +//
@@ -73719,6 +73940,10 @@ index 0000000..7cf18da
 +const char* OWKU_Stand(); // v2.72 g_openworld_separatisten.inc
 +const char* OWKU_TruppDialog(int k);
 +bool OWKU_SitzWeicht();
++const char* OWZW_Stand(); // v2.73 g_openworld_zweige.inc
++const char* OWZW_TruppDialog(int k);
++const char* OWZW_RangTitel(int rang);
++bool OWZW_Eigene(int nr);
 +
 +namespace
 +{
@@ -73889,6 +74114,10 @@ index 0000000..7cf18da
 +		{
 +			return "General"; // v2.71
 +		}
++		if (const char* m = rolle == OWRL_IMP ? OWZW_RangTitel(rang) : nullptr) // v2.73
++		{
++			return m;
++		}
 +		return rolle == OWRL_IMP ? owrl_zweig[z < 0 || z > 5 ? 0 : z][rang < 0 ? 0 : rang > 4 ? 4 : rang] : owrl_titel[rolle][rang < 0 ? 0 : rang > 4 ? 4 : rang];
 +	}
 +
@@ -73909,6 +74138,10 @@ index 0000000..7cf18da
 +	{
 +		if (OWRL_Rolle() == OWRL_IMP) // the first case, or simply long service
 +		{
++			if (OWZW_Eigene(nr)) // v2.73: the campaign of his own career
++			{
++				return true;
++			}
 +			return nr == 1 ? OWQ_Check("rm_isb1", "fertig") || OWS_GetWert("rz_erfolge") > 0 || OWS_GetWert("frang_1") >= 3
 +				: OWQ_Check("rm_isb3", "fertig") || OWS_GetWert("frang_1") >= 8 || OWS_GetWert("moff");
 +		}
@@ -73981,7 +74214,7 @@ index 0000000..7cf18da
 +	{
 +		static const char* heim[OWRL_ROLLEN] = { "", "|the_academy_v3|duel_jeditemple|duel_jt_garden|duel_jt_training|duel_jt_outside|",
 +			"|duel_dantooine_enclave|rpg_rift|", "|venator|acclamator_bridge|duel_kamino|", "|duel_jabba|ffa_ns_hideout|",
-+			"|ffa_korac|duel_vad_castle|chasm|", "|wbsc|", "|jkg_imperialbase|ffa_44|impfact|carrack|",
++			"|ffa_korac|duel_vad_castle|chasm|", "|wbsc|", "|jkg_imperialbase|ffa_44|impfact|carrack|byss_outpost|isf|roisd1sp|",
 +			"|cwtp|the_academy_v3|", "|duel_tradefed|" };
 +		char karte[80];
 +		const char* k = strrchr(level.mapname, '/');
@@ -74654,6 +74887,8 @@ index 0000000..7cf18da
 +		const char* typen;
 +	};
 +	owrl_mann_t OWKU_Mann(int k); // v2.72 g_openworld_separatisten.inc
++	owrl_mann_t OWZW_Mann(int k); // v2.73 g_openworld_zweige.inc
++	int OWZW_TruppMin();
 +
 +	owrl_mann_t OWIM_Rekrut(int k); // g_openworld_imperium.inc
 +
@@ -74662,6 +74897,10 @@ index 0000000..7cf18da
 +		const int rolle = OWRL_Rolle(), r = OWRL_Rang();
 +		if (rolle == OWRL_IMP) // recruits he has drilled himself
 +		{
++			if (OWZW_TruppMin()) // v2.73: scouts, elite and fleet have their own people
++			{
++				return OWZW_TruppMin();
++			}
 +			const int da = OWS_GetWert("rek_zahl");
 +			return da > (r >= 3 ? 4 : 2) ? (r >= 3 ? 4 : 2) : da;
 +		}
@@ -74679,7 +74918,7 @@ index 0000000..7cf18da
 +		const int rolle = OWRL_Rolle();
 +		if (rolle == OWRL_IMP)
 +		{
-+			return OWIM_Rekrut(k & 3);
++			return OWZW_TruppMin() ? OWZW_Mann(k & 1) : OWIM_Rekrut(k & 3);
 +		}
 +		if (rolle == OWRL_KUS)
 +		{
@@ -75138,6 +75377,7 @@ index 0000000..7cf18da
 +		case OWRL_IMP:
 +			Q_strcat(t, sizeof t, va("Berichte abgelegt: %d. Beschwerden ueber deine Berichte: %d. Hinweise: %d.", OWS_GetWert("pr_zahl"), OWS_GetWert("pr_absurd"),
 +				OWS_GetWert("hinweise")));
++			Q_strcat(t, sizeof t, va(" %s", OWZW_Stand())); // v2.73
 +			break;
 +		case OWRL_KUS:
 +			Q_strcat(t, sizeof t, OWKU_Stand());
@@ -75443,7 +75683,7 @@ index 0000000..7cf18da
 +		{
 +			if (owrl_trupp[k] == ent)
 +			{
-+				return va("im_rek%d", k + 1);
++				return OWZW_TruppMin() ? OWZW_TruppDialog(k) : va("im_rek%d", k + 1);
 +			}
 +		}
 +	}
@@ -97042,6 +97282,789 @@ index 0000000..8af1d6c
 +	{
 +		OWU_Zeile(pl);
 +	}
++}
+diff --git a/code/game/g_openworld_zweige.inc b/code/game/g_openworld_zweige.inc
+new file mode 100644
+index 0000000..a1a4ec0
+--- /dev/null
++++ b/code/game/g_openworld_zweige.inc
+@@ -0,0 +1,777 @@
++// ======================================================================
++// v2.73 "ERSATZ UND KURS": what the Scouts, the Elite Squad, the fleet and the Moff have. Included at the end of g_openworld.cpp, after
++// g_openworld_separatisten.inc. Texts: openworld/zweige.txt (form as in imperium.txt, read by OWIM_Laden). Career, ranks, day: g_openworld_rollen.inc
++//
++// - SPAEHPOSTEN (Scouts, 3): three places on a world of the others. He watches from a distance until his notebook is full: too near and
++//   they see him. Then he writes one of three reports, and the next battle there is what he has written.
++// - ZUGRIFF (Elite Squad, 4): the break-in of g_openworld_rebellen.inc with houses of side "imp". Nobody hurt is worth more.
++// - BEFEHL VON DER BRUECKE (fleet, 5, and the Moff): blockade, bombardment or two companies before the landing.
++// - SEKTOR (Moff): the taxes of the worlds the Empire holds, the mood of the people, an audience a day.
++// - One card per career and day (cards: OWKU_Zieh, OWKU_Nimm of g_openworld_separatisten.inc).
++// Saved numbers: zw_*. Dialogue: "zw WORT [N]", "braucht zw WORT", $zw_... Console: ow_zw
++// ======================================================================
++
++namespace
++{
++	enum { SP_AUS, SP_WARTET, SP_SEHEN, SP_FERTIG };
++	constexpr int SP_ORTE = 3, SP_LEUTE = 2;
++	constexpr int SP_DAUER = 7000;                   // so long he has to look at one place
++	constexpr float SP_NAH = 340.0f, SP_NAH_HOCKE = 190.0f, SP_WEIT = 1500.0f;
++	struct
++	{
++		int phase, welt, um, jetzt, hat;
++		int ort[SP_ORTE];                            // spots
++		int fig[SP_LEUTE];
++		int ms, warnung, blick;
++		bool gewarnt;
++	} sp;
++	int owzw_naechst = 0, owzw_melde_um = 0;
++
++	int OWZW_Wert(const char* w) { return OWS_GetWert(w); }
++	void OWZW_Dazu(const char* w, const int n, const int hoechstens = 9999)
++	{
++		OWS_PutWert(w, Q_max(0, Q_min(hoechstens, OWS_GetWert(w) + n)));
++	}
++
++	bool OWZW_Moff() { return OWRL_Rolle() == OWRL_IMP && OWS_GetWert("moff") > 0; }
++
++	int OWZW_Zweig() // 3 Scouts, 4 Elite Squad, 5 fleet, 0 = none of them
++	{
++		const int z = OWRL_Rolle() == OWRL_IMP ? OWS_GetWert("imp_zweig") : 0;
++		return z >= 3 && z <= 5 ? z : 0;
++	}
++
++	const char* OWZW_Wort() // the key of his own lines
++	{
++		static const char* w[6] = { "", "", "", "scout", "elite", "flotte" };
++		return w[OWZW_Zweig()];
++	}
++
++	void OWZW_Sagen(const char* wort, const char* ton = "") // "WORT TON | who | text"
++	{
++		const int z = OWIM_Zeile(wort, ton);
++		if (z >= 0)
++		{
++			OW_Holonetz(va("^3%s:^7 %s", OWIM_Feld(z, 0), OWIM_Feld(z, 1)));
++		}
++	}
++
++	const owfr_welt_t* OWZW_Welt() { return OWKU_Welt(); }
++
++	bool OWZW_Frei() // nothing else is going on
++	{
++		return sp.phase == SP_AUS && !OWFR_Laeuft() && !OWRE_Bruch() && !OWL_Laeuft() && !OWL_AutorHier();
++	}
++
++	// ------------------------------------------------------------------ the observation post
++	void OWZW_LeuteWeg()
++	{
++		for (int& n : sp.fig)
++		{
++			OWRL_Weg(n);
++		}
++	}
++
++	void OWZW_PostenAus()
++	{
++		OWZW_LeuteWeg();
++		sp.phase = SP_AUS;
++		OWS_PutWert("sp_welt", 0);
++	}
++
++	bool OWZW_PostenBauen(const gentity_t* pl)
++	{
++		const int a = OW_NearestSpot(pl->currentOrigin);
++		if (a < 0 || ow_num_spots < 20)
++		{
++			return false;
++		}
++		static short q[OW_MAX_SPOTS];
++		memset(owl_adist, 0xff, sizeof owl_adist);
++		int kopf = 0, ende = 0, maxd = 0;
++		owl_adist[a] = 0;
++		q[ende++] = static_cast<short>(a);
++		while (kopf < ende)
++		{
++			const int c = q[kopf++];
++			for (int d = 0; d < 8; d++)
++			{
++				const int nb = ow_nb[c][d];
++				if (nb >= 0 && owl_adist[nb] < 0)
++				{
++					owl_adist[nb] = static_cast<short>(owl_adist[c] + 1);
++					maxd = Q_max(maxd, static_cast<int>(owl_adist[nb]));
++					q[ende++] = static_cast<short>(nb);
++				}
++			}
++		}
++		const int weit = Q_min(maxd, 48);
++		if (weit < 6)
++		{
++			return false;
++		}
++		for (int i = 0; i < SP_ORTE; i++)
++		{
++			const int soll = weit * (i + 1) / SP_ORTE;
++			int best = -1, bw = -9999;
++			for (int s = 0; s < ow_num_spots; s++)
++			{
++				if (owl_adist[s] < 1 || abs(owl_adist[s] - soll) > Q_max(3, weit / 5) || !OW_SpotFits(ow_spots[s]) || OW_SpotGuete(s) <= 0)
++				{
++					continue;
++				}
++				bool frei = Distance(ow_spots[s], pl->currentOrigin) > 420.0f;
++				for (int k = 0; k < i; k++)
++				{
++					frei = frei && Distance(ow_spots[s], ow_spots[sp.ort[k]]) > 380.0f;
++				}
++				const int w = ow_spot_open[s] * 5 + Q_irand(0, 14); // an open place can be watched from afar
++				if (frei && w > bw)
++				{
++					bw = w;
++					best = s;
++				}
++			}
++			if (best < 0)
++			{
++				if (i == 0)
++				{
++					return false;
++				}
++				best = sp.ort[i - 1]; // a small map: the same place again, at another hour
++			}
++			sp.ort[i] = best;
++		}
++		gi.Printf("[Posten] %s / %s / %s\n", vtos(ow_spots[sp.ort[0]]), vtos(ow_spots[sp.ort[1]]), vtos(ow_spots[sp.ort[2]]));
++		return true;
++	}
++
++	void OWZW_PostenOrt() // the people of the next place
++	{
++		OWZW_LeuteWeg();
++		sp.ms = sp.warnung = 0;
++		sp.gewarnt = false;
++		const int z = OWIM_Zeile("sp_leute", "");
++		for (int i = 0; i < SP_LEUTE; i++)
++		{
++			gentity_t* e = OWL_SpawnOne(OWRE_Typen(z, 0), i, OW_GEGNER, "keine", ow_spots[sp.ort[sp.jetzt]], static_cast<float>(i * 180 + 40), true);
++			if (e)
++			{
++				sp.fig[i] = e->s.number;
++				ow_kadett[e->s.number] = true;
++				ow_event_npc[e->s.number] = 0;
++				ow_next_roam[e->s.number] = 0x7fffffff;
++				e->NPC->scriptFlags &= ~(SCF_LOOK_FOR_ENEMIES | SCF_CHASE_ENEMIES);
++				OW_SetTeam(e, TEAM_NEUTRAL, true);
++			}
++		}
++	}
++
++	void OWZW_PostenWeiter(const bool gesehen)
++	{
++		if (gesehen)
++		{
++			sp.hat++;
++			OWZW_Sagen("sp_sicht");
++		}
++		sp.jetzt++;
++		if (sp.jetzt < SP_ORTE)
++		{
++			OWZW_PostenOrt();
++			return;
++		}
++		OWZW_LeuteWeg();
++		sp.phase = SP_FERTIG;
++		sp.um = level.time + 5000;
++	}
++
++	void OWZW_Verbrannt(gentity_t* pl) // they have seen him
++	{
++		OWZW_Sagen("sp_gesehen");
++		OWZW_Dazu("sp_gesehen", 1);
++		for (int& n : sp.fig)
++		{
++			if (OWFR_Lebt(n))
++			{
++				OWFR_ZumFeind(&g_entities[n], pl);
++			}
++			n = -1; // from here on they are only enemies
++		}
++		OWZW_PostenWeiter(false);
++	}
++
++	bool OWZW_FreieSicht(const vec3_t a, const vec3_t b, const int pass, const int ziel)
++	{
++		trace_t tr;
++		gi.trace(&tr, a, vec3_origin, vec3_origin, b, pass, MASK_OPAQUE, static_cast<EG2_Collision>(0), 0);
++		return tr.fraction >= 1.0f || tr.entityNum == ziel;
++	}
++
++	void OWZW_PostenFrame(gentity_t* pl, const int dt)
++	{
++		if (sp.phase == SP_WARTET)
++		{
++			if (level.time < sp.um || in_camera || OW_DialogOffen() || OWZ_Laeuft() || ow_num_spots <= 0 || pl->client->ps.groundEntityNum == ENTITYNUM_NONE)
++			{
++				return;
++			}
++			if (!OWZW_PostenBauen(pl))
++			{
++				if (level.time > sp.um + 20000)
++				{
++					OW_Holonetz("^3SPAEHPOSTEN:^7 Von hier aus sieht man nichts. Der Posten wird aufgegeben.");
++					OWZW_PostenAus();
++				}
++				return;
++			}
++			sp.phase = SP_SEHEN;
++			sp.jetzt = sp.hat = 0;
++			OWZW_PostenOrt();
++			OWZW_Sagen("sp_start");
++			return;
++		}
++		if (sp.phase == SP_FERTIG)
++		{
++			if (level.time < sp.um)
++			{
++				return;
++			}
++			const int hat = sp.hat;
++			OWS_PutWert("sp_offen", hat ? sp.welt + 1 : 0);
++			OWS_PutWert("sp_hat", hat);
++			OWZW_PostenAus();
++			OWTR_Gross("NOTIZBUCH", hat ? va("%d von %d Seiten voll.", hat, SP_ORTE) : "Leer. Dafuer kennt dich jetzt jeder.",
++				hat ? "Den Bericht schreibst du im Holonetz: [Dienst], dann dein Zweig." : "");
++			return;
++		}
++		if (sp.phase != SP_SEHEN || pl->health <= 0)
++		{
++			return;
++		}
++		int n = -1;
++		for (const int f : sp.fig)
++		{
++			n = n < 0 && OWFR_Lebt(f) ? f : n;
++		}
++		if (n < 0) // whoever watches does not shoot
++		{
++			OWZW_Sagen("sp_tot");
++			OWZW_PostenWeiter(false);
++			return;
++		}
++		const gentity_t* e = &g_entities[n];
++		vec3_t auge, ziel, dir, fwd;
++		VectorCopy(pl->client->renderInfo.eyePoint, auge);
++		VectorCopy(e->currentOrigin, ziel);
++		ziel[2] += 24.0f;
++		VectorSubtract(ziel, auge, dir);
++		const float d = VectorNormalize(dir);
++		AngleVectors(pl->client->ps.viewangles, fwd, nullptr, nullptr);
++		const bool sicht = d < SP_WEIT && OWZW_FreieSicht(auge, ziel, 0, n);
++		const bool hocke = (pl->client->ps.pm_flags & PMF_DUCKED) != 0;
++		sp.blick = !sicht ? 0 : DotProduct(dir, fwd) > 0.94f ? 2 : 1;
++		if (e->enemy == pl || (sicht && d < (hocke ? SP_NAH_HOCKE : SP_NAH)))
++		{
++			sp.warnung += dt;
++			if (!sp.gewarnt)
++			{
++				sp.gewarnt = true;
++				gi.SendServerCommand(0, "cp \"^3Zu nah\n^7Zurueck, oder in die Hocke\"");
++			}
++			if (sp.warnung > 3500 || e->enemy == pl)
++			{
++				OWZW_Verbrannt(pl);
++			}
++			return;
++		}
++		sp.warnung = Q_max(0, sp.warnung - dt);
++		if (sp.blick == 2)
++		{
++			sp.ms += dt;
++			if (sp.ms >= SP_DAUER)
++			{
++				G_SoundOnEnt(pl, CHAN_AUTO, "sound/interface/secret_area.wav");
++				OWZW_PostenWeiter(true);
++			}
++		}
++	}
++
++	// ------------------------------------------------------------------ the sector
++	int OWZW_Welten() // worlds the Empire holds
++	{
++		int n = 0;
++		for (const int i : OWFR_Liste())
++		{
++			n += OWFR_Besitzer(owfr_welten[i]) == 1 ? 1 : 0;
++		}
++		return n;
++	}
++
++	int OWZW_Steuer() { const int s = OWZW_Wert("zw_steuer"); return s < 1 || s > 3 ? 2 : s; }
++	int OWZW_Einnahme() { static const int j[4] = { 0, 25, 60, 110 }; return OWZW_Welten() * j[OWZW_Steuer()]; }
++	int OWZW_Stimmung() { return OWZW_Wert("zw_stimmung_da") ? OWZW_Wert("zw_stimmung") : 5; }
++	void OWZW_StimmungDazu(const int n)
++	{
++		const int v = OWZW_Stimmung() + n;
++		OWS_PutWert("zw_stimmung_da", 1);
++		OWS_PutWert("zw_stimmung", v < 0 ? 0 : v > 10 ? 10 : v);
++	}
++
++	void OWZW_NeuerTag(gentity_t* pl)
++	{
++		const int tag = OWFU_Tag() + 1;
++		if (OWZW_Wert("zw_tag") == tag || !OWFU_Ruhig(pl))
++		{
++			return;
++		}
++		const bool erster = !OWZW_Wert("zw_tag");
++		OWS_PutWert("zw_tag", tag);
++		if (erster)
++		{
++			return;
++		}
++		static const int druck[4] = { 0, 1, 0, -2 };
++		OWZW_StimmungDazu(druck[OWZW_Steuer()]);
++		const int geld = OWZW_Einnahme(), s = OWZW_Stimmung();
++		OWRL_Credits(geld);
++		OW_Holonetz(va("^3SEKTORKASSE:^7 %d Credits von %d Welten. %s", geld, OWZW_Welten(), OWIM_Satz("zw_kasse", s <= 2 ? "schlecht" : s >= 8 ? "gut" : "ruhig")));
++		if (s <= 2)
++		{
++			OWRL_Angriff("rebel2|human_merc", 2);
++		}
++		else if (s >= 8)
++		{
++			OW_RunCommandString("item bacta 1", -1);
++		}
++	}
++
++	const char* OWZW_BerichtWelt()
++	{
++		OWFR_Laden();
++		const int n = OWZW_Wert("sp_offen") - 1;
++		return n >= 0 && n < static_cast<int>(owfr_welten.size()) ? owfr_welten[n].key.c_str() : "";
++	}
++
++	// what the report changes: 1 true, 2 bigger than it is, 3 nothing seen
++	void OWZW_Bericht(const int n)
++	{
++		const char* key = OWZW_BerichtWelt();
++		if (!key[0] || n < 1 || n > 3)
++		{
++			return;
++		}
++		const int hat = Q_max(1, OWZW_Wert("sp_hat"));
++		OWS_PutWert(va("zw_vor_%s", key), n);
++		OWS_PutWert("sp_offen", 0);
++		OWZW_Dazu(va("sp_ber%d", n), 1);
++		OWZW_Dazu("sp_zahl", 1);
++		OWKU_Setz(OWIM_Satz("sp_bericht", va("%d", n)));
++		OWRL_Credits(n == 1 ? 120 * hat : n == 2 ? 220 * hat : 40 * hat);
++		OWRL_Punkte(n == 3 ? 1 : hat >= SP_ORTE ? 3 : 2);
++		OW_RunCommandString(n == 1 ? "ruf imperium +3" : n == 2 ? "ruf imperium +4; moral -2" : "moral +2; ruf rebellen +2", -1);
++	}
++}
++
++// ---------------------------------------------------------------------- hooks of the battle (g_openworld_front.inc)
++bool OWZW_Schlacht(const int seite, const int zeit) // he fights for the Empire and is one of these three, or the Moff
++{
++	return seite == 1 && zeit == 1 && (OWZW_Zweig() || OWZW_Moff());
++}
++
++const char* OWZW_FrontTypen()
++{
++	return OWRE_Typen(OWIM_Zeile("zw_truppe", OWZW_Wort()[0] ? OWZW_Wort() : "moff"), 0);
++}
++
++const char* OWZW_FrontName(const int f) // "" = nobody special
++{
++	return OWIM_Feld(OWIM_Zeile("zw_truppe", OWZW_Wort()[0] ? OWZW_Wort() : "moff"), 1 + (f & 3));
++}
++
++int OWZW_FrontRest() { return OWZW_Wert("zw_befehl") == 3 ? 16 : OWZW_Zweig() == 4 ? 4 : 7; }
++
++void OWZW_FrontFreund(gentity_t* e)
++{
++	if (OWZW_Zweig() == 4) // few, but these
++	{
++		e->health = e->max_health = e->max_health * 2;
++		e->client->ps.stats[STAT_HEALTH] = e->client->ps.stats[STAT_MAX_HEALTH] = e->health;
++	}
++}
++
++int OWZW_FrontFeinde(int n, const char* raum, const char* welt)
++{
++	const int v = OWZW_Wert(va("zw_vor_%s", welt)), b = OWZW_Wert("zw_befehl");
++	n = v == 1 || v == 4 ? n * 7 / 10 : v == 2 ? n + 2 : n; // his report: true, or bigger than it was: then they had time to become it. 4 = raid before
++	n = b == 1 ? n * 3 / 4 : b == 2 ? n * 11 / 20 : n;
++	n -= OWZW_Zweig() == 3 && !Q_stricmp(raum, "umweg") ? 2 : 0; // scouts know the way round
++	return Q_max(3, n);
++}
++
++void OWZW_FrontSieg(const char* welt)
++{
++	OWS_PutWert(va("zw_vor_%s", welt), 0);
++	const int b = OWZW_Wert("zw_befehl");
++	if (b)
++	{
++		OWZW_Sagen("zw_danach", va("%d", b));
++		if (OWZW_Moff())
++		{
++			OWZW_StimmungDazu(b == 2 ? -3 : 1);
++		}
++	}
++	OWS_PutWert("zw_befehl", 0);
++	OWZW_Dazu("zw_siege", 1);
++}
++
++// ---------------------------------------------------------------------- hook of the break-in (g_openworld_rebellen.inc)
++void OWZW_Zugriff(const char* key, const int hat, const int tote)
++{
++	OWZW_Dazu("zg_zahl", 1);
++	OWFR_Laden();
++	OWS_PutWert(va("zw_vor_%s", key), 4);
++	if (tote == 0)
++	{
++		OWZW_Dazu("zg_sauber", 1);
++		OWRL_Punkte(1);
++		OW_RunCommandString("moral +2", -1);
++	}
++	OWZW_Sagen("zg_bilanz", tote == 0 ? "sauber" : tote < 4 ? "gut" : "laut");
++	(void)hat;
++}
++
++const char* OWZW_Stand() // the line in "Mein Leben"
++{
++	const int z = OWZW_Zweig();
++	if (OWZW_Moff())
++	{
++		return va("Welten im Sektor: %d. Stimmung: %d von 10. Einnahmen am Tag: %d Credits.", OWZW_Welten(), OWZW_Stimmung(), OWZW_Einnahme());
++	}
++	return z == 3 ? va("Berichte: %d. Davon wahr: %d. Gesehen worden: %d Mal.", OWZW_Wert("sp_zahl"), OWZW_Wert("sp_ber1"), OWZW_Wert("sp_gesehen"))
++		: z == 4 ? va("Zugriffe: %d. Davon ohne einen Toten: %d.", OWZW_Wert("zg_zahl"), OWZW_Wert("zg_sauber"))
++		: z == 5 ? va("Gewonnene Welten: %d. Wachen auf der Bruecke: %d.", OWZW_Wert("zw_siege"), OWZW_Wert("zw_karten")) : "";
++}
++
++const char* OWZW_RangTitel(const int rang) // who is a Moff is called one
++{
++	return OWS_GetWert("moff") && rang >= 4 ? "Moff" : nullptr;
++}
++
++bool OWZW_MoffReif() // the top of one career and a sector that is worth the name
++{
++	return OWRL_Rolle() == OWRL_IMP && OWRL_Rang() >= 4 && OWZW_Welten() >= (OWS_GetWert("fl_moff") ? 5 : 6);
++}
++
++bool OWZW_Eigene(const int nr) // his own mission for the second and the fourth rank
++{
++	static const char* m[6][2] = { { "", "" }, { "", "" }, { "rm_sturm1", "rm_sturm4" }, { "rm_scout1", "rm_scout4" }, { "rm_elite1", "rm_elite4" }, { "rm_flotte1", "rm_flotte4" } };
++	const int z = OWS_GetWert("imp_zweig");
++	return z >= 2 && z <= 5 && OWQ_Check(m[z][nr == 1 ? 0 : 1], "fertig");
++}
++
++namespace
++{
++int OWZW_TruppMin() { return OWZW_Zweig() && OWRL_Rang() >= 2 ? 2 : 0; }
++
++owrl_mann_t OWZW_Mann(const int k)
++{
++	static owrl_mann_t m;
++	static char name[48], typen[160];
++	const int z = OWIM_Zeile("zw_mann", va("%s%d", OWZW_Wort(), (k & 1) + 1));
++	Q_strncpyz(name, OWIM_Feld(z, 0), sizeof name);
++	Q_strncpyz(typen, OWRE_Typen(z, 1), sizeof typen);
++	m = { name, typen };
++	return m;
++}
++}
++
++const char* OWZW_TruppDialog(const int k) { return va("zw_%s%d", OWZW_Wort(), (k & 1) + 1); }
++
++// ---------------------------------------------------------------------- map
++bool OWZW_Posten() { return sp.phase == SP_SEHEN; }
++
++void OWZW_MapInit()
++{
++	const int welt = OWS_GetWert("sp_welt");
++	sp = {};
++	sp.fig[0] = sp.fig[1] = -1;
++	owzw_naechst = 0;
++	owzw_melde_um = level.time + 20000;
++	if (welt)
++	{
++		OWFR_Laden();
++		if (welt <= static_cast<int>(owfr_welten.size()) && !Q_stricmp(owfr_welten[welt - 1].karte.c_str(), level.mapname))
++		{
++			sp.welt = welt - 1;
++			sp.phase = SP_WARTET;
++			sp.um = level.time + 5000;
++		}
++		else
++		{
++			OWS_PutWert("sp_welt", 0);
++		}
++	}
++	if (OWS_GetWert("zw_befehl") && !OWS_GetWert("gf_welt")) // the battle was left: the order is off
++	{
++		OWS_PutWert("zw_befehl", 0);
++	}
++}
++
++void OWZW_Frame(gentity_t* pl)
++{
++	if (!pl->client || (level.time < owzw_naechst && owzw_naechst - level.time < 2000))
++	{
++		return;
++	}
++	owzw_naechst = level.time + 250;
++	if (sp.phase != SP_AUS)
++	{
++		OWZW_PostenFrame(pl, 250);
++		return;
++	}
++	if (OWRL_Rolle() != OWRL_IMP || pl->health <= 0 || in_camera || OW_DialogOffen())
++	{
++		return;
++	}
++	if (OWZW_Moff())
++	{
++		OWZW_NeuerTag(pl);
++	}
++	const owdn_sitz_t* s = OWDN_SitzHier();
++	if (!s || !OWFU_Ruhig(pl) || OWL_AutorHier() || OWL_Laeuft() || level.time < owzw_melde_um || owrl_lauf >= 0)
++	{
++		return;
++	}
++	owzw_melde_um = level.time + 170000;
++	if (OWIM_Zeile("zw_haus", s->key.c_str()) >= 0) // what one hears in this house
++	{
++		OWZW_Sagen("zw_haus", s->key.c_str());
++	}
++}
++
++bool OWZW_Marker(vec3_t pos, char* text, const int size)
++{
++	if (sp.phase != SP_SEHEN)
++	{
++		return false;
++	}
++	for (const int f : sp.fig)
++	{
++		if (OWFR_Lebt(f))
++		{
++			VectorCopy(g_entities[f].currentOrigin, pos);
++			pos[2] += 52.0f;
++			const int proz = Q_min(99, sp.ms * 100 / SP_DAUER);
++			Com_sprintf(text, size, sp.warnung > 0 ? "Zu nah! (%d von %d)" : sp.blick == 2 ? "Notizbuch %d von %d: %d Prozent" : sp.blick == 1 ? "Ansehen (%d von %d)" : "Freie Sicht suchen (%d von %d)",
++				sp.jetzt + 1, SP_ORTE, proz);
++			return true;
++		}
++	}
++	return false;
++}
++
++int OWZW_Check(const char* w)
++{
++	const int z = OWZW_Zweig();
++	const bool moff = OWZW_Moff();
++	if (!Q_stricmp(w, "dabei"))
++	{
++		return z || moff ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "moff"))
++	{
++		return moff ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "frei"))
++	{
++		return OWZW_Frei() ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "posten")) // the world on the page can be watched
++	{
++		const owfr_welt_t* l = OWZW_Welt();
++		return z == 3 && OWZW_Frei() && l && OWFR_Besitzer(*l) == 2 && !OWZW_Wert("sp_offen") ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "postenda"))
++	{
++		return sp.phase != SP_AUS ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "bericht"))
++	{
++		return OWZW_Wert("sp_offen") ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "zugriff"))
++	{
++		const owfr_welt_t* l = OWZW_Welt();
++		return z == 4 && OWZW_Frei() && OWQ_Check("rm_elite1", "fertig") && l && OWKU_HausNr(l->key.c_str()) ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "befehl")) // the fleet stands above the world on the page
++	{
++		return (z == 5 || moff) && OWZW_Frei() && OWFR_Check("angriff") ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "landung")) // everybody else simply goes
++	{
++		return z && z != 5 && !moff && OWZW_Frei() && OWFR_Check("angriff") ? 1 : 0;
++	}
++	if (!Q_stricmpn(w, "geld", 4))
++	{
++		return gi.cvar("ow_credits", "0", CVAR_ARCHIVE)->integer >= atoi(w + 4) ? 1 : 0;
++	}
++	if (!Q_stricmpn(w, "neu_", 4)) // no card of this kind today
++	{
++		const bool seins = !Q_stricmp(w + 4, "audienz") ? moff : z && !Q_stricmp(w + 4, OWZW_Wort());
++		return seins && OWZW_Wert(va("ku_t_%s", w + 4)) != OWFU_Tag() + 1 ? 1 : 0;
++	}
++	if (!Q_stricmpn(w, "steuer", 6))
++	{
++		return moff && OWZW_Steuer() == atoi(w + 6) ? 1 : 0;
++	}
++	if (!Q_stricmpn(w, "a", 1) && w[1] >= '1' && w[1] <= '3' && !w[2])
++	{
++		return OWKU_Check(w);
++	}
++	return 0;
++}
++
++void OWZW_Befehl(const char* w, const char* a, const int npc)
++{
++	const int n = atoi(a);
++	if (!Q_stricmp(w, "posten"))
++	{
++		if (!OWZW_Check("posten"))
++		{
++			return;
++		}
++		OWS_PutWert("sp_welt", owfr_wahl + 1);
++		if (!Q_stricmp(owfr_welten[owfr_wahl].karte.c_str(), level.mapname))
++		{
++			OWZW_MapInit();
++		}
++		else
++		{
++			OWF_Reise(owfr_welten[owfr_wahl].karte.c_str());
++		}
++	}
++	else if (!Q_stricmp(w, "abbruch"))
++	{
++		OWZW_PostenAus();
++	}
++	else if (!Q_stricmp(w, "zugriff")) // the plan page of the break-in takes over
++	{
++		if (const owfr_welt_t* l = OWZW_Welt(); l && OWKU_HausNr(l->key.c_str()))
++		{
++			OWRE_Befehl("haus", va("%d", OWKU_HausNr(l->key.c_str())), npc);
++		}
++	}
++	else if (!Q_stricmp(w, "seiten")) // what stands in the notebook
++	{
++		OWFR_Laden();
++		const int k = OWZW_Wert("sp_offen") - 1;
++		OWKU_Setz(va("%s\n\n%d von %d Seiten sind voll. %s", k >= 0 && k < static_cast<int>(owfr_welten.size()) ? owfr_welten[k].name.c_str() : "",
++			OWZW_Wert("sp_hat"), SP_ORTE, OWIM_Satz("sp_frage")));
++	}
++	else if (!Q_stricmp(w, "bericht"))
++	{
++		OWZW_Bericht(n);
++	}
++	else if (!Q_stricmp(w, "befehl")) // 1 blockade, 2 bombardment, 3 two companies, 0 nothing
++	{
++		static const int preis[4] = { 0, 150, 0, 350 };
++		if (OWFR_Laeuft() || !OWZW_Welt() || n < 0 || n > 3)
++		{
++			return;
++		}
++		OWRL_Credits(-preis[n]);
++		OWS_PutWert("zw_befehl", n);
++		if (n)
++		{
++			OWZW_Sagen("zw_befehl", a);
++		}
++		if (n == 2)
++		{
++			OW_RunCommandString("moral -5", -1);
++		}
++		OWFR_Los(owfr_wahl, 1, 1);
++	}
++	else if (!Q_stricmp(w, "zieh"))
++	{
++		OWKU_Zieh(a);
++		OWZW_Dazu("zw_karten", 1);
++	}
++	else if (!Q_stricmp(w, "nimm"))
++	{
++		OWKU_Nimm(n);
++	}
++	else if (!Q_stricmp(w, "steuer"))
++	{
++		OWS_PutWert("zw_steuer", n);
++		OWKU_Setz(OWIM_Satz("zw_steuer", a));
++	}
++	else if (!Q_stricmp(w, "stimmung"))
++	{
++		OWZW_StimmungDazu(n);
++	}
++	else if (!Q_stricmp(w, "text"))
++	{
++		OWKU_Setz(OWIM_Satz(a));
++	}
++	(void)npc;
++}
++
++const char* OWZW_Platzhalter(const char* p, int* l)
++{
++	static char t[900];
++	auto ist = [&](const char* w)
++	{
++		*l = static_cast<int>(strlen(w));
++		return !Q_stricmpn(p, w, *l);
++	};
++	if (Q_stricmpn(p, "$zw_", 4))
++	{
++		*l = 0;
++		return nullptr;
++	}
++	if (ist("$zw_seite"))
++	{
++		return OWZW_Moff() ? "Mein Sektor" : OWZW_Zweig() == 3 ? "Leben als Scout" : OWZW_Zweig() == 4 ? "Leben in der Elite Squad" : "Leben in der Flotte";
++	}
++	if (ist("$zw_stand"))
++	{
++		const int z = OWZW_Zweig();
++		Com_sprintf(t, sizeof t, "%s\n\n%s", OWIM_Satz("zw_kopf", OWZW_Moff() ? "moff" : OWZW_Wort()), OWZW_Stand());
++		if (OWZW_Moff() && z)
++		{
++			Q_strcat(t, sizeof t, "\nDu bist noch immer einer von ihnen: deine alte Arbeit wartet auch hier.");
++		}
++		return t;
++	}
++	if (ist("$zw_geld"))
++	{
++		return va("%d", OWZW_Einnahme());
++	}
++	*l = 0;
++	return nullptr;
++}
++
++bool OWZW_Konsole(const char* cmd)
++{
++	if (Q_stricmp(cmd, "ow_zw"))
++	{
++		return false;
++	}
++	char a[2][48] = {};
++	for (int i = 0; i < 2 && i + 1 < gi.argc(); i++)
++	{
++		Q_strncpyz(a[i], gi.argv(i + 1), sizeof a[i]);
++	}
++	if (!Q_stricmp(a[0], "ist"))
++	{
++		gi.Printf("[ZWEIG] %s = %d\n", a[1], OWZW_Check(a[1]));
++	}
++	else if (a[0][0] && Q_stricmp(a[0], "stand"))
++	{
++		OWZW_Befehl(a[0], a[1], -1);
++	}
++	gi.Printf("[ZWEIG] %d, Moff %d, Posten %d (%d von %d, %d ms, Blick %d, Warnung %d), Bericht %d, Befehl %d, Welten %d, Stimmung %d, reif %d\n%s\n%s\n", OWZW_Zweig(), OWZW_Moff() ? 1 : 0,
++		sp.phase, sp.jetzt, SP_ORTE, sp.ms, sp.blick, sp.warnung, OWZW_Wert("sp_offen"), OWZW_Wert("zw_befehl"), OWZW_Welten(), OWZW_Stimmung(), OWZW_MoffReif() ? 1 : 0, OWZW_Stand(), owku_text);
++	return true;
 +}
 diff --git a/code/game/g_svcmds.cpp b/code/game/g_svcmds.cpp
 index 44cfb60..65c68bd 100644
