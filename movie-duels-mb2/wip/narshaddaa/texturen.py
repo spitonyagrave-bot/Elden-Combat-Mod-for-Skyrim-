@@ -74,8 +74,13 @@ def fenster(t, x0, y0, x1, y1, seed, an=.5, farben=((255, 190, 90), (255, 150, 6
         g = np.clip(1.25 - (yy - y0) / (y1 - y0) * .8, .2, 1.2) * (.6 + .6 * n)
         if r.rand() < .5: g = g * np.where((yy // 7) % 2 == 0, 1, .35)  # Jalousie
         t.G = np.maximum(t.G, (m * g)[..., None] * c); t.paint(m, c * .8, .95, .1)
-        if r.rand() < .35:  # jemand steht am Fenster
-            cx = x0 + (x1 - x0) * (.3 + .4 * r.rand()); hh = (y1 - y0); s = np.clip(t.circ(cx, y0 + hh * .48, hh * .11) + t.rect(cx - hh * .18, y0 + hh * .6, cx + hh * .18, y1, 6), 0, 1) * m; t.G *= (1 - s * .9)[..., None]; t.paint(s, (20, 14, 12), .9)
+        w = x1 - x0; xx = np.mgrid[0:t.h * SS, 0:t.w * SS][1] / SS
+        if r.rand() < .35:  # v2.70 (Joel: keine Strichmaennchen): schwere Vorhaenge, halb zugezogen, Falten, dazwischen das Zimmer
+            sp = x0 + w * (.3 + .4 * r.rand()); br = w * .13 * (1 + .5 * (yy - y0) / (y1 - y0)); s = m * (np.abs(xx - sp) > br)
+            t.G *= (1 - s * (.62 + .22 * np.sin(xx / w * 58 + np.sin((yy - y0) / 34) * .5)))[..., None]; t.paint(s, c * .42, .55)
+        elif r.rand() < .5:  # Regal und Deckenlampe
+            for k, h in ((.68, .035), (.84, .035)): b = t.rect(x0 + w * .08, y0 + (y1 - y0) * k, x1 - w * .08, y0 + (y1 - y0) * (k + h)) * m; t.G *= (1 - b * .75)[..., None]; t.paint(b, c * .3, .7)
+            for k in range(5): xk = x0 + w * (.14 + .16 * k); hk = (y1 - y0) * (.05 + .07 * r.rand()); b = t.rect(xk, y0 + (y1 - y0) * .68 - hk, xk + w * .09, y0 + (y1 - y0) * .68) * m; t.G *= (1 - b * .6)[..., None]; t.paint(b, c * .35, .6)
     else: t.paint(m, (14, 16, 22), .95, .8, 0)
     for i in range(1, teil): a = x0 + (x1 - x0) * i / teil; b = t.rect(a - 2, y0, a + 2, y1); t.G *= (1 - b)[..., None]; t.paint(b, (40, 40, 44), 1).raise_(b, 5, 1)
     f = np.clip(t.rect(x0 - 7, y0 - 7, x1 + 7, y1 + 7, 6) - m, 0, 1); t.raise_(f, 4, 1.5).paint(f, (70, 66, 64), .7)
@@ -360,10 +365,21 @@ def _graf(col, txt, k):
         tt = Tex(t.w, t.h, (0, 0, 0), 1); a = wort(tt, 30, 50, 150, txt, WEISS, dick=.24, breite=k * .8, halo=0); b = wort(tt, 30, 50, 150, txt, WEISS, dick=.13, breite=k * .8, halo=0); t.paint(a, (16, 14, 18), 1); t.paint(b, col, 1); return a
     return f
 aufkleber('z_graf1', 512, 256, _graf((60, 200, 190), 'XVN', .85)); aufkleber('z_graf2', 512, 256, _graf((220, 70, 140), 'KRW', .85)); aufkleber('z_graf3', 512, 256, _graf((226, 180, 60), 'HUT', .85))
-def _plakat(col, txt):
-    def f(t): t.paint(t.rect(8, 8, 248, 248), col); t.paint(t.circ(128, 110, 56), (30, 22, 24)); t.paint(t.poly([(64, 200), (100, 150), (156, 150), (192, 200)]), (30, 22, 24)); wort(t, 40, 210, 26, txt, (240, 220, 180), malen=True); return t.rect(8, 8, 248, 248)
+def _plakat(col, txt, art):  # v2.70: keine Figuren mehr (Joel), Podrennen und ein Ringplanet
+    d, h, hl = (34, 22, 26), (240, 214, 160), tuple(min(255, int(c * 1.45)) for c in col)
+    def f(t):
+        t.paint(t.rect(8, 8, 248, 248), col)
+        if art:
+            t.paint(t.circ(176, 82, 40), h); t.paint(t.rect(8, 168, 248, 176), d)
+            for y in (112, 146): t.paint(t.poly([(24, y), (60, y - 13), (128, y - 11), (140, y), (128, y + 11), (60, y + 13)]), d); t.paint(t.rect(66, y - 4, 118, y + 4), (190, 70, 40))
+            for y in (112, 146): t.paint(t.poly([(138, y - 1), (196, 128), (196, 131), (138, y + 2)]), d)
+            t.paint(t.poly([(186, 128), (200, 114), (226, 118), (236, 134), (198, 142)]), d); [t.paint(t.rect(150 + i * 9, 184 + i * 5, 240, 186 + i * 5), hl) for i in range(3)]
+        else:
+            t.paint(t.circ(128, 104, 60), hl); t.paint(t.circ(128, 104, 46), d); t.paint(t.circ(114, 92, 34), (92, 60, 110))
+            t.paint(t.poly([(22, 138), (128, 118), (234, 66), (232, 78), (130, 132), (26, 148)]), h); [t.paint(t.circ(x, y, 3), h) for x, y in ((40, 40), (70, 28), (214, 160), (200, 34), (228, 118), (34, 92))]
+        wort(t, 40, 206, 28, txt, (240, 220, 180), malen=True); return t.rect(8, 8, 248, 248)
     return f
-aufkleber('z_plakat1', 256, 256, _plakat((170, 120, 60), 'GESUC')); aufkleber('z_plakat2', 256, 256, _plakat((130, 50, 56), 'TANZ'))
+aufkleber('z_plakat1', 256, 256, _plakat((170, 120, 60), 'RENNE', True)); aufkleber('z_plakat2', 256, 256, _plakat((130, 50, 56), 'TANZ', False))
 
 # ---------- Licht und Luft ----------
 fx = A.fx; _c = A._c
