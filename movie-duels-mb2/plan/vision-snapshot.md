@@ -140,3 +140,10 @@ Nur angehaengt, nichts oben geaendert. Plan, noch nicht gebaut.
 - Die dunkle Seite sieht man, wenn man will, und jede Stufe hat ihren Preis und ihren Ort.
 - Uniformen haben eine Heimat: Kamino bleibt auf Kamino, im Kanzler Büro stehen nur Garden und Adel.
 - Nächstes: Gesamtpaket v2.70b bis d, dann v2.71 Rebellen.
+
+## STAND 24.12. v2.71 Der Funke
+- Vision: Eine Rebellion ist kein Heer, sondern ein Keller, in dem Leute sich langsam trauen. Der Topf ist so wichtig wie der Plan.
+- Mon Mothma wirbt nicht. Sie hört zu, und was der Spieler sagt, kommt wieder.
+- Der Bruch lebt von Gier: Zwei Dinge reichen, das dritte liegt tiefer im Haus.
+- Komik entsteht aus Menschen, nicht aus Sprüchen. Danach darf es still werden.
+- Nächstes: v2.72 CIS.
