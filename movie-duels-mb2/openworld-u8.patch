@@ -2221,10 +2221,10 @@ index a9fa1dd..16039f0 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..535e509
+index 0000000..4fb0526
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,12880 @@
+@@ -0,0 +1,12905 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -2455,6 +2455,18 @@ index 0000000..535e509
 +void OWIM_MapInit(); // v2.69 g_openworld_imperium.inc
 +void OWIM_Frame(gentity_t* pl);
 +bool OWIM_Konsole(const char* cmd);
++void OWER_MapInit(); // v2.70 g_openworld_erholung.inc
++void OWER_Frame(gentity_t* pl);
++bool OWER_Konsole(const char* cmd);
++bool OWER_Krank(const char* figur);
++bool OWER_KrankTyp(const char* typ);
++void OWER_Besiegt(int ent, bool tot);
++void OWFR_MapInit(); // v2.70 g_openworld_front.inc
++void OWFR_Frame(gentity_t* pl);
++bool OWFR_Konsole(const char* cmd);
++bool OWFR_Gemeint(int ent);
++bool OWFR_Schlacht();
++void OWFR_Besatzung();
 +bool OWSL_Konsole(const char* cmd);
 +void OWSN_MapInit(); // v2.69 g_openworld_senat.inc
 +void OWSN_Frame(gentity_t* pl);
@@ -6800,7 +6812,7 @@ index 0000000..535e509
 +			{
 +				f.ent = -1;
 +			}
-+			const bool wanted = OWQ_FigureWanted(f.quest, f.ab, f.bis) && !OW_FixGone(f) && OWL_FixAllowed(f.quest, f.ab);
++			const bool wanted = OWQ_FigureWanted(f.quest, f.ab, f.bis) && !OW_FixGone(f) && !(f.quest < 0 && OWER_Krank(f.name)) && OWL_FixAllowed(f.quest, f.ab);
 +			if (f.ent >= 0)
 +			{
 +				gentity_t* e = &g_entities[f.ent];
@@ -9845,6 +9857,8 @@ index 0000000..535e509
 +	OWRL_MapInit(); // v2.64: a life for every role
 +	OWDN_MapInit(); // v2.69
 +	OWIM_MapInit();
++	OWER_MapInit(); // v2.70
++	OWFR_MapInit();
 +	OWSN_MapInit();
 +	OWLA_MapInit(); // v2.65: shops, services, things
 +	OWWB_MapInit(); // v2.67
@@ -9882,6 +9896,7 @@ index 0000000..535e509
 +	{
 +		OW_LoadListFile(va("openworld/zivil/%s.txt", level.mapname)); // civilians pack (own pk3): more faces for this map
 +	}
++	OWFR_Besatzung(); // v2.70: who holds this world
 +	OWFU_Figuren(); // v2.66: a legend somebody has seen here
 +	OWRH_Figuren(); // v2.55 check-in, security, wardrobe (before the saved places: ow_platz moves them)
 +	OW_LoadListFile(OW_OrteFile()); // places Joel marked in game with ow_hier (only "ort" lines)
@@ -11685,6 +11700,8 @@ index 0000000..535e509
 +			OWRL_Frame(&g_entities[0]); // v2.64 a life for every role
 +			OWDN_Frame(&g_entities[0]); // v2.69
 +			OWIM_Frame(&g_entities[0]);
++			OWER_Frame(&g_entities[0]); // v2.70
++			OWFR_Frame(&g_entities[0]);
 +			OWSN_Frame(&g_entities[0]);
 +			OWLA_Frame(&g_entities[0]); // v2.65 shops, services, things
 +			OWLE_Frame(&g_entities[0]); // v2.63 places that talk, the bridge, the ship
@@ -11927,6 +11944,7 @@ index 0000000..535e509
 +					// a known character is gone until the next map load (Joel 2026-12-04: no longer dead for good)
 +					ow_types[ow_type_of[i]].unique_dead = true;
 +				}
++				OWER_Besiegt(i, true); // v2.70
 +				if (ow_player_hurt[i] && level.time - ow_player_hurt[i] < 10000 && ow_type_of[i] >= 0 &&
 +					ow_type_of[i] < ow_num_types)
 +				{
@@ -11936,7 +11954,7 @@ index 0000000..535e509
 +					{
 +						OW_SynKill(ow_types[ow_type_of[i]].syn1 - 1);
 +					}
-+					const bool befehl = OW_EigeneSeite(ks) && OWR_StoryLaeuft(); // v2.70: a mission put them in his way
++					const bool befehl = OWFR_Schlacht() || (OW_EigeneSeite(ks) && OWR_StoryLaeuft()); // v2.70: a mission put them in his way
 +					if (!befehl)
 +					{
 +						OW_RufAddSeite(ks, -5);
@@ -12155,7 +12173,7 @@ index 0000000..535e509
 +	// v2.42e: an authored mission plays here: its own people. v2.44: plus at most 5 civilians of the MISSION's era
 +	// (no guards, troops, known faces or random fights), so the world still looks like its time.
 +	const bool ow_autor = OWL_AutorHier();
-+	ow_mission_aera = ow_autor ? OWL_AutorAera() : 0;
++	ow_mission_aera = OWFR_Schlacht() ? 0 : ow_autor ? OWL_AutorAera() : 0;
 +	ow_mission_nur_buerger = ow_autor;
 +	if (ow_autor)
 +	{
@@ -12259,7 +12277,7 @@ index 0000000..535e509
 +		OWDJ_Start(gi.argc() > 1 ? gi.argv(1) : "jarek");
 +		return true;
 +	}
-+	if (OWGE_Konsole(cmd) || OWBG_Konsole(cmd) || OWWB_Konsole(cmd) || OWUE_Konsole(cmd) || OWLA_Konsole(cmd) || OWRL_Konsole(cmd) || OWDN_Konsole(cmd) || OWIM_Konsole(cmd) || OWSL_Konsole(cmd) || OWSN_Konsole(cmd) || OWLE_Konsole(cmd) || OWCR_Konsole(cmd) || OWGR_Konsole(cmd)) // v2.61: ow_crew, ow_grab_test
++	if (OWGE_Konsole(cmd) || OWBG_Konsole(cmd) || OWWB_Konsole(cmd) || OWUE_Konsole(cmd) || OWLA_Konsole(cmd) || OWRL_Konsole(cmd) || OWDN_Konsole(cmd) || OWIM_Konsole(cmd) || OWER_Konsole(cmd) || OWFR_Konsole(cmd) || OWSL_Konsole(cmd) || OWSN_Konsole(cmd) || OWLE_Konsole(cmd) || OWCR_Konsole(cmd) || OWGR_Konsole(cmd)) // v2.61: ow_crew, ow_grab_test
 +	{
 +		return true;
 +	}
@@ -14577,6 +14595,7 @@ index 0000000..535e509
 +	{
 +		e->NPC->surrenderTime = 0; // who surrenders dies with one hit (g_combat.cpp)
 +	}
++	OWER_Besiegt(n, false); // v2.70
 +	ow_besiegt_ent = n;
 +	ow_besiegt_bis = level.time + 300000;
 +	e->flags |= FL_GODMODE | FL_NOTARGET | FL_UNDYING;
@@ -14593,7 +14612,7 @@ index 0000000..535e509
 +	{
 +		return false;
 +	}
-+	if (n == ow_besiegt_ent || (n == ow_duell_ent && ow_duell_knien))
++	if (n == ow_besiegt_ent || (n == ow_duell_ent && ow_duell_knien) || OWFR_Gemeint(n))
 +	{
 +		return true;
 +	}
@@ -14775,6 +14794,10 @@ index 0000000..535e509
 +	}
 +	const int n = ow_duell_ent;
 +	ow_duell_ent = -1;
++	if (r == 1 && e->inuse)
++	{
++		OWER_Besiegt(n, false); // v2.70
++	}
 +	if (r == 1 && e->inuse && ow_fix_of[n] >= 0)
 +	{
 +		OW_BossTriumph(e, e->health <= 0); // v2.67
@@ -15105,6 +15128,8 @@ index 0000000..535e509
 +#include "g_openworld_imperium.inc" // v2.69 Leben als Imperialer
 +#include "g_openworld_senat.inc" // v2.69 Die Senatsbuehne
 +#include "g_openworld_gesicht.inc" // Addon Gesichter der Macht
++#include "g_openworld_erholung.inc" // v2.70 Besiegte Leute des eigenen Sitzes kommen zurueck
++#include "g_openworld_front.inc" // v2.70 Schlachten und Frontkarte
 diff --git a/code/game/g_openworld_absturz.cpp b/code/game/g_openworld_absturz.cpp
 new file mode 100644
 index 0000000..15bc6e8
@@ -20759,10 +20784,10 @@ index 0000000..e0d9d5e
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..fb4c67f
+index 0000000..bd6e383
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,4768 @@
+@@ -0,0 +1,4789 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -20828,6 +20853,13 @@ index 0000000..fb4c67f
 +extern int OWIM_Check(const char* w); // v2.69 g_openworld_imperium.inc
 +extern void OWIM_Befehl(const char* w, const char* a, int npc);
 +extern const char* OWIM_DialogName(int ent);
++extern int OWFR_Check(const char* w); // v2.70 g_openworld_front.inc
++extern void OWFR_Befehl(const char* w, const char* a);
++extern const char* OWFR_DialogName(int ent);
++extern const char* OWER_DialogName(int ent); // v2.70 g_openworld_erholung.inc
++extern bool OWER_Figur(int ent);
++extern float OWFR_Dunkel();
++extern const char* OWFR_HalterVon(const char* karte);
 +extern int OWSN_Check(const char* w); // v2.69 g_openworld_senat.inc
 +extern void OWSN_Befehl(const char* w, const char* a);
 +extern const char* OWSN_DialogName(int ent);
@@ -21721,6 +21753,10 @@ index 0000000..fb4c67f
 +					{
 +						r = OWIM_Check(arg);
 +					}
++					else if (!Q_stricmp(what, "front"))
++					{
++						r = OWFR_Check(arg); // v2.70
++					}
 +					else if (!Q_stricmp(what, "senat"))
 +					{
 +						r = OWSN_Check(arg);
@@ -22008,6 +22044,10 @@ index 0000000..fb4c67f
 +			else if (!Q_stricmp(w1, "imperium"))
 +			{
 +				OWIM_Befehl(w2, w3, npc_num);
++			}
++			else if (!Q_stricmp(w1, "front"))
++			{
++				OWFR_Befehl(w2, w3); // v2.70
 +			}
 +			else if (!Q_stricmp(w1, "senat"))
 +			{
@@ -22887,6 +22927,12 @@ index 0000000..fb4c67f
 +		OWL_Beruhigen(tr.entityNum);   // v2.62b: a witness or prisoner of the running goal neither
 +		{
 +			// v2.43: a person of a world scene (arrest, robbery) has its own dialogue
++			const char* er = OWFR_DialogName(tr.entityNum); // v2.70: who led them kneels, who was beaten is back
++			er = er ? er : OWER_DialogName(tr.entityNum);
++			if (er && npc->health > 0)
++			{
++				return OW_DialogStartMit(tr.entityNum, er);
++			}
 +			const char* welt = OWW_DialogName(tr.entityNum);
 +			if (welt && npc->health > 0)
 +			{
@@ -31219,12 +31265,574 @@ index 0000000..59d66e0
 +{
 +	return owes_training >= 0 || owes_ruhe_bis > level.time;
 +}
+diff --git a/code/game/g_openworld_erholung.inc b/code/game/g_openworld_erholung.inc
+new file mode 100644
+index 0000000..5c9a4e6
+--- /dev/null
++++ b/code/game/g_openworld_erholung.inc
+@@ -0,0 +1,556 @@
++// ======================================================================
++// v2.70 ERHOLUNG (Joel, 24.12.2026: "er soll danach im bacta regenerieren und danach wieder zurueck zum hub, er soll nicht perma death
++// sein"). Included at the end of g_openworld.cpp. Texts and people: openworld/erholung.txt
++//
++// Whoever belongs to the player's own seat and is beaten (killed, or on his knees in a mission) does not stay dead: he floats in a bacta
++// tank of the seat for one day, then he stands at his place again and has something to say about the fight, once.
++// - the people of the file (KEY | name | models | faction | number of the silent scene that is 1 while he is away)
++// - everybody whom openworld/dienst.txt places at the seat, by himself
++// People whose death belongs to a story are not placed there any more, so nothing brings them back.
++// Saved: er_KEY = minute of the game when he is well, er_KEY_s = 2: he wants to talk about it. Console: ow_erholung
++// ======================================================================
++namespace
++{
++	constexpr int OWER_DAUER = 24 * 60, OWER_TANKS = 3;
++	struct ower_person_t
++	{
++		std::string key, name, typen, figur, wert;
++		int fraktion; // 0 = of the seat (dienst.txt)
++	};
++	std::vector<ower_person_t> ower_leute;
++	std::vector<std::pair<std::string, std::vector<std::string>>> ower_zeilen; // "danach KEY" / "imtank KEY" / "tank KARTE"
++	bool ower_da = false, ower_setzt = false;
++	int ower_naechst = 0, ower_gespraech = -1, ower_sag_um = 0;
++	std::string ower_sag;
++	struct
++	{
++		int wer, ent, tank, versuch;
++		vec3_t pos;
++		float yaw;
++	} ower_tank[OWER_TANKS];
++
++	void OWER_Laden()
++	{
++		if (ower_da)
++		{
++			return;
++		}
++		ower_da = true;
++		char* buf = nullptr;
++		const int len = gi.FS_ReadFile("openworld/erholung.txt", reinterpret_cast<void**>(&buf));
++		if (len > 0 && buf)
++		{
++			const std::string alles(buf, len);
++			gi.FS_FreeFile(buf);
++			for (const std::string& z : OWFU_Teile(alles, '\n'))
++			{
++				if (z.empty() || z[0] == '#')
++				{
++					continue;
++				}
++				std::vector<std::string> t = OWFU_Teile(z, '|');
++				for (std::string& s : t)
++				{
++					s = OWFU_Trim(s);
++				}
++				if (t.size() >= 5 && !Q_stricmpn(t[0].c_str(), "person ", 7))
++				{
++					t.resize(6);
++					ower_leute.push_back({ t[0].substr(7), t[1], t[2], t[5], t[4], atoi(t[3].c_str()) });
++				}
++				else if (t.size() >= 2)
++				{
++					const std::string kopf = t[0];
++					t.erase(t.begin());
++					ower_zeilen.push_back({ kopf, t });
++				}
++			}
++		}
++		OWDN_Laden();
++		for (const owdn_platz_t& p : owdn_plaetze)
++		{
++			bool da = false;
++			for (const ower_person_t& l : ower_leute)
++			{
++				da = da || l.key == p.fig;
++			}
++			if (!da)
++			{
++				ower_leute.push_back({ p.fig, p.name, p.typen, p.fig, "", 0 });
++			}
++		}
++		gi.Printf("[Erholung] %d Leute\n", static_cast<int>(ower_leute.size()));
++	}
++
++	int OWER_Zeit(const int i)
++	{
++		return OWS_GetWert(va("er_%s", ower_leute[i].key.c_str()));
++	}
++
++	bool OWER_Meiner(const int i) // he belongs to the side of the player
++	{
++		return !ower_leute[i].fraktion || ower_leute[i].fraktion == OW_Fraktion();
++	}
++
++	bool OWER_TypPasst(const int i, const char* typ)
++	{
++		if (!typ || !ower_leute[i].fraktion)
++		{
++			return false; // the people of a seat are ordinary types, only their place says who they are
++		}
++		for (const std::string& t : OWFU_Teile(ower_leute[i].typen, ','))
++		{
++			const std::string s = OWFU_Trim(t);
++			if (!s.empty() && !Q_stricmpn(typ, s.c_str(), static_cast<int>(s.size())))
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
++	// who of them is this figure? -1 = nobody
++	int OWER_Wer(const int ent)
++	{
++		OWER_Laden();
++		const gentity_t* e = &g_entities[ent];
++		if (ent < MAX_CLIENTS || !e->inuse || !e->client || OW_HoloIs(ent))
++		{
++			return -1;
++		}
++		const char* fig = ow_fix_of[ent] >= 0 ? ow_fix[ow_fix_of[ent]].name : "";
++		const bool hier = ow_fix_of[ent] >= 0 && ow_fix[ow_fix_of[ent]].quest < 0 && OWDN_SitzHier();
++		for (size_t i = 0; i < ower_leute.size(); i++)
++		{
++			const int k = static_cast<int>(i);
++			if (OWER_Meiner(k) && (OWER_TypPasst(k, e->NPC_type) || (hier && !ower_leute[i].figur.empty() && ower_leute[i].figur == fig)))
++			{
++				return k;
++			}
++		}
++		return -1;
++	}
++
++	void OWER_Beginn(const int i, const bool sagen)
++	{
++		const ower_person_t& l = ower_leute[i];
++		if (OWER_Zeit(i))
++		{
++			return;
++		}
++		OWS_PutWert(va("er_%s", l.key.c_str()), OWU_Gesamt() + OWER_DAUER);
++		OWS_PutWert(va("er_%s_s", l.key.c_str()), 1);
++		if (!l.wert.empty())
++		{
++			OWS_PutWert(l.wert.c_str(), 1);
++		}
++		if (sagen)
++		{
++			ower_sag = va("^3KRANKENSTATION:^7 %s wurde geborgen und lebt. Ein Tag im Bacta, dann steht %s wieder am alten Platz.", l.name.c_str(),
++				strstr(l.name.c_str(), "Schwester") || strstr(l.name.c_str(), "Supervisorin") || strstr(l.name.c_str(), "Schreibkraft") || strstr(l.name.c_str(), "izierin") ? "sie" : "er");
++			ower_sag_um = level.time + 7000;
++		}
++		gi.Printf("[Erholung] %s bis Minute %d\n", l.key.c_str(), OWU_Gesamt() + OWER_DAUER);
++	}
++
++	void OWER_TankWeg(const int t)
++	{
++		for (int* n : { &ower_tank[t].ent, &ower_tank[t].tank })
++		{
++			if (*n >= MAX_CLIENTS && g_entities[*n].inuse)
++			{
++				G_FreeEntity(&g_entities[*n]);
++			}
++			*n = 0;
++		}
++		ower_tank[t].wer = -1;
++	}
++
++	const char* OWER_Zeile(const char* wort, const std::string& key)
++	{
++		static char t[420];
++		for (const char* k : { key.c_str(), "-" }) // his own words first
++		{
++			const std::string kopf = va("%s %s", wort, k);
++			std::vector<const std::string*> w;
++			for (const auto& z : ower_zeilen)
++			{
++				if (z.first == kopf)
++				{
++					w.push_back(&z.second[0]);
++				}
++			}
++			if (!w.empty())
++			{
++				Q_strncpyz(t, w[Q_irand(0, static_cast<int>(w.size()) - 1)]->c_str(), sizeof t);
++				return t;
++			}
++		}
++		return "";
++	}
++
++	// a place of the file, else one with a wall behind it and room in front, not in the way
++	bool OWER_Platz(const int t, const gentity_t* pl)
++	{
++		int nr = 0;
++		const std::string kopf = va("tank %s", level.mapname);
++		for (const auto& z : ower_zeilen)
++		{
++			if (!Q_stricmp(z.first.c_str(), kopf.c_str()) && nr++ == t)
++			{
++				return sscanf(z.second[0].c_str(), "%f %f %f %f", &ower_tank[t].pos[0], &ower_tank[t].pos[1], &ower_tank[t].pos[2], &ower_tank[t].yaw) == 4;
++			}
++		}
++		float bw = -1.0f;
++		for (int v = 0; v < 260 && ow_num_spots > 0; v++)
++		{
++			const int si = Q_irand(0, ow_num_spots - 1);
++			const float d = Distance(ow_spots[si], pl->currentOrigin);
++			if (d < 200.0f || d > 2200.0f || !OW_SpotFits(ow_spots[si]) || OW_SpotGuete(si) <= 0 || OW_PlayerCanSee(pl, ow_spots[si]))
++			{
++				continue;
++			}
++			bool belegt = false;
++			for (int i = 0; i < ow_num_fix && !belegt; i++)
++			{
++				belegt = Distance(ow_fix[i].pos, ow_spots[si]) < 150.0f;
++			}
++			for (int i = 0; i < OWER_TANKS && !belegt; i++)
++			{
++				belegt = i != t && ower_tank[i].ent > 0 && Distance(ower_tank[i].pos, ow_spots[si]) < 170.0f;
++			}
++			if (belegt)
++			{
++				continue;
++			}
++			for (int k = 0; k < 4; k++)
++			{
++				const float yaw = 90.0f * k;
++				const float vor = OWBK_Platz(ow_spots[si], yaw, 230.0f), hinter = OWBK_Platz(ow_spots[si], yaw + 180.0f, 90.0f);
++				const float w = vor - hinter * 2.0f - ow_spot_open[si] * 8.0f - d * 0.05f + 300.0f;
++				if (vor > 110.0f && hinter < 60.0f && w > bw)
++				{
++					bw = w;
++					VectorCopy(ow_spots[si], ower_tank[t].pos);
++					ower_tank[t].yaw = yaw;
++				}
++			}
++		}
++		return bw > 0.0f;
++	}
++
++	void OWER_TankAn(const int t, const int wer, const gentity_t* pl)
++	{
++		if (!OWER_Platz(t, pl) || Distance(ower_tank[t].pos, pl->currentOrigin) < 90.0f)
++		{
++			return;
++		}
++		std::string typen = ower_leute[wer].typen;
++		for (char& c : typen)
++		{
++			c = c == ',' ? '|' : c;
++		}
++		ower_setzt = true;
++		gentity_t* e = OWRL_Figur(va("%s%s", typen.c_str(), ower_leute[wer].fraktion == 6 ? "|inquisitor" : ""), ower_leute[wer].name.c_str(), ower_tank[t].pos, ower_tank[t].yaw);
++		ower_setzt = false;
++		if (!e)
++		{
++			return;
++		}
++		const int n = e->s.number;
++		ow_kadett[n] = true;
++		OW_SetTeam(e, TEAM_NEUTRAL, true);
++		e->flags |= FL_GODMODE | FL_NOTARGET | FL_UNDYING;
++		e->svFlags |= SVF_ICARUS_FREEZE;
++		ower_tank[t].wer = wer;
++		ower_tank[t].ent = n;
++		ower_tank[t].tank = OWBK_TankSetzen(ower_tank[t].pos, ower_tank[t].yaw);
++		ower_tank[t].pos[2] += ower_tank[t].tank ? 14.0f : 0.0f;
++		gi.Printf("[Erholung] %s im Tank %s\n", ower_leute[wer].key.c_str(), vtos(ower_tank[t].pos));
++	}
++}
++
++bool OWER_Krank(const char* figur) // OW_FixThink: his place stays empty
++{
++	if (!figur || !figur[0] || !OWDN_SitzHier())
++	{
++		return false;
++	}
++	OWER_Laden();
++	for (size_t i = 0; i < ower_leute.size(); i++)
++	{
++		if (ower_leute[i].figur == figur)
++		{
++			return OWER_Meiner(static_cast<int>(i)) && OWER_Zeit(static_cast<int>(i)) > 0;
++		}
++	}
++	return false;
++}
++
++bool OWER_KrankTyp(const char* typ) // OWN_Erlaubt: not in the crowd either
++{
++	if (ower_setzt)
++	{
++		return false;
++	}
++	OWER_Laden();
++	for (size_t i = 0; i < ower_leute.size(); i++)
++	{
++		if (OWER_TypPasst(static_cast<int>(i), typ) && OWER_Meiner(static_cast<int>(i)) && OWER_Zeit(static_cast<int>(i)) > 0)
++		{
++			return true;
++		}
++	}
++	return false;
++}
++
++// somebody fell (tot) or went on his knees
++void OWER_Besiegt(const int ent, const bool tot)
++{
++	if (OWUE_Uebt(ent))
++	{
++		return;
++	}
++	const int i = OWER_Wer(ent);
++	if (i >= 0 && (tot || !OWDN_SitzHier())) // on his knees at home he is still there: the talk decides
++	{
++		OWER_Beginn(i, true);
++	}
++}
++
++void OWER_MapInit()
++{
++	OWER_Laden();
++	ower_naechst = level.time + 2500;
++	ower_gespraech = -1;
++	for (auto& t : ower_tank)
++	{
++		t.wer = -1;
++		t.ent = t.tank = t.versuch = 0;
++	}
++	if (OW_Fraktion() == 6)
++	{
++		// games from before v2.70: who was dead for good lies in the tank now. Ilum counts once.
++		const int w = OWS_GetWert("schueler2_wahl");
++		const bool ilum = (w == 1 || w == 2) && !OWS_GetWert("er_ilum");
++		for (size_t i = 0; i < ower_leute.size(); i++)
++		{
++			const ower_person_t& l = ower_leute[i];
++			if (l.fraktion == 6 && !l.wert.empty() && !OWER_Zeit(static_cast<int>(i)) && (OWS_GetWert(l.wert.c_str()) == 1 || (ilum && l.wert == "inqtot_8")))
++			{
++				OWER_Beginn(static_cast<int>(i), false);
++			}
++		}
++		if (w == 1 || w == 2)
++		{
++			OWS_PutWert("er_ilum", 1);
++		}
++	}
++	for (size_t i = 0; i < ower_leute.size(); i++) // before the silent scenes are set: he is well again
++	{
++		const int z = OWER_Zeit(static_cast<int>(i));
++		if (z > 0 && OWU_Gesamt() >= z)
++		{
++			OWS_PutWert(va("er_%s", ower_leute[i].key.c_str()), 0);
++			OWS_PutWert(va("er_%s_s", ower_leute[i].key.c_str()), 2);
++			if (!ower_leute[i].wert.empty())
++			{
++				OWS_PutWert(ower_leute[i].wert.c_str(), 0);
++			}
++		}
++	}
++}
++
++void OWER_Frame(gentity_t* pl)
++{
++	for (const auto& t : ower_tank)
++	{
++		gentity_t* e = t.ent ? &g_entities[t.ent] : nullptr;
++		if (!e || !e->inuse || !e->client)
++		{
++			continue;
++		}
++		vec3_t p;
++		VectorCopy(t.pos, p);
++		p[2] += t.tank ? 3.0f * sinf(level.time * 0.0016f) : 0.0f;
++		G_SetOrigin(e, p);
++		VectorCopy(p, e->client->ps.origin);
++		VectorClear(e->client->ps.velocity);
++		const int anim = PM_HasAnimation(e, BOTH_FLOAT1) ? BOTH_FLOAT1 : BOTH_STAND1;
++		if (e->client->ps.legsAnim != anim || e->client->ps.legsAnimTimer < 500)
++		{
++			NPC_SetAnim(e, SETANIM_BOTH, anim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD, 0);
++			e->client->ps.legsAnimTimer = e->client->ps.torsoAnimTimer = 60000;
++		}
++		gi.linkentity(e);
++	}
++	if (level.time < ower_naechst || !pl->client || in_camera)
++	{
++		return;
++	}
++	ower_naechst = level.time + 1000;
++	if (!ower_sag.empty() && level.time > ower_sag_um && !OW_DialogOffen() && !OWZ_Laeuft())
++	{
++		OW_Holonetz(ower_sag.c_str());
++		ower_sag.clear();
++	}
++	if (!OWDN_SitzHier() || OWL_AutorHier() || ow_num_spots <= 0)
++	{
++		return;
++	}
++	for (int t = 0; t < OWER_TANKS; t++)
++	{
++		if (ower_tank[t].wer >= 0)
++		{
++			const int z = OWER_Zeit(ower_tank[t].wer);
++			if ((!z || OWU_Gesamt() >= z) && !OW_DialogOffen() && !OW_PlayerCanSee(pl, ower_tank[t].pos))
++			{
++				const ower_person_t& l = ower_leute[ower_tank[t].wer];
++				OWS_PutWert(va("er_%s", l.key.c_str()), 0);
++				OWS_PutWert(va("er_%s_s", l.key.c_str()), 2);
++				if (!l.wert.empty())
++				{
++					OWS_PutWert(l.wert.c_str(), 0); // the silent scene has him again at the next arrival
++				}
++				OWER_TankWeg(t);
++			}
++			continue;
++		}
++		if (ower_tank[t].versuch >= 12)
++		{
++			continue;
++		}
++		for (size_t i = 0; i < ower_leute.size(); i++)
++		{
++			const int k = static_cast<int>(i);
++			bool drin = !OWER_Meiner(k) || OWER_Zeit(k) <= OWU_Gesamt();
++			if (!ower_leute[i].fraktion && !drin) // of a seat: only at his own
++			{
++				drin = true;
++				for (const owdn_platz_t& p : owdn_plaetze)
++				{
++					drin = drin && !(p.fig == ower_leute[i].figur && p.sitz == OWDN_SitzHier()->key);
++				}
++			}
++			for (const auto& o : ower_tank)
++			{
++				drin = drin || o.wer == k;
++			}
++			for (int n = MAX_CLIENTS; n < globals.num_entities && !drin; n++) // the body still lies here, or he still kneels
++			{
++				drin = g_entities[n].inuse && g_entities[n].client && g_entities[n].NPC && OWER_Wer(n) == k;
++			}
++			if (!drin)
++			{
++				ower_tank[t].versuch++;
++				OWER_TankAn(t, k, pl);
++				break;
++			}
++		}
++	}
++}
++
++const char* OWER_DialogName(const int ent)
++{
++	for (const auto& t : ower_tank)
++	{
++		if (t.ent && t.ent == ent)
++		{
++			ower_gespraech = t.wer;
++			return "er_tank";
++		}
++	}
++	if (!OWDN_SitzHier())
++	{
++		return nullptr;
++	}
++	const int i = OWER_Wer(ent);
++	if (i >= 0 && !OWER_Zeit(i) && OWS_GetWert(va("er_%s_s", ower_leute[i].key.c_str())) == 2)
++	{
++		ower_gespraech = i;
++		OWS_PutWert(va("er_%s_s", ower_leute[i].key.c_str()), 0);
++		return "er_danach";
++	}
++	return nullptr;
++}
++
++bool OWER_Figur(const int ent) // OW_HoloKeepOpen
++{
++	for (const auto& t : ower_tank)
++	{
++		if (t.ent && t.ent == ent)
++		{
++			return true;
++		}
++	}
++	return false;
++}
++
++const char* OWER_Platzhalter(const char* p, int* l)
++{
++	static char t[420];
++	*l = 0;
++	if (Q_stricmpn(p, "$erholung", 9) || ower_gespraech < 0)
++	{
++		return nullptr;
++	}
++	if (!Q_stricmpn(p, "$erholungrest", 13))
++	{
++		*l = 13;
++		const int m = Q_max(0, OWER_Zeit(ower_gespraech) - OWU_Gesamt());
++		return m >= 60 ? va("%d Stunden", (m + 59) / 60) : "nicht mehr lange";
++	}
++	if (!Q_stricmpn(p, "$erholungtank", 13))
++	{
++		*l = 13;
++		Q_strncpyz(t, OWER_Zeile("imtank", ower_leute[ower_gespraech].key), sizeof t);
++		return t;
++	}
++	if (!Q_stricmpn(p, "$erholungname", 13))
++	{
++		*l = 13;
++		return ower_leute[ower_gespraech].name.c_str();
++	}
++	*l = 9;
++	Q_strncpyz(t, OWER_Zeile("danach", ower_leute[ower_gespraech].key), sizeof t);
++	return t;
++}
++
++bool OWER_Konsole(const char* cmd)
++{
++	if (Q_stricmp(cmd, "ow_erholung"))
++	{
++		return false;
++	}
++	OWER_Laden();
++	const std::string k = gi.argc() > 1 ? gi.argv(1) : "";
++	for (size_t i = 0; i < ower_leute.size(); i++)
++	{
++		const int n = static_cast<int>(i);
++		if (k == ower_leute[i].key)
++		{
++			OWER_Beginn(n, true);
++		}
++		else if (k == "gesund" && OWER_Zeit(n))
++		{
++			OWS_PutWert(va("er_%s", ower_leute[i].key.c_str()), 1);
++		}
++		if (OWER_Zeit(n) || OWS_GetWert(va("er_%s_s", ower_leute[i].key.c_str())))
++		{
++			gi.Printf("[Erholung] %s bis %d (jetzt %d), s %d\n", ower_leute[i].key.c_str(), OWER_Zeit(n), OWU_Gesamt(), OWS_GetWert(va("er_%s_s", ower_leute[i].key.c_str())));
++		}
++	}
++	for (const auto& t : ower_tank)
++	{
++		if (t.ent && k == "hin")
++		{
++			vec3_t vor, ang = { 0, t.yaw, 0 }, o;
++			AngleVectors(ang, vor, nullptr, nullptr);
++			VectorMA(t.pos, 130.0f, vor, o);
++			ang[YAW] += 180.0f;
++			TeleportPlayer(&g_entities[0], o, ang);
++			break;
++		}
++	}
++	return true;
++}
 diff --git a/code/game/g_openworld_festung.inc b/code/game/g_openworld_festung.inc
 new file mode 100644
-index 0000000..d8eb61f
+index 0000000..3d09604
 --- /dev/null
 +++ b/code/game/g_openworld_festung.inc
-@@ -0,0 +1,495 @@
+@@ -0,0 +1,491 @@
 +// ======================================================================
 +// v2.60 FESTUNG DER INQUISITOREN (map wbsc, moon Nur) = home of the Inquisitorius (Joel 22.12.2026: "jede mission returned zu
 +// dieser hub innerhalb der inquisitor faction", "das feel soll richtig sein, nicht nerven").
@@ -31489,10 +32097,6 @@ index 0000000..d8eb61f
 +		owi_phase = 1;
 +		gi.cvar_set("ow_landung_jetzt", "0"); // the shuttle stands outside already
 +	}
-+	if (const int wahl = OWS_GetWert("schueler2_wahl"); wahl == 1 || wahl == 2)
-+	{
-+		OWS_PutWert("inqtot_8", 1); // v2.70: he fell on Ilum, he cannot stand in the hall again
-+	}
 +	OW_EigeneRufHeilen();
 +	const int inq = OWQ_WertVon("rm_inq1");
 +	const int zeit = inq > 0 && inq < 100 ? 2 : OW_EraBit(); // that mission plays after Order 66
@@ -31722,7 +32326,7 @@ index 0000000..d8eb61f
 +}
 diff --git a/code/game/g_openworld_film.inc b/code/game/g_openworld_film.inc
 new file mode 100644
-index 0000000..2550d56
+index 0000000..811db8f
 --- /dev/null
 +++ b/code/game/g_openworld_film.inc
 @@ -0,0 +1,675 @@
@@ -32209,7 +32813,7 @@ index 0000000..2550d56
 +		if (owf_wisch == 2)
 +		{
 +			CG_FillRect(0, 0, 640, 480, schwarz);
-+			if (cg.time - owf_wisch_start > 10000)
++			if (cg.time - owf_wisch_start > (OWZ_Laeuft() ? 40000 : 10000)) // v2.70: a scene may stay dark on purpose
 +			{
 +				owf_wisch = 3; // a scene that never opened again: open it (never stuck in black)
 +				owf_wisch_ms = 800;
@@ -32400,6 +33004,1540 @@ index 0000000..2550d56
 +		CG_FillRect(320 - w / 2 - 10, 18, w + 20, 30, box);
 +		cgi_R_Font_DrawString(320 - w / 2, 20, t, farbe, fnt, -1, 0.8f);
 +	}
++}
+diff --git a/code/game/g_openworld_front.inc b/code/game/g_openworld_front.inc
+new file mode 100644
+index 0000000..066bb55
+--- /dev/null
++++ b/code/game/g_openworld_front.inc
+@@ -0,0 +1,1528 @@
++// ======================================================================
++// v2.70 SCHLACHTEN UND FRONTKARTE. Included at the end of g_openworld.cpp. Texts and worlds: openworld/front.txt
++//
++// - FRONT: eight worlds have an owner, one for the Clone Wars, one for the time of the Empire. Every side sees the same map, only the
++//   player moves it. Nothing runs against him while he is away: "bedroht" is an offer, the owner never changes on its own.
++// - SCHLACHT: three sections on the map's own walk net: approach, breach, core. Attack: from where he stands to the far end.
++//   Defence: the line lies far ahead and falls back to him. At most 12 fighters with him, reinforcements come out of sight.
++// - In every section the room changes the task: dunkel (the light goes, flares show the way), tor (a gate has to be blown and jams),
++//   beschuss (the open ground is shelled, the light on the floor warns), umweg (the way is buried, another place counts).
++// - The one who leads them goes down on his knees at the end. What happens to him stays in the world.
++// - A won space battle takes reinforcements away from the next enemy (wert front_luft). A won world changes its troops, prices, news.
++// Saved numbers: front_WELT_k / front_WELT_i (owner 1 Republik/Imperium, 2 Separatisten/Rebellen, 0 = as in the file), gf_* (running).
++// Dialogue: "front WORT [N]", "braucht front WORT", $front... Console: ow_front
++// ======================================================================
++
++extern int OWQ_WertVon(const char* quest);
++
++namespace
++{
++	struct owfr_welt_t
++	{
++		std::string key, name, karte, satz;
++		int von[2];      // owner at the beginning, per time (0 = not on the list: a battle of a mission)
++		std::string raum[3];
++		std::string quest; // battle of a mission: starts when the quest stands at "ab", then it goes to "zu"
++		int ab, zu, art;
++	};
++	struct owfr_zeile_t // WORT EINS ZWEI | a | b | c
++	{
++		std::string wort, eins, zwei;
++		std::vector<std::string> t;
++	};
++	std::vector<owfr_welt_t> owfr_welten;
++	std::vector<owfr_zeile_t> owfr_zeilen;
++	bool owfr_da = false;
++	int owfr_wahl = 0; // the world whose page is open
++
++	enum { GF_AUS, GF_WARTET, GF_WEG, GF_KAMPF, GF_PAUSE, GF_KNIET, GF_ENDE };
++	constexpr int GF_FEINDE = 6, GF_FREUNDE = 5;
++
++	struct
++	{
++		int phase;           // GF_*
++		int welt, art;       // art 1 attack, 2 defence
++		int seite, zeit;     // side of the player 1/2, time 0 Clone Wars, 1 Empire
++		int teil;            // 0..2 section
++		int um, seit;
++		int ziel[3];         // spots
++		bool gebaut;
++		int feind[GF_FEINDE], freund[GF_FREUNDE];
++		int nachschub, nach_um, freund_rest, freund_um, wellen;
++		std::string raum;    // what the room does now
++		int raum_um, objekt, gelegt, klemmt; // gate: seconds of work, end of the jam
++		int fackel[6];
++		int schlag[3], schlag_um[3];
++		vec3_t schlag_ort[3];
++		int fuehrer;
++		bool fuehrer_gesagt, fuehrer_tot, linie_gefallen;
++		int linie_seit;
++		int toter;           // enemies that fell
++		int naechst;
++	} gf;
++
++	std::string owfr_trim(const std::string& s) { return OWFU_Trim(s); }
++
++	void OWFR_Laden()
++	{
++		if (owfr_da)
++		{
++			return;
++		}
++		owfr_da = true;
++		char* buf = nullptr;
++		const int len = gi.FS_ReadFile("openworld/front.txt", reinterpret_cast<void**>(&buf));
++		if (len <= 0 || !buf)
++		{
++			gi.Printf(S_COLOR_YELLOW "[Front] openworld/front.txt fehlt\n");
++			return;
++		}
++		const std::string alles(buf, len);
++		gi.FS_FreeFile(buf);
++		for (const std::string& z : OWFU_Teile(alles, '\n'))
++		{
++			if (z.empty() || z[0] == '#')
++			{
++				continue;
++			}
++			std::vector<std::string> t = OWFU_Teile(z, '|');
++			for (std::string& s : t)
++			{
++				s = owfr_trim(s);
++			}
++			char w[3][48] = {};
++			sscanf(t[0].c_str(), "%47s %47s %47s", w[0], w[1], w[2]);
++			t.erase(t.begin());
++			t.resize(6);
++			if (!Q_stricmp(w[0], "welt"))
++			{
++				// welt KEY | Name | KARTE | OWNER_K OWNER_I | ROOM ROOM ROOM | sentence | quest NAME AB ZU ART
++				owfr_welt_t n;
++				n.key = w[1];
++				n.name = t[0];
++				n.karte = t[1];
++				n.von[0] = n.von[1] = 0;
++				sscanf(t[2].c_str(), "%d %d", &n.von[0], &n.von[1]);
++				char r[3][24] = {};
++				sscanf(t[3].c_str(), "%23s %23s %23s", r[0], r[1], r[2]);
++				for (int i = 0; i < 3; i++)
++				{
++					n.raum[i] = r[i];
++				}
++				n.satz = t[4];
++				char q[48] = {};
++				n.ab = n.zu = 0;
++				n.art = 1;
++				if (sscanf(t[5].c_str(), "quest %47s %d %d %d", q, &n.ab, &n.zu, &n.art) >= 3)
++				{
++					n.quest = q;
++				}
++				owfr_welten.push_back(n);
++				continue;
++			}
++			for (int i = 0; i < (!Q_stricmp(w[0], "truppe") ? 2 : !Q_stricmp(w[0], "fuehrer") ? 1 : 0); i++) // lists of types
++			{
++				for (char& c : t[i])
++				{
++					c = c == ',' ? '|' : c;
++				}
++			}
++			owfr_zeilen.push_back({ w[0], w[1], w[2], t });
++		}
++		gi.Printf("[Front] %d Welten, %d Zeilen\n", static_cast<int>(owfr_welten.size()), static_cast<int>(owfr_zeilen.size()));
++	}
++
++	// a random line. eins/zwei: "" = any wanted, "-" in the file = fits always. A field "?..." is its condition
++	const owfr_zeile_t* OWFR_Zeile(const char* wort, const char* eins, const char* zwei = "")
++	{
++		OWFR_Laden();
++		const owfr_zeile_t* w = nullptr;
++		int n = 0, gut = -1;
++		for (const owfr_zeile_t& z : owfr_zeilen)
++		{
++			if (z.wort != wort || (eins[0] && z.eins != "-" && z.eins != eins) || (zwei[0] && z.zwei != "-" && z.zwei != "" && z.zwei != zwei))
++			{
++				continue;
++			}
++			const int g = (eins[0] && z.eins == eins ? 2 : 0) + (zwei[0] && z.zwei == zwei ? 1 : 0); // the exact one wins
++			if (g < gut)
++			{
++				continue;
++			}
++			n = g > gut ? 1 : n + 1;
++			gut = g;
++			if (Q_irand(1, n) == 1)
++			{
++				w = &z;
++			}
++		}
++		return w;
++	}
++
++	int OWFR_Zeit()
++	{
++		return !ow_aera || ow_aera->integer == 1 ? 0 : 1;
++	}
++
++	// 1 Republik/Imperium, 2 Separatisten/Rebellen, 0 he fights for money
++	int OWFR_Meine()
++	{
++		const int f = OW_Fraktion();
++		if (OWFR_Zeit() == 0)
++		{
++			return f == 1 || f == 3 || f == 4 || OW_KlasseKlon() ? 1 : f == 7 || f == 5 ? 2 : 0;
++		}
++		return f == 1 || f == 5 || f == 6 ? 1 : f == 2 || f == 3 || f == 4 ? 2 : 0;
++	}
++
++	const char* OWFR_SeiteName(const int s, const int zeit = OWFR_Zeit())
++	{
++		static const char* n[2][3] = { { "niemand", "Republik", "Separatisten" }, { "niemand", "Imperium", "Rebellen" } };
++		return n[zeit][s < 0 || s > 2 ? 0 : s];
++	}
++
++	const char* OWFR_SeiteFarbe(const int s)
++	{
++		return s == 1 ? OWFR_Zeit() ? "^5" : "^4" : OWFR_Zeit() ? "^3" : "^1";
++	}
++
++	std::string OWFR_SeiteKurz(const int s, const int zeit)
++	{
++		return std::string(s == 1 ? "1" : "2") + (zeit ? "i" : "k");
++	}
++
++	int OWFR_Besitzer(const owfr_welt_t& w)
++	{
++		const int v = OWS_GetWert(va("front_%s_%c", w.key.c_str(), OWFR_Zeit() ? 'i' : 'k'));
++		return v == 1 || v == 2 ? v : w.von[OWFR_Zeit()];
++	}
++
++	bool OWFR_KarteDa(const owfr_welt_t& w)
++	{
++		return OWDN_KarteDa(w.karte.c_str());
++	}
++
++	std::vector<int> OWFR_Liste() // the worlds of the map, in order
++	{
++		OWFR_Laden();
++		std::vector<int> l;
++		for (size_t i = 0; i < owfr_welten.size(); i++)
++		{
++			if (owfr_welten[i].von[OWFR_Zeit()] && OWFR_KarteDa(owfr_welten[i]))
++			{
++				l.push_back(static_cast<int>(i));
++			}
++		}
++		return l;
++	}
++
++	// one of each side's worlds is under threat today: only an offer
++	bool OWFR_Bedroht(const int welt)
++	{
++		const std::vector<int> l = OWFR_Liste();
++		const int b = OWFR_Besitzer(owfr_welten[welt]);
++		std::vector<int> d;
++		for (const int i : l)
++		{
++			if (OWFR_Besitzer(owfr_welten[i]) == b)
++			{
++				d.push_back(i);
++			}
++		}
++		return !d.empty() && d[OWFU_Tag() % d.size()] == welt;
++	}
++
++	void OWFR_Sagen(const char* wann, const char* welt = "")
++	{
++		const std::string s = OWFR_SeiteKurz(gf.seite, gf.zeit);
++		// "sag WANN SIDE | who | text": the battle of a mission has its own lines ("sag WANN@KEY ...")
++		const owfr_zeile_t* z = gf.welt >= 0 ? OWFR_Zeile("sag", va("%s@%s", wann, owfr_welten[gf.welt].key.c_str())) : nullptr;
++		if (!z || z->eins == "-")
++		{
++			z = OWFR_Zeile("sag", wann, s.c_str());
++		}
++		(void)welt;
++		if (z && z->eins != "-")
++		{
++			OW_Holonetz(va("^3%s:^7 %s", z->t[0].c_str(), z->t[1].c_str()));
++		}
++	}
++
++	const char* OWFR_Truppe(const int seite, const int feld) // 0 soldiers, 1 with the leader
++	{
++		const owfr_zeile_t* z = OWFR_Zeile("truppe", OWFR_SeiteKurz(seite, gf.zeit).c_str());
++		return z ? z->t[feld].c_str() : "stormtrooper";
++	}
++
++	// ------------------------------------------------------------------ the field
++	bool OWFR_Lebt(const int n)
++	{
++		return n >= MAX_CLIENTS && n < MAX_GENTITIES && g_entities[n].inuse && g_entities[n].client && g_entities[n].NPC && g_entities[n].health > 0 && OW_IsOurs(&g_entities[n]);
++	}
++
++	int OWFR_Zahl(const int* l, const int max)
++	{
++		int n = 0;
++		for (int i = 0; i < max; i++)
++		{
++			n += OWFR_Lebt(l[i]) ? 1 : 0;
++		}
++		return n;
++	}
++
++	bool OWFR_Bauen(const gentity_t* pl)
++	{
++		const int a = OW_NearestSpot(pl->currentOrigin);
++		if (a < 0 || ow_num_spots < 20)
++		{
++			return false;
++		}
++		static short q[OW_MAX_SPOTS];
++		memset(owl_adist, 0xff, sizeof owl_adist);
++		memset(owl_par, 0xff, sizeof owl_par);
++		int kopf = 0, ende = 0, maxd = 0;
++		owl_adist[a] = 0;
++		q[ende++] = static_cast<short>(a);
++		while (kopf < ende)
++		{
++			const int c = q[kopf++];
++			for (int d = 0; d < 8; d++)
++			{
++				const int nb = ow_nb[c][d];
++				if (nb >= 0 && owl_adist[nb] < 0)
++				{
++					owl_adist[nb] = static_cast<short>(owl_adist[c] + 1);
++					owl_par[nb] = static_cast<short>(c);
++					maxd = Q_max(maxd, static_cast<int>(owl_adist[nb]));
++					q[ende++] = static_cast<short>(nb);
++				}
++			}
++		}
++		const int weit = Q_min(maxd, 58);
++		if (weit < 6)
++		{
++			return false;
++		}
++		int best = -1, bw = -1;
++		for (int i = 0; i < ow_num_spots; i++)
++		{
++			if (owl_adist[i] < weit * 3 / 4 || owl_adist[i] > weit || !OW_SpotFits(ow_spots[i]) || OW_SpotGuete(i) <= 0)
++			{
++				continue;
++			}
++			const int w = ow_spot_open[i] * 6 + Q_irand(0, 14);
++			if (w > bw)
++			{
++				bw = w;
++				best = i;
++			}
++		}
++		if (best < 0)
++		{
++			return false;
++		}
++		int weg[96], len = 0;
++		for (int c = best; c >= 0 && len < 96; c = owl_par[c])
++		{
++			weg[len++] = c;
++		}
++		// the roomiest place around each third of the way
++		auto drittel = [&](const int schritt)
++		{
++			int s = -1, sw = -1;
++			for (int k = 0; k < len; k++)
++			{
++				const int si = weg[k], ab = abs(owl_adist[si] - schritt);
++				const int w = ow_spot_open[si] * 3 - ab * 2;
++				if (ab <= Q_max(2, len / 9) && w > sw && OW_SpotGuete(si) > 0)
++				{
++					sw = w;
++					s = si;
++				}
++			}
++			return s >= 0 ? s : weg[Q_max(0, Q_min(len - 1, len - 1 - schritt))];
++		};
++		const int l = owl_adist[best];
++		if (gf.art == 1)
++		{
++			gf.ziel[0] = drittel(l / 3);
++			gf.ziel[1] = drittel(l * 2 / 3);
++			gf.ziel[2] = best;
++		}
++		else
++		{
++			gf.ziel[0] = drittel(l * 2 / 3);
++			gf.ziel[1] = drittel(l * 2 / 5);
++			gf.ziel[2] = drittel(Q_max(2, l / 8));
++		}
++		gf.gebaut = true;
++		gi.Printf("[Front] Schlacht: %d Schritte, Abschnitte %s / %s / %s\n", l, vtos(ow_spots[gf.ziel[0]]), vtos(ow_spots[gf.ziel[1]]), vtos(ow_spots[gf.ziel[2]]));
++		return true;
++	}
++
++	const float* OWFR_Ort()
++	{
++		return ow_spots[gf.ziel[gf.teil]];
++	}
++
++	int OWFR_Frei(int* l, const int max)
++	{
++		for (int i = 0; i < max; i++)
++		{
++			if (!OWFR_Lebt(l[i]))
++			{
++				return i;
++			}
++		}
++		return -1;
++	}
++
++	void OWFR_ZumFeind(gentity_t* e, gentity_t* gegner)
++	{
++		const int n = e->s.number;
++		ow_kadett[n] = true; // the crowd's own rules leave him alone
++		ow_event_npc[n] = 0;
++		e->NPC->scriptFlags |= SCF_LOOK_FOR_ENEMIES | SCF_CHASE_ENEMIES;
++		e->NPC->scriptFlags &= ~SCF_WALKING;
++		OW_MakeHostile(n);
++		OW_SetTeam(e, TEAM_ENEMY, true);
++		if (gegner)
++		{
++			G_SetEnemy(e, gegner);
++		}
++	}
++
++	// n of them stand at their place already (jagt = false) or come from behind it, out of sight
++	int OWFR_Feinde(const gentity_t* pl, const char* typen, int n, const bool jagt)
++	{
++		int kam = 0;
++		vec3_t ort;
++		VectorCopy(OWFR_Ort(), ort);
++		if (jagt)
++		{
++			const int mitte = owl_adist[gf.ziel[gf.teil]];
++			int best = -1, bw = 9999;
++			for (int v = 0; v < 400; v++)
++			{
++				const int si = Q_irand(0, ow_num_spots - 1);
++				const float d = Distance(ow_spots[si], pl->currentOrigin);
++				if (owl_adist[si] < mitte + 2 || owl_adist[si] > mitte + 16 || d < 500.0f || d > 2600.0f || !OW_SpotFits(ow_spots[si]) ||
++					OW_SpotGuete(si) <= 0 || OW_PlayerCanSee(pl, ow_spots[si]))
++				{
++					continue;
++				}
++				const int w = abs(owl_adist[si] - mitte - 6) * 10 - ow_spot_open[si] * 4;
++				if (w < bw)
++				{
++					bw = w;
++					best = si;
++				}
++			}
++			if (best < 0 && !OW_FlowSpot(pl, 4, 22, 0, ort)) // the far end: any place he does not see
++			{
++				return 0;
++			}
++			if (best >= 0)
++			{
++				VectorCopy(ow_spots[best], ort);
++			}
++		}
++		vec3_t dir;
++		VectorSubtract(pl->currentOrigin, ort, dir);
++		for (int i = 0; i < n; i++)
++		{
++			const int f = OWFR_Frei(gf.feind, GF_FEINDE);
++			if (f < 0)
++			{
++				break;
++			}
++			gentity_t* e = OWL_SpawnOne(typen, Q_irand(0, 7), OW_GEGNER, "keine", ort, vectoyaw(dir), true);
++			if (!e)
++			{
++				continue;
++			}
++			gf.feind[f] = e->s.number;
++			gentity_t* gegner = const_cast<gentity_t*>(pl);
++			const int fr = gf.freund[Q_irand(0, GF_FREUNDE - 1)];
++			if (OWFR_Lebt(fr) && Q_irand(0, 1))
++			{
++				gegner = &g_entities[fr]; // not all of them go for him
++			}
++			OWFR_ZumFeind(e, jagt ? gegner : nullptr);
++			kam++;
++		}
++		return kam;
++	}
++
++	void OWFR_Freunde(gentity_t* pl, int n)
++	{
++		// his own squad and crew count, too many cannot move in a corridor
++		int da = 0;
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			da += OWFR_Lebt(i) && g_entities[i].client->leader == pl ? 1 : 0;
++		}
++		n = Q_min(n, GF_FREUNDE - da);
++		vec3_t ort;
++		for (int i = 0; i < n; i++)
++		{
++			const int f = OWFR_Frei(gf.freund, GF_FREUNDE);
++			if (f < 0 || (!OW_GefolgePlatz(pl, ort, false) && !OW_FlowSpot(pl, 1, 8, 0, ort)))
++			{
++				return;
++			}
++			gentity_t* e = OWL_SpawnOne(OWFR_Truppe(gf.seite, 0), i + gf.teil, OW_TRUPP, "keine", ort, pl->client->ps.viewangles[YAW], true);
++			if (!e)
++			{
++				continue;
++			}
++			OWL_Follow(e, pl, da + i);
++			gf.freund[f] = e->s.number;
++			// his own squad (v2.70, storm-trooper missions); before that the recruits he drilled (v2.69) come under their names
++			if (gf.seite == 1 && gf.zeit == 1 && f < 4 && (!owfr_welten[gf.welt].quest.empty() || OWQ_Check("rm_sturm1", "fertig")))
++			{
++				static const char* trupp[4] = { "Sergeant Kamm", "Nagel", "Mutter", "Stempel" };
++				e->fullName = G_NewString(trupp[f]);
++			}
++			else if (gf.seite == 1 && gf.zeit == 1 && f < OWS_GetWert("rek_zahl"))
++			{
++				static const char* rek[4] = { "Pumpe", "Leise", "Glueck", "Doppelt" };
++				if (f < 4)
++				{
++					e->fullName = G_NewString(rek[f]);
++				}
++			}
++		}
++	}
++
++	int OWFR_Licht(const vec3_t ort, const int r, const int g, const int b, const int radius)
++	{
++		gentity_t* e = G_Spawn();
++		if (!e)
++		{
++			return 0;
++		}
++		e->classname = "ow_frontlicht";
++		e->s.eType = ET_GENERAL;
++		e->svFlags |= SVF_BROADCAST;
++		e->s.constantLight = r | g << 8 | b << 16 | radius / 4 << 24;
++		vec3_t o;
++		VectorCopy(ort, o);
++		o[2] += 26.0f;
++		G_SetOrigin(e, o);
++		gi.linkentity(e);
++		return e->s.number;
++	}
++
++	void OWFR_LichtWeg(int& n)
++	{
++		if (n >= MAX_CLIENTS && g_entities[n].inuse && g_entities[n].classname && !Q_stricmp(g_entities[n].classname, "ow_frontlicht"))
++		{
++			G_FreeEntity(&g_entities[n]);
++		}
++		n = 0;
++	}
++
++	void OWFR_RaumWeg()
++	{
++		for (int& f : gf.fackel)
++		{
++			OWFR_LichtWeg(f);
++		}
++		for (int& s : gf.schlag)
++		{
++			OWFR_LichtWeg(s);
++		}
++		if (gf.objekt >= MAX_CLIENTS)
++		{
++			OWL_ObjektLicht(gf.objekt, 0);
++		}
++		gf.objekt = gf.gelegt = gf.klemmt = 0;
++		gf.raum.clear();
++	}
++
++	void OWFR_Knall(const vec3_t ort, const float staerke)
++	{
++		G_PlayEffect("env/med_explode2", ort);
++		G_SoundAtSpot(ort, G_SoundIndex(va("sound/weapons/explosions/explode%d.wav", Q_irand(1, 3) * 2 - 1)), qtrue);
++		CGCam_Shake(staerke, 500);
++	}
++
++	// the room changes at the beginning of a section
++	void OWFR_Raum(gentity_t* pl)
++	{
++		OWFR_RaumWeg();
++		gf.raum = owfr_welten[gf.welt].raum[gf.teil];
++		const int z = gf.ziel[gf.teil];
++		if (gf.raum == "umweg")
++		{
++			// the place is buried: another one at the same distance, well away from it
++			int best = -1, bw = 9999;
++			for (int i = 0; i < ow_num_spots; i++)
++			{
++				const float d = Distance(ow_spots[i], ow_spots[z]);
++				if (owl_adist[i] < 2 || d < 500.0f || d > 1900.0f || ow_spot_open[i] < 3 || !OW_SpotFits(ow_spots[i]) || OW_SpotGuete(i) <= 0)
++				{
++					continue;
++				}
++				const int w = abs(owl_adist[i] - owl_adist[z]) * 10 + Q_irand(0, 20);
++				if (w < bw)
++				{
++					bw = w;
++					best = i;
++				}
++			}
++			if (best >= 0 && bw < 90)
++			{
++				OWFR_Knall(ow_spots[z], 5.0f);
++				gf.ziel[gf.teil] = best;
++			}
++			else
++			{
++				gf.raum = "beschuss"; // no other way on this map
++			}
++		}
++		if (gf.raum == "dunkel")
++		{
++			// flares on the way to the place: light is the language
++			int weg[96], len = 0;
++			for (int c = gf.ziel[gf.teil]; c >= 0 && len < 96; c = owl_par[c])
++			{
++				weg[len++] = c;
++			}
++			for (int i = 0; i < 6 && len > 2; i++)
++			{
++				const int k = Q_min(len - 1, i * 3);
++				gf.fackel[i] = OWFR_Licht(ow_spots[weg[k]], 255, i ? 60 : 190, i ? 40 : 90, i ? 150 : 230);
++				if (k == len - 1)
++				{
++					break;
++				}
++			}
++		}
++		if (gf.raum == "tor")
++		{
++			owl_st_t s = {};
++			s.block = OWL_SABOTAGE;
++			s.yaw = 0;
++			const vec3_t null = { 0, 0, 0 };
++			gf.objekt = OWL_ObjektSetzen(s, ow_spots[gf.ziel[gf.teil]], false, null);
++		}
++		gf.raum_um = level.time + 6000;
++		OWFR_Sagen(gf.raum.c_str());
++		(void)pl;
++	}
++
++	void OWFR_Beschuss(gentity_t* pl)
++	{
++		for (int i = 0; i < 3; i++)
++		{
++			if (gf.schlag[i])
++			{
++				if (level.time < gf.schlag_um[i])
++				{
++					const int r = 60 + (1800 - Q_min(1800, gf.schlag_um[i] - level.time)) / 10; // it grows
++					g_entities[gf.schlag[i]].s.constantLight = 255 | 40 << 8 | 20 << 16 | r / 4 << 24;
++					continue;
++				}
++				OWFR_LichtWeg(gf.schlag[i]);
++				OWFR_Knall(gf.schlag_ort[i], 3.0f);
++				G_RadiusDamage(gf.schlag_ort[i], nullptr, 45.0f, 190.0f, nullptr, MOD_EXPLOSIVE);
++				continue;
++			}
++			if (level.time < gf.raum_um)
++			{
++				continue;
++			}
++			gf.raum_um = level.time + Q_irand(1900, 3600);
++			for (int v = 0; v < 40; v++)
++			{
++				const int si = Q_irand(0, ow_num_spots - 1);
++				const float d = Distance(ow_spots[si], pl->currentOrigin);
++				if (d < 140.0f || d > 620.0f || fabs(ow_spots[si][2] - pl->currentOrigin[2]) > 200.0f || !OW_PlayerCanSee(pl, ow_spots[si]))
++				{
++					continue; // never right on top of him, always where he can see it coming
++				}
++				VectorCopy(ow_spots[si], gf.schlag_ort[i]);
++				gf.schlag[i] = OWFR_Licht(ow_spots[si], 255, 40, 20, 60);
++				gf.schlag_um[i] = level.time + 1800;
++				G_SoundAtSpot(gf.schlag_ort[i], G_SoundIndex("sound/weapons/thermal/warning.wav"), qtrue);
++				break;
++			}
++			break;
++		}
++	}
++
++	// ------------------------------------------------------------------ course
++	void OWFR_Teil(gentity_t* pl, const int teil)
++	{
++		gf.teil = teil;
++		gf.phase = GF_WEG;
++		gf.seit = level.time;
++		gf.linie_seit = 0;
++		gf.wellen = 0;
++		OWS_PutWert("gf_teil", teil);
++		OWFR_Raum(pl);
++		// how many: less when the sky is his, more when the line before was lost
++		int n = teil == 0 ? 7 : teil == 1 ? 9 : 6;
++		n = OWS_GetWert("front_luft") ? n * 7 / 10 : n;
++		n += gf.linie_gefallen ? 2 : 0;
++		gf.linie_gefallen = false;
++		gf.nachschub = n;
++		if (gf.art == 1)
++		{
++			gf.nachschub -= OWFR_Feinde(pl, OWFR_Truppe(3 - gf.seite, 0), Q_min(4, n), false); // they are at their posts already
++		}
++		gf.nach_um = level.time + 4000;
++		static const char* att[3] = { "Annaeherung", "Durchbruch", "Kern" };
++		static const char* def[3] = { "Vordere Linie", "Zweite Linie", "Letzte Tuer" };
++		gi.SendServerCommand(0, va("cp \"^3%s\n^7Abschnitt %d von 3\"", gf.art == 1 ? att[teil] : def[teil], teil + 1));
++	}
++
++	void OWFR_Beginn(gentity_t* pl)
++	{
++		OWS_PutWert("gf_an", 1);
++		OWFR_Sagen(gf.art == 1 ? "angriff" : "abwehr");
++		if (OWS_GetWert("front_luft"))
++		{
++			OWFR_Sagen("luft");
++		}
++		gf.freund_rest = 7;
++		OWFR_Freunde(pl, 4);
++		OWFR_Teil(pl, Q_max(0, Q_min(2, OWS_GetWert("gf_teil"))));
++	}
++
++	void OWFR_Fuehrer(gentity_t* pl)
++	{
++		const std::string g = OWFR_SeiteKurz(3 - gf.seite, gf.zeit);
++		const owfr_zeile_t* z = OWFR_Zeile("fuehrer", owfr_welten[gf.welt].key.c_str(), g.c_str());
++		vec3_t ort;
++		VectorCopy(OWFR_Ort(), ort);
++		if (gf.art == 2 && !OW_FlowSpot(pl, 6, 26, 0, ort))
++		{
++			VectorCopy(OWFR_Ort(), ort);
++		}
++		gentity_t* e = OWL_SpawnOne(z ? z->t[0].c_str() : OWFR_Truppe(3 - gf.seite, 1), 0, OW_GEGNER, "keine", ort, 0, true);
++		if (!e)
++		{
++			e = OWL_SpawnOne(OWFR_Truppe(3 - gf.seite, 1), 0, OW_GEGNER, "keine", ort, 0, true);
++		}
++		if (!e)
++		{
++			gf.fuehrer_tot = true; // nobody of this kind is installed: the battle ends without him
++			return;
++		}
++		e->fullName = G_NewString(z ? z->t[1].c_str() : "Der Kommandant");
++		e->health = e->max_health = Q_max(e->max_health, 320);
++		e->client->ps.stats[STAT_HEALTH] = e->client->ps.stats[STAT_MAX_HEALTH] = e->health;
++		gf.fuehrer = e->s.number;
++		OWFR_ZumFeind(e, gf.art == 2 ? pl : nullptr);
++		if (z)
++		{
++			const bool wieder = OWS_GetWert(va("frontf_%s_%s", owfr_welten[gf.welt].key.c_str(), g.c_str())) == 2; // he let him go last time
++			OW_Holonetz(va("^3%s:^7 %s", z->t[1].c_str(), wieder && !z->t[4].empty() ? z->t[4].c_str() : z->t[2].c_str()));
++		}
++	}
++
++	void OWFR_AlleWeg(const bool freunde)
++	{
++		for (int& n : gf.feind)
++		{
++			OWRL_Weg(n);
++		}
++		for (int& n : gf.freund)
++		{
++			if (freunde)
++			{
++				OWRL_Weg(n);
++			}
++		}
++	}
++
++	void OWFR_Ende()
++	{
++		OWFR_RaumWeg();
++		gf.phase = GF_AUS;
++		for (const char* w : { "gf_welt", "gf_art", "gf_seite", "gf_teil", "gf_an" })
++		{
++			OWS_PutWert(w, 0);
++		}
++	}
++
++	void OWFR_Sieg(gentity_t* pl)
++	{
++		const owfr_welt_t& w = owfr_welten[gf.welt];
++		OWFR_AlleWeg(false);
++		OWFR_RaumWeg();
++		OWS_PutWert("front_luft", 0);
++		OWS_PutWert("front_siege", OWS_GetWert("front_siege") + 1);
++		OWFR_Sagen("sieg");
++		if (w.von[0] || w.von[1])
++		{
++			const bool neu = OWFR_Besitzer(w) != gf.seite;
++			OWS_PutWert(va("front_%s_%c", w.key.c_str(), gf.zeit ? 'i' : 'k'), gf.seite);
++			OWS_PutWert("front_tag", OWFU_Tag() + 1);
++			OWS_PutWert("front_zuletzt", gf.welt + 1);
++			const bool lohn = OWFR_Meine() == 0;
++			gi.cvar_set("ow_credits", va("%d", gi.cvar("ow_credits", "0", CVAR_ARCHIVE)->integer + (lohn ? 900 : 400)));
++			OW_RunCommandString(gf.zeit ? gf.seite == 1 ? "ruf imperium +5" : "ruf rebellen +5" : gf.seite == 1 ? "ruf republik +5" : "ruf separatisten +5", -1);
++			OWRL_Punkte(3);
++			OWTR_Gross(neu ? "WELT GEWONNEN" : "WELT GEHALTEN", va("%s gehoert %s %s.", w.name.c_str(), gf.zeit == 0 && gf.seite == 1 ? "der" : gf.seite == 1 ? "dem" : "den",
++				OWFR_SeiteName(gf.seite, gf.zeit)), va("%d Credits. Streifen, Preise und Nachrichten aendern sich.", lohn ? 900 : 400));
++		}
++		gf.phase = GF_ENDE;
++		gf.um = level.time + 9000;
++		(void)pl;
++	}
++
++	void OWFR_Kampf(gentity_t* pl)
++	{
++		const float* ort = OWFR_Ort();
++		const float d = Distance(pl->currentOrigin, ort);
++		const int da = OWFR_Zahl(gf.feind, GF_FEINDE);
++		// who reached the place opens it
++		if (gf.phase == GF_WEG)
++		{
++			if (d < 480.0f || (gf.art == 1 && da < 3 && d < 900.0f))
++			{
++				gf.phase = GF_KAMPF;
++				gf.seit = level.time;
++			}
++			else if (gf.art == 1 && d < 1700.0f && level.time > gf.nach_um && gf.nachschub > 3 && da < 2)
++			{
++				gf.nachschub -= OWFR_Feinde(pl, OWFR_Truppe(3 - gf.seite, 0), 2, true); // small groups on the way
++				gf.nach_um = level.time + 14000;
++			}
++			return;
++		}
++		// the line: held as long as he or his men are there
++		if (gf.art == 2)
++		{
++			bool gehalten = d < 750.0f;
++			for (const int f : gf.freund)
++			{
++				gehalten = gehalten || (OWFR_Lebt(f) && Distance(g_entities[f].currentOrigin, ort) < 600.0f);
++			}
++			gf.linie_seit = gehalten ? 0 : gf.linie_seit ? gf.linie_seit : level.time;
++			if (gf.linie_seit && level.time - gf.linie_seit > 25000 && gf.teil < 2)
++			{
++				gf.linie_gefallen = true;
++				OWFR_Sagen("linie");
++				OWFR_Teil(pl, gf.teil + 1);
++				return;
++			}
++		}
++		if (level.time > gf.nach_um && gf.nachschub > 0 && da <= 2)
++		{
++			const int n = OWFR_Feinde(pl, OWFR_Truppe(3 - gf.seite, 0), Q_min(gf.nachschub, gf.teil == 1 ? 4 : 3), true);
++			gf.nachschub -= n;
++			gf.nach_um = level.time + (n ? 9000 : 2500);
++			if (n && ++gf.wellen == 2)
++			{
++				OWFR_Sagen("nachschub");
++			}
++			if (!n && level.time - gf.seit > 90000)
++			{
++				gf.nachschub = 0; // no place for them anywhere: it does not hang on that
++			}
++		}
++		// the gate
++		if (gf.raum == "tor" && !gf.klemmt)
++		{
++			const float* o = gf.objekt >= MAX_CLIENTS && g_entities[gf.objekt].inuse ? g_entities[gf.objekt].currentOrigin : ort;
++			OWL_ObjektLicht(gf.objekt, 1);
++			if (OWL_ObjektNah(pl, o) && owl_use)
++			{
++				gi.SendServerCommand(0, va("cp \"%s %d von 12\"", gf.art == 1 ? "Ladung ans Tor..." : "Tor verriegeln...", ++gf.gelegt));
++				if (gf.gelegt >= 12)
++				{
++					gf.klemmt = level.time + 24000;
++					OWFR_Sagen("klemmt");
++					OWL_ObjektLicht(gf.objekt, 2);
++					gf.nachschub = Q_max(gf.nachschub, 3);
++					gf.nach_um = level.time + 1500;
++				}
++			}
++			else if (gf.gelegt > 0)
++			{
++				gf.gelegt--;
++			}
++			return;
++		}
++		if (gf.raum == "tor" && gf.klemmt > 0)
++		{
++			if (level.time < gf.klemmt)
++			{
++				return;
++			}
++			gf.klemmt = -1;
++			if (gf.art == 1)
++			{
++				OWFR_Knall(gf.objekt >= MAX_CLIENTS ? g_entities[gf.objekt].currentOrigin : ort, 6.0f);
++				if (gf.objekt >= MAX_CLIENTS && g_entities[gf.objekt].inuse && g_entities[gf.objekt].classname && !Q_stricmp(g_entities[gf.objekt].classname, "ow_objekt"))
++				{
++					G_FreeEntity(&g_entities[gf.objekt]);
++				}
++				gf.objekt = 0;
++			}
++			OWFR_Sagen("offen");
++		}
++		if (gf.teil == 2)
++		{
++			if (gf.fuehrer < 0 && !gf.fuehrer_tot && (gf.art == 1 || gf.nachschub <= 2)) // behind the gate, if there is one
++			{
++				OWFR_Fuehrer(pl);
++			}
++			if (gf.fuehrer >= 0)
++			{
++				if (!OWFR_Lebt(gf.fuehrer))
++				{
++					gf.fuehrer = -1;
++					gf.fuehrer_tot = true;
++				}
++				else if (g_entities[gf.fuehrer].health <= g_entities[gf.fuehrer].max_health / 4)
++				{
++					OW_KnienJetzt(gf.fuehrer);
++					OWFR_AlleWeg(false); // without him nobody goes on
++					gf.nachschub = 0;
++					gf.phase = GF_KNIET;
++					gf.um = level.time + 120000;
++					OWFR_Sagen("kniet");
++					return;
++				}
++				else if (OW_FigurGeschuetzt(&g_entities[gf.fuehrer]) && !g_entities[gf.fuehrer].enemy && d < 700.0f)
++				{
++					G_SetEnemy(&g_entities[gf.fuehrer], pl);
++				}
++			}
++			if (gf.fuehrer_tot && gf.nachschub <= 0 && da == 0)
++			{
++				OWFR_Sieg(pl);
++			}
++			return;
++		}
++		if (gf.nachschub <= 0 && da <= 1)
++		{
++			gf.phase = GF_PAUSE;
++			gf.um = level.time + 5000;
++			OWFR_Sagen(gf.teil == 0 ? "eins" : "zwei");
++		}
++	}
++
++	bool OWFR_Laeuft()
++	{
++		return gf.phase != GF_AUS;
++	}
++
++	const char* OWFR_BesitzText(const int i)
++	{
++		static char t[4][200];
++		static int k = 0;
++		char* o = t[k = (k + 1) & 3];
++		const owfr_welt_t& w = owfr_welten[i];
++		const int b = OWFR_Besitzer(w);
++		Com_sprintf(o, sizeof t[0], "%s: %s%s^7%s%s", w.name.c_str(), OWFR_SeiteFarbe(b), OWFR_SeiteName(b), b != w.von[OWFR_Zeit()] ? ", durch dich" : "",
++			OWFR_Bedroht(i) ? " (umkaempft)" : "");
++		return o;
++	}
++
++	const owfr_welt_t* OWFR_WeltHier() // this map is one of the front, and its owner is not the one of the list
++	{
++		OWFR_Laden();
++		for (const owfr_welt_t& w : owfr_welten)
++		{
++			if (w.von[OWFR_Zeit()] && !Q_stricmp(w.karte.c_str(), level.mapname))
++			{
++				return &w;
++			}
++		}
++		return nullptr;
++	}
++}
++
++bool OWFR_Gemeint(const int ent) // OW_FigurGeschuetzt: he keeps his last point
++{
++	return gf.phase != GF_AUS && ent >= MAX_CLIENTS && ent == gf.fuehrer;
++}
++
++bool OWFR_Schlacht() // OWL_AutorHier: the map belongs to the battle
++{
++	return gf.phase != GF_AUS;
++}
++
++float OWFR_Dunkel()
++{
++	return gf.phase != GF_AUS && gf.raum == "dunkel" ? 0.5f * Q_min(1.0f, (level.time - gf.seit) / 1500.0f) : 0.0f;
++}
++
++// prices in the shops of a front world, percent
++int OWFR_Preis()
++{
++	const owfr_welt_t* w = OWFR_WeltHier();
++	const int m = OWFR_Meine();
++	return !w || !m ? 0 : OWFR_Besitzer(*w) == m ? -10 : 15;
++}
++
++// after the map list was read: the troops of the old owner are gone, those of the new one walk there
++void OWFR_Besatzung()
++{
++	const owfr_welt_t* w = OWFR_WeltHier();
++	if (!w)
++	{
++		return;
++	}
++	const int b = OWFR_Besitzer(*w), z = OWFR_Zeit();
++	if (b == w->von[z])
++	{
++		return;
++	}
++	static const int s[2][3] = { { 0, OW_SEITE_REPUBLIK, OW_SEITE_SEPARATISTEN }, { 0, OW_SEITE_IMPERIUM, OW_SEITE_REBELLEN } };
++	gf.zeit = z;
++	const char* typen = OWFR_Truppe(b, 0);
++	int n = 0;
++	for (int i = 0; i < ow_num_types; i++)
++	{
++		ow_type_t& t = ow_types[i];
++		if (t.hidden || t.unique || t.seite != s[z][3 - b])
++		{
++			continue;
++		}
++		char nm[48];
++		if (OWL_Pick(typen, n++, nm, sizeof nm))
++		{
++			Q_strncpyz(t.name, nm, sizeof t.name);
++			t.seite = s[z][b];
++		}
++	}
++	if (!n && ow_num_types < OW_MAX_TYPES) // the list knows no troops of the old one: a patrol of the new owner all the same
++	{
++		char nm[48];
++		if (OWL_Pick(typen, 0, nm, sizeof nm))
++		{
++			ow_type_t& t = ow_types[ow_num_types++];
++			memset(&t, 0, sizeof t);
++			Q_strncpyz(t.name, nm, sizeof t.name);
++			t.weight = 2;
++			t.role = OW_TRUPP;
++			t.era = OW_ERA_ALLE;
++			t.group = 3;
++			t.seite = s[z][b];
++			ow_total_weight += t.weight;
++		}
++	}
++	gi.Printf("[Front] %s gehoert jetzt %s: %d Truppenarten getauscht\n", w->name.c_str(), OWFR_SeiteName(b), n);
++}
++
++void OWFR_MapInit()
++{
++	OWFR_Laden();
++	const int welt = OWS_GetWert("gf_welt") - 1;
++	gf = {};
++	gf.welt = gf.fuehrer = -1;
++	for (int& f : gf.feind)
++	{
++		f = -1;
++	}
++	for (int& f : gf.freund)
++	{
++		f = -1;
++	}
++	int an = -1;
++	if (welt >= 0 && welt < static_cast<int>(owfr_welten.size()))
++	{
++		if (!Q_stricmp(owfr_welten[welt].karte.c_str(), level.mapname))
++		{
++			an = welt;
++			gf.art = OWS_GetWert("gf_art") == 2 ? 2 : 1;
++			gf.seite = OWS_GetWert("gf_seite") == 2 ? 2 : 1;
++		}
++		else
++		{
++			const bool lief = OWS_GetWert("gf_an") != 0;
++			for (const char* w : { "gf_welt", "gf_art", "gf_seite", "gf_teil", "gf_an" })
++			{
++				OWS_PutWert(w, 0);
++			}
++			if (lief)
++			{
++				OWS_PutWert("gf_verloren", 1);
++			}
++		}
++	}
++	for (size_t i = 0; i < owfr_welten.size() && an < 0; i++) // the battle of a mission
++	{
++		const owfr_welt_t& w = owfr_welten[i];
++		if (!w.quest.empty() && !Q_stricmp(w.karte.c_str(), level.mapname) && OWQ_WertVon(w.quest.c_str()) == w.ab)
++		{
++			an = static_cast<int>(i);
++			gf.art = w.art;
++			gf.seite = 1;
++		}
++	}
++	if (an >= 0)
++	{
++		gf.welt = an;
++		gf.zeit = OWFR_Zeit();
++		gf.phase = GF_WARTET;
++		gf.um = level.time + 5000;
++	}
++}
++
++static void OWFR_Los(const int welt, const int art, const int seite)
++{
++	OWS_PutWert("gf_welt", welt + 1);
++	OWS_PutWert("gf_art", art);
++	OWS_PutWert("gf_seite", seite);
++	OWS_PutWert("gf_teil", 0);
++	OWS_PutWert("gf_an", 0);
++	if (!Q_stricmp(owfr_welten[welt].karte.c_str(), level.mapname))
++	{
++		const int um = level.time;
++		OWFR_MapInit();
++		gf.um = um + 2500;
++	}
++	else
++	{
++		OWF_Reise(owfr_welten[welt].karte.c_str());
++	}
++}
++
++void OWFR_Frame(gentity_t* pl)
++{
++	if (!pl->inuse || !pl->client || level.time < gf.naechst)
++	{
++		return;
++	}
++	gf.naechst = level.time + 250;
++	if (OWS_GetWert("gf_verloren") && !in_camera && !OW_DialogOffen() && level.time - ow_level_start > 9000)
++	{
++		OWS_PutWert("gf_verloren", 0);
++		OW_Holonetz("^3FRONT:^7 Die Schlacht ist ohne dich zu Ende gegangen, unentschieden. Niemand hat etwas gewonnen. Du kannst sie jederzeit neu schlagen.");
++	}
++	if (gf.phase == GF_AUS)
++	{
++		// a scene or a talk brought the quest to its battle on this map
++		if ((level.time / 250) % 4 == 0)
++		{
++			for (size_t i = 0; i < owfr_welten.size(); i++)
++			{
++				const owfr_welt_t& w = owfr_welten[i];
++				if (!w.quest.empty() && !Q_stricmp(w.karte.c_str(), level.mapname) && OWQ_WertVon(w.quest.c_str()) == w.ab && !OWZ_Laeuft() && !OW_DialogOffen())
++				{
++					OWFR_MapInit();
++					gf.um = level.time + 1500;
++					return;
++				}
++			}
++		}
++		return;
++	}
++	if (pl->health <= 0)
++	{
++		return;
++	}
++	const owfr_welt_t& w = owfr_welten[gf.welt];
++	if (gf.phase == GF_WARTET)
++	{
++		if (level.time < gf.um || in_camera || OWZ_Laeuft() || OW_DialogOffen() || OWLD_Laeuft() || ow_num_spots <= 0)
++		{
++			return;
++		}
++		if (!OWFR_Bauen(pl))
++		{
++			gi.Printf(S_COLOR_YELLOW "[Front] kein Schlachtfeld auf %s\n", level.mapname);
++			OW_Holonetz("^3FRONT:^7 Hier ist es zu eng fuer eine Schlacht. Der Feind hat sich zurueckgezogen.");
++			const std::string q = w.quest;
++			const int zu = w.zu;
++			OWFR_Ende();
++			if (!q.empty())
++			{
++				OW_RunCommandString(va("quest %s %d", q.c_str(), zu), -1);
++			}
++			return;
++		}
++		OWFR_Beginn(pl);
++		return;
++	}
++	if (gf.raum == "beschuss" && gf.phase <= GF_KAMPF && !in_camera)
++	{
++		OWFR_Beschuss(pl);
++	}
++	// reinforcements for his own side
++	if (gf.phase < GF_KNIET && gf.freund_rest > 0 && OWFR_Zahl(gf.freund, GF_FREUNDE) < 3 && level.time > gf.freund_um)
++	{
++		if (gf.freund_um)
++		{
++			OWFR_Freunde(pl, 2);
++			gf.freund_rest -= 2;
++		}
++		gf.freund_um = level.time + 15000;
++	}
++	// a flash far away now and then: the size of it comes through the ears
++	if (gf.phase <= GF_KAMPF && Q_irand(1, 38) == 1)
++	{
++		G_SoundOnEnt(pl, CHAN_AUTO, va("sound/weapons/explosions/explode%d.wav", Q_irand(1, 3) * 2 - 1));
++		CGCam_Shake(0.8f, 400);
++	}
++	switch (gf.phase)
++	{
++	case GF_WEG:
++	case GF_KAMPF:
++		OWFR_Kampf(pl);
++		break;
++	case GF_PAUSE:
++		if (level.time > gf.um)
++		{
++			OWFR_Teil(pl, gf.teil + 1);
++		}
++		break;
++	case GF_KNIET:
++		if (gf.fuehrer >= 0 && !OWFR_Lebt(gf.fuehrer))
++		{
++			gf.fuehrer = -1;
++			OWFR_Sieg(pl);
++		}
++		else if (gf.fuehrer < 0 || level.time > gf.um)
++		{
++			gf.fuehrer = -1;
++			OW_BesiegtAufstehen();
++			OWFR_Sieg(pl);
++		}
++		break;
++	case GF_ENDE:
++		if (level.time > gf.um && !in_camera && !OW_DialogOffen())
++		{
++			const std::string q = w.quest;
++			const int zu = w.zu;
++			OWFR_AlleWeg(true);
++			OWFR_Ende();
++			if (!q.empty())
++			{
++				OW_RunCommandString(va("quest %s %d", q.c_str(), zu), -1);
++			}
++		}
++		break;
++	default:
++		break;
++	}
++}
++
++bool OWFR_Marker(vec3_t pos, char* text, const int size)
++{
++	if (gf.phase == GF_AUS || !gf.gebaut || gf.phase == GF_ENDE || gf.phase == GF_PAUSE)
++	{
++		return false;
++	}
++	if (gf.fuehrer >= 0)
++	{
++		VectorCopy(g_entities[gf.fuehrer].currentOrigin, pos);
++		pos[2] += 40.0f;
++		Com_sprintf(text, size, gf.phase == GF_KNIET ? "%s kniet. Entscheide (Benutzen)" : "%s", g_entities[gf.fuehrer].fullName ? g_entities[gf.fuehrer].fullName : "Der Kommandant");
++		return true;
++	}
++	VectorCopy(OWFR_Ort(), pos);
++	if (gf.raum == "tor" && gf.klemmt >= 0 && gf.objekt >= MAX_CLIENTS && g_entities[gf.objekt].inuse)
++	{
++		VectorCopy(g_entities[gf.objekt].currentOrigin, pos);
++	}
++	pos[2] += 40.0f;
++	const int rest = Q_max(0, gf.nachschub) + OWFR_Zahl(gf.feind, GF_FEINDE);
++	if (gf.phase == GF_WEG)
++	{
++		Com_sprintf(text, size, "%s %d von 3: %s", (gf.art == 1 ? "Angriff" : "Abwehr"), gf.teil + 1, gf.art == 1 ? "Vorruecken" : "Zur Linie");
++	}
++	else if (gf.raum == "tor" && !gf.klemmt)
++	{
++		Com_sprintf(text, size, gf.art == 1 ? "Das Tor: Ladung setzen (BENUTZEN halten)" : "Das Tor: verriegeln (BENUTZEN halten)");
++	}
++	else if (gf.raum == "tor" && gf.klemmt > 0)
++	{
++		Com_sprintf(text, size, "Halten: noch %d Sekunden", Q_max(0, (gf.klemmt - level.time) / 1000));
++	}
++	else
++	{
++		Com_sprintf(text, size, "%s %d von 3: noch %d Gegner", (gf.art == 1 ? "Angriff" : "Abwehr"), gf.teil + 1, rest);
++	}
++	return true;
++}
++
++const char* OWFR_DialogName(const int ent)
++{
++	return gf.phase == GF_KNIET && ent == gf.fuehrer ? "front_fuehrer" : nullptr;
++}
++
++// "braucht front ..."
++int OWFR_Check(const char* w)
++{
++	OWFR_Laden();
++	const std::vector<int> l = OWFR_Liste();
++	const bool gilt = owfr_wahl >= 0 && owfr_wahl < static_cast<int>(owfr_welten.size());
++	if (!Q_stricmpn(w, "welt", 4))
++	{
++		return atoi(w + 4) <= static_cast<int>(l.size()) ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "laeuft"))
++	{
++		return OWFR_Laeuft() ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "da"))
++	{
++		return l.empty() ? 0 : 1;
++	}
++	if (!gilt)
++	{
++		return 0;
++	}
++	const int m = OWFR_Meine(), b = OWFR_Besitzer(owfr_welten[owfr_wahl]);
++	const bool frei = !OWFR_Laeuft() && !OWL_Laeuft() && !OWL_AutorHier();
++	if (!Q_stricmp(w, "angriff"))
++	{
++		return frei && m && b != m ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "abwehr"))
++	{
++		return frei && m && b == m && OWFR_Bedroht(owfr_wahl) ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "sold"))
++	{
++		return frei && !m ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "luft"))
++	{
++		return frei && !OWS_GetWert("front_luft") && OWDN_KarteDa("venator") ? 1 : 0;
++	}
++	return 0;
++}
++
++void OWFR_Befehl(const char* w, const char* a)
++{
++	const int n = atoi(a);
++	if (!Q_stricmp(w, "wahl"))
++	{
++		const std::vector<int> l = OWFR_Liste();
++		if (n >= 1 && n <= static_cast<int>(l.size()))
++		{
++			owfr_wahl = l[n - 1];
++		}
++	}
++	else if (!Q_stricmp(w, "angriff") || !Q_stricmp(w, "abwehr"))
++	{
++		OWFR_Los(owfr_wahl, !Q_stricmp(w, "angriff") ? 1 : 2, OWFR_Meine() ? OWFR_Meine() : 1);
++	}
++	else if (!Q_stricmp(w, "sold")) // N = the side that pays
++	{
++		OWFR_Los(owfr_wahl, OWFR_Besitzer(owfr_welten[owfr_wahl]) == n ? 2 : 1, n == 2 ? 2 : 1);
++	}
++	else if (!Q_stricmp(w, "hin"))
++	{
++		OWF_Reise(owfr_welten[owfr_wahl].karte.c_str());
++	}
++	else if (!Q_stricmp(w, "luft"))
++	{
++		OWF_Reise("venator");
++	}
++	else if (!Q_stricmp(w, "abbruch"))
++	{
++		OWFR_AlleWeg(true);
++		if (gf.fuehrer >= 0)
++		{
++			OW_BesiegtAufstehen();
++			OWRL_Weg(gf.fuehrer);
++		}
++		OWFR_Ende();
++		OW_Holonetz("^3FRONT:^7 Rueckzug. Niemand sagt etwas. Alle sind ein bisschen froh.");
++	}
++	else if (!Q_stricmp(w, "urteil") && gf.phase == GF_KNIET && gf.fuehrer >= 0) // 1 taken prisoner, 2 free, 3 dead
++	{
++		const std::string g = OWFR_SeiteKurz(3 - gf.seite, gf.zeit);
++		OWS_PutWert(va("frontf_%s_%s", owfr_welten[gf.welt].key.c_str(), g.c_str()), n);
++		int wer = gf.fuehrer;
++		gentity_t* e = &g_entities[wer];
++		OW_BesiegtAufstehen();
++		gf.fuehrer = -1; // from here on nothing protects him
++		if (n == 3)
++		{
++			G_Damage(e, &g_entities[0], &g_entities[0], nullptr, e->currentOrigin, e->health + 1000, DAMAGE_NO_PROTECTION, MOD_UNKNOWN);
++			OW_RunCommandString("moral -5", -1);
++		}
++		else
++		{
++			OWRL_Weg(wer);
++			OW_RunCommandString(n == 2 ? "moral +4" : "moral +1", -1);
++			if (n == 1)
++			{
++				gi.cvar_set("ow_credits", va("%d", gi.cvar("ow_credits", "0", CVAR_ARCHIVE)->integer + 200));
++			}
++		}
++		OWFR_Sieg(&g_entities[0]);
++	}
++}
++
++void OWFR_LuftSieg() // g_openworld_raumschlacht.inc: a space battle is won
++{
++	OWS_PutWert("front_luft", 1);
++	OW_Holonetz("^3FRONT:^7 Der Himmel gehoert euch. In der naechsten Schlacht am Boden kommt beim Gegner weniger Nachschub an.");
++}
++
++// one line in the news: the last world that changed hands
++const char* OWFR_Nachricht()
++{
++	OWFR_Laden();
++	const int w = OWS_GetWert("front_zuletzt") - 1;
++	if (w < 0 || w >= static_cast<int>(owfr_welten.size()) || OWS_GetWert("front_tag") + 3 < OWFU_Tag() + 1)
++	{
++		return "";
++	}
++	const owfr_zeile_t* z = OWFR_Zeile("nachricht", owfr_welten[w].key.c_str(), OWFR_SeiteKurz(OWFR_Besitzer(owfr_welten[w]), OWFR_Zeit()).c_str());
++	return z ? z->t[0].c_str() : "";
++}
++
++const char* OWFR_Platzhalter(const char* p, int* l)
++{
++	static char t[1000];
++	auto ist = [&](const char* w)
++	{
++		*l = static_cast<int>(strlen(w));
++		return !Q_stricmpn(p, w, *l);
++	};
++	if (Q_stricmpn(p, "$front", 6))
++	{
++		*l = 0;
++		return nullptr;
++	}
++	OWFR_Laden();
++	if (ist("$frontwelt"))
++	{
++		if (owfr_wahl < 0 || owfr_wahl >= static_cast<int>(owfr_welten.size()))
++		{
++			return "";
++		}
++		const owfr_welt_t& w = owfr_welten[owfr_wahl];
++		const int m = OWFR_Meine(), b = OWFR_Besitzer(w);
++		std::string gross = w.name; // capitals: a headline, not somebody who speaks
++		for (char& c : gross)
++		{
++			c = static_cast<char>(toupper(c));
++		}
++		Com_sprintf(t, sizeof t, "^3%s^7\n\n%s\n\nDort steht: %s%s^7. %s%s", gross.c_str(), w.satz.c_str(), OWFR_SeiteFarbe(b), OWFR_SeiteName(b),
++			!m ? "Beide Seiten zahlen, wenn du mitkommst." : b != m ? "Du kannst angreifen." : OWFR_Bedroht(owfr_wahl) ? "Heute sammelt sich davor der Gegner. Es eilt nicht."
++			: "Hier ist es ruhig.", OWS_GetWert("front_luft") ? "\n\n^2Der Himmel gehoert dir: weniger Nachschub beim Gegner." : "");
++		return t;
++	}
++	if (ist("$frontgegner"))
++	{
++		return gf.fuehrer >= 0 && g_entities[gf.fuehrer].fullName ? g_entities[gf.fuehrer].fullName : "Der Kommandant";
++	}
++	if (ist("$frontsatz"))
++	{
++		const owfr_zeile_t* z = gf.welt >= 0 ? OWFR_Zeile("fuehrer", owfr_welten[gf.welt].key.c_str(), OWFR_SeiteKurz(3 - gf.seite, gf.zeit).c_str()) : nullptr;
++		return z ? z->t[3].c_str() : "(Er legt die Waffe weg und sieht dich an.) Und jetzt?";
++	}
++	if (ist("$frontb1") || ist("$frontb2"))
++	{
++		return OWFR_SeiteName(p[7] - '0');
++	}
++	if (p[6] == 'n' && p[7] >= '1' && p[7] <= '9') // $frontn1: a world as an answer
++	{
++		*l = 8;
++		const std::vector<int> li = OWFR_Liste();
++		const int i = p[7] - '1';
++		return i < static_cast<int>(li.size()) ? OWFR_BesitzText(li[i]) : "";
++	}
++	if (ist("$front"))
++	{
++		const std::vector<int> li = OWFR_Liste();
++		int n[3] = { 0, 0, 0 };
++		for (const int i : li)
++		{
++			n[OWFR_Besitzer(owfr_welten[i])]++;
++		}
++		const int m = OWFR_Meine();
++		const char* neu = OWFR_Nachricht();
++		Com_sprintf(t, sizeof t, "^3DIE FRONT^7\n\nWelten: %s%s^7 %d, %s%s^7 %d. %s\n\nNur du bewegst die Linie. Solange du weg bist, geschieht hier nichts.%s%s",
++			OWFR_SeiteFarbe(1), OWFR_SeiteName(1), n[1], OWFR_SeiteFarbe(2), OWFR_SeiteName(2), n[2],
++			m ? va("Du kaempfst fuer: %s.", OWFR_SeiteName(m)) : "Du gehoerst zu keiner Seite. Beide wuerden dich bezahlen.", neu[0] ? "\n\n^5" : "", neu);
++		return t;
++	}
++	*l = 0;
++	return nullptr;
++}
++
++// for the star map: who holds the world on this map file, null = not of the front
++const char* OWFR_HalterVon(const char* karte)
++{
++	for (const int i : OWFR_Liste())
++	{
++		if (!Q_stricmp(owfr_welten[i].karte.c_str(), karte))
++		{
++			const int b = OWFR_Besitzer(owfr_welten[i]);
++			return va("%s%s^7%s", OWFR_SeiteFarbe(b), OWFR_SeiteName(b), OWFR_Bedroht(i) ? ", umkaempft" : "");
++		}
++	}
++	return nullptr;
++}
++
++bool OWFR_Konsole(const char* cmd)
++{
++	if (Q_stricmp(cmd, "ow_front"))
++	{
++		return false;
++	}
++	const char* a = gi.argc() > 1 ? gi.argv(1) : "";
++	char a1[32], a2[32];
++	Q_strncpyz(a1, a, sizeof a1);
++	Q_strncpyz(a2, gi.argc() > 2 ? gi.argv(2) : "", sizeof a2);
++	if (!Q_stricmp(a1, "hier")) // test: ow_front hier 1|2 [SEITE] = battle on this map with the rooms of the first world that has it, else world 1
++	{
++		OWFR_Laden();
++		int w = 0;
++		for (size_t i = 0; i < owfr_welten.size(); i++)
++		{
++			w = owfr_welten[i].von[0] && !Q_stricmp(owfr_welten[i].karte.c_str(), level.mapname) ? static_cast<int>(i) : w;
++		}
++		owfr_welten[w].karte = level.mapname;
++		OWFR_Los(w, atoi(a2) == 2 ? 2 : 1, gi.argc() > 3 && atoi(gi.argv(3)) == 2 ? 2 : 1);
++	}
++	else if (!Q_stricmp(a1, "teil"))
++	{
++		OWFR_Teil(&g_entities[0], atoi(a2));
++	}
++	else if (!Q_stricmp(a1, "tot")) // test: everybody of the enemy who stands falls
++	{
++		for (const int f : gf.feind)
++		{
++			if (OWFR_Lebt(f))
++			{
++				G_Damage(&g_entities[f], &g_entities[0], &g_entities[0], nullptr, g_entities[f].currentOrigin, 2000, DAMAGE_NO_PROTECTION, MOD_UNKNOWN);
++			}
++		}
++		if (gf.fuehrer >= 0)
++		{
++			g_entities[gf.fuehrer].health = 10;
++		}
++	}
++	else if (!Q_stricmp(a1, "hin")) // test: to the place of this section
++	{
++		vec3_t ang = { 0, 0, 0 }, o;
++		VectorCopy(OWFR_Ort(), o);
++		o[2] += 10.0f;
++		TeleportPlayer(&g_entities[0], o, ang);
++	}
++	else if (!Q_stricmp(a1, "tor"))
++	{
++		gf.gelegt = 12;
++		gf.klemmt = level.time + 2000;
++	}
++	else if (a1[0])
++	{
++		OWFR_Befehl(a1, a2);
++	}
++	int freunde = OWFR_Zahl(gf.freund, GF_FREUNDE);
++	gi.Printf("[Front] Phase %d Teil %d Art %d Seite %d Raum %s, Feinde %d + %d, Freunde %d + %d, Fuehrer %d (%d)\n", gf.phase, gf.teil, gf.art, gf.seite, gf.raum.c_str(),
++		OWFR_Zahl(gf.feind, GF_FEINDE), gf.nachschub, freunde, gf.freund_rest, gf.fuehrer, gf.fuehrer >= 0 ? g_entities[gf.fuehrer].health : 0);
++	for (const int i : OWFR_Liste())
++	{
++		gi.Printf("[Front] %s\n", OWFR_BesitzText(i));
++	}
++	return true;
 +}
 diff --git a/code/game/g_openworld_funk.inc b/code/game/g_openworld_funk.inc
 new file mode 100644
@@ -33238,10 +35376,10 @@ index 0000000..e79a74a
 +int OWQ_SternkartenZiele(nk_ziel_t* out, int max);
 diff --git a/code/game/g_openworld_galaxis.inc b/code/game/g_openworld_galaxis.inc
 new file mode 100644
-index 0000000..313c359
+index 0000000..64892f7
 --- /dev/null
 +++ b/code/game/g_openworld_galaxis.inc
-@@ -0,0 +1,1592 @@
+@@ -0,0 +1,1596 @@
 +// ======================================================================
 +// Neue Sternkarte (Joel 23.12.2026: "gestreched", "die fonts wie die dialog box. die boxen wie die dialog box",
 +// "Quest objective zu sehen", "uebersichtlicher und mit nummern", "routings von funktionen").
@@ -33256,7 +35394,6 @@ index 0000000..313c359
 +// Everything it starts are the commands of the old map (ow_reise, ow_mission, ow_kartell, ow_o66 ...).
 +// Tables: g_openworld_galaxis_daten.inc (generated). Nothing here is saved except
 +//   ow_sk_filter  what the map shows (bits, NKF_*)      ow_sk_merk  a place to remember (map name)
-+//   ow_sk_front   1 = the button for "Front" (it comes with a later version)
 +// ======================================================================
 +#include "g_openworld_galaxis.h"
 +#include "g_openworld_galaxis_daten.inc"
@@ -34293,6 +36430,11 @@ index 0000000..313c359
 +		y += 27;
 +		NK_Passend(va("%d  %s", NK_Nummer(o), nk_ort[o].name), ix, y, 18, iw, nk_weiss, OWT_TITEL);
 +		y = NK_Absatz(nk_ort[o].satz, ix, y + 20, iw, 14.5f, 18, nk_hell, 2);
++		if (const char* halter = OWFR_HalterVon(nk_ort[o].karte)) // v2.70: a world of the front
++		{
++			NK_Passend(va("Front: %s", halter), ix, y, 15, iw, nk_hell);
++			y += 20;
++		}
 +		for (int i = 0; i < NK_MISSIONEN; i++)
 +		{
 +			const nk_mission_t& m = nk_mission[i];
@@ -34357,7 +36499,7 @@ index 0000000..313c359
 +			{ "", "Ausruestung", NKT_WERKBANK, 0, "", true },
 +			{ "System", "Werkzeuge", NKT_BEFEHL, 0, "uimenu sternkarte9", false } };
 +		constexpr int N = sizeof knopf / sizeof knopf[0];
-+		const bool front = NK_Cv("ow_sk_front", "0")->integer != 0;
++		const bool front = true; // v2.70
 +		NK_Kasten(16, nk_leiste_y, NK.w - 32, 76);
 +		float g = 15.5f, luft = 12, summe = 0, spalt = 0;
 +		const float platz = NK.w - 32 - 44;
@@ -38359,7 +40501,7 @@ index 0000000..5fb1dc3
 +}
 diff --git a/code/game/g_openworld_holo.inc b/code/game/g_openworld_holo.inc
 new file mode 100644
-index 0000000..f0adc94
+index 0000000..bf6e85c
 --- /dev/null
 +++ b/code/game/g_openworld_holo.inc
 @@ -0,0 +1,785 @@
@@ -38777,7 +40919,7 @@ index 0000000..f0adc94
 +
 +bool OW_HoloKeepOpen(const int npc)
 +{
-+	if (npc >= 0 && (OWBE_DialogName(npc) || OWRB_DialogName(npc) || npc == OW_BesiegtEnt() || OWUE_DialogName(npc)))
++	if (npc >= 0 && (OWBE_DialogName(npc) || OWRB_DialogName(npc) || npc == OW_BesiegtEnt() || OWUE_DialogName(npc) || OWER_Figur(npc)))
 +	{
 +		return true; // v2.66: prisoner, officer on board, the two in the spaceport
 +	}
@@ -39150,7 +41292,7 @@ index 0000000..f0adc94
 +}
 diff --git a/code/game/g_openworld_hud.inc b/code/game/g_openworld_hud.inc
 new file mode 100644
-index 0000000..31440b4
+index 0000000..cb5427a
 --- /dev/null
 +++ b/code/game/g_openworld_hud.inc
 @@ -0,0 +1,861 @@
@@ -39713,7 +41855,7 @@ index 0000000..31440b4
 +	// v2.69 the guards: unseen, heard, searched for, found
 +	void OWHUD_Schleichen()
 +	{
-+		if (const float d = OWIM_Dunkel()) // v2.69 Razzia: the lamps of the corridor
++		if (const float d = OWIM_Dunkel() + OWFR_Dunkel()) // v2.69 Razzia: the lamps of the corridor
 +		{
 +			const vec4_t schwarz = { 0, 0, 0, d };
 +			CG_FillRect(0, 0, 640, 480, schwarz);
@@ -41888,10 +44030,10 @@ index 0000000..6c1e4a7
 +}
 diff --git a/code/game/g_openworld_kontrollpunkt.inc b/code/game/g_openworld_kontrollpunkt.inc
 new file mode 100644
-index 0000000..78dec38
+index 0000000..2edb92c
 --- /dev/null
 +++ b/code/game/g_openworld_kontrollpunkt.inc
-@@ -0,0 +1,852 @@
+@@ -0,0 +1,856 @@
 +// ======================================================================
 +// v2.59 (Joel 22.12.2026): KONTROLLPUNKTE + KRANKENSTATION + EINMAL-REGEL.
 +// Included at the end of g_openworld.cpp (same unit: level, fixed figures, scenes, prison).
@@ -42340,6 +44482,10 @@ index 0000000..78dec38
 +		}
 +		if (!story)
 +		{
++			if (OWER_KrankTyp(typ))
++			{
++				return false; // v2.70: he lies in the tank
++			}
 +			const int era = ow_mission_aera == 2 ? 4 : ow_mission_aera == 3 ? 2 : ow_mission_aera == 1 ? 1 : OW_EraBit();
 +			if (art == 0 && !(own_liste[wer].aera & era))
 +			{
@@ -43228,10 +45374,10 @@ index 0000000..d1caa10
 +}
 diff --git a/code/game/g_openworld_laden.inc b/code/game/g_openworld_laden.inc
 new file mode 100644
-index 0000000..042b484
+index 0000000..b303fe6
 --- /dev/null
 +++ b/code/game/g_openworld_laden.inc
-@@ -0,0 +1,1291 @@
+@@ -0,0 +1,1293 @@
 +// ======================================================================
 +// v2.65 LAEDEN, DIENSTE, GEGENSTAENDE (Paket 3 of Joel's whiteboards), part 1: shops and services.
 +// Included at the end of g_openworld.cpp, before g_openworld_sabacc.inc and g_openworld_dinge.inc. Data: openworld/laden.txt
@@ -43248,6 +45394,8 @@ index 0000000..042b484
 +extern int OW_RufWort(const char* seite);
 +extern void OWD_Wechsel(const char* dialog, bool merken); // g_openworld_dialog.cpp
 +extern void OWD_Feedback2(const char* text);
++
++int OWFR_Preis(); // v2.70 g_openworld_front.inc
 +
 +namespace
 +{
@@ -43577,7 +45725,7 @@ index 0000000..042b484
 +			return 0;
 +		}
 +		const int h = static_cast<int>(OWLA_Hash(level.mapname, ware, OWLA_Tag()) % 100u);
-+		return (h < 8 ? 40 : h < 20 ? 20 : h > 84 ? -20 : 0) + OWFU_Wirkung("preis"); // v2.66: the news of the day
++		return (h < 8 ? 40 : h < 20 ? 20 : h > 84 ? -20 : 0) + OWFU_Wirkung("preis") + OWFR_Preis(); // v2.66: the news of the day, v2.70: who holds this world
 +	}
 +
 +	bool OWLA_HeuteWert(const char* was, const int laden) // a number that is forgotten the next morning (tag * 100 + N)
@@ -47432,10 +49580,10 @@ index 0000000..5b35d3d
 +void OWL_Plan(const owl_req_t& r);
 diff --git a/code/game/g_openworld_level.inc b/code/game/g_openworld_level.inc
 new file mode 100644
-index 0000000..b5cb0b4
+index 0000000..641150f
 --- /dev/null
 +++ b/code/game/g_openworld_level.inc
-@@ -0,0 +1,2915 @@
+@@ -0,0 +1,2919 @@
 +// ======================================================================
 +// v2.39 (Joel 10.12.2026, Expertenrunde 9): missions as Raven levels. Included at the end of g_openworld.cpp
 +// (same unit: uses the walk net, the spawner and the arrays of the open world directly).
@@ -50337,6 +52485,10 @@ index 0000000..b5cb0b4
 +
 +bool OWL_AutorHier()
 +{
++	if (OWFR_Schlacht()) // v2.70: the map belongs to the battle
++	{
++		return true;
++	}
 +	if (owl.req && owl.autor && OWQ_FigureWanted(owl.quest, owl.ab, owl.bis))
 +	{
 +		return true;
@@ -56507,10 +58659,10 @@ index 0000000..6c21a7f
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..ed26e4a
+index 0000000..1c8f2a9
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,8776 @@
+@@ -0,0 +1,8789 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -56552,6 +58704,9 @@ index 0000000..ed26e4a
 +const char* OWRL_Platzhalter(const char* p, int* l); // v2.64 g_openworld_rollen.inc
 +const char* OWDN_Platzhalter(const char* p, int* l); // v2.69 g_openworld_dienst.inc
 +const char* OWIM_Platzhalter(const char* p, int* l); // v2.69 g_openworld_imperium.inc
++const char* OWFR_Platzhalter(const char* p, int* l); // v2.70
++const char* OWER_Platzhalter(const char* p, int* l);
++bool OWFR_Marker(vec3_t pos, char* text, int size);
 +const char* OWSN_Platzhalter(const char* p, int* l); // v2.69 g_openworld_senat.inc
 +void OWTR_Gross(const char* titel, const char* text, const char* neu); // v2.67 g_openworld_triumph.inc
 +const char* OWUE_Platzhalter(const char* p, int* l); // v2.67 g_openworld_uebung.inc
@@ -62032,6 +64187,16 @@ index 0000000..ed26e4a
 +				rep = r20;
 +				skip = l;
 +			}
++			else if (const char* r23 = OWFR_Platzhalter(p, &l)) // v2.70
++			{
++				rep = r23;
++				skip = l;
++			}
++			else if (const char* r24 = OWER_Platzhalter(p, &l))
++			{
++				rep = r24;
++				skip = l;
++			}
 +			else if (const char* r21 = OWIM_Platzhalter(p, &l))
 +			{
 +				rep = r21;
@@ -62362,7 +64527,7 @@ index 0000000..ed26e4a
 +		extern bool OWL_Marker(vec3_t pos, char* text, int size);
 +		vec3_t lp;
 +		char lt[192];
-+		if (OWL_Marker(lp, lt, sizeof lt) || OWIM_Marker(lp, lt, sizeof lt) || OWRL_Marker(lp, lt, sizeof lt) || OWDI_Marker(lp, lt, sizeof lt))
++		if (OWFR_Marker(lp, lt, sizeof lt) || OWL_Marker(lp, lt, sizeof lt) || OWIM_Marker(lp, lt, sizeof lt) || OWRL_Marker(lp, lt, sizeof lt) || OWDI_Marker(lp, lt, sizeof lt))
 +		{
 +			VectorCopy(lp, owq_mk_pos);
 +			Q_strncpyz(owq_mk_text, lt, sizeof owq_mk_text);
@@ -62970,7 +65135,7 @@ index 0000000..ed26e4a
 +		const char* vorn;
 +		int art;
 +	} w[] = { { "rm_schueler", 1 }, { "rm_ila", 1 }, { "rm_zamba", 1 }, { "rm_schuss", 1 }, { "rm_jarek", 1 }, { "rm_bx", 1 },
-+		{ "rm_leb", 2 }, { "rm_inq", 2 }, { "rm_isb", 2 }, { "rm_impaus", 2 }, { "rm_hutten", 3 }, { "rm_pykes", 3 }, { "rm_watch", 3 },
++		{ "rm_leb", 2 }, { "rm_inq", 2 }, { "rm_isb", 2 }, { "rm_impaus", 2 }, { "rm_sturm", 2 }, { "rm_hutten", 3 }, { "rm_pykes", 3 }, { "rm_watch", 3 },
 +		{ "rm_hondo", 3 }, { "rm_gilde", 3 }, { "rm_zyg", 3 }, { "rm_sonne", 3 }, { "rm_dawn", 3 }, { "rm_zann", 3 }, { "rm_karrde", 3 },
 +		{ "rm_fang", 3 }, { "jg_", 3 }, { "kopf", 3 }, { "lizenz", 3 }, { "syndikate", 3 }, { "hutt", 3 }, { "pyke", 3 }, { "dw", 3 }, { "bo", 3 },
 +		{ "cd", 3 }, { "spur_", 4 }, { "tatort", 4 }, { "rm_golf", 4 }, { "rm_meister", 5 }, { "rm_ven", 6 }, { "rm_star", 6 }, { "rm_dark", 6 } };
@@ -66151,10 +68316,10 @@ index 0000000..2efa20c
 +}
 diff --git a/code/game/g_openworld_raumschlacht.inc b/code/game/g_openworld_raumschlacht.inc
 new file mode 100644
-index 0000000..66c465c
+index 0000000..0d3e416
 --- /dev/null
 +++ b/code/game/g_openworld_raumschlacht.inc
-@@ -0,0 +1,1051 @@
+@@ -0,0 +1,1053 @@
 +// ======================================================================
 +// v2.62 IMPERIALE BASEN: the Venator as a station, its bridge, and flying in a space battle (Joel 23.12.2026: "eine mit
 +// Fliegern", "venator als raumstation fuer jedi und klone", "Bruecke als Hub"; the carrack is his ship once he is a Moff).
@@ -66172,6 +68337,7 @@ index 0000000..66c465c
 +// ======================================================================
 +
 +extern int OWQ_WertVon(const char* quest);
++void OWFR_LuftSieg(); // v2.70
 +extern bool OWF_ReistSchon();
 +extern int BG_VehicleGetIndex(const char* vehicle_name);
 +extern void G_FighterAI_VehicleSpawned(const gentity_t* spawner, gentity_t* veh);
@@ -66893,6 +69059,7 @@ index 0000000..66c465c
 +			owrs.um = level.time + 9000;
 +			OWS_PutWert("flug_siege", OWS_GetWert("flug_siege") + 1);
 +			OWRS_Titel("^2Der Raum ist frei");
++			OWFR_LuftSieg(); // v2.70
 +			OWRS_Sagen("sieg");
 +			return;
 +		}
@@ -68872,10 +71039,10 @@ index 0000000..47608c2
 +}
 diff --git a/code/game/g_openworld_rollen.inc b/code/game/g_openworld_rollen.inc
 new file mode 100644
-index 0000000..d04177e
+index 0000000..6afa388
 --- /dev/null
 +++ b/code/game/g_openworld_rollen.inc
-@@ -0,0 +1,2018 @@
+@@ -0,0 +1,2022 @@
 +// ======================================================================
 +// v2.64 (Joel 22.12.2026: "Alle muessen ihr eigenes leben fuehren"): LEBEN JE ROLLE. Included at the end of g_openworld.cpp.
 +//
@@ -70749,6 +72916,10 @@ index 0000000..d04177e
 +	else if (!Q_stricmp(w, "abbruch"))
 +	{
 +		OWRL_Abbruch("Gut, spaeter.");
++	}
++	else if (!Q_stricmp(w, "punkte")) // v2.70: a mission of his own story counts more than a day's errand
++	{
++		OWRL_Punkte(Q_max(0, Q_min(10, n)));
 +	}
 +	else if (!Q_stricmp(w, "rang"))
 +	{
