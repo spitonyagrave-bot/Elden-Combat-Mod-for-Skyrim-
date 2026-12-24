@@ -23,3 +23,6 @@ Branch `claude/project-thread-fzi7ok` (enthält v2.70). Kein eigenes Paket: Der 
 - Nach Neustart des Rechners alte /tmp/.X11-unix/X7* löschen, sonst startet das Testspiel nicht.
 - "npc A|B": B kommt, wenn A fehlt. Im Kanzler Büro darf B nie Merchant sein.
 - nk_mission ist auf die kürzere Ortsliste umgerechnet. NK_ORTE steht auf diesem Branch noch auf 102 (richtig: 100), im Gesamtpaket ist es berichtigt.
+
+## Nachtrag: Ilas Kleidung
+Standard ist das Sith-Gewand (OWSCH_SITH: md_bastila_dark zuerst), als Jedi die Jedi-Robe. Die Eradicator-Rüstung ist eine Auswahl. Wer sie früher von Hand gewählt hat (ila_kleid 1), behält sie. Im Testspiel für alle drei Fälle gelaufen.
