@@ -2221,10 +2221,10 @@ index a9fa1dd..16039f0 100644
  	{
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..4fb0526
+index 0000000..1d09908
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,12905 @@
+@@ -0,0 +1,12916 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -2452,6 +2452,12 @@ index 0000000..4fb0526
 +void OWDN_MapInit(); // v2.69 g_openworld_dienst.inc
 +void OWDN_Frame(const gentity_t* pl);
 +bool OWDN_Konsole(const char* cmd);
++void OWWE_MapInit(); // v2.70c g_openworld_wege.inc
++void OWWE_Frame(const gentity_t* pl);
++bool OWWE_Konsole(const char* cmd);
++int OWWE_Zustand(const char* wort);
++bool OWWE_Haken(char* text, int ts, char* cmd, int cs);
++void OWWE_ErsteSchritte();
 +void OWIM_MapInit(); // v2.69 g_openworld_imperium.inc
 +void OWIM_Frame(gentity_t* pl);
 +bool OWIM_Konsole(const char* cmd);
@@ -9859,6 +9865,7 @@ index 0000000..4fb0526
 +	OWIM_MapInit();
 +	OWER_MapInit(); // v2.70
 +	OWFR_MapInit();
++	OWWE_MapInit(); // v2.70c
 +	OWSN_MapInit();
 +	OWLA_MapInit(); // v2.65: shops, services, things
 +	OWWB_MapInit(); // v2.67
@@ -11702,6 +11709,7 @@ index 0000000..4fb0526
 +			OWIM_Frame(&g_entities[0]);
 +			OWER_Frame(&g_entities[0]); // v2.70
 +			OWFR_Frame(&g_entities[0]);
++			OWWE_Frame(&g_entities[0]); // v2.70c
 +			OWSN_Frame(&g_entities[0]);
 +			OWLA_Frame(&g_entities[0]); // v2.65 shops, services, things
 +			OWLE_Frame(&g_entities[0]); // v2.63 places that talk, the bridge, the ship
@@ -12277,7 +12285,7 @@ index 0000000..4fb0526
 +		OWDJ_Start(gi.argc() > 1 ? gi.argv(1) : "jarek");
 +		return true;
 +	}
-+	if (OWGE_Konsole(cmd) || OWBG_Konsole(cmd) || OWWB_Konsole(cmd) || OWUE_Konsole(cmd) || OWLA_Konsole(cmd) || OWRL_Konsole(cmd) || OWDN_Konsole(cmd) || OWIM_Konsole(cmd) || OWER_Konsole(cmd) || OWFR_Konsole(cmd) || OWSL_Konsole(cmd) || OWSN_Konsole(cmd) || OWLE_Konsole(cmd) || OWCR_Konsole(cmd) || OWGR_Konsole(cmd)) // v2.61: ow_crew, ow_grab_test
++	if (OWGE_Konsole(cmd) || OWBG_Konsole(cmd) || OWWB_Konsole(cmd) || OWUE_Konsole(cmd) || OWLA_Konsole(cmd) || OWRL_Konsole(cmd) || OWDN_Konsole(cmd) || OWWE_Konsole(cmd) || OWIM_Konsole(cmd) || OWER_Konsole(cmd) || OWFR_Konsole(cmd) || OWSL_Konsole(cmd) || OWSN_Konsole(cmd) || OWLE_Konsole(cmd) || OWCR_Konsole(cmd) || OWGR_Konsole(cmd)) // v2.61: ow_crew, ow_grab_test
 +	{
 +		return true;
 +	}
@@ -15130,6 +15138,9 @@ index 0000000..4fb0526
 +#include "g_openworld_gesicht.inc" // Addon Gesichter der Macht
 +#include "g_openworld_erholung.inc" // v2.70 Besiegte Leute des eigenen Sitzes kommen zurueck
 +#include "g_openworld_front.inc" // v2.70 Schlachten und Frontkarte
++#include <map>
++extern int OWD_Partner(); // g_openworld_dialog.cpp
++#include "g_openworld_wege.inc" // v2.70c Was kommt zuerst, was danach: Kampagnen, Nebenmissionen, Einstieg je Fraktion
 diff --git a/code/game/g_openworld_absturz.cpp b/code/game/g_openworld_absturz.cpp
 new file mode 100644
 index 0000000..15bc6e8
@@ -18698,7 +18709,7 @@ index 0000000..84afc28
 +}
 diff --git a/code/game/g_openworld_crew.inc b/code/game/g_openworld_crew.inc
 new file mode 100644
-index 0000000..7b1d280
+index 0000000..8c3510e
 --- /dev/null
 +++ b/code/game/g_openworld_crew.inc
 @@ -0,0 +1,953 @@
@@ -19606,7 +19617,7 @@ index 0000000..7b1d280
 +	{
 +		OWCR_Mitnehmen(k, true); // his own mission: he comes, whoever else is there
 +		OWCR_Folgen(k, e);
-+		OWM_Start(w3);
++		gi.SendConsoleCommand(va("ow_mission %s\n", w3)); // v2.70c: after the talk, it may open a page of its own
 +	}
 +	else if (!Q_stricmp(w2, "bleibt"))
 +	{
@@ -20784,10 +20795,10 @@ index 0000000..e0d9d5e
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..bd6e383
+index 0000000..ebe3a62
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,4789 @@
+@@ -0,0 +1,4855 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -20849,6 +20860,9 @@ index 0000000..bd6e383
 +extern int OWRL_Check(const char* w);
 +extern int OWDN_Check(const char* w); // v2.69 g_openworld_dienst.inc
 +extern void OWDN_Befehl(const char* w, const char* a, const char* b);
++extern int OWWE_Check(const char* w, const char* a); // v2.70c g_openworld_wege.inc
++extern void OWWE_Befehl(const char* w, const char* a);
++extern int OWWE_Zustand(const char* wort);
 +extern const char* OWDN_DialogName(int ent);
 +extern int OWIM_Check(const char* w); // v2.69 g_openworld_imperium.inc
 +extern void OWIM_Befehl(const char* w, const char* a, int npc);
@@ -21359,7 +21373,24 @@ index 0000000..bd6e383
 +	// v2.59: "einfuegen astromech ..." also means "dialog figur astromech"
 +	bool OWD_RolleIst(const char* rolle, const char* wort)
 +	{
-+		return !Q_stricmp(Q_stricmpn(rolle, "figur ", 6) ? rolle : rolle + 6, wort);
++		rolle = Q_stricmpn(rolle, "figur ", 6) ? rolle : rolle + 6;
++		if (!Q_stricmp(rolle, wort))
++		{
++			return true;
++		}
++		const size_t l = strlen(wort); // v2.70c: one name of "buerger,gruppe" is enough
++		for (const char* p = rolle; l && p && *p; p = strchr(p, ','), p = p ? p + 1 : p)
++		{
++			while (*p == ' ')
++			{
++				p++;
++			}
++			if (!Q_stricmpn(p, wort, l) && (!p[l] || p[l] == ',' || p[l] == ' '))
++			{
++				return true;
++			}
++		}
++		return false;
 +	}
 +
 +	constexpr const char* OWD_STERN = "openworld/dialoge_stern.txt"; // Projekt Schwarzer Stern (own pk3)
@@ -21471,13 +21502,20 @@ index 0000000..bd6e383
 +		fertig();
 +		owd_l_dlg = nullptr;
 +		owd_l_node = nullptr;
-+		OWD_Zusatz([](char* line)
++		OWD_Zusatz([&](char* line)
 +		{
 +			if (Q_stricmpn(line, "einfuegen ", 10) && Q_stricmpn(line, "ersetzen ", 9))
 +			{
++				if (!Q_stricmpn(line, "dialog ", 7) || !Q_stricmpn(line, "knoten ", 7))
++				{
++					fertig(); // v2.70c: people of dialoge_dienste.txt can get extra answers too
++				}
 +				OWD_Zeile(line);
 +			}
 +		});
++		fertig();
++		owd_l_dlg = nullptr;
++		owd_l_node = nullptr;
 +		OWD_Datei("openworld/dialoge_zivil.txt", [](char* line) { OWD_Zeile(line); }); // civilians pack (own pk3)
 +		owd_sp_first = -1;
 +		if (owd_num_answers + OWD_SP_RES <= OWD_MAX_ANSWERS)
@@ -21648,11 +21686,36 @@ index 0000000..bd6e383
 +	}
 +
 +	// quest conditions and quest items hide an answer completely (no "(...needed)" line for every quest)
++	// v2.70c: like strtok, but it may be used inside itself. The conditions below ask other parts, and those ask conditions again:
++	// with strtok the rest of the outer line was lost then
++	char* OWD_Teil(char*& rest, const char trenner)
++	{
++		while (*rest == trenner)
++		{
++			rest++;
++		}
++		if (!*rest)
++		{
++			return nullptr;
++		}
++		char* teil = rest;
++		while (*rest && *rest != trenner)
++		{
++			rest++;
++		}
++		if (*rest)
++		{
++			*rest++ = 0;
++		}
++		return teil;
++	}
++
 +	bool OWD_Hidden(const owd_answer_t& a)
 +	{
 +		char buf[512];
 +		OWB_Expand(a.cmds, buf, sizeof buf, owd_npc);
-+		for (char* cmd = strtok(buf, ";"); cmd; cmd = strtok(nullptr, ";"))
++		char* rest = buf;
++		for (char* cmd = OWD_Teil(rest, ';'); cmd; cmd = OWD_Teil(rest, ';'))
 +		{
 +			char w[6][48];
 +			OWD_Words(cmd, w);
@@ -21748,6 +21811,10 @@ index 0000000..bd6e383
 +					else if (!Q_stricmp(what, "dienst"))
 +					{
 +						r = OWDN_Check(arg); // v2.69
++					}
++					else if (!Q_stricmp(what, "weg"))
++					{
++						r = OWWE_Check(arg, neg ? w[4] : w[3]); // v2.70c
 +					}
 +					else if (!Q_stricmp(what, "imperium"))
 +					{
@@ -21905,7 +21972,8 @@ index 0000000..bd6e383
 +		const gentity_t* player = &g_entities[0];
 +		char buf[512];
 +		OWB_Expand(a.cmds, buf, sizeof buf, owd_npc);
-+		for (char* cmd = strtok(buf, ";"); cmd; cmd = strtok(nullptr, ";"))
++		char* rest = buf;
++		for (char* cmd = OWD_Teil(rest, ';'); cmd; cmd = OWD_Teil(rest, ';'))
 +		{
 +			char w[6][48];
 +			OWD_Words(cmd, w);
@@ -22041,6 +22109,10 @@ index 0000000..bd6e383
 +			{
 +				OWDN_Befehl(w2, w3, w[3]); // v2.69
 +			}
++			else if (!Q_stricmp(w1, "weg"))
++			{
++				OWWE_Befehl(w2, w3); // v2.70c
++			}
 +			else if (!Q_stricmp(w1, "imperium"))
 +			{
 +				OWIM_Befehl(w2, w3, npc_num);
@@ -22087,7 +22159,7 @@ index 0000000..bd6e383
 +			}
 +			else if (!Q_stricmp(w1, "mission"))
 +			{
-+				if (OWM_AndereZeit(w2))
++				if (OWM_AndereZeit(w2) || OWWE_Zustand(w2)) // v2.70c: also when something has to come first
 +				{
 +					gi.SendConsoleCommand(va("ow_mission %s\n", w2)); // v2.70: asks on a page of its own, so after this one is closed
 +				}
@@ -25344,6 +25416,11 @@ index 0000000..bd6e383
 +// ---------------------------------------------------------------------------------------------
 +// v2.42 (Joel 16.12.): scenes and the dialogue camera
 +// ---------------------------------------------------------------------------------------------
++int OWD_Partner() // v2.70c: who he talks to
++{
++	return owd_active ? owd_npc : -1;
++}
++
 +bool OW_DialogOffen()
 +{
 +	return owd_active;
@@ -32326,7 +32403,7 @@ index 0000000..3d09604
 +}
 diff --git a/code/game/g_openworld_film.inc b/code/game/g_openworld_film.inc
 new file mode 100644
-index 0000000..811db8f
+index 0000000..cf7d5e0
 --- /dev/null
 +++ b/code/game/g_openworld_film.inc
 @@ -0,0 +1,675 @@
@@ -32344,6 +32421,7 @@ index 0000000..811db8f
 +int OWF_Wisch(bool zu, float sek);
 +int OWF_Lauftext(const char* name);
 +void OWF_Reise(const char* karte);
++void OWWE_ErsteSchritte(); // v2.70c g_openworld_wege.inc
 +void OWRH_Reise(const char* karte); // v2.55 g_openworld_raumhafen.inc
 +void OWF_Frame();
 +void OWF_MapInit();
@@ -32583,8 +32661,7 @@ index 0000000..811db8f
 +	if (owf_einstieg_hilfe_um && level.time >= owf_einstieg_hilfe_um)
 +	{
 +		owf_einstieg_hilfe_um = 0;
-+		OW_Holonetz("^3ERSTE SCHRITTE:^7 H = Holonetz (Nachrichten, Missionsbrett, Reisen). M = Sternkarte (Planeten, Kampagnen auf Seite 12). "
-+			"N = Haende hoch und ergeben. Zum Einstieg: Holonetz, [Auftraege], Der verlorene Kurier (kurz, freiwillig).");
++		OWWE_ErsteSchritte(); // v2.70c
 +	}
 +}
 +
@@ -35378,7 +35455,7 @@ index 0000000..e79a74a
 +int OWQ_SternkartenZiele(nk_ziel_t* out, int max);
 diff --git a/code/game/g_openworld_galaxis.inc b/code/game/g_openworld_galaxis.inc
 new file mode 100644
-index 0000000..64892f7
+index 0000000..c59b399
 --- /dev/null
 +++ b/code/game/g_openworld_galaxis.inc
 @@ -0,0 +1,1596 @@
@@ -36448,7 +36525,7 @@ index 0000000..64892f7
 +			const bool auf = kann && NK_Feld(ix, y - 9, iw, 24, NKT_MISSION, i);
 +			NK_Voll(ix, y - 9, iw, 24, auf ? nk_knopf_an : nk_knopf);
 +			NK_Mitte(fertig ? "haken" : laeuft ? "rautevoll" : "raute", ix + 13, y + 3, 13, fertig ? nk_gruen : nk_gold);
-+			const float re = NK_Text(OWM_AndereZeit(m.wort) ? va("Rueckblende: %s", OWM_ZeitWort(m.wort)) : fertig ? "geschafft, noch einmal" : laeuft ? "laeuft, von vorn" : "Mission starten", ix + iw - 9, y + 8, 13, auf ? nk_gold : nk_grau, OWT_TEXT, 2);
++			const float re = NK_Text(OWWE_Zustand(m.wort) ? "noch gesperrt: was fehlt?" : OWM_AndereZeit(m.wort) ? va("Rueckblende: %s", OWM_ZeitWort(m.wort)) : fertig ? "geschafft, noch einmal" : laeuft ? "laeuft, von vorn" : "Mission starten", ix + iw - 9, y + 8, 13, auf ? nk_gold : nk_grau, OWT_TEXT, 2);
 +			NK_Passend(m.titel, ix + 26, y + 8, 15, iw - re - 48, kann ? auf ? nk_gold : nk_weiss : nk_matt);
 +			y += 27;
 +		}
@@ -36604,7 +36681,7 @@ index 0000000..64892f7
 +					const float ty = zy + zh * 0.5f - 1 + g * 0.34f;
 +					NK_Text(va("%d", nr), sx + 18, ty, g, nk_grau, OWT_HALB, 2);
 +					NK_Mitte(ok ? "haken" : laeuft ? "rautevoll" : "raute", sx + 33, zy + zh * 0.5f - 1, 13, ok ? nk_gruen : nk_gold);
-+					const float re = NK_Text(!da ? "Karte fehlt" : OWM_AndereZeit(m.wort) ? OWM_ZeitWort(m.wort) : nk_planet[nk_ort[m.ort].planet].name, sx + sw - 4, ty, g * 0.8f, nk_grau, OWT_HALB, 2);
++					const float re = NK_Text(!da ? "Karte fehlt" : OWWE_Zustand(m.wort) ? "gesperrt" : OWM_AndereZeit(m.wort) ? OWM_ZeitWort(m.wort) : nk_planet[nk_ort[m.ort].planet].name, sx + sw - 4, ty, g * 0.8f, nk_grau, OWT_HALB, 2);
 +					NK_Passend(m.titel, sx + 46, ty, g, sw - re - 58, da ? auf ? nk_gold : nk_weiss : nk_matt);
 +					zy += zh;
 +				}
@@ -58661,10 +58738,10 @@ index 0000000..6c21a7f
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..1c8f2a9
+index 0000000..0045732
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,8789 @@
+@@ -0,0 +1,8837 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -58705,6 +58782,8 @@ index 0000000..1c8f2a9
 +const char* OWLB_Platzhalter(const char* p, int* l); // v2.60 g_openworld_laufbahn.inc
 +const char* OWRL_Platzhalter(const char* p, int* l); // v2.64 g_openworld_rollen.inc
 +const char* OWDN_Platzhalter(const char* p, int* l); // v2.69 g_openworld_dienst.inc
++const char* OWWE_Platzhalter(const char* p, int* l); // v2.70c g_openworld_wege.inc
++const char* OWWE_Zugehoerig(const char* quest);
 +const char* OWIM_Platzhalter(const char* p, int* l); // v2.69 g_openworld_imperium.inc
 +const char* OWFR_Platzhalter(const char* p, int* l); // v2.70
 +const char* OWER_Platzhalter(const char* p, int* l);
@@ -59913,6 +59992,7 @@ index 0000000..1c8f2a9
 +		OWQ_LoadFile("openworld/quests_spuren.txt"); // v2.63 was aus Begegnungen wird
 +		OWQ_LoadFile("openworld/quests_leben.txt"); // v2.64 Leben je Rolle
 +		OWQ_LoadFile("openworld/quests_fang.txt"); // v2.66 Der grosse Fang
++		OWQ_LoadFile("openworld/quests_wege.txt"); // v2.70c the way into each faction
 +		OWQ_LoadFile("openworld/quests_abschnitte.txt"); // v2.59 sections for the quests of quests.txt
 +		OWQ_LevelAnmelden(); // v2.39
 +		gi.Printf("[OpenWorld] Quests: %d geladen, %d Einsaetze, %d Szenen\n", owq_num, owq_num_lvl, owq_num_sz);
@@ -64189,6 +64269,11 @@ index 0000000..1c8f2a9
 +				rep = r20;
 +				skip = l;
 +			}
++			else if (const char* r25 = OWWE_Platzhalter(p, &l)) // v2.70c
++			{
++				rep = r25;
++				skip = l;
++			}
 +			else if (const char* r23 = OWFR_Platzhalter(p, &l)) // v2.70
 +			{
 +				rep = r23;
@@ -65112,6 +65197,7 @@ index 0000000..1c8f2a9
 +		const char* wer;
 +	} liste[] = {
 +		{ "rm_schueler", "^1Sith mit Ila" }, { "rm_sith", "^1Sith" }, { "rm_inq", "^1Inquisitoren" }, { "rm_dark", "^1Sith" },
++		{ "rm_plag", "^1Sith" }, { "weg_sith", "^1Sith" }, { "weg_inq", "^1Inquisitoren" }, { "weg_jedi", "^4Jedi-Orden" },
 +		{ "rm_jedi", "^4Jedi-Orden" }, { "rm_exil", "^4Jedi im Exil" }, { "rm_klon", "^5Klon" }, { "rm_ven", "^5Klon, Republik" },
 +		{ "rm_hutten", "^3Hutten" }, { "rm_pykes", "^3Pykes" }, { "rm_watch", "^3Death Watch" }, { "rm_hondo", "^3Hondos Bande" },
 +		{ "rm_gilde", "^2Kopfgeldjaeger" }, { "rm_zyg", "^3Zygerrianer" }, { "rm_sonne", "^3Schwarze Sonne" },
@@ -65137,7 +65223,7 @@ index 0000000..1c8f2a9
 +		const char* vorn;
 +		int art;
 +	} w[] = { { "rm_schueler", 1 }, { "rm_ila", 1 }, { "rm_zamba", 1 }, { "rm_schuss", 1 }, { "rm_jarek", 1 }, { "rm_bx", 1 },
-+		{ "rm_leb", 2 }, { "rm_inq", 2 }, { "rm_isb", 2 }, { "rm_impaus", 2 }, { "rm_sturm", 2 }, { "rm_hutten", 3 }, { "rm_pykes", 3 }, { "rm_watch", 3 },
++		{ "rm_leb", 2 }, { "weg_imp", 2 }, { "weg_inq", 2 }, { "rm_inq", 2 }, { "rm_isb", 2 }, { "rm_impaus", 2 }, { "rm_sturm", 2 }, { "rm_hutten", 3 }, { "rm_pykes", 3 }, { "rm_watch", 3 },
 +		{ "rm_hondo", 3 }, { "rm_gilde", 3 }, { "rm_zyg", 3 }, { "rm_sonne", 3 }, { "rm_dawn", 3 }, { "rm_zann", 3 }, { "rm_karrde", 3 },
 +		{ "rm_fang", 3 }, { "jg_", 3 }, { "kopf", 3 }, { "lizenz", 3 }, { "syndikate", 3 }, { "hutt", 3 }, { "pyke", 3 }, { "dw", 3 }, { "bo", 3 },
 +		{ "cd", 3 }, { "spur_", 4 }, { "tatort", 4 }, { "rm_golf", 4 }, { "rm_meister", 5 }, { "rm_ven", 6 }, { "rm_star", 6 }, { "rm_dark", 6 } };
@@ -65225,6 +65311,10 @@ index 0000000..1c8f2a9
 +		static const char* const an[7] = { "Geschichte", "Crew", "Dienst", "Unterwelt", "Spuren", "Weg der Macht", "Krieg" };
 +		OWJ_Add(OWJ_TEXT, "Art", !q.contract ? an[OWQ_Art(q.name)] : kk >= 10 ? "Syndikat-Auftrag"
 +			: kk > 0 && kk < 8 ? va("Einsatz: %s", owf_name[kk]) : "Kopfgeld-Auftrag");
++	}
++	if (const char* gehoert = OWWE_Zugehoerig(q.name)) // v2.70c
++	{
++		OWJ_Add(OWJ_TEXT, "Gehoert zu", gehoert);
 +	}
 +	{
 +		bool nur;
@@ -66727,13 +66817,20 @@ index 0000000..1c8f2a9
 +		const bool flieht = !Q_stricmp(w[5 + o], "flieht");
 +		const int fe = wer[0] ? OW_FixEntPub(wer) : -1;
 +		const owq_quest_t* q = nullptr;
-+		for (int i = 0; i < owq_num && !q; i++)
++		for (int i = 0; i < 2 * owq_num && !q; i++)
 +		{
-+			for (int f = 0; f < owq[i].num_figs; f++)
++			// v2.70c: a figure may belong to several quests, the one that runs goes first
++			const int lauf = i < owq_num ? OWQ_Val(owq[i].name) : 1;
++			if (lauf <= 0 || lauf >= 100)
 +			{
-+				if (!Q_stricmp(owq[i].figs[f].name, wer) || (me[0] && !Q_stricmp(owq[i].figs[f].name, me)))
++				continue;
++			}
++			const owq_quest_t& kandidat = owq[i % owq_num];
++			for (int f = 0; f < kandidat.num_figs; f++)
++			{
++				if (!Q_stricmp(kandidat.figs[f].name, wer) || (me[0] && !Q_stricmp(kandidat.figs[f].name, me)))
 +				{
-+					q = &owq[i];
++					q = &kandidat;
 +				}
 +			}
 +		}
@@ -66782,7 +66879,7 @@ index 0000000..1c8f2a9
 +	{
 +		char wort[32], quest[32], karte[48];
 +	};
-+	constexpr int OWM_DYN = 192; // v2.46: + 110 cartel missions (was 48)
++	constexpr int OWM_DYN = 512; // v2.70c: 195 missions did not fit into 192, the last three could not be started
 +	owm_dyn_t owm_dyn[OWM_DYN];
 +	int owm_ndyn = 0;
 +}
@@ -66805,6 +66902,7 @@ index 0000000..1c8f2a9
 +	}
 +	if (owm_ndyn >= OWM_DYN)
 +	{
++		gi.Printf(S_COLOR_RED "[OpenWorld] Zu viele Missionen: '%s' ist nicht startbar (OWM_DYN)\n", wort);
 +		return;
 +	}
 +	owm_dyn_t& d = owm_dyn[owm_ndyn++];
@@ -66850,6 +66948,22 @@ index 0000000..1c8f2a9
 +int OWQ_WertVon(const char* quest)
 +{
 +	return OWQ_Val(quest);
++}
++
++// v2.70c: where and what is the goal of a running quest?
++bool OWQ_ZielVon(const char* quest, char* karte, const int ks, char* text, const int ts)
++{
++	karte[0] = text[0] = 0;
++	const owq_quest_t* q = OWQ_Find(quest);
++	const int v = q ? OWQ_Val(q->name) : 0;
++	const owq_goal_t* g = q && v > 0 && v < 100 ? OWQ_Goal(*q, v) : nullptr;
++	if (!g)
++	{
++		return false;
++	}
++	Q_strncpyz(karte, OWQ_GoalMap(*g), ks);
++	Q_strncpyz(text, g->text, ts);
++	return true;
 +}
 +
 +const char* OWQ_TitelVon(const char* quest)
@@ -67058,6 +67172,12 @@ index 0000000..1c8f2a9
 +	}
 +	if (!m)
 +	{
++		if (wort && wort[0])
++		{
++			extern void OWWE_Unbekannt(const char* wort); // v2.70c
++			OWWE_Unbekannt(wort);
++			return;
++		}
 +		gi.Printf("[OpenWorld] ow_mission WORT. Missionen:");
 +		for (int i = 0; i < owm_ndyn; i++)
 +		{
@@ -67070,6 +67190,11 @@ index 0000000..1c8f2a9
 +	if (!q)
 +	{
 +		OW_Holonetz("MISSION: Die Mission fehlt (openworld/quests_raven.txt). Ist zzz_OpenWorld.pk3 von v2.42 installiert?");
++		return;
++	}
++	extern bool OWWE_Gesperrt(const char* wort); // v2.70c g_openworld_wege.inc: what has to come first?
++	if (!owm_ja && OWWE_Gesperrt(m->wort))
++	{
 +		return;
 +	}
 +	if (OWM_AndereZeit(m->wort) && !owm_ja && Q_stricmp(gi.cvar("ow_rueckblende", "", CVAR_ARCHIVE)->string, m->wort))
@@ -69377,10 +69502,10 @@ index 0000000..0d3e416
 +}
 diff --git a/code/game/g_openworld_regie.inc b/code/game/g_openworld_regie.inc
 new file mode 100644
-index 0000000..15d08f2
+index 0000000..cce251d
 --- /dev/null
 +++ b/code/game/g_openworld_regie.inc
-@@ -0,0 +1,503 @@
+@@ -0,0 +1,464 @@
 +// ======================================================================
 +// v2.52 (Joel 17.12.2026, Mega-Report der drei KI-Analysen, Whiteboard 2): WELT-REGISSEUR ("Welt-Takt").
 +// Included at the end of g_openworld.cpp (same unit: spawner, syndicates, world scenes).
@@ -69510,39 +69635,6 @@ index 0000000..15d08f2
 +	}
 +
 +	// ---------------- the hooks ----------------
-+	// the campaign of this hero: class, era and faction decide (v2.44: 5 campaigns)
-+	const char* OWR_Kampagne()
-+	{
-+		if (OW_KlasseKlon())
-+		{
-+			return "klon";
-+		}
-+		const int a = ow_aera ? ow_aera->integer : 1;
-+		const int k = OW_Fraktion();
-+		const bool hell = OW_PlayerSide() == 1;
-+		if (a == 1)
-+		{
-+			if (k == 3 || k == 4 || k == 2)
-+			{
-+				return "jedi";
-+			}
-+			if (k == 5 || k == 6 || k == 7 || k == 1)
-+			{
-+				return "sithk";
-+			}
-+			return hell ? "jedi" : "sithk";
-+		}
-+		if (k == 2 || k == 3 || k == 4)
-+		{
-+			return "exil";
-+		}
-+		if (k == 1 || k == 5 || k == 6)
-+		{
-+			return "sith";
-+		}
-+		return hell ? "exil" : "sith";
-+	}
-+
 +	// cartel keys of g_openworld_quest.cpp (OWK) per syndicate of this map
 +	const char* OWR_KartellVonSyn(const int s)
 +	{
@@ -69610,16 +69702,10 @@ index 0000000..15d08f2
 +		owr_haken_n = 0;
 +		// 1. story: the next mission of this hero's campaign, else the apprentice's next mission
 +		{
-+			const char* c = OWR_Kampagne();
-+			for (int n = 1; n <= 5; n++)
++			char t[160], c[64];
++			if (OWWE_Haken(t, sizeof t, c, sizeof c)) // v2.70c: openworld/wege.txt knows the order
 +			{
-+				const char* q = va("rm_%s%d", c, n);
-+				const char* titel = OWQ_TitelVon(q);
-+				if (titel[0] && !OWQ_Frueher(q)) // v2.62b: a replay does not start the campaign again
-+				{
-+					OWR_HakenAdd(va("[Geschichte] %s (Mission %d von 5)", titel, n), va("ow_mission %s%d", c, n));
-+					break;
-+				}
++				OWR_HakenAdd(t, c);
 +			}
 +			if (!owr_haken_n && ow_aera && ow_aera->integer != 1 && OWS_GetWert("schueler") >= 1 && OWS_GetWert("ila_weg") != 2)
 +			{
@@ -84374,6 +84460,1323 @@ index 0000000..c5d6c57
 +		// a base gives the places of its patrols away. A crowded city gives up a few citizens, so the machine keeps up.
 +		return ow_list_max >= 40 || ziel * 2 > gesamt ? ziel / (ziel * 2 > gesamt ? 1 : 2) : 0;
 +	}
+diff --git a/code/game/g_openworld_wege.inc b/code/game/g_openworld_wege.inc
+new file mode 100644
+index 0000000..78ce067
+--- /dev/null
++++ b/code/game/g_openworld_wege.inc
+@@ -0,0 +1,1311 @@
++// ======================================================================
++// v2.70c (Joel 24.12.: "die mission wird dir erst freigegeben wenn du mission A oder B gemacht hast ... spiel zeigt mir
++// stattdessen die mission welche benoetigt ist"): DER WEG. Included at the end of g_openworld.cpp.
++//
++// One place knows how the missions hang together: openworld/wege.txt. Nothing about the order of missions belongs into the code.
++//   mission WORT | ART | WER | NACH | BEDINGUNG > Text ;; BEDINGUNG > Text
++//        ART   kampagne or neben, after a colon the mark for the colour (neben:Crew)
++//        WER   roles that may play it, "alle" = everybody: jedi exil klon jaeger sith inq imp reb kus rep
++//        NACH  words of missions that must be done before (all of them), "weg" = the way into your own faction
++//   weg ROLLE | Name | FRAKTION | QUEST | Klonkriege,Order66,Imperium = goal to start with, 0 = not in that time | Beitritt wenn | wie | danach KARTE > Text
++//   schritt QUEST ZIEL NEU | BEDINGUNG      the quest goes on by itself (NEU = goal or "ende hell")
++//   tipp ROLLE | AEREN | Text              what soldiers and citizens tell
++//   blick ROLLE N | Text                   the watcher in the shadows, sighting N
++//
++// It leads, it does not wall in: what was done or begun stays open, also when it lies further on. [Einrichten] can switch it off.
++// Saved: only in the quests themselves and in "wert": so every hero has his own (v2.70b).
++// Dialogue: "weg WORT", "braucht weg WORT", $weg_... Console: ow_weg
++// ======================================================================
++
++extern int OWQ_Frueher(const char* name); // g_openworld_quest.cpp
++extern void OWQ_Command(const char* name, const char* arg, const char* arg2);
++extern void OWQ_SetTracked(const char* name);
++extern const char* OWQ_Tracked();
++extern bool OWQ_ZielVon(const char* quest, char* karte, int ks, char* text, int ts);
++extern bool OWNK_Seite(const char* knoten);
++
++namespace
++{
++	struct owwe_bed_t
++	{
++		std::string wenn, text;
++	};
++	struct owwe_mission_t
++	{
++		std::string wort, quest, marke;
++		bool kampagne;
++		std::vector<std::string> wer, nach;
++		std::vector<owwe_bed_t> bed;
++	};
++	struct owwe_weg_t
++	{
++		std::string rolle, name, quest, wenn, wie, karte, danach;
++		int fraktion, start[3];
++	};
++	struct owwe_schritt_t
++	{
++		std::string quest, neu, wenn;
++		int ziel;
++	};
++	struct owwe_tipp_t
++	{
++		std::string rolle, text;
++		int n; // tipp: era bits, blick: number
++	};
++	struct owwe_grund_t
++	{
++		std::string text;
++		bool ok;
++		std::string los; // mission word, or "weg:ROLLE"
++	};
++	std::vector<owwe_mission_t> owwe_m;
++	std::vector<owwe_weg_t> owwe_w;
++	std::vector<owwe_schritt_t> owwe_s;
++	std::vector<owwe_tipp_t> owwe_tipps, owwe_blicke;
++	bool owwe_da = false;
++
++	std::string owwe_seite_wort;            // the mission on the page
++	std::vector<std::string> owwe_liste;    // the rows of the list
++	bool owwe_liste_kampagne = true;
++	int owwe_blatt = 0;
++	std::string owwe_fraktion;              // the faction on the page
++	std::string owwe_tipp_rolle, owwe_tipp_text;
++	int owwe_tipp_um = 0;
++	int owwe_naechst = 0;
++	constexpr int OWWE_ZEILEN = 7;
++
++	int owwe_schatten = -1, owwe_schatten_seit = 0, owwe_schatten_blick = 0, owwe_schatten_pause = 0, owwe_schatten_kills = 0;
++
++	int OWWE_Aera() // 0 Clone Wars, 1 Order 66, 2 Empire
++	{
++		const int a = ow_aera ? ow_aera->integer : 1;
++		return a == 1 ? 0 : a == 3 ? 1 : 2;
++	}
++
++	std::map<std::string, std::string> owwe_von; // mission word -> who gives it
++	bool owwe_angesagt = false;
++
++	void OWWE_Laden()
++	{
++		if (owwe_da)
++		{
++			return;
++		}
++		owwe_da = true;
++		char* buf = nullptr;
++		const int len = gi.FS_ReadFile("openworld/wege.txt", reinterpret_cast<void**>(&buf));
++		if (len <= 0 || !buf)
++		{
++			gi.Printf(S_COLOR_YELLOW "[Weg] openworld/wege.txt fehlt, alle Missionen sind offen\n");
++			return;
++		}
++		const std::string alles(buf, len);
++		gi.FS_FreeFile(buf);
++		for (const std::string& z : OWFU_Teile(alles, '\n'))
++		{
++			const size_t leer = z.find(' ');
++			if (z.empty() || z[0] == '#' || leer == std::string::npos)
++			{
++				continue;
++			}
++			const std::string art = z.substr(0, leer);
++			std::vector<std::string> t = OWFU_Teile(z.substr(leer), '|');
++			t.resize(9);
++			if (art == "mission")
++			{
++				owwe_mission_t m;
++				m.wort = t[0];
++				m.quest = "rm_" + t[0];
++				const size_t p = t[1].find(':');
++				m.kampagne = t[1].substr(0, p) == "kampagne";
++				m.marke = p == std::string::npos ? "Geschichte" : t[1].substr(p + 1);
++				m.wer = OWFU_Teile(t[2], ',');
++				if (!t[3].empty())
++				{
++					m.nach = OWFU_Teile(t[3], ',');
++				}
++				for (size_t a = 0; a < t[4].size();)
++				{
++					size_t e = t[4].find(";;", a);
++					e = e == std::string::npos ? t[4].size() : e;
++					const std::string b = t[4].substr(a, e - a);
++					const size_t g = b.find('>');
++					if (g != std::string::npos)
++					{
++						m.bed.push_back({ OWFU_Trim(b.substr(0, g)), OWFU_Trim(b.substr(g + 1)) });
++					}
++					a = e + 2;
++				}
++				if (OWQ_TitelVon(m.quest.c_str())[0]) // not installed: not there, and nobody waits for it
++				{
++					owwe_m.push_back(m);
++				}
++			}
++			else if (art == "weg")
++			{
++				owwe_weg_t w;
++				w.rolle = t[0], w.name = t[1], w.fraktion = atoi(t[2].c_str()), w.quest = t[3];
++				w.start[0] = w.start[1] = w.start[2] = 0;
++				sscanf(t[4].c_str(), "%d,%d,%d", &w.start[0], &w.start[1], &w.start[2]);
++				w.wenn = t[5], w.wie = t[6];
++				const size_t g = t[7].find('>');
++				w.karte = OWFU_Trim(t[7].substr(0, g));
++				w.danach = g == std::string::npos ? "" : OWFU_Trim(t[7].substr(g + 1));
++				owwe_w.push_back(w);
++			}
++			else if (art == "schritt")
++			{
++				char q[32] = { 0 };
++				int ziel = 0, n = 0;
++				if (sscanf(t[0].c_str(), "%31s %d %n", q, &ziel, &n) >= 2 && n > 0)
++				{
++					owwe_s.push_back({ q, t[0].substr(n), t[1], ziel });
++				}
++			}
++			else if (art == "tipp")
++			{
++				owwe_tipps.push_back({ t[0], t[2], atoi(t[1].c_str()) });
++			}
++			else if (art == "von") // von WORT,WORT | who gives it, in one sentence
++			{
++				for (const std::string& w : OWFU_Teile(t[0], ','))
++				{
++					owwe_von[w] = t[1];
++				}
++			}
++			else if (art == "blick")
++			{
++				const size_t l = t[0].find(' ');
++				owwe_blicke.push_back({ t[0].substr(0, l), t[1], l == std::string::npos ? 1 : atoi(t[0].substr(l).c_str()) });
++			}
++		}
++		gi.Printf("[Weg] %d Missionen, %d Wege, %d Schritte\n", static_cast<int>(owwe_m.size()), static_cast<int>(owwe_w.size()),
++			static_cast<int>(owwe_s.size()));
++	}
++
++	bool OWWE_An()
++	{
++		return OWS_GetWert("fuehrung_aus") <= 0;
++	}
++
++	const char* OWWE_Rolle()
++	{
++		switch (OWRL_Rolle())
++		{
++		case OWRL_JEDI: return "jedi";
++		case OWRL_EXIL: return "exil";
++		case OWRL_KLON: return "klon";
++		case OWRL_JAEGER: return "jaeger";
++		case OWRL_SITH: return "sith";
++		case OWRL_INQ: return "inq";
++		case OWRL_IMP: return "imp";
++		default: break;
++		}
++		const int f = OW_Fraktion(), a = OWWE_Aera();
++		return f == 7 ? "kus" : f == 6 ? "sith" : f == 2 && a ? "reb" : f == 1 && a ? "imp" : "rep";
++	}
++
++	const owwe_mission_t* OWWE_Mission(const std::string& wort)
++	{
++		OWWE_Laden();
++		for (const owwe_mission_t& m : owwe_m)
++		{
++			if (!Q_stricmp(m.wort.c_str(), wort.c_str()) || !Q_stricmp(m.quest.c_str(), wort.c_str()))
++			{
++				return &m;
++			}
++		}
++		return nullptr;
++	}
++
++	const owwe_weg_t* OWWE_Weg(const std::string& rolle)
++	{
++		OWWE_Laden();
++		for (const owwe_weg_t& w : owwe_w)
++		{
++			if (w.rolle == rolle)
++			{
++				return &w;
++			}
++		}
++		return nullptr;
++	}
++
++	bool OWWE_Hat(const std::vector<std::string>& liste, const std::string& w)
++	{
++		return std::find(liste.begin(), liste.end(), w) != liste.end();
++	}
++
++	bool OWWE_Fertig(const owwe_mission_t& m)
++	{
++		return OWQ_Frueher(m.quest.c_str()) >= 100;
++	}
++
++	bool OWWE_Laeuft(const owwe_mission_t& m)
++	{
++		const int v = OWQ_WertVon(m.quest.c_str());
++		return v > 0 && v < 100;
++	}
++
++	bool OWWE_Wenn(const std::string& w)
++	{
++		return w.empty() || OWD_Bedingung(w.c_str());
++	}
++
++	// a mission that comes after this one was begun already: then this one is no secret either
++	bool OWWE_Weiter(const std::string& wort, const int tief)
++	{
++		if (tief > 12)
++		{
++			return false;
++		}
++		for (const owwe_mission_t& m : owwe_m)
++		{
++			if (OWWE_Hat(m.nach, wort) && (OWWE_Fertig(m) || OWWE_Laeuft(m) || OWWE_Weiter(m.wort, tief + 1)))
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
++	// has he found the way into his faction? An old save has: whoever has points, a rank or a mission there needs no introduction
++	bool OWWE_Dabei(const std::string& rolle)
++	{
++		const owwe_weg_t* w = OWWE_Weg(rolle);
++		if (!w || w->quest.empty() || w->quest == "-")
++		{
++			return true;
++		}
++		if (!OWQ_TitelVon(w->quest.c_str())[0] || OWQ_Frueher(w->quest.c_str()) >= 100)
++		{
++			return true;
++		}
++		if (rolle == "imp")
++		{
++			return OWRL_Rolle() == OWRL_IMP || OWS_GetWert("imp_dabei") > 0;
++		}
++		if (const int v = OWQ_WertVon(w->quest.c_str()); v > 0 && v < 100)
++		{
++			return false; // he is on his way in: the points of a new hero do not skip the rest of it
++		}
++		if (OWS_GetWert(va("weg_%s", rolle.c_str())) > 0 || OWS_GetWert(va("frang_%d", w->fraktion)) > 0 ||
++			OWS_GetWert(va("lb_%s_pkt", rolle.c_str())) > 0 || OWS_GetWert(va("lb_%s_rang", rolle.c_str())) > 0)
++		{
++			return true;
++		}
++		if ((rolle == "inq" && (OWS_GetWert("lauf_rang") > 0 || OWS_GetWert("festung_erfolge") > 0)) || (rolle == "jaeger" && OWS_Ding("lizenz") > 0))
++		{
++			return true;
++		}
++		for (const owwe_mission_t& m : owwe_m)
++		{
++			if (m.kampagne && OWWE_Hat(m.wer, rolle) && !OWWE_Hat(m.nach, "-") && (OWWE_Fertig(m) || OWWE_Laeuft(m)))
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
++	bool OWWE_Rollenweise(const owwe_mission_t& m) // written for his kind
++	{
++		return OWWE_Hat(m.wer, "alle") || OWWE_Hat(m.wer, OWWE_Rolle());
++	}
++
++	std::string OWWE_Name(const std::string& rolle)
++	{
++		const owwe_weg_t* w = OWWE_Weg(rolle);
++		return w ? w->name : rolle;
++	}
++
++	// what it takes, with a mark for everything that is there already
++	std::vector<owwe_grund_t> OWWE_Gruende(const owwe_mission_t& m)
++	{
++		std::vector<owwe_grund_t> g;
++		const std::string ich = OWWE_Rolle();
++		bool vorgaenger = false;
++		for (const std::string& n : m.nach)
++		{
++			const owwe_mission_t* v = n == "weg" || n == "-" ? nullptr : OWWE_Mission(n);
++			vorgaenger = vorgaenger || (v && OWWE_Fertig(*v));
++		}
++		if (!OWWE_Hat(m.wer, "alle"))
++		{
++			std::string wer;
++			for (const std::string& r : m.wer)
++			{
++				wer += (wer.empty() ? "" : " oder ") + OWWE_Name(r);
++			}
++			g.push_back({ "Nur fuer: " + wer, OWWE_Hat(m.wer, ich) || vorgaenger, "weg:" + m.wer[0] });
++		}
++		for (const std::string& n : m.nach)
++		{
++			if (n == "weg")
++			{
++				const owwe_weg_t* w = OWWE_Weg(ich);
++				if (w && OWWE_Hat(m.wer, ich) && w->quest != "-")
++				{
++					g.push_back({ std::string("Dein Einstieg: ") + OWQ_TitelVon(w->quest.c_str()), OWWE_Dabei(ich), "weg:" + ich });
++				}
++				continue;
++			}
++			if (n.size() > 9 && !n.compare(n.size() - 9, 9, "/imperium")) // "exil5/imperium": this mission, or he lives in the Empire anyway
++			{
++				const owwe_mission_t* v = OWWE_Mission(n.substr(0, n.size() - 9));
++				g.push_back({ std::string("Die Mission \"") + (v ? OWQ_TitelVon(v->quest.c_str()) : "") + "\", oder du lebst schon in der Zeit des Imperiums",
++					OWWE_Aera() == 2 || !v || OWWE_Fertig(*v), v ? v->wort : "" });
++				continue;
++			}
++			if (const owwe_mission_t* v = OWWE_Mission(n))
++			{
++				g.push_back({ std::string("Die Mission \"") + OWQ_TitelVon(v->quest.c_str()) + "\"", OWWE_Fertig(*v), v->wort });
++			}
++		}
++		for (const owwe_bed_t& b : m.bed)
++		{
++			g.push_back({ b.text, OWWE_Wenn(b.wenn), "" });
++		}
++		return g;
++	}
++
++	bool OWWE_Frei(const owwe_mission_t& m)
++	{
++		if (!OWWE_An() || OWWE_Fertig(m) || OWWE_Laeuft(m) || !Q_stricmp(gi.cvar("ow_letzte_mission", "", 0)->string, m.wort.c_str()) ||
++			OWWE_Weiter(m.wort, 0))
++		{
++			return true;
++		}
++		for (const owwe_grund_t& g : OWWE_Gruende(m))
++		{
++			if (!g.ok)
++			{
++				return false;
++			}
++		}
++		return true;
++	}
++
++	// the first thing on the way there that can be done now: a mission word, "weg:ROLLE", or "" (then the text of the condition has to do)
++	std::string OWWE_Noetig(const std::string& wort)
++	{
++		std::string w = wort;
++		for (int i = 0; i < 16; i++)
++		{
++			const owwe_mission_t* m = OWWE_Mission(w);
++			if (!m)
++			{
++				return "";
++			}
++			std::string vor;
++			bool fehlt = false;
++			for (const owwe_grund_t& g : OWWE_Gruende(*m))
++			{
++				if (!g.ok)
++				{
++					fehlt = true;
++					vor = g.los;
++					break;
++				}
++			}
++			if (!fehlt || OWWE_Frei(*m))
++			{
++				return w == wort ? "" : w;
++			}
++			if (vor.empty())
++			{
++				return w == wort ? "" : w; // its page says what is missing
++			}
++			if (!vor.compare(0, 4, "weg:"))
++			{
++				return vor;
++			}
++			w = vor;
++		}
++		return "";
++	}
++
++	std::string OWWE_Ort(const char* karte)
++	{
++		return karte && karte[0] ? OWQ_MapNamePub(karte) : "";
++	}
++
++	// ------------------------------------------------------------------ the way into a faction
++	bool OWWE_WegLaeuft(const owwe_weg_t& w)
++	{
++		const int v = OWQ_WertVon(w.quest.c_str());
++		return v > 0 && v < 100;
++	}
++
++	bool OWWE_WegStart(const std::string& rolle, const bool laut)
++	{
++		const owwe_weg_t* w = OWWE_Weg(rolle);
++		if (!w || w->quest.empty() || w->quest == "-" || OWWE_Dabei(rolle) || !OWQ_TitelVon(w->quest.c_str())[0])
++		{
++			return false;
++		}
++		if (!OWWE_WegLaeuft(*w))
++		{
++			const int z = w->start[OWWE_Aera()];
++			if (z <= 0)
++			{
++				return false;
++			}
++			OWQ_Command(w->quest.c_str(), va("%d", z), "");
++		}
++		OWQ_SetTracked(w->quest.c_str());
++		if (laut)
++		{
++			char k[64], t[240];
++			if (OWQ_ZielVon(w->quest.c_str(), k, sizeof k, t, sizeof t))
++			{
++				OW_Holonetz(va("^3DEIN WEG:^7 %s", t));
++			}
++		}
++		return true;
++	}
++
++	void OWWE_WegHin(const std::string& rolle) // [Los]: take it up and fly there
++	{
++		const owwe_weg_t* w = OWWE_Weg(rolle);
++		if (!w)
++		{
++			return;
++		}
++		if (OWWE_WegStart(rolle, false))
++		{
++			const int jetzt = OWQ_WertVon(w->quest.c_str());
++			for (const owwe_schritt_t& s : owwe_s) // the next step is a mission: begin it
++			{
++				if (s.quest == w->quest && !s.neu.compare(0, 8, "mission ") && s.ziel >= jetzt && s.ziel <= jetzt + 1 &&
++					OWQ_Frueher(("rm_" + s.neu.substr(8)).c_str()) < 100)
++				{
++					gi.SendConsoleCommand(va("ow_mission %s\n", s.neu.substr(8).c_str()));
++					return;
++				}
++			}
++			char k[64], t[240];
++			if (!OWQ_ZielVon(w->quest.c_str(), k, sizeof k, t, sizeof t))
++			{
++				return;
++			}
++			if (k[0] && Q_stricmp(k, level.mapname) && OWDN_KarteDa(k))
++			{
++				OWF_Reise(k);
++			}
++			else
++			{
++				OW_Holonetz(va("^3DEIN WEG:^7 %s", t));
++			}
++			return;
++		}
++		if (OWWE_Dabei(rolle) && !w->karte.empty())
++		{
++			const char* k = w->karte.c_str();
++			if (Q_stricmp(k, level.mapname) && OWDN_KarteDa(k))
++			{
++				OWF_Reise(k);
++				return;
++			}
++		}
++		OW_Holonetz(va("^3%s:^7 %s", w->name.c_str(), w->wie.c_str()));
++	}
++
++	void OWWE_Beitreten(const std::string& rolle)
++	{
++		const owwe_weg_t* w = OWWE_Weg(rolle);
++		if (!w)
++		{
++			return;
++		}
++		OWS_PutWert(va("weg_%s", rolle.c_str()), 1);
++		if (rolle == "imp")
++		{
++			OWS_PutWert("imp_dabei", 1);
++		}
++		if (w->fraktion != OW_Fraktion())
++		{
++			OW_RunCommandString(va("fraktion %d", w->fraktion), -1); // side, clothes and friends change with it
++			gi.cvar_set("ow_fraktion", va("%d", w->fraktion));
++			OW_Holonetz(va("^3NEUER WEG:^7 %s. Was du vorher erreicht hast, bleibt dir erhalten.", w->name.c_str()));
++		}
++	}
++
++	// ------------------------------------------------------------------ the next step
++	// "" = nothing; else a mission word or "weg:ROLLE"
++	std::string OWWE_Naechster()
++	{
++		OWWE_Laden();
++		const std::string ich = OWWE_Rolle();
++		for (const owwe_mission_t& m : owwe_m) // what runs goes first
++		{
++			if (m.kampagne && OWWE_Laeuft(m) && !OWWE_Fertig(m) && !OWM_AndereZeit(m.wort.c_str()))
++			{
++				return m.wort;
++			}
++		}
++		const owwe_weg_t* w = OWWE_Weg(ich);
++		if (w && !OWWE_Dabei(ich) && (OWWE_WegLaeuft(*w) || w->start[OWWE_Aera()] > 0))
++		{
++			return "weg:" + ich;
++		}
++		for (const owwe_mission_t& m : owwe_m)
++		{
++			if (m.kampagne && OWWE_Hat(m.wer, ich) && !OWWE_Hat(m.nach, "-") && !OWWE_Fertig(m) && !OWM_AndereZeit(m.wort.c_str()) && OWDN_KarteDa(OWM_KarteVon(m.wort.c_str())))
++			{
++				bool frei = true;
++				for (const owwe_grund_t& g : OWWE_Gruende(m))
++				{
++					frei = frei && g.ok;
++				}
++				if (frei)
++				{
++					return m.wort;
++				}
++			}
++		}
++		return "";
++	}
++
++	int OWWE_Von(const std::string& wort, int& ganz) // number of a mission in its campaign
++	{
++		const std::string stamm = wort.substr(0, wort.find_first_of("0123456789"));
++		int nr = 0;
++		ganz = 0;
++		for (const owwe_mission_t& m : owwe_m)
++		{
++			if (m.kampagne && m.wort.substr(0, m.wort.find_first_of("0123456789")) == stamm)
++			{
++				ganz++;
++				nr = m.wort == wort ? ganz : nr;
++			}
++		}
++		return nr;
++	}
++
++	// ------------------------------------------------------------------ the pages
++	void OWWE_ListeBauen(const bool kampagne)
++	{
++		owwe_liste_kampagne = kampagne;
++		owwe_liste.clear();
++		owwe_blatt = 0;
++		const std::string ich = OWWE_Rolle();
++		std::vector<std::string> teil[4];
++		for (const owwe_mission_t& m : owwe_m)
++		{
++			const bool fertig = OWWE_Fertig(m), laeuft = OWWE_Laeuft(m);
++			if (m.kampagne != kampagne || (!OWWE_Rollenweise(m) && !fertig && !laeuft))
++			{
++				continue;
++			}
++			if (kampagne)
++			{
++				teil[0].push_back(m.wort); // a story stays in its order
++			}
++			else
++			{
++				teil[laeuft ? 0 : fertig ? 3 : OWWE_Frei(m) ? 1 : 2].push_back(m.wort);
++			}
++		}
++		for (const auto& t : teil)
++		{
++			owwe_liste.insert(owwe_liste.end(), t.begin(), t.end());
++		}
++	}
++
++	const char* OWWE_Stand(const owwe_mission_t& m)
++	{
++		return OWWE_Laeuft(m) ? "laeuft" : OWWE_Fertig(m) ? "geschafft" : !OWWE_Frei(m) ? "noch gesperrt" : OWM_AndereZeit(m.wort.c_str()) ? "Rueckblende" : "bereit";
++	}
++
++	std::string OWWE_Zeile(const int n)
++	{
++		const size_t i = static_cast<size_t>(owwe_blatt) * OWWE_ZEILEN + n - 1;
++		const owwe_mission_t* m = n >= 1 && n <= OWWE_ZEILEN && i < owwe_liste.size() ? OWWE_Mission(owwe_liste[i]) : nullptr;
++		return m ? "[" + m->marke + "] " + OWQ_TitelVon(m->quest.c_str()) + " (" + OWWE_Stand(*m) + ")" : "";
++	}
++
++	std::vector<const owwe_weg_t*> OWWE_Fraktionen()
++	{
++		std::vector<const owwe_weg_t*> l;
++		for (const owwe_weg_t& w : owwe_w)
++		{
++			l.push_back(&w);
++		}
++		return l;
++	}
++
++	bool OWWE_Beitritt(const owwe_weg_t& w)
++	{
++		return w.rolle != OWWE_Rolle() ? !OW_KlasseKlon() && w.start[OWWE_Aera()] > 0 && !w.wenn.empty() && w.wenn != "-" && OWD_Bedingung(w.wenn.c_str()) && !OWWE_Dabei(w.rolle)
++			: !OWWE_Dabei(w.rolle);
++	}
++
++	// ------------------------------------------------------------------ what people tell
++	void OWWE_TippWaehlen()
++	{
++		if (owwe_tipp_um && level.time < owwe_tipp_um && owwe_tipp_um < level.time + 60000)
++		{
++			return;
++		}
++		owwe_tipp_um = level.time + 45000;
++		owwe_tipp_rolle.clear();
++		OWWE_Laden();
++		const std::string ich = OWWE_Rolle();
++		const int bit = 1 << OWWE_Aera();
++		std::vector<const owwe_tipp_t*> l;
++		for (const bool eigen : { true, false })
++		{
++			for (const owwe_tipp_t& t : owwe_tipps)
++			{
++				const owwe_weg_t* w = OWWE_Weg(t.rolle);
++				if (w && (t.n & bit) && (t.rolle == ich) == eigen && OWWE_Beitritt(*w))
++				{
++					l.push_back(&t);
++				}
++			}
++			if (!l.empty())
++			{
++				break;
++			}
++		}
++		if (!l.empty())
++		{
++			const owwe_tipp_t* t = l[Q_irand(0, static_cast<int>(l.size()) - 1)];
++			owwe_tipp_rolle = t->rolle;
++			owwe_tipp_text = t->text;
++		}
++	}
++
++	// ------------------------------------------------------------------ the watcher in the shadows
++	// He is seen from afar, stands still, and is gone as soon as somebody comes near or looks too long. Never in a fight, never twice at once.
++	void OWWE_SchattenWeg()
++	{
++		if (owwe_schatten >= MAX_CLIENTS && g_entities[owwe_schatten].inuse && g_entities[owwe_schatten].client)
++		{
++			OWMP_Weg(owwe_schatten, false);
++		}
++		owwe_schatten = -1;
++	}
++
++	bool OWWE_SchattenPlatz(const gentity_t* pl, vec3_t out)
++	{
++		if (ow_num_spots <= 0)
++		{
++			return false;
++		}
++		vec3_t fwd, ziel;
++		const vec3_t yaw = { 0, pl->client->ps.viewangles[YAW], 0 };
++		AngleVectors(yaw, fwd, nullptr, nullptr);
++		int best = -1;
++		float gut = 0;
++		for (int versuch = 0; versuch < 200; versuch++)
++		{
++			const int si = Q_irand(0, ow_num_spots - 1);
++			vec3_t d;
++			VectorSubtract(ow_spots[si], pl->currentOrigin, d);
++			const float hoch = d[2];
++			d[2] = 0;
++			const float weit = VectorNormalize(d);
++			if (weit < 650.0f || weit > 1900.0f || DotProduct(d, fwd) < 0.55f || !OW_SpotFits(ow_spots[si]))
++			{
++				continue;
++			}
++			const float punkte = weit + (hoch > 60.0f ? 500.0f : 0.0f); // far, and better from above
++			if (punkte <= gut || !OW_PlayerCanSee(pl, ow_spots[si]))
++			{
++				continue;
++			}
++			gut = punkte;
++			best = si;
++		}
++		if (best < 0)
++		{
++			return false;
++		}
++		VectorCopy(ow_spots[best], ziel);
++		VectorCopy(ziel, out);
++		return true;
++	}
++
++	const char* OWWE_SchattenTyp(const char** rolle) // who watches now, nullptr = nobody
++	{
++		const int p = OWQ_WertVon("rm_plag1");
++		if (p == 1)
++		{
++			*rolle = "plag";
++			return "md_plagueis|md_sidious";
++		}
++		if (OWQ_WertVon("weg_sith") == 4 && !strcmp(OWWE_Rolle(), "sith"))
++		{
++			*rolle = "sith";
++			return "md_sidious_ep3_robed|md_sidious_tcw|md_sidious";
++		}
++		return nullptr;
++	}
++
++	void OWWE_SchattenFrame(const gentity_t* pl)
++	{
++		const char* rolle = "";
++		const char* typ = OWWE_SchattenTyp(&rolle);
++		if (owwe_schatten >= 0)
++		{
++			gentity_t* e = &g_entities[owwe_schatten];
++			if (!typ || !e->inuse || !e->client || e->health <= 0)
++			{
++				OWWE_SchattenWeg();
++				return;
++			}
++			vec3_t d, a;
++			VectorSubtract(pl->currentOrigin, e->currentOrigin, d);
++			vectoangles(d, a);
++			e->client->ps.viewangles[YAW] = e->currentAngles[YAW] = e->NPC->desiredYaw = a[YAW];
++			const float weit = VectorNormalize(d);
++			vec3_t fwd;
++			AngleVectors(pl->client->ps.viewangles, fwd, nullptr, nullptr);
++			if (DotProduct(d, fwd) < -0.94f && OW_PlayerCanSee(pl, e->currentOrigin))
++			{
++				owwe_schatten_blick += 200;
++			}
++			const bool gesehen = owwe_schatten_blick >= 2200 || (weit < 480.0f && owwe_schatten_blick > 0);
++			if (gesehen || level.time > owwe_schatten_seit + 40000)
++			{
++				OWWE_SchattenWeg();
++				owwe_schatten_pause = level.time + (gesehen ? 75000 : 20000);
++				if (gesehen)
++				{
++					const std::string key = std::string("weg_blick_") + rolle;
++					const int n = OWS_GetWert(key.c_str()) + 1;
++					OWS_PutWert(key.c_str(), n);
++					for (const owwe_tipp_t& b : owwe_blicke)
++					{
++						if (b.rolle == rolle && b.n == n)
++						{
++							OW_Holonetz(b.text.c_str());
++						}
++					}
++					owwe_schatten_kills = pl->client->sess.missionStats.enemiesKilled;
++				}
++			}
++			return;
++		}
++		if (!typ || level.time < owwe_schatten_pause || pl->enemy || pl->health <= 0 || OW_DialogOffen() || OWZ_Laeuft() || OW_DuellLaeuft() || OWLD_Laeuft())
++		{
++			return;
++		}
++		const int schon = OWS_GetWert((std::string("weg_blick_") + rolle).c_str());
++		if (schon >= 3)
++		{
++			return;
++		}
++		// the first look is free. After that he wants to have seen something: a fight, or four quiet minutes
++		if (!strcmp(rolle, "sith") && schon > 0 && pl->client->sess.missionStats.enemiesKilled < owwe_schatten_kills + 3 && level.time < owwe_schatten_pause + 240000)
++		{
++			return;
++		}
++		vec3_t wo;
++		if (!OWWE_SchattenPlatz(pl, wo))
++		{
++			owwe_schatten_pause = level.time + 3000;
++			return;
++		}
++		vec3_t d;
++		VectorSubtract(pl->currentOrigin, wo, d);
++		if (gentity_t* e = OWMP_Spawn(typ, wo, vectoyaw(d), false, MPR_TOR))
++		{
++			owmp.rolle[e->s.number] = MPR_NICHTS; // ours, not a trial's
++			e->svFlags |= SVF_ICARUS_FREEZE;
++			e->takedamage = qfalse;
++			e->contents = 0;
++			e->flags |= FL_NOTARGET;
++			e->fullName = G_NewString("Eine Gestalt");
++			owwe_schatten = e->s.number;
++			owwe_schatten_seit = level.time;
++			owwe_schatten_blick = 0;
++		}
++		else
++		{
++			owwe_schatten_pause = level.time + 60000;
++		}
++	}
++}
++
++// ---------------- public ----------------
++
++// OWM_Start asks before it begins a mission. true = it stays closed, and the page says what is needed instead
++bool OWWE_Gesperrt(const char* wort)
++{
++	const owwe_mission_t* m = OWWE_Mission(wort);
++	if (!m || OWWE_Frei(*m))
++	{
++		return false;
++	}
++	owwe_seite_wort = m->wort;
++	if (!OWNK_Seite("wegmission"))
++	{
++		std::string t;
++		for (const owwe_grund_t& g : OWWE_Gruende(*m))
++		{
++			t += g.ok ? "" : (t.empty() ? "" : ", ") + g.text;
++		}
++		OW_Holonetz(va("^3NOCH NICHT:^7 \"%s\" braucht: %s.", OWQ_TitelVon(m->quest.c_str()), t.c_str()));
++	}
++	return true;
++}
++
++// OWM_Start with a word nobody knows: a line for the player, the list only for the console
++void OWWE_Unbekannt(const char* wort)
++{
++	OW_Holonetz(va("^3MISSION:^7 \"%s\" ist auf diesem Rechner nicht installiert. Unter Holonetz, [Auftraege] steht, was du spielen kannst.", wort));
++}
++
++int OWWE_Zustand(const char* wort) // for the star map: 1 closed, 0 open
++{
++	const owwe_mission_t* m = OWWE_Mission(wort);
++	return m && !OWWE_Frei(*m) ? 1 : 0;
++}
++
++static std::string OWWE_Art(const owwe_mission_t& m) // "Kampagne fuer Sith (Regel der Zwei)", "Nebenmission, Crew" (no "Word: ", the box would take it for a speaker)
++{
++	if (!m.kampagne)
++	{
++		return "Nebenmission, " + m.marke;
++	}
++	const std::string ich = OWWE_Rolle();
++	return "Kampagne fuer " + OWWE_Name(OWWE_Hat(m.wer, ich) || m.wer.empty() ? ich : m.wer[0]);
++}
++
++const char* OWWE_Zugehoerig(const char* quest) // for the quest log: Kampagne, Nebenmission ... nullptr = not in the list
++{
++	const owwe_mission_t* m = OWWE_Mission(quest);
++	if (m)
++	{
++		static char t[300];
++		const auto v = owwe_von.find(m->wort);
++		Com_sprintf(t, sizeof t, "%s%s%s", OWWE_Art(*m).c_str(), v == owwe_von.end() ? "" : ". ", v == owwe_von.end() ? "" : v->second.c_str());
++		return t;
++	}
++	return !Q_stricmpn(quest, "weg_", 4) ? "Einstieg in deine Fraktion" : nullptr;
++}
++
++// the first hook of the Welt-Regisseur: what comes next in his own story
++bool OWWE_Haken(char* text, const int ts, char* cmd, const int cs)
++{
++	const std::string n = OWWE_Naechster();
++	if (n.empty())
++	{
++		return false;
++	}
++	if (!n.compare(0, 4, "weg:"))
++	{
++		const owwe_weg_t* w = OWWE_Weg(n.substr(4));
++		Com_sprintf(text, ts, "[Einstieg] %s", OWQ_TitelVon(w->quest.c_str()));
++		Com_sprintf(cmd, cs, "ow_weg hin %s", w->rolle.c_str());
++		return true;
++	}
++	int ganz = 0;
++	const int nr = OWWE_Von(n, ganz);
++	const std::string titel = OWQ_TitelVon(("rm_" + n).c_str());
++	Com_sprintf(text, ts, ganz > 1 ? "[Geschichte] %s (Mission %d von %d)" : "[Geschichte] %s", titel.c_str(), nr, ganz);
++	Com_sprintf(cmd, cs, "ow_mission %s", n.c_str());
++	return true;
++}
++
++static bool OWWE_Dienststelle(const int npc) // an officer or somebody of the Inquisitorius
++{
++	if (npc <= 0 || npc >= ENTITYNUM_WORLD || !g_entities[npc].inuse || !g_entities[npc].NPC_type)
++	{
++		return false;
++	}
++	for (const char* t : { "officer", "commander", "purge", "inquisitor", "brother", "sister" })
++	{
++		if (Q_stristr(g_entities[npc].NPC_type, t))
++		{
++			return true;
++		}
++	}
++	return false;
++}
++
++int OWWE_Check(const char* w, const char* a)
++{
++	OWWE_Laden();
++	const int z = static_cast<int>(strlen(w)) > 0 ? atoi(w + strlen(w) - 1) : 0;
++	const owwe_mission_t* m = OWWE_Mission(owwe_seite_wort);
++	if (!Q_stricmpn(w, "zeile", 5))
++	{
++		return !OWWE_Zeile(z).empty();
++	}
++	if (!Q_stricmp(w, "mehr"))
++	{
++		return static_cast<size_t>(owwe_blatt + 1) * OWWE_ZEILEN < owwe_liste.size();
++	}
++	if (!Q_stricmp(w, "vorher"))
++	{
++		return owwe_blatt > 0;
++	}
++	if (!Q_stricmp(w, "listek"))
++	{
++		return owwe_liste_kampagne;
++	}
++	if (!Q_stricmp(w, "frei")) // frei WORT
++	{
++		const owwe_mission_t* f = OWWE_Mission(a);
++		return !f || OWWE_Frei(*f);
++	}
++	if (!Q_stricmp(w, "startbar"))
++	{
++		return m && OWWE_Frei(*m);
++	}
++	if (!Q_stricmp(w, "noetig"))
++	{
++		return m && !OWWE_Frei(*m) && !OWWE_Noetig(m->wort).empty();
++	}
++	if (!Q_stricmp(w, "fuehrung"))
++	{
++		return OWWE_An();
++	}
++	if (!Q_stricmp(w, "einstieg")) // his own way in is still open
++	{
++		return !OWWE_Dabei(OWWE_Rolle());
++	}
++	if (!Q_stricmp(w, "beitritt"))
++	{
++		const owwe_weg_t* f = OWWE_Weg(owwe_fraktion);
++		return f && OWWE_Beitritt(*f);
++	}
++	if (!Q_stricmp(w, "danach"))
++	{
++		const owwe_weg_t* f = OWWE_Weg(owwe_fraktion);
++		return f && f->rolle == OWWE_Rolle() && OWWE_Dabei(f->rolle) && !f->karte.empty() && Q_stricmp(f->karte.c_str(), level.mapname);
++	}
++	if (!Q_stricmp(w, "wechsel") || !Q_stricmp(w, "wechselneu")) // Inquisitorius <-> Empire, with an officer or a purge trooper
++	{
++		const std::string ich = OWWE_Rolle();
++		return OWWE_Aera() > 0 && ich != a && (ich == "imp" || ich == "inq") && OWWE_Dienststelle(OWD_Partner()) && OWR_StoryArt() != 2 &&
++			OWWE_Dabei(a) == !w[7];
++	}
++	if (!Q_stricmp(w, "tipp"))
++	{
++		OWWE_TippWaehlen();
++		return !owwe_tipp_rolle.empty();
++	}
++	if (!Q_stricmpn(w, "f", 1) && z > 0)
++	{
++		return static_cast<size_t>(z) <= OWWE_Fraktionen().size();
++	}
++	return 0;
++}
++
++void OWWE_Befehl(const char* w, const char* a)
++{
++	OWWE_Laden();
++	if (!Q_stricmp(w, "liste"))
++	{
++		OWWE_ListeBauen(a[0] != 'n');
++	}
++	else if (!Q_stricmp(w, "mehr") || !Q_stricmp(w, "vorher"))
++	{
++		owwe_blatt = Q_max(0, owwe_blatt + (w[0] == 'm' ? 1 : -1));
++	}
++	else if (!Q_stricmp(w, "zeile"))
++	{
++		const size_t i = static_cast<size_t>(owwe_blatt) * OWWE_ZEILEN + atoi(a) - 1;
++		owwe_seite_wort = i < owwe_liste.size() ? owwe_liste[i] : "";
++	}
++	else if (!Q_stricmp(w, "start"))
++	{
++		gi.SendConsoleCommand(va("ow_mission %s\n", owwe_seite_wort.c_str())); // after this page is closed
++	}
++	else if (!Q_stricmp(w, "noetig"))
++	{
++		const std::string n = OWWE_Noetig(owwe_seite_wort);
++		if (!n.compare(0, 4, "weg:"))
++		{
++			owwe_fraktion = n.substr(4);
++			gi.SendConsoleCommand("ow_weg seite wegfraktion\n");
++		}
++		else if (!n.empty())
++		{
++			owwe_seite_wort = n;
++			gi.SendConsoleCommand("ow_weg seite wegmission\n");
++		}
++	}
++	else if (!Q_stricmp(w, "fraktion"))
++	{
++		const auto l = OWWE_Fraktionen();
++		const size_t i = static_cast<size_t>(atoi(a)) - 1;
++		owwe_fraktion = atoi(a) > 0 && i < l.size() ? l[i]->rolle : a[0] ? a : OWWE_Rolle();
++	}
++	else if (!Q_stricmp(w, "hin"))
++	{
++		OWWE_WegHin(a[0] ? a : owwe_fraktion);
++	}
++	else if (!Q_stricmp(w, "merken"))
++	{
++		OWWE_WegStart(a[0] ? a : owwe_fraktion, true);
++	}
++	else if (!Q_stricmp(w, "tippmerken"))
++	{
++		OWWE_WegStart(owwe_tipp_rolle, true);
++	}
++	else if (!Q_stricmp(w, "beitreten"))
++	{
++		OWWE_Beitreten(a);
++	}
++	else if (!Q_stricmp(w, "fuehrung"))
++	{
++		OWS_PutWert("fuehrung_aus", !Q_stricmp(a, "aus") ? 1 : 0);
++	}
++}
++
++const char* OWWE_Platzhalter(const char* p, int* l)
++{
++	static char t[900];
++	auto ist = [&](const char* w)
++	{
++		*l = static_cast<int>(strlen(w));
++		return !Q_stricmpn(p, w, *l);
++	};
++	if (Q_stricmpn(p, "$weg_", 5))
++	{
++		return nullptr;
++	}
++	OWWE_Laden();
++	t[0] = 0;
++	if (ist("$weg_z"))
++	{
++		const int n = atoi(p + *l);
++		*l += 1;
++		Q_strncpyz(t, OWWE_Zeile(n).c_str(), sizeof t);
++		return t;
++	}
++	if (ist("$weg_f") && p[*l] >= '1' && p[*l] <= '9')
++	{
++		const auto f = OWWE_Fraktionen();
++		const size_t n = static_cast<size_t>(p[*l] - '1');
++		*l += 1;
++		if (n < f.size())
++		{
++			Com_sprintf(t, sizeof t, "%s%s", f[n]->name.c_str(), f[n]->rolle == OWWE_Rolle() ? " (dein Weg)" : "");
++		}
++		return t;
++	}
++	if (ist("$weg_liste"))
++	{
++		int fertig = 0, offen = 0;
++		for (const std::string& w : owwe_liste)
++		{
++			const owwe_mission_t* m = OWWE_Mission(w);
++			fertig += m && OWWE_Fertig(*m);
++			offen += m && !OWWE_Fertig(*m) && OWWE_Frei(*m);
++		}
++		if (owwe_liste.empty())
++		{
++			Com_sprintf(t, sizeof t, owwe_liste_kampagne ? "Fuer deinen Weg (%s) gibt es noch keine eigene Kampagne. Deine Auftraege bekommst du bei deinem Auftraggeber." : "Hier ist noch nichts.",
++				OWWE_Name(OWWE_Rolle()).c_str());
++			return t;
++		}
++		Com_sprintf(t, sizeof t, "^3%s^7\n%d von %d geschafft, %d bereit.", owwe_liste_kampagne ? va("Kampagne fuer %s", OWWE_Name(OWWE_Rolle()).c_str()) : "Nebenmissionen",
++			fertig, static_cast<int>(owwe_liste.size()), offen);
++		return t;
++	}
++	if (ist("$weg_mission"))
++	{
++		const owwe_mission_t* m = OWWE_Mission(owwe_seite_wort);
++		if (!m)
++		{
++			return t;
++		}
++		const bool frei = OWWE_Frei(*m);
++		const std::string titel = OWQ_TitelVon(m->quest.c_str()), ort = OWWE_Ort(OWM_KarteVon(m->wort.c_str()));
++		Com_sprintf(t, sizeof t, "^3%s^7\n%s\n%s%s", titel.c_str(), OWWE_Zugehoerig(m->quest.c_str()), ort.empty() ? "" : "Beginnt hier: ", ort.c_str());
++		const std::vector<owwe_grund_t> g = OWWE_Gruende(*m);
++		if (!frei)
++		{
++			Q_strcat(t, sizeof t, "\n\n^3Noch nicht. Dafuer brauchst du:^7");
++			for (const owwe_grund_t& x : g)
++			{
++				Q_strcat(t, sizeof t, va("\n%s %s^7", x.ok ? "^2(erledigt)" : "^1(fehlt)", x.text.c_str()));
++			}
++			const std::string n = OWWE_Noetig(m->wort);
++			if (!n.empty())
++			{
++				const std::string was = n.compare(0, 4, "weg:") ? OWQ_TitelVon(("rm_" + n).c_str()) : OWWE_Name(n.substr(4));
++				Q_strcat(t, sizeof t, va("\n\n^3Fang hier an:^7 %s", was.c_str()));
++			}
++		}
++		else
++		{
++			Q_strcat(t, sizeof t, va("\n\n%s", OWWE_Laeuft(*m) ? "Laeuft gerade." : OWWE_Fertig(*m) ? "Geschafft. Du kannst sie noch einmal spielen." : "Du kannst losziehen."));
++		}
++		return t;
++	}
++	if (ist("$weg_noetig"))
++	{
++		const std::string n = OWWE_Noetig(owwe_seite_wort);
++		if (!n.empty())
++		{
++			Q_strncpyz(t, n.compare(0, 4, "weg:") ? OWQ_TitelVon(("rm_" + n).c_str()) : OWWE_Name(n.substr(4)).c_str(), sizeof t);
++		}
++		return t;
++	}
++	if (ist("$weg_fraktion"))
++	{
++		const owwe_weg_t* w = OWWE_Weg(owwe_fraktion);
++		if (!w)
++		{
++			return t;
++		}
++		const bool ich = w->rolle == OWWE_Rolle();
++		Com_sprintf(t, sizeof t, "^3%s^7\n%s", w->name.c_str(), w->wie.c_str());
++		char k[64], z[240];
++		if (w->quest != "-" && OWWE_WegLaeuft(*w) && OWQ_ZielVon(w->quest.c_str(), k, sizeof k, z, sizeof z))
++		{
++			Q_strcat(t, sizeof t, va("\n\n^3Dein naechster Schritt:^7 %s", z));
++		}
++		else if (ich && OWWE_Dabei(w->rolle))
++		{
++			Q_strcat(t, sizeof t, va("\n\n^2Du gehoerst dazu.^7 %s", w->danach.c_str()));
++		}
++		else if (!ich && !OWWE_Beitritt(*w))
++		{
++			Q_strcat(t, sizeof t, "\n\nMit diesem Charakter oder in dieser Zeit geht das nicht. Auf der Sternkarte (M) kannst du dafuer einen neuen Charakter anlegen.");
++		}
++		return t;
++	}
++	if (ist("$weg_tipp"))
++	{
++		Q_strncpyz(t, owwe_tipp_text.c_str(), sizeof t);
++		return t;
++	}
++	return nullptr;
++}
++
++void OWWE_MapInit()
++{
++	owwe_da = false; // the quests were read again: what is not installed drops out
++	owwe_m.clear();
++	owwe_w.clear();
++	owwe_s.clear();
++	owwe_tipps.clear();
++	owwe_blicke.clear();
++	owwe_von.clear();
++	owwe_angesagt = false;
++	OWWE_Laden();
++	owwe_schatten = -1;
++	owwe_schatten_pause = level.time + 20000;
++	owwe_schatten_kills = 0;
++	owwe_naechst = 0;
++	owwe_tipp_um = 0;
++	OWWE_ListeBauen(true);
++}
++
++void OWWE_Frame(const gentity_t* pl)
++{
++	if (!pl->client)
++	{
++		return;
++	}
++	static int schatten = 0;
++	if (level.time >= schatten || schatten > level.time + 1000)
++	{
++		schatten = level.time + 200;
++		OWWE_SchattenFrame(pl);
++	}
++	if (level.time < owwe_naechst || level.time < 8000 || OW_DialogOffen() || OWZ_Laeuft())
++	{
++		return;
++	}
++	owwe_naechst = level.time + 1500;
++	if (!owwe_angesagt) // once per map: whose mission this is
++	{
++		for (const owwe_mission_t& m : owwe_m)
++		{
++			if (OWWE_Laeuft(m) && !Q_stricmp(OWM_KarteVon(m.wort.c_str()), level.mapname))
++			{
++				OW_Holonetz(va("^3%s.^7 %s", OWQ_TitelVon(m.quest.c_str()), OWWE_Zugehoerig(m.quest.c_str())));
++				break;
++			}
++		}
++		owwe_angesagt = true;
++	}
++	for (const owwe_schritt_t& s : owwe_s)
++	{
++		if (OWQ_WertVon(s.quest.c_str()) == s.ziel && OWWE_Wenn(s.wenn))
++		{
++			char a[24] = { 0 }, b[24] = { 0 };
++			sscanf(s.neu.c_str(), "%23s %23s", a, b);
++			if (!Q_stricmp(a, "mission")) // schritt QUEST ZIEL mission WORT: arriving there begins it
++			{
++				const owwe_mission_t* m = OWWE_Mission(b);
++				const std::string einmal = std::string("weg_start_") + b;
++				if (m && !OWWE_Laeuft(*m) && !OWWE_Fertig(*m) && !OWR_StoryLaeuft() && OWS_GetWert(einmal.c_str()) <= 0)
++				{
++					OWS_PutWert(einmal.c_str(), 1); // by itself only once, after that he starts it in the Holonetz
++					gi.SendConsoleCommand(va("ow_mission %s\nmaptransition %s\n", b, OWM_KarteVon(b)));
++					owwe_naechst = level.time + 20000;
++				}
++				continue;
++			}
++			OWQ_Command(s.quest.c_str(), a, b);
++			return;
++		}
++	}
++	// a hero who has not found his way in yet is told once where it begins
++	if (!OWWE_An() || OWR_StoryLaeuft())
++	{
++		return;
++	}
++	const std::string ich = OWWE_Rolle();
++	const std::string wert = "weg_ruf_" + ich;
++	if (OWS_GetWert(wert.c_str()) > 0)
++	{
++		return;
++	}
++	const owwe_weg_t* w = OWWE_Weg(ich);
++	if (!w || OWWE_Dabei(ich))
++	{
++		return;
++	}
++	OWS_PutWert(wert.c_str(), 1);
++	if (OWWE_WegStart(ich, true))
++	{
++		OWR_HakenBerechnen();
++	}
++}
++
++// the end of the first steps of a new hero (g_openworld_film.inc)
++void OWWE_ErsteSchritte()
++{
++	OWWE_Laden();
++	const owwe_weg_t* w = OWWE_Weg(OWWE_Rolle());
++	OW_Holonetz(va("^3ERSTE SCHRITTE:^7 H = Holonetz, M = Sternkarte, N = Haende hoch. Unter Holonetz, [Auftraege] steht immer ganz oben, was als Naechstes kommt.%s",
++		w ? va(" Dein Weg: %s.", w->name.c_str()) : ""));
++}
++
++bool OWWE_Konsole(const char* cmd)
++{
++	if (Q_stricmp(cmd, "ow_weg"))
++	{
++		return false;
++	}
++	const std::string a = gi.argc() > 1 ? gi.argv(1) : "", b = gi.argc() > 2 ? gi.argv(2) : "";
++	if (a == "seite")
++	{
++		OWNK_Seite(b.c_str());
++		return true;
++	}
++	if (!a.empty() && a != "stand")
++	{
++		OWWE_Befehl(a.c_str(), b.c_str());
++		return true;
++	}
++	OWWE_Laden();
++	gi.Printf("[Weg] Rolle %s, dabei %d, als Naechstes '%s'\n", OWWE_Rolle(), OWWE_Dabei(OWWE_Rolle()) ? 1 : 0, OWWE_Naechster().c_str());
++	for (const owwe_mission_t& m : owwe_m)
++	{
++		gi.Printf("  %-12s %-14s noetig '%s'\n", m.wort.c_str(), OWWE_Stand(m), OWWE_Noetig(m.wort).c_str());
++	}
++	return true;
++}
 diff --git a/code/game/g_openworld_welt.inc b/code/game/g_openworld_welt.inc
 new file mode 100644
 index 0000000..4eee145
