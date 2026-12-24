@@ -128,3 +128,9 @@ Nur angehaengt, nichts oben geaendert. Plan, noch nicht gebaut.
 - Schlachten: drei Abschnitte, jeder Raum macht etwas anderes, am Ende steht ein Mensch und kein Balken.
 - Niemand aus dem eigenen Hub ist für immer weg. Er liegt im Tank, kommt zurück und erinnert sich.
 - Nächstes: Brücke vom Exil zur Rebellion, dann v2.71 Der Funke.
+
+## STAND 24.12. v2.70d Der Verborgene Pfad
+- Vision: Jahre im Verborgenen kosten etwas. Wer wieder aufsteht, tut es für einen Menschen und nicht für eine Fahne.
+- Der Held bleibt Jedi im Exil. Die Rebellion bekommt einen Verbündeten, keinen Soldaten.
+- Angst entsteht aus dem, was man hört und nicht sieht. Der neue Trakt zeigt nichts und verschweigt nichts.
+- Nächstes: v2.71 Der Funke, greift die Entscheidungen dieser fünf Missionen auf.

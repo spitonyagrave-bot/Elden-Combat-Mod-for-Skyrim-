@@ -1,0 +1,1 @@
+for i in $@; do echo "=== $i"; grep -v "Raumhafen\]\|Quests: \|T\]   [0-9]\|rcom_\|rebel2" /tmp/g/$i.txt | grep -v "Waypoint\|Vehicle\|spawn NPC" | grep "NICHT DA\|Abschn\|\] >>\|== \|ERROR\|Mission\|Szenen\] '\|Stille\|unable" | cut -c1-120; tail -1 /tmp/g/$i.out|cut -c1-200; done
