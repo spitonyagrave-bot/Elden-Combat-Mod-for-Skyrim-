@@ -128,3 +128,10 @@ Nur angehaengt, nichts oben geaendert. Plan, noch nicht gebaut.
 - Schlachten: drei Abschnitte, jeder Raum macht etwas anderes, am Ende steht ein Mensch und kein Balken.
 - Niemand aus dem eigenen Hub ist für immer weg. Er liegt im Tank, kommt zurück und erinnert sich.
 - Nächstes: Brücke vom Exil zur Rebellion, dann v2.71 Der Funke.
+
+## STAND 24.12. v2.70b Testnotizen
+- Vision: Jeder Charakter ist ein eigenes Leben. Wer die Seite wechselt, verliert nichts, er lässt nur jemanden zurück, der auf ihn wartet.
+- Die Crew redet wieder wie Menschen. Befehle sind eine Seite in diesem Gespräch, nicht sein Ersatz.
+- Die dunkle Seite sieht man, wenn man will, und jede Stufe hat ihren Preis und ihren Ort.
+- Uniformen haben eine Heimat: Kamino bleibt auf Kamino, im Kanzler Büro stehen nur Garden und Adel.
+- Nächstes: Gesamtpaket v2.70b bis d, dann v2.71 Rebellen.
