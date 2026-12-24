@@ -71,5 +71,5 @@ danach kl_amar | Jetzt weiss ich, wie es von innen aussieht. Es ist schlecht bel
 danach kl_teela | Runde Tuer. Dreht nach links. (Sie nickt anerkennend.) Sehr gute Angeln.
 danach kl_pegel | WASSERSTAND: UEBER KOPF. BEWERTUNG: ENTSPANNEND.
 ''')
-wr('rm_funke4_stationen.txt', rd(T + 'rm_funke4_stationen.txt'))
+for n in (3, 4, 5, 6): wr(f'rm_funke{n}_stationen.txt', rd(T + f'rm_funke{n}_stationen.txt'))
 print('ok')

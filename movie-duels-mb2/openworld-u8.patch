@@ -50661,10 +50661,10 @@ index 0000000..5b35d3d
 +void OWL_Plan(const owl_req_t& r);
 diff --git a/code/game/g_openworld_level.inc b/code/game/g_openworld_level.inc
 new file mode 100644
-index 0000000..3aca981
+index 0000000..234f780
 --- /dev/null
 +++ b/code/game/g_openworld_level.inc
-@@ -0,0 +1,2919 @@
+@@ -0,0 +1,2929 @@
 +// ======================================================================
 +// v2.39 (Joel 10.12.2026, Expertenrunde 9): missions as Raven levels. Included at the end of g_openworld.cpp
 +// (same unit: uses the walk net, the spawner and the arrays of the open world directly).
@@ -51142,6 +51142,7 @@ index 0000000..3aca981
 +			return;
 +		}
 +		const char* p = buf;
++		int teil = 0; // v2.71: "teil N": the lines below belong to goal N (two assignments on one map)
 +		while (*p)
 +		{
 +			char line[256];
@@ -51157,6 +51158,15 @@ index 0000000..3aca981
 +			}
 +			char w[32];
 +			float x, y, z;
++			if (!Q_stricmpn(line, "teil ", 5))
++			{
++				teil = atoi(line + 5);
++				continue;
++			}
++			if (teil && teil != owl.ab)
++			{
++				continue;
++			}
 +			if (sscanf(line, "%31s %f %f %f", w, &x, &y, &z) != 4)
 +			{
 +				continue;
@@ -70467,10 +70477,10 @@ index 0000000..0d3e416
 +}
 diff --git a/code/game/g_openworld_rebellen.inc b/code/game/g_openworld_rebellen.inc
 new file mode 100644
-index 0000000..42a6148
+index 0000000..73e764c
 --- /dev/null
 +++ b/code/game/g_openworld_rebellen.inc
-@@ -0,0 +1,1416 @@
+@@ -0,0 +1,1435 @@
 +// ======================================================================
 +// v2.71 "DER FUNKE": what only the Rebellion has. Included at the end of g_openworld.cpp, after g_openworld_front.inc.
 +// Texts: openworld/rebellen.txt (same form as imperium.txt, read by OWIM_Laden). Day, ranks: g_openworld_rollen.inc (role "reb").
@@ -70671,7 +70681,7 @@ index 0000000..42a6148
 +				{
 +					continue;
 +				}
-+				const int w = (offen ? 1 : -1) * ow_spot_open[i] * 3 + Q_irand(0, 12) + (fern >= 0 ? Q_min(30, static_cast<int>(Distance(ow_spots[fern], ow_spots[i]) / 80.0f)) : 0);
++				const int w = (offen ? 1 : -1) * ow_spot_open[i] * 3 + Q_irand(0, 12) + (OW_SpotInnen(i) ? 14 : 0) + (fern >= 0 ? Q_min(30, static_cast<int>(Distance(ow_spots[fern], ow_spots[i]) / 80.0f)) : 0);
 +				if (w > bw)
 +				{
 +					bw = w;
@@ -71073,6 +71083,13 @@ index 0000000..42a6148
 +			{
 +				return;
 +			}
++			const int z = OWIM_Zeile("rb_start", level.mapname); // the way in, where the arrival lies outside of the house
++			float x = 0, y = 0, h = 0, w = 0;
++			if (z >= 0 && sscanf(OWIM_Feld(z, 0), "%f %f %f %f", &x, &y, &h, &w) >= 3)
++			{
++				vec3_t o = { x, y, h }, blick = { 0, w, 0 };
++				TeleportPlayer(pl, o, blick);
++			}
 +			if (!OWRE_BruchBauen(pl))
 +			{
 +				OW_Holonetz("^3DER PLAN:^7 Hier kommt man nicht hinein. Die Karte war falsch, oder das Haus ist es.");
@@ -71223,6 +71240,11 @@ index 0000000..42a6148
 +
 +	void OWRE_RazziaFrame(gentity_t* pl)
 +	{
++		if (owre_razzia && (OW_DialogOffen() || in_camera)) // nobody can duck in the middle of a talk
++		{
++			owre_razzia_um = Q_max(owre_razzia_um, level.time + 4000);
++			return;
++		}
 +		if (owre_razzia == 1 && level.time > owre_razzia_um)
 +		{
 +			owre_razzia = 2;
@@ -71317,7 +71339,7 @@ index 0000000..42a6148
 +	{
 +		static char t[500];
 +		const int n = OWRE_Wert("rb_topf");
-+		Com_sprintf(t, sizeof t, "%s\\nVorraete: %d von 12. Jeden Tag geht einer weg.", OWIM_Satz("rb_topf", n <= 0 ? "leer" : n < 4 ? "wenig" : n < 9 ? "gut" : "voll"), n);
++		Com_sprintf(t, sizeof t, "%s\\nIm Keller liegen %d von 12 Vorraeten. Jeden Tag geht einer weg.", OWIM_Satz("rb_topf", n <= 0 ? "leer" : n < 4 ? "wenig" : n < 9 ? "gut" : "voll"), n);
 +		return t;
 +	}
 +}
@@ -71450,6 +71472,7 @@ index 0000000..42a6148
 +	if (OWRE_Wert("rb_tuer_tag") != OWFU_Tag() + 1) // the door asks once a day
 +	{
 +		OWS_PutWert("rb_tuer_tag", OWFU_Tag() + 1);
++		OWS_PutWert("rb_losung", Q_max(1, OWRE_Wert("rb_losung")));
 +		OW_HoloAnruf("rb_tuer", "Die blaue Tuer", "protocol");
 +		return;
 +	}
@@ -71812,8 +71835,9 @@ index 0000000..42a6148
 +	{
 +		static const char* weg[4] = { "keiner", "das Seil", "das Taxi", "die Luke" };
 +		const int r = OWRE_Wert("rb_raus");
-+		Com_sprintf(t, sizeof t, "Vorraete %d von 12. Brueche: %d. Fluchtweg: %s. %s: %d hoeren zu. Losung: \"%s\"", OWRE_Wert("rb_topf"), OWRE_Wert("rb_brueche"),
-+			weg[r < 0 || r > 3 ? 0 : r], OWRE_FwName(), OWRE_Wert("fw_hoerer"), OWRE_Losung());
++		const char* const sender = OWRE_Wert("fw_bau") < 3 ? "Noch kein Sender" : va("%s: %d hoeren zu", OWRE_FwName(), OWRE_Wert("fw_hoerer"));
++		Com_sprintf(t, sizeof t, "Vorraete %d von 12. Brueche: %d. Fluchtweg: %s. %s. Losung: \"%s\"", OWRE_Wert("rb_topf"), OWRE_Wert("rb_brueche"),
++			weg[r < 0 || r > 3 ? 0 : r], sender, OWRE_Losung());
 +		return t;
 +	}
 +	if (ist("$fw_stand"))
@@ -71872,6 +71896,10 @@ index 0000000..42a6148
 +			}
 +		}
 +	}
++	else if (!Q_stricmp(a[0], "da") && owre_brief) // test: at the dead letter box
++	{
++		TeleportPlayer(&g_entities[0], owre_brief_ort, g_entities[0].client->ps.viewangles);
++	}
 +	else if (!Q_stricmp(a[0], "raus") && br.phase == BR_RAUS) // test
 +	{
 +		vec3_t o;
@@ -71885,6 +71913,7 @@ index 0000000..42a6148
 +	gi.Printf("[Rebellen] Rolle %s, Bruch %d (hat %d, Wachen %d, schief %d, noch %d s), Vorraete %d, Welle %d Hoerer, Peilung %d\n%s\n", owrl_wort[OWRL_Rolle()], br.phase, br.hat,
 +		OWFR_Zahl(br.wache, BR_WACHEN), br.schief, br.phase == BR_RAUS ? (br.ende_um - level.time) / 1000 : 0, OWRE_Wert("rb_topf"), OWRE_Wert("fw_hoerer"),
 +		OWRE_Wert("fw_peil"), owre_text);
++	gi.Printf("[Rebellen] Razzia %d, noch %d ms, laut %d\n", owre_razzia, owre_razzia_um - level.time, owre_razzia_laerm);
 +	return true;
 +}
 diff --git a/code/game/g_openworld_regie.inc b/code/game/g_openworld_regie.inc
@@ -82419,10 +82448,10 @@ index 0000000..41230f0
 +}
 diff --git a/code/game/g_openworld_senat.inc b/code/game/g_openworld_senat.inc
 new file mode 100644
-index 0000000..2a42b0e
+index 0000000..c0d7efa
 --- /dev/null
 +++ b/code/game/g_openworld_senat.inc
-@@ -0,0 +1,1003 @@
+@@ -0,0 +1,1096 @@
 +// ======================================================================
 +// v2.69 "DIE SENATSBUEHNE" (Joel 23.12.2026). Included at the end of g_openworld.cpp.
 +//
@@ -82674,6 +82703,36 @@ index 0000000..2a42b0e
 +		owsn_steht = normal; // set back as soon as it is up
 +	}
 +
++	// where the player really fits on the stage at its height of now: inside of the desk he would hold the whole lift
++	void OWSN_SpielerPlatz(const gentity_t* pl, vec3_t ort)
++	{
++		const gentity_t* e = &g_entities[owsn_lift];
++		const float hub = e->currentOrigin[2] - e->pos1[2];
++		VectorSet(ort, owsn_buehne[1].ort[0], owsn_buehne[1].ort[1], owsn_buehne[1].ort[2] + hub + 12);
++		for (int r = 0; r <= 132; r += 12)
++		{
++			for (int w = 0; w < (r ? 16 : 1); w++)
++			{
++				vec3_t von, nach;
++				VectorSet(von, owsn_buehne[1].ort[0] + r * cosf(DEG2RAD(w * 22.5f)), owsn_buehne[1].ort[1] + r * sinf(DEG2RAD(w * 22.5f)), owsn_buehne[1].ort[2] + hub + 40);
++				if (DistanceHorizontal(owsn_buehne[0].ort, von) < 44)
++				{
++					continue;
++				}
++				VectorCopy(von, nach);
++				nach[2] -= 130;
++				trace_t tr;
++				gi.trace(&tr, von, pl->mins, pl->maxs, nach, pl->s.number, MASK_PLAYERSOLID, static_cast<EG2_Collision>(0), 0);
++				if (!tr.startsolid && !tr.allsolid && tr.fraction < 1.0f && tr.entityNum == owsn_lift && tr.endpos[2] < owsn_buehne[1].ort[2] + hub + 24)
++				{
++					VectorCopy(tr.endpos, ort);
++					ort[2] += 2;
++					return;
++				}
++			}
++		}
++	}
++
 +	// next to the speaker
 +	void OWSN_Hinauf(gentity_t* pl)
 +	{
@@ -82681,8 +82740,8 @@ index 0000000..2a42b0e
 +		{
 +			return;
 +		}
-+		const gentity_t* e = &g_entities[owsn_lift];
-+		vec3_t ort = { owsn_buehne[1].ort[0], owsn_buehne[1].ort[1], owsn_buehne[1].ort[2] + e->currentOrigin[2] - e->pos1[2] + 12 }, w = { 0, owsn_buehne[1].yaw, 0 };
++		vec3_t ort, w = { 0, owsn_buehne[1].yaw, 0 };
++		OWSN_SpielerPlatz(pl, ort);
 +		VectorClear(pl->client->ps.velocity);
 +		TeleportPlayer(pl, ort, w);
 +		VectorClear(pl->client->ps.velocity);
@@ -82847,7 +82906,8 @@ index 0000000..2a42b0e
 +		{
 +			return;
 +		}
-+		vec3_t ort = { owsn_buehne[1].ort[0], owsn_buehne[1].ort[1], owsn_buehne[1].ort[2] + hub + 12 }, w = { 0, owsn_buehne[1].yaw, 0 };
++		vec3_t ort, w = { 0, owsn_buehne[1].yaw, 0 };
++		OWSN_SpielerPlatz(pl, ort);
 +		VectorClear(pl->client->ps.velocity);
 +		TeleportPlayer(pl, ort, w);
 +		VectorClear(pl->client->ps.velocity);
@@ -83111,6 +83171,35 @@ index 0000000..2a42b0e
 +	G_FreeEntity(&g_entities[n]);
 +}
 +
++// v2.71: whoever strolls about on the stage or at its rim would hold it down
++static void OWSN_BuehneFrei()
++{
++	const gentity_t* b = &g_entities[owsn_lift];
++	const int sie = OW_FixEnt("fk_mothma3");
++	int n = 0;
++	for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++	{
++		gentity_t* e = &g_entities[i];
++		if (i == sie || !e->inuse || !e->client || e->currentOrigin[0] < b->absmin[0] - 40 || e->currentOrigin[0] > b->absmax[0] + 40 ||
++			e->currentOrigin[1] < b->absmin[1] - 40 || e->currentOrigin[1] > b->absmax[1] + 40 || e->currentOrigin[2] > b->absmax[2] + 120)
++		{
++			continue;
++		}
++		if (owsn_unten.empty() || e->health <= 0)
++		{
++			continue;
++		}
++		const owsn_platz_t& p = owsn_unten[n % owsn_unten.size()];
++		vec3_t o = { p.ort[0], p.ort[1] + 44.0f * (1 + n / static_cast<float>(owsn_unten.size())), p.ort[2] + 4 }, w = { 0, p.yaw, 0 };
++		TeleportPlayer(e, o, w);
++		n++;
++	}
++	if (n)
++	{
++		gi.Printf("[Senat] Buehne frei: %d\n", n);
++	}
++}
++
 +// v2.71: "senat auf": the person of the mission has the word, the player rides up beside her; "senat ab": down again
 +void OWSN_Spiel(const bool auf)
 +{
@@ -83124,35 +83213,62 @@ index 0000000..2a42b0e
 +		OWSN_RednerWeg();
 +		owsn_stand = OWSN_NICHTS;
 +		owsn_spiel = 1;
++		owsn_mit = false;
++		if (OWSN_AufBuehne(pl)) // it only rises quickly without him, he joins it up there
++		{
++			vec3_t o = { owsn_buehne[1].ort[0], owsn_buehne[1].ort[1] - 420.0f, owsn_buehne[1].ort[2] + 40 }, w = { 0, 90, 0 };
++			TeleportPlayer(pl, o, w);
++		}
++		OWSN_BuehneFrei();
 +		OWSN_LiftSchnell();
-+		OWSN_Hinauf(pl);
 +	}
 +	else if (owsn_spiel == 1)
 +	{
 +		owsn_spiel = 2;
-+		owsn_mit = false;
 +	}
 +}
 +
 +static void OWSN_SpielFrame(gentity_t* pl)
 +{
 +	OWSN_Fest("fk_mothma3", owsn_buehne[0]);
-+	if (owsn_steht > 0 && OWSN_LiftSteht(true))
++	const gentity_t* e = &g_entities[owsn_lift];
++	const float hub = e->currentOrigin[2] - e->pos1[2];
++	static int geprueft = 0;
++	if (hub < 4 && owsn_spiel == 1 && (level.time > geprueft + 1000 || level.time < geprueft))
 +	{
-+		g_entities[owsn_lift].s.pos.trDuration = owsn_steht;
-+		owsn_steht = 0;
++		geprueft = level.time;
++		OWSN_BuehneFrei();
 +	}
-+	OWSN_Halten(pl);
++	if (!owsn_mit && owsn_spiel == 1 && OWSN_LiftSteht(true))
++	{
++		owsn_mit = true;
++		OWSN_Hinauf(pl);
++	}
++	if (owsn_mit && hub > 8 && pl->currentOrigin[2] < e->absmax[2] - 60) // nobody is left under the stage, that would send it up again
++	{
++		vec3_t ort, w = { 0, owsn_buehne[1].yaw, 0 };
++		OWSN_SpielerPlatz(pl, ort);
++		VectorClear(pl->client->ps.velocity);
++		TeleportPlayer(pl, ort, w);
++		VectorClear(pl->client->ps.velocity);
++	}
 +	if (owsn_spiel == 2)
 +	{
-+		if (OWSN_LiftSteht(true) && !owsn_zu)
++		static int gerufen = 0; // a call while it waits up there only makes it wait again
++		if (OWSN_LiftSteht(true) && (!owsn_zu || level.time > gerufen + 9000 || level.time < gerufen))
 +		{
++			gerufen = level.time;
 +			OWSN_LiftFahren();
 +		}
 +		else if (OWSN_LiftSteht(false))
 +		{
 +			owsn_spiel = 0;
-+			owsn_zu = false;
++			owsn_zu = owsn_mit = false;
++			if (owsn_steht > 0) // both ways were quick, the next one takes its time again
++			{
++				g_entities[owsn_lift].s.pos.trDuration = owsn_steht;
++				owsn_steht = 0;
++			}
 +			const int n = OW_FixEnt("fk_mothma3");
 +			for (int i = 0; i < ow_num_fix && n >= MAX_CLIENTS; i++) // she waits at the side door
 +			{
@@ -83424,6 +83540,12 @@ index 0000000..2a42b0e
 +	gi.Printf("[Senat] rauf %d mit %d Mover %d Einsatz %d Kampf %d\n", owsn_rauf, owsn_mit, n >= 0 ? g_entities[n].moverState : -1, OWL_Laeuft(), OWCR_Kampf(&g_entities[0]));
 +	gi.Printf("[Senat] du bei %s, Buehne %d unter dir %d\n", vtos(g_entities[0].currentOrigin), n >= 0 ? static_cast<int>(g_entities[n].absmax[2]) : 0,
 +		g_entities[0].client ? g_entities[0].client->ps.groundEntityNum : -1);
++	if (n >= 0)
++	{
++		trace_t tr;
++		gi.trace(&tr, g_entities[0].currentOrigin, g_entities[0].mins, g_entities[0].maxs, g_entities[0].currentOrigin, 0, MASK_PLAYERSOLID, static_cast<EG2_Collision>(0), 0);
++		gi.Printf("[Senat] Hub %.0f, fest %d in %d, Film %d\n", g_entities[n].currentOrigin[2] - g_entities[n].pos1[2], tr.startsolid, tr.entityNum, in_camera);
++	}
 +	return true;
 +}
 diff --git a/code/game/g_openworld_spielstaende.inc b/code/game/g_openworld_spielstaende.inc

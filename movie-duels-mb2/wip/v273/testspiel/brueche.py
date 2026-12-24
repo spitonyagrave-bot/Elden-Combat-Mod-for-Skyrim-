@@ -1,0 +1,4 @@
+def b(n,karte,haus,rein,wer,raus):
+    o=['con_notifytime 0','seta ow_aera 2','seta ow_fraktion 2','wait 200','ow_tcmd "wert fuehrung_aus =1"',f'ow_tcmd "rebell haus {dict(scouts=1,flotte=2,elite=3,hq=4)[haus]}"',f'ow_tcmd "rebell rein {rein}"',f'ow_tcmd "rebell wer {wer}"',f'ow_tcmd "rebell raus {raus}"','ow_rebell ist plan','ow_rebell los','wait 300','ow_rebell stand','screenshot '+n+'_1','ow_rebell hol','wait 80','screenshot '+n+'_2','ow_rebell hol','wait 100','ow_rebell stand','screenshot '+n+'_3','wait 100','ow_rebell raus','wait 60','screenshot '+n+'_4','wait 160','ow_rebell stand','ow_twert rb_topf rb_beute fw_hoerer','quit']
+    open(f'/tmp/g/{n}.cfg','w').write('\n'.join(o)+'\n'); open(f'/tmp/g/{n}.karte','w').write(karte)
+b('br_scouts','byss_outpost','scouts',1,2,2); b('br_elite','ISF','elite',3,3,1); b('br_flotte','mp_ImpClass1_SD','flotte',4,5,3); b('br_hq','JKG_ImperialBase','hq',1,4,2)
