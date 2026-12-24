@@ -1,0 +1,1 @@
+cd /home/user/elden-combat-mod-for-skyrim-/movie-duels-mb2/wip/gesichter/daten && rm -f /home/user/work/rmd/MD/zzz_OpenWorld_Gesichter.pk3 && zip -qr0 /home/user/work/rmd/MD/zzz_OpenWorld_Gesichter.pk3 .
