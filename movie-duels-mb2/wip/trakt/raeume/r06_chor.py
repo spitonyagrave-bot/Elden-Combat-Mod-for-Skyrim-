@@ -15,7 +15,7 @@ for i in range(16):
         b.kasten('w_rippe', x - 14, RA - 24, 0, x + 14, RA + 6, DZ, 6, gr=(64, 256)); b.box(x - 12, RA - 21, 0, x + 12, RA + 1, 300, 'x_clip')
         b.kasten('m_kupfer', -x + 13, RA - 5, 176, x - 13, RA, 182, 0) if i not in FEN else None; b.kasten('w_band', -x, RA - 14, DZ - 40, x, RA, DZ, 4, gr=(256, 40))
         b.rohr('m_dunkel', [(x, RA - 18, DZ - 36), (x * .7, RA * .7, DZ - 12), (x * .3, RA * .3, DZ - 6)], [14, 12, 10], 8)
-        if i % 2: b.licht((0, RA - 110, 210), 120, (1, .72, .5)); b.licht((0, RA - 110, 180), 230, WARM, S_FREI)
+        if i % 2: b.licht((0, RA - 110, 210), 175, (1, .72, .5)); b.licht((0, RA - 110, 180), 230, WARM, S_FREI)
         if i in FEN: b.box(-hw, RA + 8, 130, hw, RA + 10, 520, 'x_glas'); b.box(-hw, RA + 4, 130, hw, RA + 14, 520, 'x_clip'); b.kasten('m_dunkel', -hw, RA - 10, 120, hw, RA + 30, 134, 3); b.kasten('m_dunkel', -hw, RA - 10, 516, hw, RA + 30, 530, 3); b.kasten('m_dunkel', -4, RA, 130, 4, RA + 16, 520, 1); b.licht((0, RA + 90, 330), 900, (1, .70, .40), ziel=(0, -200, 0), radius=420)
         if i in NISCHE or i == LEER:   # a place for one voice: felt inside, a horn over the head that takes it away
             k = NISCHE.index(i) if i in NISCHE else 4; st = S_STIMME[k] if k < 4 else S_LEER; N = 'm_filz'; y0, y1 = RA + DI, RA + DI + 92
@@ -52,7 +52,7 @@ with b.an(0, CY, 0):
     strahl(b, (0, 0, 300), 40, (0, 0, -200), 120, 'x_strahl_lila', 4)
     b.licht((0, 0, 200), 330, LILA, S_RUF); b.licht((0, 0, 120), 300, LILA, S_RUF); b.licht((0, 0, 230), 90, LILA)
     for i in range(6): a = 1.047 * i + .4; b.licht((330 * math.cos(a), 330 * math.sin(a), 90), 190, LILA, S_RUF)
-    b.licht((0, 0, 560), 260, (1, .75, .55)); b.licht((0, 0, 200), 420, WARM, S_FREI)
+    b.licht((0, 0, 600), 330, (1, .75, .55)); [b.licht((300 * math.cos(a), 300 * math.sin(a), 480), 200, (1, .7, .5)) for a in (.8, 2.4, 3.9, 5.5)]; b.licht((0, 0, 200), 420, WARM, S_FREI)
     b.gruppe = 'chor'
     for i in (13, 11, 9, 7, 4, 1):      # six screens
         a = math.radians(22.5 * i); schallwand(b, 340 * math.cos(a), 340 * math.sin(a), 22.5 * i - 90)
