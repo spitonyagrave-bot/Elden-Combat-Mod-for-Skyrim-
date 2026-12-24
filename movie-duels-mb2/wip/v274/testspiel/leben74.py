@@ -21,3 +21,4 @@ seite('ku_rang','duel_tradefed',d+b('a')+w('[Mein','[Neuer')+(['ow_tmenu liste x
 T=d+w('[Mein','[Mein Tag')+['ow_tmenu liste x']
 ZU=['ow_tmenu wahl "Zurueck"','wait 5']*4+['ow_tmenu wahl "Schliessen."','wait 300']
 seite('ku_tag','duel_tradefed',ZU+T+ZU+b('a')+sum([[f'ow_tcmd "warten {t}"','wait 260']+T+ZU+(['wait 100','ow_tmenu liste x','ow_twer'] if t=='abend' else []) for t in ('mittag','abend','nacht','morgen')],[])+b('b')+['ow_rolle'],ALLE)
+seite('ku_general','duel_tradefed',ZU+(d+w('[Mein','[Neuer')+['ow_tmenu liste x','ow_tmenu wahl "("','wait 10','ow_tmenu liste x','ow_tmenu wahl "("','wait 10']+['wait 60'])*4+['ow_rolle']+z('[Lagetisch')+['ow_tmenu liste x']+b('a'),ALLE)

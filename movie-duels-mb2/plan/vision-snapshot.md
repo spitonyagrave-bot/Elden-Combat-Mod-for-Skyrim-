@@ -147,3 +147,9 @@ Nur angehaengt, nichts oben geaendert. Plan, noch nicht gebaut.
 - Der Bruch lebt von Gier: Zwei Dinge reichen, das dritte liegt tiefer im Haus.
 - Komik entsteht aus Menschen, nicht aus Sprüchen. Danach darf es still werden.
 - Nächstes: v2.72 CIS.
+
+## STAND 24.12. v2.72 Die Rechnung
+- Vision: Eine Armee, die rechnet, und mittendrin jemand, der atmet. Der Krieg der Separatisten ist komisch, bis er es nicht mehr ist.
+- Der General steht am Tisch und geht danach selbst mit. Zahlen haben Namen, sobald man ihnen welche gibt.
+- Droiden steuern bleibt ein kleines Extra.
+- Nächstes: v2.73 Scouts, Elite Squad, Flotte bis Moff.
