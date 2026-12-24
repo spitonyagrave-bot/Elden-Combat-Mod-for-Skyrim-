@@ -121,7 +121,7 @@ def kokon(b, x, y, z=0, yaw=0, liegt=True, offen=False):
 def spind(b, x, y, z=0, yaw=0, n=2):
     for i in range(n):
         with b.an(x, y, z, yaw):
-            a = (i - n / 2) * 44; b.kasten('m_dunkel', a, 0, 0, a + 43, 24, 88, 1, flaechen={'s': ('p_spind', (0, 0, 1, 1))})
+            a = (i - n / 2) * 44; b.kasten('m_dunkel', a, 0, 0, a + 43, 24, 88, 1, flaechen={'s': ('t_tuer', (0, 0, .5, 1))})
     with b.an(x, y, z, yaw): clip(b, -n * 22, 0, 0, n * 22, 24, 88)
 
 def tisch(b, x, y, z=0, yaw=0, l=110, t=56, h=32, sh='m_dunkel', fuss='m_schwarz'):

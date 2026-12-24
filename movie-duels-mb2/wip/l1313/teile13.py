@@ -110,3 +110,41 @@ def helm(b, x, y, z, yaw=0, sh='m_hell', visier='m_schwarz'):
         b.dreh(sh, [(7.4, 0), (8.4, 3), (8.8, 9), (8.6, 14), (7.4, 18.6), (4.4, 21.4), (0, 22.4)], 18, (48, 48)); b.kasten(visier, -6.8, -9.3, 10.4, 6.8, -6.4, 13.6, .5); b.kasten(visier, -1.3, -9.7, 2, 1.3, -7, 11, .3)
         for s in (-1, 1): b.kasten(sh, s * 5 - 2.4, -9.2, 1, s * 5 + 2.4, -7.6, 9.6, .8); b.dreh('m_stahl', [(0, 0)], 3) if False else b.kasten('m_stahl', s * 9 - 1, -2, 7, s * 9 + 1, 3, 12, .6)
         b.rohr('m_stahl', [(9.4, 1, 10), (9.4, 1, 27)], .5, 4)
+
+def gittermast(b, x, y, z0, z1, s=26, sh='m_rohr'):
+    """Traeger aus Winkelstahl mit Kreuzen"""
+    for sx in (-s, s):
+        for sy in (-s, s): b.kasten(sh, x + sx - 4, y + sy - 4, z0, x + sx + 4, y + sy + 4, z1, 0, gr=(64, 128))
+    n = max(1, round((z1 - z0) / 70)); h = (z1 - z0) / n
+    for i in range(n):
+        a, e = z0 + i * h, z0 + i * h + h
+        for (p, q) in (((-s, -s), (s, -s)), ((s, s), (-s, s)), ((-s, s), (-s, -s)), ((s, -s), (s, s))): b.rohr(sh, [(x + p[0], y + p[1], a), (x + q[0], y + q[1], e)], 2.2, 4, fein=400); b.rohr(sh, [(x + q[0], y + q[1], a), (x + p[0], y + p[1], e)], 2.2, 4, fein=400)
+    b.kasten('m_dunkel', x - s - 10, y - s - 10, z0, x + s + 10, y + s + 10, z0 + 10, 2); clip(b, x - s - 4, y - s - 4, z0, x + s + 4, y + s + 4, z1)
+
+def felswand(b, p0, p1, z0, z1, tief=70, seed=1, nz=9):
+    """zerklueftete Wand von p0 nach p1, Vorderseite rechts der Laufrichtung, steht nach vorn"""
+    r = np.random.RandomState(seed); L = math.dist(p0, p1); nu = max(2, int(L / 90)); d = norm((p1[1] - p0[1], p0[0] - p1[0], 0)); G = []
+    for j in range(nz + 1):
+        Z = []
+        for i in range(nu + 1):
+            t = i / nu; w = r.uniform(.15, 1) * tief * (.45 if i in (0, nu) else 1) * (1.25 if j in (0,) else 1); x, y = p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t; Z.append(np.array((x + d[0] * w, y + d[1] * w, z0 + (z1 - z0) * j / nz + (r.uniform(-16, 16) if 0 < j < nz else 0))))
+        G.append(Z)
+    for j in range(nz):
+        for i in range(nu):
+            q = (G[j][i], G[j][i + 1], G[j + 1][i + 1], G[j + 1][i]); u = lambda k, l: (k * L / nu / 520, -l * (z1 - z0) / nz / 520); k = ((i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)); t = [u(*v) for v in k]
+            for a, c, e in ((0, 1, 2), (0, 2, 3)): b.tri('w_fels', (q[a], q[c], q[e]), (t[a], t[c], t[e]), fein=999)
+
+def staender(b, x, y, z=0, yaw=0, art=0):
+    """Ruestungsstaender: Brustplatte, Schultern, Helm, jede Ruestung in anderen Farben"""
+    A, V = (('m_beskar', 'm_leder'), ('m_rohr', 'm_schwarz'), ('m_gelb', 'm_leder'), ('m_dunkel', 'm_stoff'), ('m_gruen', 'm_leder'), ('m_rot', 'm_schwarz'), ('m_hell', 'm_stoff'))[art % 7]
+    with b.an(x, y, z, yaw):
+        b.dreh('m_schwarz', [(0, 0), (20, 0), (20, 4), (4, 7), (3, 48), (0, 48)], 14); b.kasten('l_orange', -14, -20.5, 1, 14, -19.6, 2.6, 0); b.dreh(V, [(8, 20), (11, 24), (9, 40), (11, 52), (11, 60), (5, 66), (0, 66)], 12)
+        b.kasten(A, -11, -12, 46, -1, -7, 62, 2); b.kasten(A, 1, -12, 46, 11, -7, 62, 2); b.kasten(A, -6, -12, 38, 6, -7, 45, 1.6); b.kasten(V, -11, -11, 33, 11, 9, 37, 1.5); b.kasten(A, -10, 7, 42, 10, 11, 62, 2)
+        for s in (-1, 1): b.kasten(A, s * 15 - 4, -6, 53, s * 15 + 4, 6, 65, 2.5); b.rohr(V, [(s * 14, 0, 54), (s * 17, -1, 42), (s * 16, -5, 32)], [4, 3.6, 3], 8, kappen=True); b.kasten(A, s * 16.5 - 4, -9, 31, s * 16.5 + 4, 0, 42, 1.4); b.kasten(A, s * 6 - 4, -10, 14, s * 6 + 4, -5, 28, 1.6)
+        helm(b, 0, 0, 66, 0, A); clip(b, -18, -14, 0, 18, 14, 90)
+
+def amboss(b, x, y, z=0, yaw=0):
+    with b.an(x, y, z, yaw): b.dreh('m_holz', [(0, 0), (17, 0), (16, 22), (0, 22)], 12); b.kasten('m_schwarz', -15, -8, 22, 15, 8, 27, 1.5); b.kasten('m_schwarz', -8, -6, 27, 8, 6, 34, 1.5); b.kasten('m_stahl', -20, -7.5, 34, 18, 7.5, 42, 1.6); b.rohr('m_stahl', [(17, 0, 39), (26, 0, 40), (34, 0, 41.4)], [4.6, 3, .6], 8, kappen=True); b.kasten('l_orange', -12, -2.4, 42, 10, 2.4, 43.6, .4); clip(b, -20, -14, 0, 22, 14, 42)
+
+def hammer(b, x, y, z, yaw=0):
+    with b.an(x, y, z, yaw): b.rohr('m_holz', [(0, 0, 1.4), (20, 0, 1.4)], 1.1, 6, kappen=True); b.kasten('m_stahl', 18, -5, 0, 23, 5, 4, .6)

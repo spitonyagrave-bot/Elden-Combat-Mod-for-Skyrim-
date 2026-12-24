@@ -140,6 +140,10 @@ def m_fell():
 def m_matte():
     t = Tex(256, 256, (92, 34, 24), 1326); t.R[:] = .05; [t.panel(x, y, x + 128, y + 128, 4, 0, 2) for x in (0, 128) for y in (0, 128)]; return t.finish(.1, .9, 0, scratch=.05, grain=.1)
 
+@tex
+def w_fels():  # der Fels, in den die Station gehauen ist
+    t = Tex(1024, 1024, (84, 80, 74), 1327); t.R[:] = .06; n = noise(2048, 2048, 420, 31, 6, 1, .55); m = noise(2048, 2048, 90, 32, 5, 2.2, .55); k = np.abs(np.sin((n * 9 + m * 1.4) * 3)); t.H += n * 90 + m * 34 + k * 12; t.C *= (.5 + .55 * n + .35 * m)[..., None]; return t.finish(.1, 1.3, 1, rust=.18, grain=.12, scratch=.03, bare=(120, 116, 108))
+
 # ---------- Boeden ----------
 @tex
 def f_strasse():  # grosse Platten, Gitterrinne, gelber Strich

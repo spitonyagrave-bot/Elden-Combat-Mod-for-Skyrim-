@@ -27,4 +27,4 @@ for i, (x, y, z, s, a) in enumerate(((960, 1100, 0, 56, 0), (1020, 1104, 0, 52, 
 for x, y in ((1120, 1640), (1230, 1650), (1120, 950), (1240, 942)): kiste_lang(b, x, y, 0, x % 11, 104, 40, 36)
 strassenlampe(b, 930, 1500, 0, 90, 210, 'warm', 340); strassenlampe(b, 1700, 1640, 0, 40, 210, 'kalt', 320); strassenlampe(b, 1700, 960, 0, 140, 210, 'kalt', 320); konsole(b, 1180, 1660, 0, 0, 90, ('s_kurse', 's_rinne'), licht='l_cyan', farbe=N['cyan']) if False else konsole(b, 930, 1290, 0, 90, 90, ('s_kurse', 's_rinne'), licht='l_cyan', farbe=N['cyan'])
 neon(b, 1000, 1700, 150, 0, 's_klein2', 130, 65, 'gelb', 220, True, 0, 40); [b.rohr('m_schwarz', [(1000 + s * 56, 1702, 0), (1000 + s * 56, 1702, 120)], 3, 6) for s in (-1, 1)]
-for x, y, s in ((1200, -1200, 520), (1300, 1100, 480), (1300, 1500, 480), (1000, 1300, 420)): b.licht((x, y, 420), s, (.75, .95, 1))
+for x, y, s in ((1200, -1200, 520), (1300, 1100, 480), (1300, 1500, 480), (1000, 1300, 420)): b.licht((x, y, 420), s * 2.2, (.75, .95, 1))
