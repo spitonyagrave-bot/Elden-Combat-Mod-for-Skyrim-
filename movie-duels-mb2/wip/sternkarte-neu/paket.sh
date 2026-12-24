@@ -13,7 +13,7 @@ for w in ('gfx', 'shaders'):
             p = os.path.join(r, f); n = os.path.relpath(p, D); assert n not in da, n; o.write(p, n)
 o.writestr(i[-1].filename, z.read(i[-1])); o.close(); print(len(i), '->', len(zipfile.ZipFile(neu).namelist()), zipfile.ZipFile(neu).testzip())
 X
-unzip -q $P/pakete/OpenWorld-v2.68-Deine-Crew.zip -d $S/alt; mv $S/alt/* $S/$N; cp $DLL $S/$N/MovieDuels-gamex86_64.dll; cp $S/d.pk3 $S/$N/zzz_OpenWorld.pk3
+unzip -q $P/pakete/OpenWorld-v2.68-Deine-Crew.zip -d $S/alt; mv $S/alt/* $S/$N; cp $DLL $S/$N/MovieDuels-gamex86_64.dll; cp $S/d.pk3 $S/$N/zzz_OpenWorld.pk3; cp $P/spieldateien/zzz_OpenWorld_Gesichter.pk3 $S/$N/
 cp -r $S/$N/Sternkarte-v34 $S/$N/Sternkarte-neu; cp $D/sternkarte.menu $S/$N/Sternkarte-neu/dateien/; sed 's/$/\r/' $D/paket/LIESMICH-Karte.txt > $S/$N/Sternkarte-neu/LIESMICH.txt
 mkdir $S/$N/Schriften-Lizenz; cp $D/schrift/OFL-*.txt $S/$N/Schriften-Lizenz/
 { cat $D/paket/LIESMICH-v268b.txt; tr -d '\r' < $S/$N/LIESMICH.txt | sed -n '/^NAR SHADDAA: "ZUM/,$p'; } | sed 's/$/\r/' > $S/L; mv $S/L $S/$N/LIESMICH.txt
