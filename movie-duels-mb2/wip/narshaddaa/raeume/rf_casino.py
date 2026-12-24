@@ -36,6 +36,7 @@ for i, (x, y) in enumerate(((-320, -190), (320, -190), (-380, 170), (380, 170)))
 for x, y in ((-150, -400), (150, -400), (-200, 340), (200, 340), (-560, -10), (560, -10), (0, -260)): laterne(b, x, y, 230, 86, 1.2, 330)
 for i in range(8): a = math.radians(45 * i + 22.5); b.licht((CX + 600 * math.cos(a), CY + 600 * math.sin(a), 300), 260, N['bern'], S_NORM)
 for i in range(6): a = math.radians(60 * i); b.licht((CX + 420 * math.cos(a), CY + 420 * math.sin(a), 200), 230, N['rot'], S_NOT)
+b.licht((-90, 790, 310), 190, N['magenta'], S_NOT); b.licht((90, 860, 300), 170, N['rot'], S_NOT); b.licht((0, 700, 330), 130, N['bern'], S_NOT)   # die Loge im Notlicht: hier faellt die Entscheidung
 # Automatenreihen vor den gruenen Waben
 for k, t in ((5, 0), (7, 1)):
     with b.an(CX, CY, 0, k * 45):

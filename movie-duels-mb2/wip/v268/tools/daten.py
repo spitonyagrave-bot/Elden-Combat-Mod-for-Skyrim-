@@ -30,6 +30,10 @@ for name, knoten, neu in rein:
     zeilen[letzte:letzte] = neu
 for name, neu in an:
     a, e = bereich(name); zeilen[e:e] = neu
+def tausch(alt, neu):
+    i = zeilen.index(alt); zeilen[i:i + 1] = neu
+tausch('text (Ila schlaeft im Sitzen, das Schwert im Schoss. Ein Auge geht auf.) Ich bin wach. (Sie war es nicht.)',
+       ['text (Ila liegt in ihrer Koje, das Schwert im Arm. Ein Auge geht auf.) Ich bin wach. (Sie war es nicht.)'])
 wr('dialoge_dienste.txt', '\n'.join(zeilen).rstrip('\n') + '\n' + '\n'.join(frei) + '\n')
 for n in ('funk', 'werkbank', 'laden', 'ensembles_welt', 'szenen', 'ensemble_plaetze', 'schauplaetze'):
     if os.path.exists(f'{D}/daten/{n}.txt'): wr(n + '.txt', rd(f'{Q}/{n}.txt').rstrip('\n') + '\n' + rd(f'{D}/daten/{n}.txt'))

@@ -163,7 +163,7 @@ def leiter(b, x, y, z0, z1, yaw=0, f='gelb'):
         for s in (-1, 1): b.rohr('m_gelb', [(s * 17, -7, z0), (s * 17, -7, z1 + 30), (s * 17, 12, z1 + 44)], 2, 6, fein=200)
         for z in np.arange(z0 + 12, z1 + 6, 15): b.rohr('m_stahl', [(-17, -7, z), (17, -7, z)], 1.4, 5, fein=200)
         for z in (z0 + 40, z1 - 6): b.kasten('l_' + f, -24, -9, z, -21, -5, z + 18, .5); b.licht((-26, -24, z), 60, N[f])
-        b.box(-24, -16, z0, 24, 0, z1 + 6, 'x_leiter')
+        b.box(-32, -44, z0, 32, 0, z1 + 6, 'x_leiter')
 
 def antenne(b, x, y, z, h=140):
     b.rohr('m_schwarz', [(x, y, z), (x, y, z + h)], 2.4, 5); [b.rohr('m_schwarz', [(x - w, y, z + h * t), (x + w, y, z + h * t)], 1.2, 4) for t, w in ((.6, 26), (.75, 18), (.9, 12))]; b.kasten('l_rot', x - 2.5, y - 2.5, z + h, x + 2.5, y + 2.5, z + h + 5, 1)

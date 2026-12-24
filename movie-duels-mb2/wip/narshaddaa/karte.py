@@ -13,7 +13,7 @@ b = Bau(); R = random.Random(7)
 S_NORM, S_NOT, S_KRONE = 32, 33, 34      # Lichtgruppen: Saal, Notlicht nach dem Stromausfall, Dach
 NUR = [x for x in os.environ.get('NUR', '').split(',') if x]; HIER = os.path.dirname(os.path.abspath(__file__))
 START = None
-WELT = {'music': 'yavin_final', 'soundset': 'doom_interior', 'message': 'Nar Shaddaa', '_minlight': 11, '_minvertexlight': 18, '_color': '1 .74 .84', '_lightmapscale': 1, 'gridsize': '96 96 128', 'distancecull': 14000}
+WELT = {'music': 'music/ow_ns/nacht', 'soundset': 'doom_interior', 'message': 'Nar Shaddaa', '_minlight': 11, '_minvertexlight': 18, '_color': '1 .74 .84', '_lightmapscale': 1, 'gridsize': '96 96 128', 'distancecull': 14000}
 da = set()
 for f in sorted(glob.glob(f'{HIER}/raeume/r*.py')):
     n = os.path.basename(f)[1]
