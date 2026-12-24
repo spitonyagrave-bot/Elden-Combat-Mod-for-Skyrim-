@@ -30,6 +30,7 @@ vor('auftraege', '[Weitere Auftraege]', ['antwort wegliste | [Kampagne] Deine Ge
 # ---- [Weitere Auftraege]: was jetzt eine Zeile in Kampagne oder Nebenmissionen hat, steht hier nicht noch einmal
 tausch('m_auftrag', 'einfuegen holo_droide start text', 'text Auftraege, die man immer wieder annehmen kann, und offene Faeden. Missionen stehen unter [Kampagne] und [Nebenmissionen].')
 for t in ('mission start1', 'start1_weg =1', '; mission inq1', '; mission fang1', '; mission meister4'): weg('m_auftrag', t)
+tausch('m_auftrag', 'schueler mission exil6', 'antwort bonus | [Geschichte] Jedi im Exil: Der Traktorstrahl (auf Zeit) | braucht rolle exil; braucht wert exil_bonus 0; schueler mission exil6')
 # ---- neue Seiten
 neu = ['knoten wegliste', 'text $weg_liste']
 neu += [f'antwort wegmission | $weg_z{i} | braucht weg zeile{i}; weg zeile {i}' for i in range(1, 8)]
