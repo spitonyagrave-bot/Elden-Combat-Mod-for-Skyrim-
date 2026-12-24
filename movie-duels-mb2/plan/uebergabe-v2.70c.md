@@ -1,3 +1,11 @@
+# GESAMTPAKET v2.70d (24.12.2026, 18:10 UTC): v2.70b + v2.70c + v2.70d
+Branch `claude/project-thread-78o8o4`, NEUESTER STAND, neue Arbeit davon abzweigen. Paket `pakete/OpenWorld-v2.70d-Gesamtpaket.zip`, Daten `spieldateien/zzz_OpenWorld-v2.70d.pk3`, eigene pk3 der Karte `zzz_OpenWorld_TraktSieben.pk3`.
+- Datenkette: `wip/v270c/tools/kette.sh spieldateien/zzz_OpenWorld-v2.70b.pk3` (b, dann v270c, dann v272d). Muss "WEGE 0 Fehler" melden. Die 50 "GESAMT"-Fehler sind bekannt (`charakter ...`, questlog, rueckblende, Mehrfachnamen, meister4, mp/ffa_korac).
+- Paket: `wip/v270c/tools/paket.sh DLL`. Quelle v2.70b = `wip/v272`, v2.70d = `wip/v272d` (umbenannt, beide hiessen v272).
+- `nk_ort` hat 101 Zeilen, `NK_ORTE` muss dazu passen (stand einmal zu hoch). Neue Orte nur ans Ende.
+- Testspiel auf mp/ffa_korac: echte Karte `spieldateien/karten/ffa_korac.pk3`, fehlende Modelle durch ein kleines md3 ersetzen, sonst bricht das Laden still ab. Nach `ow_mission` mit `map` wechseln.
+- Zusammen gelaufen: Charakterwechsel mit Fraktion und Missionen, zeit bis pfad4 der Reihe nach, beide Korriban-Missionen bis Abschnitt 3 und das Gespräch am Ziel, Holonetz-Seiten.
+
 # Übergabe v2.70c „Klarer Weg" (24.12.2026)
 Branch `claude/project-thread-78o8o4`. Quelle: `wip/v270c/` (Texte enthalten Wendungen, nichts davon an Joel).
 
