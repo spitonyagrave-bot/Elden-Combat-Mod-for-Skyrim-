@@ -5,3 +5,5 @@ Branch claude/project-thread-4u0hbx, baut auf v2.72 (1hnn0l). Eingebaut mit wip/
 - Liste und Einpacken: wip/stimmen. Im Spiel hat das noch niemand gehört.
 - Aliens: einbau2.py, sound/ow_stimme/alien/ART_K_N.mp3, 60 Clips mit Lautschrift (wip/stimmen/Alien-Sprachen.txt), Vorrang vor den deutschen Clips, ausser bei Zamba.
 - Nicht dabei: Szenen (haben eigene Namen sz_SZENE_N.mp3), Sprüche der Crew im Gespräch (begleiter.txt "rede"), Holonetz-Meldungen.
+
+Joels Wahl (25.12.2026): Effekt BLECH in wip/stimmen/tools/einpacken.py (Hörprobe ab Sekunde 15) gilt fest für Protokolldroiden und Holonetz. Holonetz-Clips unter der Stimme HOLONETZ führen.

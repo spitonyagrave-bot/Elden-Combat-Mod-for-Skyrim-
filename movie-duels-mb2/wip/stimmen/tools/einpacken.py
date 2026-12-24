@@ -3,9 +3,10 @@
 import sys,csv,os,re,subprocess
 from concurrent.futures import ThreadPoolExecutor
 HELM='highpass=f=350,lowpass=f=3600,acompressor=threshold=-20dB:ratio=4,'; MASKE='asetrate=22050*0.93,aresample=22050,atempo=1.075,aecho=0.8:0.5:18:0.25,'
+# BLECH ist Joels Wahl (25.12.2026, Hoerprobe ab Sekunde 15): Protokolldroiden wie C-3PO und Holonetz. Werte nicht aendern.
 BLECH='highpass=f=250,lowpass=f=5000,flanger=delay=2:depth=2:speed=0.5,aecho=0.8:0.6:12:0.25,'; GEIST='lowpass=f=5200,aecho=0.8:0.75:70|140:0.35|0.2,'
 F={'IMP-1':HELM,'IMP-2':HELM,'PURGE-1':HELM,'PURGE-2':HELM,'KLON':HELM,'MANDO-1':HELM,'MANDO-2':HELM,'MANDO-F':HELM,'PYKE':MASKE,'INQUISITOR-1':MASKE,'INQUISITOR-2':MASKE,
-'DROIDE-B':BLECH,'DROIDE-P':BLECH,'BX':BLECH}
+'HOLONETZ':BLECH,'DROIDE-B':BLECH,'DROIDE-P':BLECH,'BX':BLECH}
 def ton(f): return f'asetrate=22050*{f},aresample=22050,atempo={min(2,max(.5,(1+1/f)/2)):.3f},'   # tiefer oder hoeher, dabei etwas langsamer oder schneller
 AL={'huttisch':ton(.84),'rodian':ton(1.16)+'chorus=0.7:0.8:22:0.35:0.6:1.6,','trando':ton(.74)+'asoftclip=type=tanh:threshold=0.6,','jawa':ton(1.5),'tief':ton(.68)+'aecho=0.8:0.6:26:0.4,'}
 Z={r['id'].lower():r for r in csv.DictReader(open(sys.argv[1],encoding='utf-8'),delimiter=';')}
