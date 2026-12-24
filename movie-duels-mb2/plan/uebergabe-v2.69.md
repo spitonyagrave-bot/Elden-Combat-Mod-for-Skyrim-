@@ -18,7 +18,7 @@ Nicht zu sehen: echte Karten. Dort sind Plätze Automatik.
 
 ## Offen
 - **Karten von Joel (Ordner maps):** Senat (Name des Lifts, Logen), Hauptquartier, Gang über der Cantina. Dann `openworld/razzia_orte.txt` (`tuer X Y Z YAW`, ab 5 Zeilen gilt nur die Datei) und die Plätze in senat.txt eintragen.
-- Kostüm-Platz im Charakterfenster (Joels Freigabe 24.12. 00:07) ist nicht gebaut.
+- Erledigt in v2.69b: Kostüm-Platz und Karten, siehe `uebergabe-v2.69b.md`.
 - Geschichten für Sturmtruppen (v2.70), Scouts, Elite Squad, Flotte (v2.73).
 - Nächstes Paket: v2.70 "Akte Nachbar".
 
