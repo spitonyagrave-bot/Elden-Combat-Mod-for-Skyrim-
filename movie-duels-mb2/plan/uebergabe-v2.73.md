@@ -1,5 +1,5 @@
 # Übergabe v2.73 „Ersatz und Kurs“ (25.12.2026)
-Branch `claude/project-thread-8k1a4o` (enthält v2.72, v2.71, v2.70b, c, d), neue Arbeit davon abzweigen. Paket `pakete/OpenWorld-v2.73-Ersatz-und-Kurs.zip`, Daten `spieldateien/zzz_OpenWorld-v2.73.pk3`. Quelle `wip/v275/`. **Die Texte dort enthalten Wendungen, nichts davon an Joel oder in den Projekt-Chat.**
+Branch `claude/project-thread-8k1a4o` (enthält v2.72, v2.71, v2.70b, c, d und die Technik für die Stimmen je Satz, `uebergabe-stimmen.md`), neue Arbeit davon abzweigen. Paket `pakete/OpenWorld-v2.73-Ersatz-und-Kurs.zip`, Daten `spieldateien/zzz_OpenWorld-v2.73.pk3`. Quelle `wip/v275/`. **Die Texte dort enthalten Wendungen, nichts davon an Joel oder in den Projekt-Chat.**
 
 ## Was drin ist
 - 13 Missionen: `rm_scout1-4` (`texte/b_scout.*`), `rm_elite1-4` (`b_elite.*`), `rm_flotte1-4` und `rm_moff1` (`b_flotte.*`). Reihenfolge und Bedingungen in `openworld/wege.txt` (schreibt `tools/daten.py`). Zeit: `missionsaera eigene`.
