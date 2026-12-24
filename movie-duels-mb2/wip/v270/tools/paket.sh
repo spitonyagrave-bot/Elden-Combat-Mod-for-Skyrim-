@@ -1,7 +1,7 @@
 #!/bin/bash
 # paket.sh DLL: Gesamtpaket v2.69c aus dem v2.69-Paket. Daten aus /tmp/neu.pk3 (mach.sh) und /tmp/zzz_OpenWorld_{Gesichter,NarShaddaa}.pk3 (zusatz.py)
 set -e
-DLL=$(readlink -f $1); D=$(dirname $(readlink -f $0))/..; T=$D/../..; P=/mnt/project-files; N=OpenWorld-v2.69c-Testnotizen; S=$(mktemp -d)
+DLL=$(readlink -f $1); grep -aq "Hocker" $DLL || { echo "DLL ist alt"; exit 1; }; D=$(dirname $(readlink -f $0))/..; T=$D/../..; P=/mnt/project-files; N=OpenWorld-v2.69c-Testnotizen; S=$(mktemp -d)
 unzip -q $P/pakete/OpenWorld-v2.69-Dienst.zip -d $S/alt; mv $S/alt/* $S/$N; rm -r $S/alt
 cp $DLL $S/$N/MovieDuels-gamex86_64.dll; cp /tmp/neu.pk3 $S/$N/zzz_OpenWorld.pk3; cp /tmp/zzz_OpenWorld_Gesichter.pk3 /tmp/zzz_OpenWorld_NarShaddaa.pk3 $S/$N/
 { cat $D/paket/LIESMICH-v269c.txt; echo "AUS v2.69b"; sed -n '/^NEU: DER PLATZ/,/^WIEDER LOSWERDEN/p' $D/../v269b/paket/LIESMICH-v269b.txt | sed '$d'
