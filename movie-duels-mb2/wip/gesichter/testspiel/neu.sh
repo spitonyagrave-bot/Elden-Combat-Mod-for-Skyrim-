@@ -1,0 +1,1 @@
+cd /home/user/work/rmd; cp $(find /home/user/work/test/b -name "MovieDuels-SP.x86_64" -type f) .; for f in $(find /home/user/work/test/b -name "MovieDuels*.so"); do cp $f .; cp $f MD/; cp $f base/; done
