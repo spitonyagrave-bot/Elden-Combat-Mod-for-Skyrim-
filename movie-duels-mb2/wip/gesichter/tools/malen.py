@@ -65,15 +65,16 @@ def malen(a,stufe,lay,maske,seed=1,ton=(.985,.955,.965)):
     o=a.copy(); L=lum(o); m=maske.copy(); g=np.zeros_like(a)
     iris=lay.get('iris',[]); augen=np.zeros((H,W),np.float32)
     for (x0,y0,x1,y1) in lay.get('augenfeld',[]): augen[int(y0*S):int(y1*S),int(x0*S):int(x1*S)]=1
+    if lay.get('augenform'): augen=((Y<lay['augenform'][0]+abs(X-512)*lay['augenform'][1])&(Y<345)).astype(np.float32); augen=weich(augen,2)
     m*=1-augen
     # 1. blasse Haut. Dunkle Zeichnung bleibt dunkel.
     if BLASS[stufe]:
         k=HELL[stufe]*lay.get('hell',1); L2=L+k*sm(20,110,L)*(226-L)
-        grau=L2[...,None]*np.array(ton,np.float32)
+        grau=(L2*lay.get('dunkler',1.))[...,None]*np.array(lay.get('ton',ton),np.float32)
         farbe=o*(L2/(L+1e-3))[...,None]
         c=farbe+(grau-farbe)*BLASS[stufe]*lay.get('entf',1)
         fein=np.clip(L-weich(L/255,3*S)*255,-34,34)      # Poren und Falten behalten
-        c=c+(fein*(.9+.8*k))[...,None]
+        c=c+(fein*(.9+.8*k)*lay.get('fein',1))[...,None]
         o=o+(c-o)*m[...,None]
     # fleckig und durchscheinend
     if stufe>=3:
@@ -86,18 +87,18 @@ def malen(a,stufe,lay,maske,seed=1,ton=(.985,.955,.965)):
         d=np.hypot((X-x)/rx,(Y-y)/ry); w=weich(sm(1.0,.22,d),3*S)*HOEHLE[stufe]*.93*np.maximum(m,.55*(1-augen))
         o+=(sch*(.45+.55*L/140)[...,None]-o)*w[...,None]
     for (x,y,rx,ry) in lay.get('mund',[]):
-        d=np.hypot((X-x)/rx,(Y-y)/ry); w=sm(1.0,.35,d)*MUND[stufe]*.62*m
+        d=np.hypot((X-x)/rx,(Y-y)/ry); w=sm(1.0,.35,d)*MUND[stufe]*.62*np.maximum(m,lay.get('mundm',0))
         o+=(np.array((58,40,58),np.float32)*(.5+.6*L/140)[...,None]-o)*w[...,None]
     if stufe>=4:
         for (x,y,rx,ry) in lay.get('wange',[]): o*=1-(sm(1.,.2,np.hypot((X-x)/rx,(Y-y)/ry))*m*(.20 if stufe==4 else .32))[...,None]
     # 3. Adern: dunkelblau, tiefer liegend mit weichem Hof
     if ADER[stufe] and lay.get('adern'):
-        kern,hof=adern(seed,lay['adern'],S,lay.get('laenge',150),stufe,hoehe=H,breite=W)
+        kern,hof=adern(seed,lay['adern'],S*lay.get('strich',1),lay.get('laenge',150),stufe,hoehe=H,breite=W)
         hf=np.clip(hof*1.5,0,1)*m*ADER[stufe]*.55; o+=(np.array((52,56,112),np.float32)*(.55+.5*L/150)[...,None]-o)*hf[...,None]
         kn=kern*m*ADER[stufe]*(.62 if stufe<4 else .82); o+=(np.array((26,24,62),np.float32)-o)*kn[...,None]
     # 4. Risse und Narben
     if RISS[stufe] and lay.get('risse'):
-        k,h=risse(seed,lay['risse'],S,stufe,H,W)
+        k,h=risse(seed,lay['risse'],S*lay.get('strich',1),stufe,H,W)
         o+=(np.array((120,34,40),np.float32)*(.5+.4*L/150)[...,None]-o)*(np.clip(h*1.7,0,1)*m*RISS[stufe]*.6)[...,None]
         hl=np.roll(k,(-2,-1),(0,1)); o+=(255-o)*(np.clip(hl-k,0,1)*m*.18*RISS[stufe])[...,None]
         o+=(np.array((38,8,14),np.float32)-o)*(k*m*(.6+.35*RISS[stufe]))[...,None]
@@ -108,7 +109,7 @@ def malen(a,stufe,lay,maske,seed=1,ton=(.985,.955,.965)):
         c=mi+(au-mi)*sm(.50,.86,d)[...,None]+(inn-mi)*sm(.60,.36,d)[...,None]
         c=c*faser[...,None]*(1-.75*sm(.84,1.0,d))[...,None]
         pup=lay.get('pupille',.33); c=c*sm(pup-.05,pup+.07,d)[...,None]
-        w2=sm(1.05,.94,d)[...,None]; hell=(sm(195,235,L)*sm(.8,.6,d))[...,None]
+        w2=sm(1.05,.94,d)[...,None]; hell=(sm(195,235,L)*sm(.8,.6,d)*lay.get('spiegel',1))[...,None]
         o=o+(c*(1-hell)+235*hell-o)*w2
         g+=c*w2*GLUT[stufe]
         # Augapfel: ab Stufe 3 blutunterlaufen
