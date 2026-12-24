@@ -234,7 +234,7 @@ class Bau:
     # -- writing --------------------------------------------------------
     def schreiben(self, base, name, weltkeys, innen=(0, 0, 0)):
         # innen: a point inside the map; the models get it as origin, otherwise q3map2 reports a leak
-        mp = f'{base}/models/map_objects/ow_13'; os.makedirs(mp, exist_ok=True); os.makedirs(f'{base}/maps', exist_ok=True)
+        mp = f'{base}/models/map_objects/ow_13/{name}'; os.makedirs(mp, exist_ok=True); os.makedirs(f'{base}/maps', exist_ok=True)
         for g, T in self.mesh.items():
             ziel = g.split('@')  # "name@targetname": belongs to the brush entity with this targetname
             T.sort(key=lambda t: t[0]); f = open(f'{mp}/{ziel[0]}.obj', 'w'); f.write(f'mtllib {ziel[0]}.mtl\no {ziel[0]}\n'); i = 1; last = None; sh = sorted({t[0] for t in T})
@@ -242,7 +242,7 @@ class Bau:
             for s, p, n, uv in T:
                 if s != last: f.write(f'usemtl {P}{s}\n'); last = s
                 f.write(''.join('v %.3f %.3f %.3f\n' % dreh_y(x - np.asarray(innen, float)) for x in p) + ''.join('vt %.5f %.5f\n' % (x[0], 1 - x[1]) for x in uv) + ''.join('vn %.4f %.4f %.4f\n' % dreh_y(x) for x in n) + 'f %d/%d/%d %d/%d/%d %d/%d/%d\n' % (i, i, i, i + 1, i + 1, i + 1, i + 2, i + 2, i + 2)); i += 3
-            k = {'classname': 'misc_model', 'origin': '%g %g %g' % tuple(innen), 'model': f'models/map_objects/ow_13/{ziel[0]}.obj'}
+            k = {'classname': 'misc_model', 'origin': '%g %g %g' % tuple(innen), 'model': f'models/map_objects/ow_13/{name}/{ziel[0]}.obj'}
             if len(ziel) > 1: k['target'] = ziel[1]
             self.ents.append((k, []))
         with open(f'{base}/maps/{name}.map', 'w') as f:

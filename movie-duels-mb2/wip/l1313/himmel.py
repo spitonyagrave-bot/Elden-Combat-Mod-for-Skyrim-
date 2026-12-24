@@ -1,4 +1,4 @@
-# Himmel ueber Nar Shaddaa: rote Wolken, Haeusermeer in Schichten, Suchscheinwerfer. python3 himmel.py ZIEL
+# Der Schacht ueber Level 1313: gruenblauer Dunst, Waende voller Fenster bis weit hinauf, ganz oben ein blasser Rest Tag. python3 himmel.py ZIEL
 import sys, os, math, numpy as np
 from multiprocessing import Pool
 from PIL import Image, ImageDraw
@@ -13,9 +13,8 @@ def himmel():
     tief = np.exp(-np.clip(y, 0, 90) / 26)          # am Horizont glueht die Stadt
     wolke = np.clip((n * .7 + m * .45 - .34) * 1.9, 0, 1.4)
     a = np.zeros((H, W, 3), np.float32)
-    for i, (dunkel, hell) in enumerate(((.075, .92), (.022, .30), (.040, .16))): a[..., i] = dunkel + (hell - dunkel) * (tief * .75 * (.45 + wolke) + .20 * wolke ** 2)
-    mag = np.exp(-((y - 6) / 9) ** 2); a[..., 0] += mag * .16; a[..., 2] += mag * .20
-    gruen = np.clip(noise(H // 4, W // 4, 420, 9, 3).repeat(4, 0).repeat(4, 1) - .62, 0, 1) * (1 - tief); a[..., 1] += gruen * .35; a[..., 2] += gruen * .2
+    for i, (dunkel, hell) in enumerate(((.010, .13), (.026, .40), (.026, .36))): a[..., i] = dunkel + (hell - dunkel) * (tief * .75 * (.45 + wolke) + .20 * wolke ** 2)
+    a += (np.exp(-((90 - y) / 15) ** 2) * np.clip(.35 + n, 0, 1))[..., None] * np.array((.34, .55, .50), np.float32)     # weit oben der Tag
     return a
 def strahler(a):
     im = Image.new('L', (W // 2, H // 2), 0); d = ImageDraw.Draw(im)
@@ -48,7 +47,7 @@ def stadt(a, hoehe, breite, dunst, licht, anzahl, seed, saum=0):
             for i in range(int(bh / 9)): e.rectangle([bx + bw * .15, by + 3 + i * 9, bx + bw * r.uniform(.4, .9), by + 7 + i * 9], fill=tuple(int(min(255, c * .6 + 110) * licht) for c in f))
             e.line([(x, o + 2), (x + b, o + 2)], fill=tuple(int(c * licht) for c in f), width=max(2, int(breite / 40)))
     m = np.asarray(im, np.float32)[..., None] / 255; L = np.asarray(li, np.float32) / 255; g = np.stack([gaussian_filter(L[..., i], 9) for i in range(3)], -1) if saum else 0
-    c, k = np.array(dunst[0]), dunst[1]; y = np.clip((np.arange(H) - zeile(18)) / (zeile(-14) - zeile(18)), 0, 1)[:, None, None]; haus = np.array((.030, .018, .034)); luft = c * (.35 + .9 * y)
+    c, k = np.array(dunst[0]), dunst[1]; y = np.clip((np.arange(H) - zeile(18)) / (zeile(-14) - zeile(18)), 0, 1)[:, None, None]; haus = np.array((.012, .022, .022)); luft = c * (.35 + .9 * y)
     a[:] = a * (1 - m) + m * (haus * (1 - k) + luft * k); a += L * m * (1 - k * .55) + g * 1.1; return a
 def seite(q):
     i, a = q; N = 1024; s, t = np.meshgrid((np.arange(N) + .5) / N * 2 - 1, 1 - (np.arange(N) + .5) / N * 2); o = np.ones_like(s)
@@ -57,9 +56,8 @@ def seite(q):
     return i, np.stack([map_coordinates(a[..., k], [y, x], order=1, mode='grid-wrap') for k in range(3)], -1)
 if __name__ == '__main__':
     out = sys.argv[1]; os.makedirs(out, exist_ok=True); a = himmel()
-    stadt(a, 17, 70, ((.62, .16, .13), .82), .55, 420, 1); strahler(a)
-    stadt(a, 13, 120, ((.42, .09, .12), .60), .8, 230, 2, 1); stadt(a, 6, 210, ((.26, .05, .10), .40), 1, 110, 3, 1)
-    y = np.linspace(90, -90, H, dtype=np.float32)[:, None, None]; k = np.clip((-y - 4) / 26, 0, 1); a = a * (1 - k) + np.array((.17, .035, .075)) * k   # unten verschwindet alles im Dunst
+    stadt(a, 72, 90, ((.05, .17, .155), .86), .5, 170, 1); stadt(a, 58, 150, ((.04, .13, .125), .66), .7, 90, 2, 1); stadt(a, 40, 260, ((.03, .10, .095), .42), .9, 46, 3, 1)
+    y = np.linspace(90, -90, H, dtype=np.float32)[:, None, None]; k = np.clip((-y - 4) / 26, 0, 1); a = a * (1 - k) + np.array((.030, .085, .080)) * k   # unten verschwindet alles im Dunst
     a = 1 - np.exp(-a * 1.9)
     Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8)[::4, ::4]).save('/tmp/himmel.jpg')
     with Pool(3) as p:

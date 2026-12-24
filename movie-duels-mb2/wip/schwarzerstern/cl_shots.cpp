@@ -6,7 +6,7 @@
 #include <tuple>
 #include <string>
 #include <math.h>
-extern int CM_NumInlineModels(void);
+extern int CM_NumInlineModels(void); extern void SV_ClearWorld(void);
 void CL_Shots_f(void)
 {
 	char *buf = NULL; char map[64]; qhandle_t mh[512]; float off[512][3]; bool hide[512];
@@ -15,6 +15,7 @@ void CL_Shots_f(void)
 	Q_strncpyz(map, "", sizeof map);
 	const char *p = buf; int cs; Q_strncpyz(map, COM_Parse(&p), sizeof map);
 	CM_LoadMap(va("maps/%s.bsp", map), qfalse, &cs, qfalse);
+	SV_ClearWorld();
 	re.BeginRegistration(&cls.glconfig);
 	re.LoadWorld(va("maps/%s.bsp", map));
 	const int n = CM_NumInlineModels();
