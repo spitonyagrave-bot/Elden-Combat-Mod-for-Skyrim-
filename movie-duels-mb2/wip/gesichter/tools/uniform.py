@@ -87,6 +87,10 @@ def malen_uni(teil,pos,da,wer,S,M,seed=1):
     elif teil=='hand': o=leder(S['l'],P,Nv,rn); 
     else:
         o=tuch(S['h'],P,Nv,rn); o*=(1-.25*sm(M['guertel']-3,M['guertel'],z))[...,None]
+        if M.get('bund'): # offene Jacke: der Guertel laeuft vorne auf der Hose weiter
+            g=(wer==0)*sm(1.12*q,1.02*q,abs(z-M['guertel'])); misch(o,leder(S['l'],P,Nv,rn),g)
+            rk=np.maximum(abs(x)/1.45,abs(z-M['guertel'])/1.0)/q; sch=S['schnalle']*(.72+.25*sm(-1,1,(z-M['guertel'])/q)+.05*rn)[...,None]; rr=np.hypot(x,z-M['guertel'])/q
+            misch(o,sch,g*vorn*sm(1.0,.94,rk)); misch(o,sch*.45,g*vorn*sm(.62,.56,rr)*sm(.40,.46,rr))
         naht=linie(o.copy(),y-.2,.14,.35); misch(o,naht,sm(.6,.9,abs(Nv[...,0])))
         if b is not None: misch(o,b*.85,sm(.55,.75,abs(Nv[...,0]))*sm(.34*q,.26*q,abs(y-.2))*(wer==0))
         st=leder(S['l'],P,Nv,rn); st*=(1-.35*sm(4.6,3.2,z))[...,None]; linie(st,z-4.4*q,.12,.5); linie(st,z-M['stiefel']+.9*q,.12,.4)
@@ -101,9 +105,13 @@ def malen_uni(teil,pos,da,wer,S,M,seed=1):
     return img
 TEILE={'torso':(['torsog','torsog_collar'],1024),'arm':(['l_armg','l_armg_cuff'],512),'hand':(['l_handg'],256),'bein':(['hipse','l_lege','r_lege'],1024)}
 HM=dict(guertel=41.0,kragen=54.5,kragen_o=59.6,schulter=54.0,brust=49.2,saum=34.9,arm=6.2,mitte=0.,stiefel=19.5)
+HF=dict(guertel=42.2,kragen=53.4,kragen_o=58.6,schulter=52.6,brust=49.0,saum=38.6,arm=6.5,mitte=0.,stiefel=19.5,m=.92,bund=1)
 Z=__file__.rsplit('/',1)[0]+'/../daten'
 #      Art: (Quelle, Modell, Oberteil, Hose, Kopf, Teile, Masse, Bildausschnitt oben/unten)
 ARTEN={'hm':('/tmp/hm','jedi_hm','torso_g1','lower_e1','head_c1',TEILE,HM,(0,48,5.0),(0,20,5.0))}
+for _a,_m,_k in(('tf',HF,'head_a1'),('zf',HF,'head_a1'),('hf',HF,'head_c1'),('rm',HM,'head_a1'),('kdm',HM,'head_a1')): ARTEN[_a]=('/tmp/f/t1','jedi_'+_a,'torso_g1','lower_e1',_k,TEILE,_m,(0,48,5.0),(0,20,5.0))
+# Gleiche Koerper teilen sich die Bilder: Frauen alle, Rodianer und Kel Dor bis auf die Hand
+VON={('zf',t):'tf' for t in TEILE}|{('hf',t):'tf' for t in TEILE}|{('kdm',t):'rm' for t in TEILE if t!='hand'}
 def bauen(art):
     import os
     q,mod,ob,un,kopf,teile,M,bo,bu=ARTEN[art]; d=f'{q}/models/players/{mod}'; g=Glm(d+'/model.glm'); K={t:karte(g,*v) for t,v in teile.items()}
@@ -112,17 +120,18 @@ def bauen(art):
     for i,(n,S) in enumerate(SAETZE.items(),1):
         T={t:np.ascontiguousarray(malen_uni(t,*K[t],S,M)) for t in teile}
         for t,b in T.items():
+            if (art,t) in VON: continue
             Image.fromarray(b).save(f'{Z}/models/players/k/t/{art}_u{i}_{t}.jpg',quality=90)
             sh+=f'k/{art}_u{i}_{t}\n{{\n\t{{\n\t\tmap models/players/k/t/{art}_u{i}_{t}\n\t\trgbGen lightingDiffuse\n\t}}\n}}\n'
         for was,quelle,box in(('torso',ob,bo),('lower',un,bu)):
             o=[]
             for z in open(f'{d}/{quelle}.skin',encoding='latin-1'):
                 z=z.strip(); a,k,b=z.partition(','); t=zu.get(a.lower())
-                if k: o.append(f'{a},k/{art}_u{i}_{t}' if t and not b.startswith('*') else z)
+                if k: o.append(f'{a},k/{VON.get((art,t),art)}_u{i}_{t}' if t and not b.startswith('*') else z)
             open(f'{Z}/models/players/{mod}/{was}_u{i}.skin','w',newline='').write('\r\n'.join(o)+'\r\n')
             s={a:zu[a] for a in skin(d,quelle) if a in zu}
             b=bild(g,s,[q],256,256,(box[0],box[1],box[2]*2),yaw=12,bg=(18,22,28),ers=T); b.point(lambda v:min(255,int(v*1.5))).resize((128,128),Image.LANCZOS).save(f'{Z}/models/players/{mod}/icon_{was}_u{i}.jpg',quality=92)
-    open(f'{Z}/shaders/ow_k_{art}_uniform.shader','w').write(sh)
+    if sh.count('{'): open(f'{Z}/shaders/ow_k_{art}_uniform.shader','w').write(sh)
 if __name__=='__main__':
   if sys.argv[1:]!=['vorschau']:
     for a in sys.argv[1:]: bauen(a)
