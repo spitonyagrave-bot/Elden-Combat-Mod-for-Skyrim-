@@ -101,15 +101,41 @@ def malen_uni(teil,pos,da,wer,S,M,seed=1):
     return img
 TEILE={'torso':(['torsog','torsog_collar'],1024),'arm':(['l_armg','l_armg_cuff'],512),'hand':(['l_handg'],256),'bein':(['hipse','l_lege','r_lege'],1024)}
 HM=dict(guertel=41.0,kragen=54.5,kragen_o=59.6,schulter=54.0,brust=49.2,saum=34.9,arm=6.2,mitte=0.,stiefel=19.5)
+Z=__file__.rsplit('/',1)[0]+'/../daten'
+#      Art: (Quelle, Modell, Oberteil, Hose, Kopf, Teile, Masse, Bildausschnitt oben/unten)
+ARTEN={'hm':('/tmp/hm','jedi_hm','torso_g1','lower_e1','head_c1',TEILE,HM,(0,48,5.0),(0,20,5.0))}
+def bauen(art):
+    import os
+    q,mod,ob,un,kopf,teile,M,bo,bu=ARTEN[art]; d=f'{q}/models/players/{mod}'; g=Glm(d+'/model.glm'); K={t:karte(g,*v) for t,v in teile.items()}
+    zu={n:t for t,v in teile.items() for n in v[0]}; zu.update({n.replace('l_','r_',1):t for n,t in list(zu.items()) if t in('arm','hand')})
+    os.makedirs(f'{Z}/models/players/k/t',exist_ok=True); os.makedirs(f'{Z}/models/players/{mod}',exist_ok=True); sh=f'// Gesichter der Macht: Uniformen fuer {mod} (tools/uniform.py)\n'
+    for i,(n,S) in enumerate(SAETZE.items(),1):
+        T={t:np.ascontiguousarray(malen_uni(t,*K[t],S,M)) for t in teile}
+        for t,b in T.items():
+            Image.fromarray(b).save(f'{Z}/models/players/k/t/{art}_u{i}_{t}.jpg',quality=90)
+            sh+=f'k/{art}_u{i}_{t}\n{{\n\t{{\n\t\tmap models/players/k/t/{art}_u{i}_{t}\n\t\trgbGen lightingDiffuse\n\t}}\n}}\n'
+        for was,quelle,box in(('torso',ob,bo),('lower',un,bu)):
+            o=[]
+            for z in open(f'{d}/{quelle}.skin',encoding='latin-1'):
+                z=z.strip(); a,k,b=z.partition(','); t=zu.get(a.lower())
+                if k: o.append(f'{a},k/{art}_u{i}_{t}' if t and not b.startswith('*') else z)
+            open(f'{Z}/models/players/{mod}/{was}_u{i}.skin','w',newline='').write('\r\n'.join(o)+'\r\n')
+            s={a:zu[a] for a in skin(d,quelle) if a in zu}
+            b=bild(g,s,[q],256,256,(box[0],box[1],box[2]*2),yaw=12,bg=(18,22,28),ers=T); b.point(lambda v:min(255,int(v*1.5))).resize((128,128),Image.LANCZOS).save(f'{Z}/models/players/{mod}/icon_{was}_u{i}.jpg',quality=92)
+    open(f'{Z}/shaders/ow_k_{art}_uniform.shader','w').write(sh)
 if __name__=='__main__':
-    d='/tmp/hm/models/players/jedi_hm'; g=Glm(d+'/model.glm'); K={t:karte(g,*v) for t,v in TEILE.items()}
-    p=K['torso'][0]; print('Guertel z',p[int(.72*1024),int(.76*1024),:3],p[int(.68*1024),int(.76*1024),:3],p[int(.76*1024),int(.76*1024),:3])
-    W=200; B=Image.new('RGB',(len(SAETZE)*W*2,430+430)); s=skin(d,'head_c1','torso_g1','lower_e1')
-    for i,(n,S) in enumerate(SAETZE.items()):
-        T={t:malen_uni(t,*K[t],S,HM) for t in TEILE}; e={}
-        for a,b in s.items():
-            q='torso' if a.startswith('torsog') else 'arm' if 'armg' in a else 'hand' if 'handg' in a else 'bein' if a.endswith('lege') or a=='hipse' else None
-            if q: s[a]=q
-        for j,(y,box) in enumerate(((0,(0,34,6.4)),(155,(0,34,6.4)),(0,(0,50,15)),(25,(0,50,15)))):
-            B.paste(bild(g,s,['/tmp/hm'],W,430,box,yaw=y,ers={k:np.ascontiguousarray(v) for k,v in T.items()}),((i*2+j%2)*W,j//2*430))
-    B.point(lambda v:min(255,int(v*1.45))).save('/tmp/s.png')
+  if sys.argv[1:]!=['vorschau']:
+    for a in sys.argv[1:]: bauen(a)
+  else:
+      d='/tmp/hm/models/players/jedi_hm'; g=Glm(d+'/model.glm'); K={t:karte(g,*v) for t,v in TEILE.items()}
+      p=K['torso'][0]; print('Guertel z',p[int(.72*1024),int(.76*1024),:3],p[int(.68*1024),int(.76*1024),:3],p[int(.76*1024),int(.76*1024),:3])
+      W=200; B=Image.new('RGB',(len(SAETZE)*W*2,430+430)); s=skin(d,'head_c1','torso_g1','lower_e1')
+      for i,(n,S) in enumerate(SAETZE.items()):
+          T={t:malen_uni(t,*K[t],S,HM) for t in TEILE}; e={}
+          for a,b in s.items():
+              q='torso' if a.startswith('torsog') else 'arm' if 'armg' in a else 'hand' if 'handg' in a else 'bein' if a.endswith('lege') or a=='hipse' else None
+              if q: s[a]=q
+          for j,(y,box) in enumerate(((0,(0,34,6.4)),(155,(0,34,6.4)),(0,(0,50,15)),(25,(0,50,15)))):
+              B.paste(bild(g,s,['/tmp/hm'],W,430,box,yaw=y,ers={k:np.ascontiguousarray(v) for k,v in T.items()}),((i*2+j%2)*W,j//2*430))
+      B.point(lambda v:min(255,int(v*1.45))).save('/tmp/s.png')
+  
