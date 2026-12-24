@@ -1,6 +1,6 @@
 #!/bin/bash
 # baut die Daten: v2.70 (entpackt nach /tmp/a70b) + wip/v270c -> /tmp/pk und /tmp/neu.pk3, dann pruefen
-W=$(readlink -f $(dirname $0)/..); A=${A:-/mnt/project-files/spieldateien/zzz_OpenWorld-v2.70.pk3}
+W=$(readlink -f $(dirname $0)/..); A=${A:-/mnt/project-files/spieldateien/zzz_OpenWorld-v2.70b.pk3}
 [ -d /tmp/a70b ] || { mkdir -p /tmp/a70b; (cd /tmp/a70b; unzip -q $A); }
 rm -rf /tmp/pk /tmp/paket70c; cp -r /tmp/a70b /tmp/pk; mkdir -p /tmp/paket70c/openworld
 python3 $W/tools/daten.py /tmp/a70b/openworld /tmp/paket70c/openworld || exit 1
