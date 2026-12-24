@@ -7,6 +7,12 @@ HELM='highpass=f=350,lowpass=f=3600,acompressor=threshold=-20dB:ratio=4,'; MASKE
 BLECH='highpass=f=250,lowpass=f=5000,flanger=delay=2:depth=2:speed=0.5,aecho=0.8:0.6:12:0.25,'; GEIST='lowpass=f=5200,aecho=0.8:0.75:70|140:0.35|0.2,'
 F={'IMP-1':HELM,'IMP-2':HELM,'PURGE-1':HELM,'PURGE-2':HELM,'KLON':HELM,'MANDO-1':HELM,'MANDO-2':HELM,'MANDO-F':HELM,'PYKE':MASKE,'INQUISITOR-1':MASKE,'INQUISITOR-2':MASKE,
 'HOLONETZ':BLECH,'DROIDE-B':BLECH,'DROIDE-P':BLECH,'BX':BLECH}
+# Maennlicher und rauer (Hoerprobe-rau.mp3, Stufe 1 und 2). Joels Wahl steht noch aus: RAUH={'KLON':1,'PURGE-1':2} schaltet es je Stimme ein.
+RAUH={}
+def rau(st):
+    f,g,t={1:(.90,.10,.3),2:(.82,.17,.45)}[st]
+    return (f'aresample=44100,asetrate=44100*{f},aresample=44100,atempo={1/f:.4f},highpass=f=60,asplit=2[a][b];[b]highpass=f=150,volume=12dB,asoftclip=type=tanh,lowpass=f=3200,'
+        f'tremolo=f=34:d={t},volume={g}[c];[a][c]amix=2:normalize=0,bass=g=4:f=140,treble=g=2:f=3500,acompressor=threshold=-20dB:ratio=4:attack=4:release=90,aresample=22050,')
 def ton(f): return f'asetrate=22050*{f},aresample=22050,atempo={min(2,max(.5,(1+1/f)/2)):.3f},'   # tiefer oder hoeher, dabei etwas langsamer oder schneller
 AL={'huttisch':ton(.84),'rodian':ton(1.16)+'chorus=0.7:0.8:22:0.35:0.6:1.6,','trando':ton(.74)+'asoftclip=type=tanh:threshold=0.6,','jawa':ton(1.5),'tief':ton(.68)+'aecho=0.8:0.6:26:0.4,'}
 Z={r['id'].lower():r for r in csv.DictReader(open(sys.argv[1],encoding='utf-8'),delimiter=';')}
@@ -22,7 +28,7 @@ for o,_,fs in os.walk(sys.argv[2]):
         else: fremd.append(f)
 ziel=sys.argv[3]+'/sound/ow_stimme/t'; os.makedirs(ziel,exist_ok=True); os.makedirs(ziel[:-1]+'alien',exist_ok=True)
 def bau(i):
-    r=Z[i]; v=r['id'].rsplit('_',1)[0]; flt='aresample=22050,'+(GEIST if r.get('art')=='Gedanke' else AL.get(r.get('alien'),F.get(v,'')))
+    r=Z[i]; v=r['id'].rsplit('_',1)[0]; flt=(rau(RAUH[v]) if v in RAUH else '')+'aresample=22050,'+(GEIST if r.get('art')=='Gedanke' else AL.get(r.get('alien'),F.get(v,'')))
     st='silenceremove=start_periods=1:start_threshold=-45dB'
     a=f'{st},areverse,{st},areverse,{flt}loudnorm=I=-16:TP=-1.5'
     p=subprocess.run(['ffmpeg','-y','-loglevel','error','-i',clips[i],'-af',a,'-ar','22050','-ac','1','-c:a','libmp3lame','-b:a','64k','-write_xing','0','-id3v2_version','0','-map_metadata','-1',f"{ziel}/{r['spieldatei']}.mp3" if 'alien' not in r else f"{ziel[:-1]}alien/{i}.mp3"],capture_output=True,text=True)
