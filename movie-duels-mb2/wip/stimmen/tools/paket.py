@@ -1,0 +1,25 @@
+# Baut zzz_OpenWorld_Stimmen.pk3 und die ZIP fuer Joel.  python3 -I paket.py Ordner-mit-sound bat-Ordner Ausgabe.zip Stand-Text
+# Ausgabe-pk3 enthaelt immer ALLE bisherigen Stimmen, damit Joel nur eine Datei ersetzen muss.
+import os,sys,zipfile
+q,bat,aus,stand=sys.argv[1:5]; N='zzz_OpenWorld_Stimmen.pk3'; pk=os.path.join(os.path.dirname(os.path.abspath(aus)),N); n=0
+with zipfile.ZipFile(pk,'w',zipfile.ZIP_DEFLATED) as z:
+    for o,_,fs in sorted(os.walk(q)):
+        for f in sorted(fs):
+            p=os.path.join(o,f); r=os.path.relpath(p,q).replace(os.sep,'/'); assert r.startswith('sound/ow_stimme/') and f.endswith('.mp3'); d=open(p,'rb').read()
+            assert d[0]==0xff and d[1]&0xe0==0xe0 and (d[2]>>4)==8,('nicht 64 kbit/s ohne Kopfdaten',r); z.writestr(r,d); n+=1
+T=f'''OPEN WORLD: STIMMEN
+{stand}
+Voraussetzung: v2.74 ist installiert.
+
+SCHRITT 1: Spiel schliessen, "1 - ZUERST Sicherung machen.bat" doppelklicken, auf FERTIG warten.
+SCHRITT 2: {N} nach ...\\SW GAME\\...\\GameData\\MD kopieren. Gibt es sie schon, "Ersetzen" waehlen.
+FERTIG. Saetze ohne Aufnahme zeigt das Spiel weiter als Text.
+
+WIEDER WEG DAMIT: {N} aus dem Ordner loeschen. Sonst aendert dieses Paket nichts.
+"2 - NOTFALL Sicherung zurueckholen.bat" holt Einstellungen und Spielstand von der letzten Sicherung zurueck.
+'''
+O=os.path.basename(aus)[:-4]+'/'
+with zipfile.ZipFile(aus,'w',zipfile.ZIP_DEFLATED) as z:
+    z.write(pk,O+N); z.writestr(O+'LIESMICH.txt',T.replace('\n','\r\n'))
+    for b in('1 - ZUERST Sicherung machen.bat','2 - NOTFALL Sicherung zurueckholen.bat'): z.write(os.path.join(bat,b),O+b)
+print(n,'Stimmen',os.path.getsize(pk),'Bytes')

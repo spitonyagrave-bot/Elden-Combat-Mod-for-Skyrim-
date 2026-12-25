@@ -4,7 +4,8 @@ import csv,os,re,subprocess,sys
 import numpy as np
 SR=24000; F=240; RAND=.12   # 10-ms-Fenster; so viel Luft bleibt vor und nach jedem Satz
 B={}
-for r in csv.DictReader(open(sys.argv[1],encoding='utf-8'),delimiter=';'): B.setdefault(r['block'].lower(),[]).append(r)
+name=lambda t: re.sub(r'[^a-z0-9]','',t.lower())   # Purge1_s01 gilt wie PURGE-1_S01
+for r in csv.DictReader(open(sys.argv[1],encoding='utf-8'),delimiter=';'): B.setdefault(name(r['block']),[]).append(r)
 def laden(p): return np.frombuffer(subprocess.run(['ffmpeg','-v','error','-i',p,'-ac','1','-ar',str(SR),'-f','s16le','-'],capture_output=True,check=True).stdout,'<i2')
 def pausen(x):
     """Alle Stellen, an denen es mindestens 0,3 s ruhig ist: (Anfang, Ende) in Sekunden, dazu Anfang und Ende des Sprechens."""
@@ -36,7 +37,7 @@ if __name__=='__main__':
     for o,_,fs in os.walk(sys.argv[2]):
         for f in sorted(fs):
             if not re.search(r'\.(wav|mp3|flac|ogg|m4a|opus)$',f,re.I): continue
-            k=os.path.splitext(f)[0].strip().lower()
+            k=name(os.path.splitext(f)[0])
             if k not in B: fremd.append(f); continue
             r=B[k]; x=laden(os.path.join(o,f)); s,w=schnitt(x,[q['text'] for q in r])
             if s is None: print('NICHT GESCHNITTEN',f,w); continue

@@ -17,3 +17,5 @@ Bethesda-Methode (Joel, 25.12.2026): sechs Sprecher für 51 Rollen, Tonhöhe je 
 Klon-Vorlagen: `tools/vorlagen.py` (Gemini TTS, künstliche Stimmen, Tageslimit), Ergebnis stimmen/Klon-Vorlagen.zip. Joel wählt je Sprecher eine.
 
 Erste Aufnahme (25.12.2026): PURGE-1_N01, trocken in stimmen/aufnahmen/. Purge-Helm `purge()` in einpacken.py nach Joels Vorbild eingemessen. schneiden.py entfernt die kurzen Vorlaute der geklonten Stimme (`vorlaut`). Offen: Joel wählt Fassung A (Stimme unverändert) oder B (PURGE-1 auf 0,82, so steht es in sprecher.py).
+
+Purge Trooper fertig (25.12.2026): 31 Sätze, Joels Wahl Fassung A mit 14 dB Verzerrung, Gedanken zusätzlich mit Hall. Fertige Clips sammeln in stimmen/spielfertig/, daraus baut `tools/paket.py` immer das ganze Stimmen-pk3 (braucht v2.74 oder v2.73).
