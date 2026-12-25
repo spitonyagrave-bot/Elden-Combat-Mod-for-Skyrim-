@@ -1,4 +1,5 @@
 # Joels Clips (Name = ID aus der Liste) -> sound/ow_stimme/t/KEY.mp3.  python3 einpacken.py zuordnung.csv Clip-Ordner Ziel-Ordner
+# 44100 Hz ist PFLICHT: die Engine lehnt jede andere mp3 ab (C_MP3_IsValid, "not sampled @ 44100"), der Satz bleibt dann stumm. Pruefen: tools/mp3pruefer.c
 # 64 kbit/s fest und ohne Kopfdaten: der Code rechnet die Laenge aus der Dateigroesse aus (OWST_Laenge).
 import sys,csv,os,re,subprocess
 sys.path.insert(0,os.path.dirname(os.path.dirname(os.path.abspath(__file__)))); from sprecher import HOEHE   # ein Sprecher, viele Rollen: Tonhoehe je Rolle
@@ -64,7 +65,7 @@ def bau(i):
     r=Z[i]; v=r['id'].rsplit('_',1)[0]; flt=(rau(RAUH[v]) if v in RAUH else '')+'aresample=22050,'+(ton(HOEHE[v]) if HOEHE.get(v,1)!=1 else '')+AL.get(r.get('alien'),F.get(v,''))
     st='silenceremove=start_periods=1:start_threshold=-45dB'
     a=f'{st},areverse,{st},areverse,{flt}loudnorm=I=-16:TP=-1.5'+(gedanke() if r.get('art')=='Gedanke' else '')
-    p=subprocess.run(['ffmpeg','-y','-loglevel','error','-i',clips[i],'-af',a,'-ar','22050','-ac','1','-c:a','libmp3lame','-b:a','64k','-write_xing','0','-id3v2_version','0','-map_metadata','-1',f"{ziel}/{r['spieldatei']}.mp3" if 'alien' not in r else f"{ziel[:-1]}alien/{i}.mp3"],capture_output=True,text=True)
+    p=subprocess.run(['ffmpeg','-y','-loglevel','error','-i',clips[i],'-af',a,'-ar','44100','-ac','1','-c:a','libmp3lame','-b:a','64k','-write_xing','0','-id3v2_version','0','-map_metadata','-1',f"{ziel}/{r['spieldatei']}.mp3" if 'alien' not in r else f"{ziel[:-1]}alien/{i}.mp3"],capture_output=True,text=True)
     return i if p.returncode else None
 with ThreadPoolExecutor(4) as ex: kaputt=[x for x in ex.map(bau,clips) if x]
 print(len(clips)-len(kaputt),'eingebaut,',len(Z)-len(clips),'fehlen noch, kaputt:',kaputt,'unbekannter Name:',fremd[:20])

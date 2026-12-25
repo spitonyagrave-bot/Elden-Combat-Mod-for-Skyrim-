@@ -11,7 +11,7 @@ for o,_,fs in os.walk(q):
     for f in fs: p=os.path.join(o,f); A[os.path.relpath(p,q).replace(os.sep,'/')]=open(p,'rb').read()
 for r,d in A.items():
     assert r.startswith('sound/ow_stimme/') and r.endswith('.mp3'),r
-    assert d[0]==0xff and d[1]&0xe0==0xe0 and (d[2]>>4)==8,('nicht 64 kbit/s ohne Kopfdaten',r)
+    assert d[0]==0xff and d[1]&0xfe==0xfa and d[2]&0xfc==0x50 and d[3]>>6==3,('nicht 44100 Hz mono, 64 kbit/s, ohne Kopfdaten',r)   # alles andere als 44100 Hz bleibt im Spiel stumm
 with zipfile.ZipFile(pk,'w',zipfile.ZIP_DEFLATED) as z:
     for r in sorted(A): z.writestr(r,A[r])
 T=f'''OPEN WORLD: STIMMEN

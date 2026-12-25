@@ -34,3 +34,5 @@ Runde 2, Dialogbox (25.12.2026): Ila und Crew, 528 Texte, 62 Blöcke, `stimmen/S
 - Blöcke `ROLLE_R01` ohne Spoiler, `ROLLE_X01` Spoiler (Vorgeschichten, Abschiede, Missionen). IDs ab 2001. Text in Klammern ist Regie und wird nicht gesprochen.
 - Ein Schlüssel gehört zu genau einer Aufnahme: Texte, die mehrere Leute wortgleich sagen (Holotisch, „Drei sind schon bei dir“, „Wovon?“), bleiben stumm. Eine Lösung wäre ein eigener Schlüssel je Figur im Code.
 - Grundlage: Joels installierte lose dialoge.txt plus dialoge_dienste.txt aus v2.74 plus die Dialogdateien der Karten-Pakete.
+
+Kein Ton im Spiel (Joel, 25.12.2026, 05:33): Die Engine lehnt jede mp3 ab, die nicht 44100 Hz hat (`C_MP3_IsValid`, „Source file is not sampled @ 44100“), unsere waren alle 22050 Hz, auch die 24 alten Stimmen in v2.74. Behoben in `OpenWorld-Stimmen-3-Ton-Reparatur.zip`: 925 Sätze plus die 24 alten, 44100 Hz mono, 64 kbit/s. Jede mp3 vor der Lieferung mit `tools/mp3pruefer.c` (Original-Decoder der Engine) prüfen, `paket.py` bricht bei falschem Format ab.
