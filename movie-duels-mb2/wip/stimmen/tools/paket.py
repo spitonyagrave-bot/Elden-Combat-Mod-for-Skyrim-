@@ -1,12 +1,19 @@
-# Baut zzz_OpenWorld_Stimmen.pk3 und die ZIP fuer Joel.  python3 -I paket.py Ordner-mit-sound bat-Ordner Ausgabe.zip Stand-Text
+# Baut zzz_OpenWorld_Stimmen.pk3 und die ZIP fuer Joel.  python3 -I paket.py bisher.pk3|- neuer-Ordner-mit-sound bat-Ordner Ausgabe.zip Stand-Text
+# Bisheriger Stand immer aus dem pk3 (spieldateien/zzz_OpenWorld_Stimmen.pk3) nehmen, nie aus losen mp3 im Projektordner:
+# dort bekommen mp3-Dateien einen Herkunftsnachweis (C2PA) vorn angehaengt, dann stimmt die Laenge im Spiel nicht mehr.
 # Ausgabe-pk3 enthaelt immer ALLE bisherigen Stimmen, damit Joel nur eine Datei ersetzen muss.
 import os,sys,zipfile
-q,bat,aus,stand=sys.argv[1:5]; N='zzz_OpenWorld_Stimmen.pk3'; pk=os.path.join(os.path.dirname(os.path.abspath(aus)),N); n=0
+alt,q,bat,aus,stand=sys.argv[1:6]; N='zzz_OpenWorld_Stimmen.pk3'; pk=os.path.join(os.path.dirname(os.path.abspath(aus)),N); A={}
+if alt!='-':
+    with zipfile.ZipFile(alt) as z: A={x:z.read(x) for x in z.namelist()}
+vorher=len(A)
+for o,_,fs in os.walk(q):
+    for f in fs: p=os.path.join(o,f); A[os.path.relpath(p,q).replace(os.sep,'/')]=open(p,'rb').read()
+for r,d in A.items():
+    assert r.startswith('sound/ow_stimme/') and r.endswith('.mp3'),r
+    assert d[0]==0xff and d[1]&0xe0==0xe0 and (d[2]>>4)==8,('nicht 64 kbit/s ohne Kopfdaten',r)
 with zipfile.ZipFile(pk,'w',zipfile.ZIP_DEFLATED) as z:
-    for o,_,fs in sorted(os.walk(q)):
-        for f in sorted(fs):
-            p=os.path.join(o,f); r=os.path.relpath(p,q).replace(os.sep,'/'); assert r.startswith('sound/ow_stimme/') and f.endswith('.mp3'); d=open(p,'rb').read()
-            assert d[0]==0xff and d[1]&0xe0==0xe0 and (d[2]>>4)==8,('nicht 64 kbit/s ohne Kopfdaten',r); z.writestr(r,d); n+=1
+    for r in sorted(A): z.writestr(r,A[r])
 T=f'''OPEN WORLD: STIMMEN
 {stand}
 Voraussetzung: v2.74 ist installiert.
@@ -22,4 +29,4 @@ O=os.path.basename(aus)[:-4]+'/'
 with zipfile.ZipFile(aus,'w',zipfile.ZIP_DEFLATED) as z:
     z.write(pk,O+N); z.writestr(O+'LIESMICH.txt',T.replace('\n','\r\n'))
     for b in('1 - ZUERST Sicherung machen.bat','2 - NOTFALL Sicherung zurueckholen.bat'): z.write(os.path.join(bat,b),O+b)
-print(n,'Stimmen',os.path.getsize(pk),'Bytes')
+print(vorher,'vorher,',len(A),'Stimmen jetzt,',os.path.getsize(pk),'Bytes')
