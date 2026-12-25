@@ -25,11 +25,11 @@ schreib('amboss_fertig',spitze(rand(g[ab(20.84):ab(20.84)+int(1.98*SR)].copy(),.
 c=lade(729395,20,17.5,f='highpass=f=80')
 e=np.tile(kreis(lade(609757,23.6,3.6,f='highpass=f=60'),.6),7)[:len(c)]; schreib('esse',pegel(kreis(e/rms(e)*.8+c/rms(c)),-24))
 schreib('feuer',pegel(kreis(lade(729395,50,13.5,f='highpass=f=70')),-27))
-for n,i,l,db,f in (('kneipe',675179,30,-21,'highpass=f=110'),('markt',692932,26,-22,'highpass=f=140'),('menge',438389,26,-21,'highpass=f=120'),('gasse',741283,30,-26,'highpass=f=160'),('waesche',595837,14,-25,'highpass=f=50'),('luefter',524286,12,-29,'highpass=f=45'),('schacht',104350,8.5,-29,'lowpass=f=2500'),('hafen',831634,34,-25,'highpass=f=60')):
+for n,i,l,db,f in (('kneipe',675179,21,-21,'highpass=f=110'),('markt',692932,19,-22,'highpass=f=140'),('menge',438389,17,-21,'highpass=f=120'),('gasse',741283,19,-26,'highpass=f=160'),('waesche',595837,14,-25,'highpass=f=50'),('luefter',524286,12,-29,'highpass=f=45'),('schacht',104350,8.5,-29,'lowpass=f=2500'),('hafen',831634,19,-25,'highpass=f=60')):
     x,k=leise(i,l,f=f); print(' ab',k,end=' '); schreib(n,pegel(kreis(x),db))
 # --- Bands: echte Aufnahmen vom Zusammenspiel
-x=lade(416063,6,72,f='highpass=f=50'); schreib('band',pegel(kreis(x,.25),-19))
-x=lade(264207,190,62,f='highpass=f=70'); schreib('trommeln',pegel(kreis(x,.5),-20))
+x=lade(416063,6,56,f='highpass=f=50'); schreib('band',pegel(kreis(x,.25),-19))
+x=lade(264207,190,50,f='highpass=f=70'); schreib('trommeln',pegel(kreis(x,.5),-20))
 # --- einzelne Rufe, Lachen, Dinge
 def stueck(n,i,a,l,p,f='highpass=f=100',e=.35): x=lade(i,a,l,f=f); schreib(n,spitze(rand(x,.02,e),p))
 for z in (('lachen1',675095,0,8.2,.6),('lachen2',480806,.4,5.9,.55),('lachen3',480768,0,6.9,.5),('lachen4',481735,.4,7.3,.45),
