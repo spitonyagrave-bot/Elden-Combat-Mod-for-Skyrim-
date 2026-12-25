@@ -5,7 +5,7 @@ sys.path.insert(0,os.path.dirname(os.path.dirname(os.path.abspath(__file__)))); 
 from concurrent.futures import ThreadPoolExecutor
 HELM='highpass=f=350,lowpass=f=3600,acompressor=threshold=-20dB:ratio=4,'; MASKE='asetrate=22050*0.93,aresample=22050,atempo=1.075,aecho=0.8:0.5:18:0.25,'
 # BLECH ist Joels Wahl (25.12.2026, Hoerprobe ab Sekunde 15): Protokolldroiden wie C-3PO und Holonetz. Werte nicht aendern.
-BLECH='highpass=f=250,lowpass=f=5000,flanger=delay=2:depth=2:speed=0.5,aecho=0.8:0.6:12:0.25,'; GEIST='lowpass=f=5200,aecho=0.8:0.75:70|140:0.35|0.2,'
+BLECH='highpass=f=250,lowpass=f=5000,flanger=delay=2:depth=2:speed=0.5,aecho=0.8:0.6:12:0.25,'
 # Maennlicher und rauer (Hoerprobe-rau.mp3, Stufe 1 und 2). Joels Wahl steht noch aus: RAUH={'KLON':1,'PURGE-1':2} schaltet es je Stimme ein.
 RAUH={}
 def rau(st):
@@ -35,11 +35,24 @@ for o,_,fs in os.walk(sys.argv[2]):
         i=os.path.splitext(f)[0].strip().lower()
         if i in Z: clips[i]=os.path.join(o,f)
         else: fremd.append(f)
+# JOELS REGEL (25.12.2026): alle Gedanken mit starkem Hall, nicht zu derb, wie ein innerer Monolog. Kuenstlicher Raum: 30 ms Vorlauf, 1,9 s Ausklang,
+# Tiefen und Hoehen im Hall gedaempft, damit die Stimme nah und verstaendlich bleibt. HALL_DB = Hall gegen Stimme.
+HALL_DB=-4.0; HALL_AUS=1.5
+def raum():
+    import tempfile,wave,numpy as np
+    sr=44100; g=np.random.default_rng(4); t=np.arange(int(sr*2.1))/sr; h=g.normal(size=len(t))*10**(-3*t/1.9)*(1-np.exp(-t/.02))
+    f=np.fft.rfftfreq(len(h),1/sr); h=np.fft.irfft(np.fft.rfft(h)/np.sqrt(1+(f/3200)**4)/np.sqrt(1+(220/np.maximum(f,1))**4),len(h)); h=np.r_[np.zeros(int(.03*sr)),h]
+    h/=np.sqrt((h**2).sum()); p=os.path.join(tempfile.mkdtemp(),'raum.wav'); k=.9/abs(h).max()
+    with wave.open(p,'wb') as w: w.setparams((1,2,sr,0,'NONE','')); w.writeframes((h*k*32767).astype('<i2').tobytes())
+    return p,1/k
+RAUM,RAUM_K=raum()
+def gedanke(): return (f',aresample=44100,treble=g=-3:f=4000,apad=pad_dur={HALL_AUS},asplit=2[t][n];amovie={RAUM},aformat=channel_layouts=mono[r];'
+    f'[n][r]afir=dry=1:wet=1:gtype=none,volume={RAUM_K*10**(HALL_DB/20):.5f}[h];[t][h]amix=2:duration=first:normalize=0,volume=-4.5dB,alimiter=limit=0.84:level=0,afade=t=in:d=0.03,areverse,afade=t=in:d=0.5,areverse')
 ziel=sys.argv[3]+'/sound/ow_stimme/t'; os.makedirs(ziel,exist_ok=True); os.makedirs(ziel[:-1]+'alien',exist_ok=True)
 def bau(i):
-    r=Z[i]; v=r['id'].rsplit('_',1)[0]; flt=(rau(RAUH[v]) if v in RAUH else '')+'aresample=22050,'+(ton(HOEHE[v]) if HOEHE.get(v,1)!=1 else '')+(GEIST if r.get('art')=='Gedanke' and v not in PURGE_KURVE else AL.get(r.get('alien'),F.get(v,'')+(GEIST if r.get('art')=='Gedanke' else '')))
+    r=Z[i]; v=r['id'].rsplit('_',1)[0]; flt=(rau(RAUH[v]) if v in RAUH else '')+'aresample=22050,'+(ton(HOEHE[v]) if HOEHE.get(v,1)!=1 else '')+AL.get(r.get('alien'),F.get(v,''))
     st='silenceremove=start_periods=1:start_threshold=-45dB'
-    a=f'{st},areverse,{st},areverse,{flt}loudnorm=I=-16:TP=-1.5'
+    a=f'{st},areverse,{st},areverse,{flt}loudnorm=I=-16:TP=-1.5'+(gedanke() if r.get('art')=='Gedanke' else '')
     p=subprocess.run(['ffmpeg','-y','-loglevel','error','-i',clips[i],'-af',a,'-ar','22050','-ac','1','-c:a','libmp3lame','-b:a','64k','-write_xing','0','-id3v2_version','0','-map_metadata','-1',f"{ziel}/{r['spieldatei']}.mp3" if 'alien' not in r else f"{ziel[:-1]}alien/{i}.mp3"],capture_output=True,text=True)
     return i if p.returncode else None
 with ThreadPoolExecutor(4) as ex: kaputt=[x for x in ex.map(bau,clips) if x]
