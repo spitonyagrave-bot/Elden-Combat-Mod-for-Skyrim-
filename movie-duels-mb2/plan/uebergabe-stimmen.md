@@ -28,3 +28,9 @@ Alle Rollen (25.12.2026, Branch claude/project-thread-9hixw8 = v2.74 + Stimmen-W
 - `einpacken.py`: `mando()` ist der Helm für MANDO-1, MANDO-2, MANDO-F. `EIGEN` = Rollen mit eigener Aufnahme, sie bekommen keine Tonhöhe mehr. PURGE-2 wird auf die Höhe von PURGE-1 gezogen (0,913). Gedanken-Hall Stufe 2 ist Standard.
 - Die Datei „jäger 2 N01“ war dieselbe Aufnahme wie „jäger 1 g01“ und enthält JAEGER-1_G01. JAEGER-2 fehlt. In SCHUSS_S01 fehlt Satz 1.
 - Venator: `wip/venator/klangliste_weg.py` nimmt die alte sound.txt aus venator.pk3 (Fehler „3 missing sound sets“).
+
+Runde 2, Dialogbox (25.12.2026): Ila und Crew, 528 Texte, 62 Blöcke, `stimmen/Stimmen-Runde-2-Ila-und-Crew.zip`. Aufnahmen noch keine.
+- `dialoge.py` liest die Dialogdateien wie das Spiel (text, zufall, anrede, einfuegen, ersetzen). `runde2.py` baut Blöcke, `zuordnung2.csv` und `bloecke2.csv`. Schneiden und Einpacken wie Runde 1, nur mit diesen zwei Tabellen. Blockeinteilung nicht neu bauen, sobald Joel aufnimmt.
+- Blöcke `ROLLE_R01` ohne Spoiler, `ROLLE_X01` Spoiler (Vorgeschichten, Abschiede, Missionen). IDs ab 2001. Text in Klammern ist Regie und wird nicht gesprochen.
+- Ein Schlüssel gehört zu genau einer Aufnahme: Texte, die mehrere Leute wortgleich sagen (Holotisch, „Drei sind schon bei dir“, „Wovon?“), bleiben stumm. Eine Lösung wäre ein eigener Schlüssel je Figur im Code.
+- Grundlage: Joels installierte lose dialoge.txt plus dialoge_dienste.txt aus v2.74 plus die Dialogdateien der Karten-Pakete.

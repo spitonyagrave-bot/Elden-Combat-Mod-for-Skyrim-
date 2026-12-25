@@ -49,7 +49,7 @@ ST={
 'JAREK':('Jarek Tolm, Schmuggler','Mann, etwa 40, charmant, schnell, Schalk in der Stimme','locker, redselig'),
 'SCHUSS':('Schuss, alter Klon','Mann, etwa 45, wie der Klonsoldat, aber leiser, älter, verletzlich','leise, höflich, wachsam'),
 'ZAMBA':('Zamba, Pirat und Bombenbauer','Mann, etwa 50, laut, dröhnend, warm, übermütig','laut, begeistert, lacht viel'),
-'NIMA':('Nima','Mädchen, etwa 12, hell, schnell, neugierig','aufgeregt, tapfer'),
+'NIMA':('Nima','junge Frau, 18 oder 19, hell, schnell, neugierig','aufgeregt, tapfer'),
 'MEISTER':('Meister Ordan Veyl','Mann, etwa 70, warm, tief, langsam, trockener Humor','geduldig, müde, liebevoll'),
 }
 DOPPELT={'BUERGER-M1':'BUERGER-F1','BUERGER-M2':'BUERGER-F2','JEDI-M1':'JEDI-F','JEDI-M2':'JEDI-F'} # dieselben Saetze noch einmal fuer Frauen
