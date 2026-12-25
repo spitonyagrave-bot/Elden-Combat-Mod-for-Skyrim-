@@ -35,19 +35,21 @@ for o,_,fs in os.walk(sys.argv[2]):
         i=os.path.splitext(f)[0].strip().lower()
         if i in Z: clips[i]=os.path.join(o,f)
         else: fremd.append(f)
-# JOELS REGEL (25.12.2026): alle Gedanken mit starkem Hall, nicht zu derb, wie ein innerer Monolog. Kuenstlicher Raum: 30 ms Vorlauf, 1,9 s Ausklang,
-# Tiefen und Hoehen im Hall gedaempft, damit die Stimme nah und verstaendlich bleibt. HALL_DB = Hall gegen Stimme.
-HALL_DB=-4.0; HALL_AUS=1.5
+# JOELS REGEL (25.12.2026): alle Gedanken mit Hall wie ein innerer Monolog. Der erste (-4 dB, 1,9 s) war ihm VIEL zu stark, man verstand kaum etwas:
+# Verstaendlichkeit geht vor. Der Hall setzt spaeter ein, ist duenn und wird leiser, solange gesprochen wird; er blueht nur in den Luecken auf.
+# Stufe: (Hall gegen Stimme in dB, Ausklang in s, Zugabe am Ende in s). Andere Stufe zum Probieren: Umgebungsvariable HALL=1 oder 2.
+HALL={'1':(-15,.8,.7),'2':(-10,1.2,1.0)}[os.environ.get('HALL','1')]
 def raum():
     import tempfile,wave,numpy as np
-    sr=44100; g=np.random.default_rng(4); t=np.arange(int(sr*2.1))/sr; h=g.normal(size=len(t))*10**(-3*t/1.9)*(1-np.exp(-t/.02))
-    f=np.fft.rfftfreq(len(h),1/sr); h=np.fft.irfft(np.fft.rfft(h)/np.sqrt(1+(f/3200)**4)/np.sqrt(1+(220/np.maximum(f,1))**4),len(h)); h=np.r_[np.zeros(int(.03*sr)),h]
+    sr=44100; g=np.random.default_rng(4); t=np.arange(int(sr*HALL[1]*1.1))/sr; h=g.normal(size=len(t))*10**(-3*t/HALL[1])*(1-np.exp(-t/.015))
+    f=np.fft.rfftfreq(len(h),1/sr); h=np.fft.irfft(np.fft.rfft(h)/np.sqrt(1+(f/3500)**4)/np.sqrt(1+(450/np.maximum(f,1))**4),len(h)); h=np.r_[np.zeros(int(.045*sr)),h]
     h/=np.sqrt((h**2).sum()); p=os.path.join(tempfile.mkdtemp(),'raum.wav'); k=.9/abs(h).max()
     with wave.open(p,'wb') as w: w.setparams((1,2,sr,0,'NONE','')); w.writeframes((h*k*32767).astype('<i2').tobytes())
     return p,1/k
 RAUM,RAUM_K=raum()
-def gedanke(): return (f',aresample=44100,treble=g=-3:f=4000,apad=pad_dur={HALL_AUS},asplit=2[t][n];amovie={RAUM},aformat=channel_layouts=mono[r];'
-    f'[n][r]afir=dry=1:wet=1:gtype=none,volume={RAUM_K*10**(HALL_DB/20):.5f}[h];[t][h]amix=2:duration=first:normalize=0,volume=-4.5dB,alimiter=limit=0.84:level=0,afade=t=in:d=0.03,areverse,afade=t=in:d=0.5,areverse')
+def gedanke(): return (f',aresample=44100,apad=pad_dur={HALL[2]},asplit=3[t][n][s];amovie={RAUM},aformat=channel_layouts=mono[r];'
+    f'[n][r]afir=dry=1:wet=1:gtype=none,volume={RAUM_K*10**(HALL[0]/20):.5f}[h];[h][s]sidechaincompress=threshold=0.05:ratio=2:attack=10:release=250[g];'
+    '[t][g]amix=2:duration=first:normalize=0,alimiter=limit=0.84:level=0,afade=t=in:d=0.03,areverse,afade=t=in:d=0.25,areverse')
 ziel=sys.argv[3]+'/sound/ow_stimme/t'; os.makedirs(ziel,exist_ok=True); os.makedirs(ziel[:-1]+'alien',exist_ok=True)
 def bau(i):
     r=Z[i]; v=r['id'].rsplit('_',1)[0]; flt=(rau(RAUH[v]) if v in RAUH else '')+'aresample=22050,'+(ton(HOEHE[v]) if HOEHE.get(v,1)!=1 else '')+AL.get(r.get('alien'),F.get(v,''))

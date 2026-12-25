@@ -20,4 +20,4 @@ Erste Aufnahme (25.12.2026): PURGE-1_N01, trocken in stimmen/aufnahmen/. Purge-H
 
 Purge Trooper fertig (25.12.2026): 31 Sätze, Joels Wahl Fassung A mit 14 dB Verzerrung, Gedanken zusätzlich mit Hall. `tools/paket.py` ergänzt das bisherige spieldateien/zzz_OpenWorld_Stimmen.pk3 um die neuen Clips (nie lose mp3 aus dem Projektordner nehmen, dort kommen Kopfdaten dazu) (braucht v2.74 oder v2.73).
 
-Gedanken-Hall (Joels Regel, 25.12.2026): `gedanke()` in einpacken.py, automatisch für jede Zeile der Art Gedanke, nach Helm oder anderem Klang. Stärke über HALL_DB.
+Gedanken-Hall (Joels Regel, 25.12.2026): `gedanke()` in einpacken.py, automatisch für jede Zeile der Art Gedanke, nach Helm oder anderem Klang. Erste Fassung (-4 dB) war Joel viel zu stark, man verstand kaum etwas. Jetzt Stufe 1 (-15 dB, 0,8 s) oder 2 (-10 dB, 1,2 s) in HALL, eingebaut ist 1, Joels Wahl offen.
