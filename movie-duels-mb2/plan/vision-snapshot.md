@@ -159,3 +159,6 @@ Nur angehaengt, nichts oben geaendert. Plan, noch nicht gebaut.
 - Was du schreibst, wen du verschonst und welchen Kurs du hältst, verändert dieselbe Karte, auf der alle kämpfen.
 - Ganz oben wird es stiller, nicht lauter: ein Schreibtisch, eine Adjutantin, ein Sektor voller Leute.
 - Nächstes: v2.74 Unterwelt, eigene Gang, Level 1313.
+
+## Vision-Snapshot v2.74 (25.12.2026)
+Level 1313 ist der Hub, in dem alles zusammenläuft. Darunter der eigene Mando-Clan, gespalten in alte Lehre und Credits, Motto „friss oder stirb“. Jeder trägt eigene Rüstung. Die Welt klingt echt: Hammer auf Stahl, Gelächter, Geschrei, Musik nur dort, wo jemand spielt. Als Nächstes: Mando-Ausrüstung als Slots nach Joels Mega-Notiz.

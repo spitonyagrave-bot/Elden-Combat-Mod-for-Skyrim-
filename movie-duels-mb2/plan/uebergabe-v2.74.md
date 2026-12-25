@@ -24,3 +24,6 @@ Jetpack, Flammenwerfer, Karabinerhaken, Vibroklingen als Rüstungs-Slots: erst n
 `wip/v276/tools/mach.sh` (52 „GESAMT“ sind bekannt, „WEGE 0 Fehler“ muss stehen), `v267/tools/patchwindows.sh` („passt“), Testspiel `testspiel/G76.py` + `run.sh INST NAME SEK`. Auf 1313 `r_drawentities 0` in den Ablauf, sonst rechnet das Testspiel zu langsam.
 Im Testspiel gelaufen: alle vier Missionen in Teilen bis zum Ende, Kreis, Grube, Überfall, Eintreiber, Ladengespräche. Figuren und viele Texturen waren Platzhalter.
 Paket: `wip/v276/tools/paket.sh DLL`.
+
+## Klang
+Nur echte CC0-Aufnahmen von freesound.org (`wip/v276/ton/quellen.txt`). Suchen `ton/suche.py`, laden `ton/hol.sh`, schneiden `ton/mischen.py ZIEL` (im Ordner mit `roh/`). Kein Klang ist erzeugt, das ist Joels ausdrücklicher Wunsch. Testspiel mit Ton: `SND=1`, dazu ein leeres `sound/sound.txt` und ein `ext_data/dms.dat`, sonst beendet es sich.
