@@ -2256,12 +2256,45 @@ index a9fa1dd..16039f0 100644
  
  	if (player && gi.WE_IsShaking(player->currentOrigin))
  	{
+diff --git a/code/game/g_missile.cpp b/code/game/g_missile.cpp
+index f210c19..73b3013 100644
+--- a/code/game/g_missile.cpp
++++ b/code/game/g_missile.cpp
+@@ -1989,6 +1989,8 @@ static void G_SpawnNoghriGasCloud(gentity_t* ent)
+ 	ent->s.time = level.time;
+ }
+ 
++bool OWGA_Bolzen(const gentity_t* bolzen, const gentity_t* opfer); // v2.74 g_openworld_gang.inc: armour parts of beskar
++
+ static qboolean G_IsBeskarDeflect(const gentity_t* ent, const gentity_t* other)
+ {
+ 	if (ent == NULL || other == NULL)
+@@ -1996,10 +1998,6 @@ static qboolean G_IsBeskarDeflect(const gentity_t* ent, const gentity_t* other)
+ 		return qfalse;
+ 	}
+ 
+-	if (!(other->flags & FL_DINDJARIN))
+-	{
+-		return qfalse;
+-	}
+ 
+ 	if (ent->splashDamage ||
+ 		ent->splashRadius ||
+@@ -2024,7 +2022,7 @@ static qboolean G_IsBeskarDeflect(const gentity_t* ent, const gentity_t* other)
+ 		return qfalse;
+ 	}
+ 
+-	return qtrue;
++	return other->flags & FL_DINDJARIN || OWGA_Bolzen(ent, other) ? qtrue : qfalse;
+ }
+ 
+ static qboolean G_IsBobaDeflect(const gentity_t* ent, const gentity_t* other)
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..2df5310
+index 0000000..085af77
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,13095 @@
+@@ -0,0 +1,13106 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -2526,6 +2559,10 @@ index 0000000..2df5310
 +void OWZW_Frame(gentity_t* pl);
 +bool OWZW_Konsole(const char* cmd);
 +bool OWZW_Posten();
++void OWGA_MapInit(); // v2.74 g_openworld_gang.inc
++bool OWGA_Versteckt(int fix);
++void OWGA_Frame(gentity_t* pl);
++bool OWGA_Konsole(const char* cmd);
 +bool OWSL_Konsole(const char* cmd);
 +void OWSN_MapInit(); // v2.69 g_openworld_senat.inc
 +void OWSN_Frame(gentity_t* pl);
@@ -6936,6 +6973,10 @@ index 0000000..2df5310
 +		{
 +			return ow_fix_weg[fi];
 +		}
++		if (OWGA_Versteckt(fi)) // v2.74
++		{
++			return true;
++		}
 +		return (f.einzig || f.name[0]) && !OW_PalpatineImBuero(f) && OWS_IsGone(OW_FixKey(f)); // v2.70b: in his office he is always back
 +	}
 +
@@ -10002,6 +10043,7 @@ index 0000000..2df5310
 +	OWRE_MapInit();
 +	OWKU_MapInit(); // v2.72
 +	OWZW_MapInit(); // v2.73
++	OWGA_MapInit(); // v2.74
 +	OWWE_MapInit(); // v2.70c
 +	OWSN_MapInit();
 +	OWLA_MapInit(); // v2.65: shops, services, things
@@ -11862,6 +11904,7 @@ index 0000000..2df5310
 +			OWRE_Frame(&g_entities[0]);
 +			OWKU_Frame(&g_entities[0]); // v2.72
 +			OWZW_Frame(&g_entities[0]); // v2.73
++			OWGA_Frame(&g_entities[0]); // v2.74
 +			OWWE_Frame(&g_entities[0]); // v2.70c
 +			OWSN_Frame(&g_entities[0]);
 +			OWLA_Frame(&g_entities[0]); // v2.65 shops, services, things
@@ -12451,7 +12494,7 @@ index 0000000..2df5310
 +		OWDJ_Start(gi.argc() > 1 ? gi.argv(1) : "jarek");
 +		return true;
 +	}
-+	if (OWRE_Konsole(cmd) || OWKU_Konsole(cmd) || OWZW_Konsole(cmd) || OWGE_Konsole(cmd) || OWBG_Konsole(cmd) || OWWB_Konsole(cmd) || OWUE_Konsole(cmd) || OWLA_Konsole(cmd) || OWRL_Konsole(cmd) || OWDN_Konsole(cmd) || OWWE_Konsole(cmd) || OWIM_Konsole(cmd) || OWER_Konsole(cmd) || OWFR_Konsole(cmd) || OWSL_Konsole(cmd) || OWSN_Konsole(cmd) || OWLE_Konsole(cmd) || OWCR_Konsole(cmd) || OWGR_Konsole(cmd)) // v2.61: ow_crew, ow_grab_test
++	if (OWGA_Konsole(cmd) || OWRE_Konsole(cmd) || OWKU_Konsole(cmd) || OWZW_Konsole(cmd) || OWGE_Konsole(cmd) || OWBG_Konsole(cmd) || OWWB_Konsole(cmd) || OWUE_Konsole(cmd) || OWLA_Konsole(cmd) || OWRL_Konsole(cmd) || OWDN_Konsole(cmd) || OWWE_Konsole(cmd) || OWIM_Konsole(cmd) || OWER_Konsole(cmd) || OWFR_Konsole(cmd) || OWSL_Konsole(cmd) || OWSN_Konsole(cmd) || OWLE_Konsole(cmd) || OWCR_Konsole(cmd) || OWGR_Konsole(cmd)) // v2.61: ow_crew, ow_grab_test
 +	{
 +		return true;
 +	}
@@ -14884,7 +14927,7 @@ index 0000000..2df5310
 +static void OW_BossTriumph(const gentity_t* e, const bool tot)
 +{
 +	const char* name = e->fullName && e->fullName[0] ? e->fullName : "";
-+	if (!name[0] || !e->client || OWUE_Uebt(e->s.number))
++	if (!name[0] || !e->client || OWUE_Uebt(e->s.number) || !Q_stricmp(level.mapname, "ow_hideout")) // v2.74: the circle is family
 +	{
 +		return;
 +	}
@@ -15356,6 +15399,7 @@ index 0000000..2df5310
 +#include "g_openworld_zweige.inc" // v2.73 Scouts, Elite Squad, Flotte, Moff
 +#include <map>
 +extern int OWD_Partner(); // g_openworld_dialog.cpp
++#include "g_openworld_gang.inc" // v2.74 Der Clan auf Level 1313: zwei Lager, Viertel, Rinne, Kreis
 +#include "g_openworld_wege.inc" // v2.70c Was kommt zuerst, was danach: Kampagnen, Nebenmissionen, Einstieg je Fraktion
 diff --git a/code/game/g_openworld_absturz.cpp b/code/game/g_openworld_absturz.cpp
 new file mode 100644
@@ -21318,10 +21362,10 @@ index 0000000..e0d9d5e
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..858797d
+index 0000000..c0f58c1
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,4988 @@
+@@ -0,0 +1,5000 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -21394,6 +21438,9 @@ index 0000000..858797d
 +extern void OWH_Befehl(const char* w, const char* a);
 +extern int OWRE_Check(const char* w); // v2.71 g_openworld_rebellen.inc
 +extern void OWRE_Befehl(const char* w, const char* a, int npc);
++extern int OWGA_Check(const char* w); // v2.74 g_openworld_gang.inc
++extern const char* OWGA_DialogName(int ent);
++extern void OWGA_Befehl(const char* w, const char* a, int npc);
 +extern int OWKU_Check(const char* w); // v2.72 g_openworld_separatisten.inc
 +extern void OWKU_Befehl(const char* w, const char* a, int npc);
 +extern int OWZW_Check(const char* w); // v2.73 g_openworld_zweige.inc
@@ -22398,6 +22445,10 @@ index 0000000..858797d
 +					{
 +						r = OWZW_Check(arg); // v2.73
 +					}
++					else if (!Q_stricmp(what, "clan"))
++					{
++						r = OWGA_Check(arg); // v2.74
++					}
 +					else if (!Q_stricmp(what, "front"))
 +					{
 +						r = OWFR_Check(arg); // v2.70
@@ -22714,6 +22765,10 @@ index 0000000..858797d
 +			else if (!Q_stricmp(w1, "zw"))
 +			{
 +				OWZW_Befehl(w2, w3, npc_num); // v2.73
++			}
++			else if (!Q_stricmp(w1, "clan"))
++			{
++				OWGA_Befehl(w2, w3, npc_num); // v2.74
 +			}
 +			else if (!Q_stricmp(w1, "front"))
 +			{
@@ -23376,7 +23431,7 @@ index 0000000..858797d
 +		{
 +			// v2.37 (Joel 9.12.): after Order 66 the same people speak darker; Coruscant celebrates the Empire.
 +			// "anrede o66_STIL" (how they treat you), "anrede o66cor" (Coruscant), "anrede o66" (everywhere else).
-+			static const char* cor[] = { "corheights2", "spice", "bacrana", "2010_16", "2010_16a", "CoruscantStreets", "dex_club",
++			static const char* cor[] = { "corheights2", "spice", "bacrana", "2010_16", "2010_16a", "CoruscantStreets", "ow_1313", "ow_hideout", "dex_club",
 +				"EpIIIPalpatineRooftopFinalMap2", "md_ch_palp", "duel_coruscantcity", "duel_coruscantlp", "duel_senate",
 +				"duel_office", "duel_jeditemple", "duel_jt_garden", "duel_jt_outside", "duel_jt_training", "duel_jt_tfu" };
 +			bool coruscant = false;
@@ -23631,6 +23686,7 @@ index 0000000..858797d
 +			const char* leb = OWRL_DialogName(tr.entityNum); // v2.64: somebody of your daily life
 +			leb = leb ? leb : OWIM_DialogName(tr.entityNum); // v2.69: behind a door, Vader's visit
 +			leb = leb ? leb : OWSN_DialogName(tr.entityNum);
++			leb = leb ? leb : OWGA_DialogName(tr.entityNum); // v2.74
 +			if (leb && npc->health > 0)
 +			{
 +				return OW_DialogStartMit(tr.entityNum, leb);
@@ -37836,10 +37892,10 @@ index 0000000..afa6079
 +}
 diff --git a/code/game/g_openworld_galaxis_daten.inc b/code/game/g_openworld_galaxis_daten.inc
 new file mode 100644
-index 0000000..926fa6c
+index 0000000..e176bcc
 --- /dev/null
 +++ b/code/game/g_openworld_galaxis_daten.inc
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,185 @@
 +// erzeugt von wip/sternkarte-neu/mach.py (daten.py, orte.py): Planeten, Orte und Missionen der neuen Sternkarte
 +struct nk_planet_t { const char *key, *name, *gegend, *herr[2], *heute[2], *unterwelt[2]; float u, v; };
 +struct nk_ort_t { short planet; const char *viertel, *name, *karte; short zeichen, aeren; const char* satz; };
@@ -37894,6 +37950,7 @@ index 0000000..926fa6c
 +	{ 0, "Unterwelt", "Unterwelt, Nacht", "2010_16", 7, 7, "Cantinas, Schmuggler und Schlaeger. Nachts gehoert die Ebene den Kartellen." },
 +	{ 0, "Unterwelt", "Unterwelt, Tag", "2010_16a", 5, 7, "Dieselben Gassen bei Tag. Haendler, Bettler, neugierige Augen." },
 +	{ 0, "Unterwelt", "Strassen", "CoruscantStreets", 1, 7, "Enge Strassen weit unter der Sonne." },
++	{ 0, "Unterwelt", "Level 1313", "ow_1313", 7, 7, "Ein Schacht, vier Viertel und kein Himmel. Hier unten kommt alles vorbei." },
 +	{ 0, "Unterwelt", "Forschungsanlage", "impfact", 2, 6, "The Works: verlassene Fabriken, in denen doch jemand arbeitet." },
 +	{ 1, "Landeplaetze", "Byss Aussenposten", "byss_outpost", 2, 6, "Aussenposten im Tiefkern. Die Garde des Imperators fragt nicht zweimal." },
 +	{ 2, "Coronet", "Bridge Street", "bridgestreet_tcl", 1, 7, "Einkaufsstrasse unter den Bruecken von Coronet." },
@@ -38077,6 +38134,1917 @@ index 0000000..9595a05
 +		}
 +	}
 +	return ganz > 0;
++}
+diff --git a/code/game/g_openworld_gang.inc b/code/game/g_openworld_gang.inc
+new file mode 100644
+index 0000000..fc2de9d
+--- /dev/null
++++ b/code/game/g_openworld_gang.inc
+@@ -0,0 +1,1905 @@
++// ======================================================================
++// v2.74 "UNTERWELT": the clan of the player on Level 1313. Included at the end of g_openworld.cpp.
++// Maps ow_1313 (the level everybody comes through) and ow_hideout. Texts: openworld/gang.txt (form as in imperium.txt, OWIM_Laden).
++//
++// - TWO CAMPS under one roof: Haat (the old teaching) and Beroya (credits). Every decision moves ga_haat and ga_beroya, 0..100.
++//   Who falls below 20 calls him into the circle or leaves for some days.
++// - BEUTE TEILEN: what a job brings lies on the table (ga_beute) until he has divided it: forge, pay, street, own pocket.
++// - RUESTUNG: slots and parts per member (g_openworld_ruestung.inc). Beskar turns bolts and blades, cortosis puts a blade out.
++// - KREIS: a duel on the mat. The others stand around it and have opinions.
++// - VIERTEL: four quarters of 1313, protected or squeezed. The banners there are pieces of the map.
++// - RINNE: goods from the wharf to the hideout past scanners. A freighter overhead hides him.
++// - KARTEN: a case with three answers, as in g_openworld_separatisten.inc: "ga_WORT KEY | text | answer | result {commands} | ..."
++// - The hall fills up: pieces of the map that come with money (hq_*).
++// Saved numbers: ga_*. Dialogue: "clan WORT [A]", "braucht clan WORT", $ga_... Console: ow_clan
++// ======================================================================
++
++bool OWWB_ClanSuit(int wer, const char* key, char* wort, char* modell, char* skin, char* npc); // g_openworld_werkbank.inc
++int OWWB_ClanAbprall(int wer);
++int OWWB_ClanLoeschen(int wer);
++void OWWB_ClanKleider(int wer);
++bool OWWB_InMandoRuestung();
++void OWGA_KlingeAus(int n);
++void CG_CenterPrint(const char* str, int y); // cg_draw.cpp
++
++namespace
++{
++	constexpr int GA_N = 7; // 0 = the player
++	enum { GA_KEINS, GA_HAAT, GA_BEROYA };
++	struct owga_mann_t
++	{
++		const char* id;
++		const char* name;
++		const char* kurz;
++		int lager;
++		const char* typen;
++		int hp; // in the circle
++	};
++	const owga_mann_t owga_mann[GA_N] = {
++		{ "du", "Du", "Du", GA_KEINS, "", 0 },
++		{ "vekka", "Vekka Torr", "Vekka", GA_HAAT, "war_mando|md_mando_dw|slk_dw_mando", 420 },
++		{ "orsk", "Orsk Dral", "Orsk", GA_HAAT, "war_mando|md_mando_dw|slk_dw_mando", 620 },
++		{ "keld", "Keld Varro", "Keld", GA_BEROYA, "war_mando|md_mando_dw|slk_dw_mando", 460 },
++		{ "nixa", "Nixa Brann", "Nixa", GA_BEROYA, "war_mando|md_mando_dw|slk_dw_mando", 400 },
++		{ "syla", "Syla Haran", "Syla", GA_KEINS, "war_mando|md_mando_dw|slk_dw_mando", 440 },
++		{ "tavo", "Tavo", "Tavo", GA_KEINS, "war_mando|md_mando_dw|slk_dw_mando", 260 },
++	};
++
++	// where they are in the hall: 0 at work (morning, noon), 1 at the table (evening), 2 at night. anim < 0 = as he stands
++	struct owga_ort_t
++	{
++		vec3_t p;
++		float yaw;
++		int anim, geste;
++		bool sitzt;
++	};
++	const owga_ort_t owga_ort[GA_N][3] = {
++		{},
++		{ { { 12, -204, 34 }, 90, -1, 0, false }, { { -78, -400, 24 }, 0, BOTH_SIT1, 0, true }, { { -300, 440, 24 }, 200, BOTH_STAND1, 0, false } },
++		{ { { -360, 200, 24 }, 270, BOTH_STAND1, BOTH_TALKGESTURE2, false }, { { -78, -480, 24 }, 0, BOTH_SIT1, 0, true }, { { -560, -120, 24 }, 180, BOTH_STAND1, 0, false } },
++		{ { { 560, 160, 24 }, 0, BOTH_STAND1, BOTH_CONSOLE1, false }, { { 78, -400, 24 }, 180, BOTH_SIT1, 0, true }, { { 420, -560, 24 }, 270, BOTH_STAND1, 0, false } },
++		{ { { 132, 516, 24 }, 100, BOTH_STAND1, BOTH_TALKGESTURE1, false }, { { 78, -480, 24 }, 180, BOTH_SIT1, 0, true }, { { 240, -210, 24 }, 0, BOTH_STAND1, 0, false } },
++		{ { { 300, 1000, 24 }, 90, BOTH_STAND1, 0, false }, { { -78, -560, 24 }, 0, BOTH_SIT1, 0, true }, { { 320, 260, 24 }, 270, BOTH_STAND1, 0, false } },
++		{ { { -876, -420, 24 }, 180, BOTH_STAND1, BOTH_CONSOLE1, false }, { { 78, -560, 24 }, 180, BOTH_SIT1, 0, true }, { { 852, -420, 24 }, 0, BOTH_STAND1, 0, false } },
++	};
++
++	struct owga_stand_t
++	{
++		int ent; // -1 not here
++		char kleid[24];
++		int geste_um, seit;
++		vec3_t sitz;
++		int sitz_um, sitz_n;
++		bool mit;
++	};
++	owga_stand_t owga[GA_N];
++	int owga_gk_ent[OW_MAX_FIX]; // mission figure already dressed
++	char owga_text[900] = { 0 };
++	int owga_karte = -1, owga_naechst = 0, owga_spruch_um = 0, owga_melde_um = 0, owga_phase = 0;
++	int owga_schau_wer = -1;
++	char owga_schau_key[24] = { 0 };
++	int owga_kreis = -1, owga_kreis_ende = 0;     // the duel on the mat
++	int owga_schlag_um = 0, owga_schlag_ton = 0;  // the smith
++	bool owga_tuer_taste = false, owga_da_map = false, owga_buehne_neu = false;
++	int owga_ueberfall = 0, owga_ueberfall_um = 0; // 1 alarm, 2 fight
++	int owga_feind[6], owga_feinde = 0;
++
++	bool OWGA_Halle() { return !Q_stricmp(level.mapname, "ow_hideout"); }
++	bool OWGA_Level() { return !Q_stricmp(level.mapname, "ow_1313"); }
++	const char* OWGA_Typen(const char* liste) // gang.txt writes "a/b/c", a | would end the field there
++	{
++		static char t[200];
++		Q_strncpyz(t, liste, sizeof t);
++		for (char* p = t; *p; p++)
++		{
++			*p = *p == '/' ? '|' : *p;
++		}
++		return t;
++	}
++	int OWGA_Wert(const char* w) { return OWS_GetWert(va("ga_%s", w)); }
++	void OWGA_Setz(const char* w, const int n) { OWS_PutWert(va("ga_%s", w), n); }
++	void OWGA_Dazu(const char* w, const int n, const int hoechstens = 99999)
++	{
++		OWGA_Setz(w, Q_max(0, Q_min(hoechstens, OWGA_Wert(w) + n)));
++	}
++	int OWGA_Credits() { return gi.cvar("ow_credits", "0", CVAR_ARCHIVE)->integer; }
++	void OWGA_CreditsDazu(const int n) { gi.cvar_set("ow_credits", va("%d", Q_max(0, OWGA_Credits() + n))); }
++
++	int OWGA_Nr(const char* id)
++	{
++		for (int i = 0; i < GA_N; i++)
++		{
++			if (!Q_stricmp(owga_mann[i].id, id))
++			{
++				return i;
++			}
++		}
++		return -1;
++	}
++
++	bool OWGA_Frei() // one can do something with the clan now
++	{
++		return OWGA_Wert("da") && !OWL_AutorHier() && !OWL_Laeuft() && !OWFR_Laeuft() && !OWRE_Bruch();
++	}
++
++	bool OWGA_Mitglied(const int i) // of the clan and not away
++	{
++		return i > 0 && i < GA_N && OWGA_Wert("da") && OWGA_Wert(va("m_%s", owga_mann[i].id)) && OWGA_Wert(va("weg_%s", owga_mann[i].id)) <= OWFU_Tag();
++	}
++
++	int OWGA_Zahl()
++	{
++		int n = 0;
++		for (int i = 1; i < GA_N; i++)
++		{
++			n += OWGA_Mitglied(i) ? 1 : 0;
++		}
++		return n;
++	}
++
++	const char* OWGA_ClanName()
++	{
++		const int n = OWGA_Wert("name");
++		return n ? OWIM_Satz("ga_name", va("%d", n)) : "Der Clan";
++	}
++
++	void OWGA_Text(const char* s) { Q_strncpyz(owga_text, s, sizeof owga_text); }
++
++	void OWGA_Lager(const int haat, const int beroya)
++	{
++		OWGA_Dazu("haat", haat, 100);
++		OWGA_Dazu("beroya", beroya, 100);
++	}
++
++	gentity_t* OWGA_Ent(const int i)
++	{
++		if (i < 1 || i >= GA_N || owga[i].ent < MAX_CLIENTS)
++		{
++			return nullptr;
++		}
++		gentity_t* e = &g_entities[owga[i].ent];
++		return e->inuse && e->client && e->NPC && e->health > 0 ? e : nullptr;
++	}
++
++	int OWGA_Wer(const gentity_t* e) // number of the member, 0 the player, -1 somebody else
++	{
++		if (!e || !e->client)
++		{
++			return -1;
++		}
++		if (e->s.number < MAX_CLIENTS)
++		{
++			return 0;
++		}
++		for (int i = 1; i < GA_N; i++)
++		{
++			if (owga[i].ent == e->s.number)
++			{
++				return i;
++			}
++		}
++		return -1;
++	}
++
++	void OWGA_Sag(const int i, const char* t)
++	{
++		if (OWGA_Ent(i) && t[0])
++		{
++			OWSD_Sag(owga[i].ent, t, level.time, OWSD_Dauer(t) + 900);
++		}
++	}
++
++	void OWGA_Ruf(const char* wort, const char* ton = "") // "WORT TON | who | text": over the head when he is here, else a line
++	{
++		const int z = OWIM_Zeile(wort, ton);
++		if (z < 0)
++		{
++			return;
++		}
++		const int i = OWGA_Nr(OWIM_Feld(z, 0));
++		if (OWGA_Ent(i))
++		{
++			OWGA_Sag(i, OWIM_Feld(z, 1));
++		}
++		else
++		{
++			OW_Holonetz(va("^3%s:^7 %s", i > 0 ? owga_mann[i].name : OWIM_Feld(z, 0), OWIM_Feld(z, 1)));
++		}
++	}
++
++	// ------------------------------------------------------------------ cases with three answers
++	bool OWGA_Zieh(const char* wort)
++	{
++		const int letzt = OWGA_Wert(va("l_%s", wort)) - 1;
++		int z = -1, n = 0;
++		OWIM_Laden();
++		for (size_t i = 0; i < owim_daten.size(); i++)
++		{
++			const owim_zeile_t& d = owim_daten[i];
++			const bool folge = d.t[7].size() > 1 && d.t[7][0] == '?';
++			if (d.wort != va("ga_%s", wort) || OWGA_Wert(va("p_%s", d.ton.c_str())) || (folge && !OWD_Bedingung(d.t[7].c_str() + 1)))
++			{
++				continue;
++			}
++			if (folge) // what follows from an earlier answer comes first
++			{
++				z = static_cast<int>(i);
++				break;
++			}
++			if (Q_irand(1, ++n) == 1)
++			{
++				z = static_cast<int>(i);
++			}
++		}
++		z = z >= 0 ? z : OWIM_Zeile(va("ga_%s", wort), "", letzt);
++		if (z < 0)
++		{
++			return false;
++		}
++		owga_karte = z;
++		OWGA_Setz(va("l_%s", wort), z + 1);
++		OWGA_Setz(va("t_%s", wort), OWFU_Tag() + 1);
++		OWGA_Text(OWIM_Feld(z, 0));
++		return true;
++	}
++
++	void OWGA_Nimm(const int n)
++	{
++		if (owga_karte < 0 || n < 1 || n > 3)
++		{
++			return;
++		}
++		OWGA_Setz(va("p_%s", owim_daten[owga_karte].ton.c_str()), n);
++		std::string t = OWIM_Feld(owga_karte, n * 2), c;
++		const size_t a = t.find('{'), b = t.rfind('}');
++		if (a != std::string::npos && b != std::string::npos && b > a)
++		{
++			c = t.substr(a + 1, b - a - 1);
++			t = OWFU_Trim(t.substr(0, a));
++		}
++		owga_karte = -1;
++		if (!c.empty())
++		{
++			OW_RunCommandString(c.c_str(), -1);
++		}
++		OWGA_Text(t.c_str()); // last: a command may have written something
++	}
++
++	// ------------------------------------------------------------------ pieces of the map
++	void OWGA_Stueck(const char* name, const bool zeigen)
++	{
++		gentity_t* e = nullptr;
++		while ((e = G_Find(e, FOFS(targetname), name)) != nullptr)
++		{
++			if (zeigen)
++			{
++				e->s.eFlags &= ~EF_NODRAW;
++				e->svFlags &= ~SVF_NOCLIENT;
++				e->contents = CONTENTS_SOLID;
++			}
++			else
++			{
++				e->s.eFlags |= EF_NODRAW;
++				e->svFlags |= SVF_NOCLIENT;
++				e->contents = 0;
++			}
++			gi.linkentity(e);
++		}
++	}
++
++	struct owga_ausbau_t { const char* key; const char* stueck; int preis; const char* vorher; };
++	const owga_ausbau_t owga_ausbau[] = {
++		{ "bar", "hq_bar", 900, "" }, { "spiel", "hq_spiel", 700, "" }, { "band", "hq_band", 1400, "bar" }, { "felle", "hq_felle", 500, "" },
++		{ "helme1", "hq_helme_1", 300, "" }, { "helme2", "hq_helme_2", 600, "helme1" }, { "helme3", "hq_helme_3", 900, "helme2" },
++		{ "beute1", "hq_beute_1", 400, "" }, { "beute2", "hq_beute_2", 800, "beute1" }, { "beute3", "hq_beute_3", 1600, "beute2" },
++		{ "schiff", "hq_schiff", 3500, "beute1" },
++	};
++
++	const owga_ausbau_t* OWGA_Ausbau(const char* key)
++	{
++		for (const owga_ausbau_t& a : owga_ausbau)
++		{
++			if (!Q_stricmp(a.key, key))
++			{
++				return &a;
++			}
++		}
++		return nullptr;
++	}
++
++	void OWGA_Buehne() // what of the map is to be seen
++	{
++		const int zeichen = Q_max(1, OWGA_Wert("zeichen"));
++		if (OWGA_Halle())
++		{
++			for (const owga_ausbau_t& a : owga_ausbau)
++			{
++				OWGA_Stueck(a.stueck, OWGA_Wert(va("a_%s", a.key)) != 0);
++			}
++			for (int z = 1; z <= 4; z++)
++			{
++				OWGA_Stueck(va("hq_bn_%d", z), OWGA_Wert("da") && z == zeichen);
++			}
++		}
++		else if (OWGA_Level())
++		{
++			for (int v = 1; v <= 4; v++)
++			{
++				for (int z = 1; z <= 4; z++)
++				{
++					OWGA_Stueck(va("ow13_bn_%d_%d", v, z), OWGA_Wert("da") && z == zeichen && OWGA_Wert(va("v%d", v)));
++				}
++			}
++		}
++	}
++
++	// ------------------------------------------------------------------ a day of the clan
++	void OWGA_TagWeiter()
++	{
++		const int heute = OWFU_Tag() + 1, alt = OWGA_Wert("tag");
++		if (!alt || heute < alt)
++		{
++			OWGA_Setz("tag", heute);
++			return;
++		}
++		const int tage = Q_min(5, heute - alt);
++		if (tage <= 0)
++		{
++			return;
++		}
++		OWGA_Setz("tag", heute);
++		int schutz = 0, druck = 0;
++		for (int v = 1; v <= 4; v++)
++		{
++			schutz += OWGA_Wert(va("v%d", v)) == 1 ? 1 : 0;
++			druck += OWGA_Wert(va("v%d", v)) == 2 ? 1 : 0;
++		}
++		const int kosten = 35 * OWGA_Zahl() * tage;
++		const int ein = (schutz * 45 + druck * 110) * tage;
++		OWGA_Dazu("ruf", (schutz * 2 - druck * 3) * tage, 100);
++		OWGA_Lager((schutz * 2 - druck * 2) * tage, (druck * 2 - schutz) * tage);
++		const int kasse = OWGA_Wert("kasse") + ein - kosten;
++		OWGA_Setz("kasse", Q_max(0, kasse));
++		if (kasse < 0) // nobody has been paid
++		{
++			OWGA_Lager(-3, -9);
++		}
++		OWGA_Setz("ein", ein);
++		OWGA_Setz("aus", kosten);
++		if (OWGA_Wert("m_tavo") && OWGA_Wert("lehre") < 30)
++		{
++			OWGA_Dazu("lehre", tage, 30);
++		}
++		const int gefahr = 8 + druck * 7 + (OWGA_Wert("ruf") < 20 ? 8 : 0) - (schutz * 2);
++		if (OWGA_Zahl() >= 3 && !OWGA_Wert("alarm") && Q_irand(1, 100) <= gefahr)
++		{
++			OWGA_Setz("alarm", 1);
++		}
++		// a camp that has had enough
++		static const char* const lager[2] = { "haat", "beroya" };
++		static const int wer[2][2] = { { 2, 1 }, { 3, 4 } };
++		for (int l = 0; l < 2; l++)
++		{
++			if (OWGA_Wert(lager[l]) >= 20 || OWGA_Wert("fordert"))
++			{
++				continue;
++			}
++			for (const int i : wer[l])
++			{
++				if (OWGA_Mitglied(i))
++				{
++					OWGA_Setz("fordert", i);
++					break;
++				}
++			}
++		}
++	}
++
++	void OWGA_Teilen(const int art)
++	{
++		const int b = OWGA_Wert("beute");
++		if (b <= 0)
++		{
++			return;
++		}
++		OWGA_Setz("beute", 0);
++		OWGA_Dazu("geteilt", 1);
++		int barren = 0;
++		switch (art)
++		{
++		case 1: // forge: iron out of money, as the old ones want it
++			barren = Q_max(1, b / 350);
++			OWGA_Dazu("beskar", barren, 99);
++			OWGA_Lager(8, -5);
++			break;
++		case 2:
++			OWGA_Lager(-3, 8);
++			OWGA_Dazu("kasse", b / 5);
++			break;
++		case 3:
++			OWGA_Dazu("ruf", 6 + b / 200, 100);
++			OWGA_Lager(4, 0);
++			break;
++		case 4: // half and half: nobody is happy, nobody goes
++			barren = b / 700;
++			OWGA_Dazu("beskar", barren, 99);
++			OWGA_Dazu("kasse", b / 2);
++			OWGA_Lager(1, 1);
++			break;
++		default: // the own pocket
++			OWGA_CreditsDazu(b);
++			OWGA_Lager(-9, -9);
++			break;
++		}
++		const char* t = OWIM_Satz("ga_teilen", va("%d", art));
++		OWGA_Text(barren ? va("%s\n\nDazu im Vorrat: %d Beskar.", t, barren) : t);
++	}
++
++	// ------------------------------------------------------------------ figures
++	void OWGA_Loesen(gentity_t* e) // out of the pose
++	{
++		e->svFlags &= ~(SVF_ICARUS_FREEZE | SVF_CUSTOM_GRAVITY);
++		e->client->ps.gravity = g_gravity->integer;
++		e->client->ps.torsoAnimTimer = e->client->ps.legsAnimTimer = 0;
++		e->contents = CONTENTS_BODY;
++		e->flags &= ~FL_NOTARGET;
++		e->takedamage = qtrue;
++		if (e->client->ps.weapon == WP_MELEE || e->client->ps.weapon == WP_STUN_BATON)
++		{
++			G_SetWeapon(e, WP_BLASTER);
++		}
++	}
++
++	void OWGA_Kleid(const int i, gentity_t* e)
++	{
++		owga_stand_t& s = owga[i];
++		const bool schau = owga_schau_wer == i && owga_schau_key[0];
++		char wort[24], m[48], h[48], npc[48];
++		if (e->client->ps.saberInFlight || in_camera || e->client->ps.legsAnim == BOTH_SIT1 || !OWWB_ClanSuit(i, schau ? owga_schau_key : "", wort, m, h, npc) ||
++			!Q_stricmp(wort, s.kleid))
++		{
++			return;
++		}
++		G_KoerperTauschen(e, m, h, npc);
++		memset(e->client->renderInfo.customRGBA, 255, 4);
++		Q_strncpyz(s.kleid, wort, sizeof s.kleid);
++	}
++
++	void OWGA_Setzen(gentity_t* e, owga_stand_t& s, const owga_ort_t& o) // hips onto the bench, 20 units high
++	{
++		if (level.time >= s.sitz_um && s.sitz_n < 4 && e->client->ps.legsAnim == BOTH_SIT1 && e->crotchBolt >= 0 && e->playerModel >= 0 && e->ghoul2.size())
++		{
++			mdxaBone_t m;
++			vec3_t huefte;
++			const vec3_t w = { 0, e->client->ps.legsYaw, 0 };
++			gi.G2API_GetBoltMatrix(e->ghoul2, e->playerModel, e->crotchBolt, &m, w, e->currentOrigin, level.time, nullptr, e->s.modelScale);
++			gi.G2API_GiveMeVectorFromMatrix(m, ORIGIN, huefte);
++			const vec3_t soll = { o.p[0], o.p[1], 20.0f + OWNS_HUEFTE };
++			for (int a = 0; a < 3; a++)
++			{
++				const float grenze = a == 2 ? 24.0f : 60.0f;
++				s.sitz[a] = Q_max(o.p[a] - grenze, Q_min(o.p[a] + grenze, e->currentOrigin[a] + soll[a] - huefte[a]));
++			}
++			s.sitz_n++;
++			s.sitz_um = level.time + 400;
++		}
++		e->svFlags |= SVF_CUSTOM_GRAVITY;
++		e->client->ps.gravity = 0;
++		e->contents = CONTENTS_CORPSE;
++		VectorClear(e->client->ps.velocity);
++		G_SetOrigin(e, s.sitz);
++		VectorCopy(s.sitz, e->client->ps.origin);
++		gi.linkentity(e);
++	}
++
++	void OWGA_Schmieden(const int i, gentity_t* e, const gentity_t* pl) // steel on steel
++	{
++		if (level.time >= owga_schlag_um)
++		{
++			static int schlag = 0;
++			const bool pause = ++schlag % 7 == 0; // she turns the piece over and looks at it
++			owga_schlag_um = level.time + (pause ? Q_irand(4200, 7000) : Q_irand(1150, 1350));
++			if (!pause && Distance(e->currentOrigin, pl->currentOrigin) < 1600)
++			{
++				NPC_SetAnim(e, SETANIM_BOTH, BOTH_MELEE1, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD | SETANIM_FLAG_RESTART);
++				owga_schlag_ton = level.time + 380;
++			}
++			else
++			{
++				NPC_SetAnim(e, SETANIM_BOTH, BOTH_STAND1, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
++			}
++		}
++		if (owga_schlag_ton && level.time >= owga_schlag_ton)
++		{
++			owga_schlag_ton = 0;
++			const vec3_t amboss = { 0, -146, 62 }, hoch = { 0, 0, 1 };
++			G_SoundAtSpot(amboss, G_SoundIndex(va("sound/ow_13/hammer%d.wav", Q_irand(1, 6))), qfalse);
++			G_PlayEffect("sparks/spark", amboss, hoch);
++		}
++		owga[i].geste_um = 0;
++	}
++
++	void OWGA_Halten(const int i, gentity_t* e, const gentity_t* pl)
++	{
++		owga_stand_t& s = owga[i];
++		const owga_ort_t& o = owga_ort[i][owga_phase];
++		if (!s.seit)
++		{
++			s.seit = level.time;
++			s.sitz_um = level.time + 700;
++			s.sitz_n = 0;
++			VectorCopy(o.p, s.sitz);
++			s.geste_um = level.time + Q_irand(2000, 8000);
++			e->flags |= FL_NOTARGET;
++			e->takedamage = qfalse;
++			G_SetWeapon(e, i == 1 && !owga_phase ? WP_STUN_BATON : WP_MELEE);
++		}
++		e->client->ps.viewangles[YAW] = e->NPC->desiredYaw = e->NPC->lockedDesiredYaw = o.yaw;
++		e->client->ps.viewangles[PITCH] = e->NPC->desiredPitch = e->NPC->lockedDesiredPitch = 0;
++		if (i == 1 && !owga_phase && (!OW_DialogOffen() || OWD_Partner() != e->s.number))
++		{
++			e->svFlags |= SVF_ICARUS_FREEZE;
++			VectorClear(e->client->ps.velocity);
++			OWGA_Schmieden(i, e, pl);
++			return;
++		}
++		if (o.sitzt)
++		{
++			OWGA_Setzen(e, s, o);
++		}
++		if (level.time >= s.geste_um)
++		{
++			s.geste_um = level.time + Q_irand(5000, 12000);
++			OWX_Halten(e, o.anim < 0 ? BOTH_STAND1 : o.anim);
++			if (o.geste && PM_HasAnimation(e, o.geste))
++			{
++				NPC_SetAnim(e, SETANIM_BOTH, o.geste, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
++			}
++		}
++		else if (e->client->ps.torsoAnimTimer <= 200)
++		{
++			OWX_Halten(e, o.anim < 0 ? BOTH_STAND1 : o.anim);
++		}
++	}
++
++	// ------------------------------------------------------------------ those who come along
++	int OWGA_MitZahl()
++	{
++		int n = 0;
++		for (int i = 1; i < GA_N; i++)
++		{
++			n += OWGA_Mitglied(i) && OWGA_Wert(va("mit_%s", owga_mann[i].id)) ? 1 : 0;
++		}
++		return n;
++	}
++
++	void OWGA_MitWeg(const int i)
++	{
++		if (owga[i].mit && owga[i].ent >= MAX_CLIENTS)
++		{
++			OWRL_Weg(owga[i].ent);
++		}
++		if (owga[i].mit)
++		{
++			owga[i].mit = false;
++			owga[i].ent = -1;
++			owga[i].kleid[0] = 0;
++		}
++	}
++
++	void OWGA_MitHolen(const gentity_t* pl)
++	{
++		if (OWGA_Halle() || !OWGA_Frei() || !OWFU_Ruhig(pl) || owrl_trupp_da || level.time - ow_level_start < 4000)
++		{
++			return;
++		}
++		int k = 0;
++		for (int i = 1; i < GA_N; i++)
++		{
++			if (!OWGA_Mitglied(i) || !OWGA_Wert(va("mit_%s", owga_mann[i].id)))
++			{
++				continue;
++			}
++			k++;
++			if (OWGA_Ent(i))
++			{
++				continue;
++			}
++			vec3_t pos;
++			gentity_t* e = OW_GefolgePlatz(pl, pos, true) ? OWRL_Figur(owga_mann[i].typen, owga_mann[i].name, pos, pl->client->ps.viewangles[YAW]) : nullptr;
++			if (!e)
++			{
++				return;
++			}
++			const int n = e->s.number;
++			owga[i].ent = n;
++			owga[i].mit = true;
++			owga[i].kleid[0] = 0;
++			ow_kadett[n] = true;
++			ow_role_of[n] = OW_TRUPP;
++			ow_next_roam[n] = 0x7fffffff;
++			ow_leader_of[n] = 0;
++			ow_event_npc[n] = 0;
++			ow_fix_of[n] = -1;
++			e->flags |= FL_UNDYING;
++			e->client->leader = const_cast<gentity_t*>(pl);
++			OW_SetTeam(e, TEAM_PLAYER, true);
++			e->NPC->scriptFlags &= ~SCF_WALKING;
++			e->NPC->followDist = 120.0f + 50.0f * k;
++			e->NPC->behaviorState = e->NPC->defaultBehavior = BS_FOLLOW_LEADER;
++			e->NPC->goalEntity = nullptr;
++			OWGA_Ruf("ga_mit", owga_mann[i].id);
++			return; // one per turn
++		}
++	}
++
++	void OWGA_MitFrame(const gentity_t* pl)
++	{
++		OWGA_MitHolen(pl);
++		for (int i = 1; i < GA_N; i++)
++		{
++			if (!owga[i].mit)
++			{
++				continue;
++			}
++			const gentity_t* e = OWGA_Ent(i);
++			if (!e)
++			{
++				owga[i].mit = false;
++				owga[i].ent = -1;
++				continue;
++			}
++			if (e->health < e->max_health / 4)
++			{
++				OW_Holonetz(va("^3CLAN:^7 %s ist verwundet und geht heim. Morgen steht %s wieder in der Halle.", owga_mann[i].name, owga_mann[i].kurz));
++				OWGA_Setz(va("mit_%s", owga_mann[i].id), 0);
++				OWGA_Setz(va("weg_%s", owga_mann[i].id), OWFU_Tag() + 1);
++				OWGA_MitWeg(i);
++			}
++		}
++	}
++
++	// ------------------------------------------------------------------ the circle
++	bool OWGA_KreisLos(const int i, gentity_t* e)
++	{
++		if (!e || OW_DuellLaeuft() || owga_kreis >= 0 || !OWGA_Halle())
++		{
++			return false;
++		}
++		OWGA_Loesen(e);
++		gentity_t* pl = &g_entities[0];
++		// both onto the mat, the fighters west and east of its middle
++		vec3_t a = { -270, 40, 26 }, b = { -450, 40, 26 };
++		vec3_t wa = { 0, 180, 0 }, wb = { 0, 0, 0 };
++		TeleportPlayer(pl, a, wa);
++		G_SetOrigin(e, b);
++		VectorCopy(b, e->client->ps.origin);
++		e->client->ps.viewangles[YAW] = e->NPC->desiredYaw = wb[YAW];
++		gi.linkentity(e);
++		e->flags |= FL_UNDYING;
++		G_SetWeapon(e, OWGA_Mitglied(i) && i == 3 ? WP_BLASTER : WP_MELEE);
++		if (OW_DuellStartEnt(e->s.number, owga_mann[i].hp + OWGA_Wert("siege") * 25, 22, false) < 0)
++		{
++			owga[i].seit = 0;
++			return false;
++		}
++		ow_duell_phase = 3; // nobody screams about power
++		OW_DuellKnien();
++		owga_kreis = i;
++		owga_kreis_ende = 0;
++		OWGA_Setz("t_kreis", OWFU_Tag() + 1);
++		OW_Holonetz(va("^3DER KREIS:^7 Du gegen %s. Wer kniet, hat verloren. Wer den Kreis verlaesst, auch.", owga_mann[i].name));
++		return true;
++	}
++
++	void OWGA_KreisFrame(gentity_t* pl)
++	{
++		const int i = owga_kreis;
++		gentity_t* e = OWGA_Ent(i);
++		if (!e)
++		{
++			owga_kreis = -1;
++			return;
++		}
++		if (OW_DuellLaeuft())
++		{
++			static int zuruf = 0;
++			if (level.time > zuruf || zuruf > level.time + 9000)
++			{
++				zuruf = level.time + Q_irand(3500, 7000);
++				int k = Q_irand(1, GA_N - 1);
++				for (int v = 0; v < GA_N && (k == i || !OWGA_Ent(k)); v++)
++				{
++					k = k % (GA_N - 1) + 1;
++				}
++				if (k != i)
++				{
++					OWGA_Sag(k, OWIM_Satz("ga_zuruf", va("%d", owga_mann[k].lager)));
++				}
++			}
++			return;
++		}
++		if (!owga_kreis_ende)
++		{
++			owga_kreis_ende = level.time + 4000;
++			const bool sieg = OW_BesiegtEnt() == e->s.number;
++			const int l = owga_mann[i].lager;
++			if (sieg)
++			{
++				OWGA_Dazu("siege", 1, 20);
++				OWGA_Dazu("ruf", 2, 100);
++			}
++			const int n = sieg ? 6 : 2; // who stands up again has earned something, too
++			OWGA_Lager(l == GA_HAAT ? n : sieg ? 2 : 0, l == GA_BEROYA ? n : sieg ? 2 : 0);
++			if (OWGA_Wert("fordert") == i)
++			{
++				OWGA_Setz("fordert", 0);
++				if (sieg)
++				{
++					OWGA_Setz(l == GA_HAAT ? "haat" : "beroya", 45);
++				}
++				else
++				{
++					OWGA_Setz(l == GA_HAAT ? "haat" : "beroya", 30);
++					OWGA_Setz(va("weg_%s", owga_mann[i].id), OWFU_Tag() + 3);
++				}
++				OW_Holonetz(va("^3DER KREIS:^7 %s", OWIM_Satz("ga_fordert_ende", sieg ? "sieg" : "nieder")));
++			}
++			else
++			{
++				OW_Holonetz(va("^3DER KREIS:^7 %s", sieg ? va("Gewonnen. %s kniet, und der Clan hat es gesehen.", owga_mann[i].name) : "Verloren. Du stehst wieder auf. Das zaehlt hier auch."));
++			}
++			OWGA_Ruf("ga_kreis_ende", va("%s%d", owga_mann[i].id, sieg ? 1 : 0));
++			return;
++		}
++		if (level.time < owga_kreis_ende)
++		{
++			return;
++		}
++		if (OW_BesiegtEnt() == e->s.number)
++		{
++			OW_BesiegtLos();
++		}
++		e->flags &= ~(FL_UNDYING | FL_GODMODE);
++		e->health = e->client->ps.stats[STAT_HEALTH] = e->max_health;
++		e->enemy = nullptr;
++		ow_hostile_until[e->s.number] = 0;
++		OW_SetTeam(e, TEAM_NEUTRAL, false);
++		e->NPC->behaviorState = e->NPC->defaultBehavior = BS_DEFAULT;
++		G_SetOrigin(e, owga_ort[i][owga_phase].p);
++		VectorCopy(owga_ort[i][owga_phase].p, e->client->ps.origin);
++		gi.linkentity(e);
++		owga[i].seit = 0;
++		owga_kreis = -1;
++		if (pl->health < pl->client->ps.stats[STAT_MAX_HEALTH] / 2)
++		{
++			pl->health = pl->client->ps.stats[STAT_HEALTH] = pl->client->ps.stats[STAT_MAX_HEALTH] / 2;
++		}
++		if (!OWGA_Mitglied(i))
++		{
++			OW_Holonetz(va("^3CLAN:^7 %s nimmt den Helm vom Tisch und geht. In drei Tagen weiss man mehr.", owga_mann[i].name));
++			e->contents = 0;
++			e->e_ThinkFunc = thinkF_G_FreeEntity;
++			e->nextthink = level.time + 100;
++			owga[i].ent = -1;
++		}
++	}
++
++	// ------------------------------------------------------------------ somebody has found the door
++	void OWGA_UeberfallFrame(const gentity_t* pl)
++	{
++		if (owga_ueberfall == 1 && level.time >= owga_ueberfall_um)
++		{
++			owga_ueberfall = 2;
++			OWGA_Setz("alarm", 0);
++			OWRL_Angriff(OWGA_Typen(OWIM_Satz("ga_feinde", ow_aera && ow_aera->integer == 1 ? "klon" : "imperium")), 4);
++			owga_feinde = owrl_feinde;
++			memcpy(owga_feind, owrl_feind, sizeof owga_feind);
++			owrl_feinde = 0;
++			for (int i = 1; i < GA_N; i++)
++			{
++				if (gentity_t* e = OWGA_Ent(i))
++				{
++					OWGA_Loesen(e);
++					e->flags |= FL_UNDYING;
++					OW_SetTeam(e, TEAM_PLAYER, true);
++					e->client->leader = &g_entities[0];
++					e->NPC->scriptFlags &= ~SCF_WALKING;
++					e->NPC->behaviorState = e->NPC->defaultBehavior = BS_FOLLOW_LEADER;
++				}
++			}
++			OWGA_Ruf("ga_ueberfall", "los");
++			return;
++		}
++		if (owga_ueberfall != 2)
++		{
++			return;
++		}
++		int leben = 0;
++		for (int k = 0; k < owga_feinde && k < 6; k++)
++		{
++			const gentity_t* e = &g_entities[owga_feind[k]];
++			leben += e->inuse && e->client && e->health > 0 && e->client->playerTeam == TEAM_ENEMY ? 1 : 0;
++		}
++		if (leben || pl->health <= 0)
++		{
++			return;
++		}
++		owga_ueberfall = 0;
++		for (int i = 1; i < GA_N; i++)
++		{
++			if (gentity_t* e = OWGA_Ent(i))
++			{
++				e->client->leader = nullptr;
++				e->enemy = nullptr;
++				e->flags &= ~FL_UNDYING;
++				OW_SetTeam(e, TEAM_NEUTRAL, false);
++				e->NPC->behaviorState = e->NPC->defaultBehavior = BS_DEFAULT;
++				G_SetOrigin(e, owga_ort[i][owga_phase].p);
++				VectorCopy(owga_ort[i][owga_phase].p, e->client->ps.origin);
++				gi.linkentity(e);
++				owga[i].seit = 0;
++			}
++		}
++		if (owga_feinde)
++		{
++			OWGA_Lager(6, 6); // for one evening they were one clan
++			OWGA_Dazu("beute", 450);
++			OWGA_Dazu("abgewehrt", 1);
++			OW_Holonetz("^3CLAN:^7 Die Halle steht noch. Was sie bei sich hatten, liegt auf dem Tisch.");
++			OWGA_Ruf("ga_ueberfall", "ende");
++		}
++	}
++
++	// ------------------------------------------------------------------ RINNE
++	struct owga_punkt_t { vec3_t p; float yaw; };
++	struct owga_weg_t { const char* name; owga_punkt_t posten[2]; bool bande; };
++	const owga_weg_t owga_weg[3] = {
++		{ "Ufer", { { { 700, 420, 24 }, 90 }, { { 640, -720, 24 }, 90 } }, false },
++		{ "Neonstrasse", { { { -480, 620, 24 }, 90 }, { { -520, -760, 24 }, 90 } }, false },
++		{ "Tunnel", { { { -1310, 620, -356 }, 90 }, { { -1320, -620, -356 }, 90 } }, true },
++	};
++	const int owga_ware_lohn[4] = { 0, 350, 800, 1300 };  // medicine, spice, weapons
++	const int owga_ware_ruf[4] = { 0, 4, -3, -1 };
++	struct owga_rinne_t
++	{
++		int an, ware, weg; // an: 1 fetch it, 2 carry it
++		int posten[2][2];
++		float scan;
++		int entdeckt, um;
++		bool schatten, frei[2];
++	};
++	owga_rinne_t owga_r;
++	const vec3_t owga_abholen = { 1220, 1100, 24 };
++	const vec3_t owga_abgeben = { -1460, -1200, 24 };
++
++	void OWGA_RinneAus()
++	{
++		for (auto& p : owga_r.posten)
++		{
++			for (int& n : p)
++			{
++				if (n >= MAX_CLIENTS && g_entities[n].inuse && g_entities[n].health > 0)
++				{
++					OWRL_Weg(n);
++				}
++				n = -1;
++			}
++		}
++		memset(&owga_r, 0, sizeof owga_r);
++		memset(owga_r.posten, -1, sizeof owga_r.posten);
++	}
++
++	void OWGA_RinneLos()
++	{
++		const int ware = OWGA_Wert("r_ware"), weg = OWGA_Wert("r_weg");
++		if (!OWGA_Level() || !OWGA_Frei() || ware < 1 || ware > 3 || weg < 1 || weg > 3)
++		{
++			return;
++		}
++		OWGA_RinneAus();
++		owga_r.an = 1;
++		owga_r.ware = ware;
++		owga_r.weg = weg - 1;
++		OWGA_Setz("t_rinne", OWFU_Tag() + 1);
++		OW_Holonetz(va("^3DIE RINNE:^7 %s", OWIM_Satz("ga_rinne_los", va("%d", ware))));
++	}
++
++	void OWGA_PostenSetzen(const int k)
++	{
++		const owga_weg_t& w = owga_weg[owga_r.weg];
++		const char* typen = OWGA_Typen(OWIM_Satz(w.bande ? "ga_bande" : "ga_streife", ow_aera && ow_aera->integer == 1 ? "klon" : "imperium"));
++		for (int m = 0; m < 2; m++)
++		{
++			vec3_t p;
++			VectorCopy(w.posten[k].p, p);
++			p[0] += m ? 46 : -46;
++			gentity_t* e = OWRL_Figur(typen, w.bande ? "Eintreiber" : "Unterwelt-Streife", p, w.posten[k].yaw);
++			owga_r.posten[k][m] = e ? e->s.number : -2;
++			if (!e)
++			{
++				continue;
++			}
++			const int n = e->s.number;
++			ow_kadett[n] = true;
++			ow_role_of[n] = OW_WACHE;
++			ow_next_roam[n] = 0x7fffffff;
++			ow_event_npc[n] = 0;
++			ow_fix_of[n] = -1;
++			OW_SetTeam(e, TEAM_NEUTRAL, false);
++		}
++	}
++
++	void OWGA_PostenFeind(const int k)
++	{
++		for (const int n : owga_r.posten[k])
++		{
++			if (n >= MAX_CLIENTS && g_entities[n].inuse && g_entities[n].client && g_entities[n].health > 0)
++			{
++				g_entities[n].takedamage = qtrue;
++				OW_SetTeam(&g_entities[n], TEAM_ENEMY, true);
++				OW_MakeHostile(n);
++				G_SetEnemy(&g_entities[n], &g_entities[0]);
++			}
++		}
++	}
++
++	bool OWGA_ImSchatten(const gentity_t* pl) // the engines of a freighter drown every scanner
++	{
++		const gentity_t* f = G_Find(nullptr, FOFS(targetname), "ow13_frachter");
++		return f && fabs(f->currentOrigin[1] - pl->currentOrigin[1]) < 850 && pl->currentOrigin[2] > -100;
++	}
++
++	void OWGA_RinneFrame(gentity_t* pl)
++	{
++		owga_rinne_t& r = owga_r;
++		if (!r.an)
++		{
++			return;
++		}
++		if (pl->health <= 0)
++		{
++			OWGA_RinneAus();
++			return;
++		}
++		if (r.an == 1)
++		{
++			if (Distance(pl->currentOrigin, owga_abholen) < 110)
++			{
++				r.an = 2;
++				r.um = level.time;
++				G_SoundOnEnt(pl, CHAN_AUTO, "sound/weapons/w_pkup.wav");
++				OW_Holonetz(va("^3DIE RINNE:^7 %s", OWIM_Satz("ga_rinne_weg", va("%d", r.weg + 1))));
++			}
++			return;
++		}
++		const owga_weg_t& w = owga_weg[r.weg];
++		const bool schatten = !w.bande && OWGA_ImSchatten(pl);
++		if (schatten != r.schatten)
++		{
++			r.schatten = schatten;
++			if (schatten)
++			{
++				CG_CenterPrint("Ein Frachter zieht vorbei. Die Scanner sind blind.", 380);
++			}
++		}
++		bool gesehen = false;
++		for (int k = 0; k < 2; k++)
++		{
++			const float d = Distance(pl->currentOrigin, w.posten[k].p);
++			if (r.posten[k][0] == -1 && d < 1500)
++			{
++				OWGA_PostenSetzen(k);
++			}
++			if (r.frei[k])
++			{
++				continue;
++			}
++			gentity_t* e = r.posten[k][0] >= MAX_CLIENTS ? &g_entities[r.posten[k][0]] : nullptr;
++			if (!e || !e->inuse || !e->client || e->health <= 0)
++			{
++				continue;
++			}
++			if (e->enemy == pl)
++			{
++				r.frei[k] = true; // it is a fight now, no scanner
++				continue;
++			}
++			const float nah = Distance(pl->currentOrigin, e->currentOrigin);
++			if (nah < (w.bande ? 260 : 460) && !schatten && G_ClearLOS(e, pl))
++			{
++				gesehen = true;
++				const float tempo = (w.bande ? 60.0f : 26.0f) * (r.ware == 1 ? 0.7f : r.ware == 3 ? 1.4f : 1.0f) * (pl->client->ps.pm_flags & PMF_DUCKED ? 0.45f : 1.0f) * (nah < 200 ? 1.7f : 1.0f);
++				r.scan += tempo * 0.25f;
++				if (r.scan >= 100)
++				{
++					r.scan = 0;
++					r.entdeckt = k + 1;
++					OWGA_Setz("r_schmier", w.bande ? 150 : 100 + 100 * r.ware);
++					if (!OW_DialogStartMit(e->s.number, w.bande ? "clan_zoll" : "clan_kontrolle"))
++					{
++						r.scan = 80;
++					}
++				}
++			}
++		}
++		if (!gesehen)
++		{
++			r.scan = Q_max(0.0f, r.scan - 4.0f);
++		}
++		if (Distance(pl->currentOrigin, owga_abgeben) < 120 && pl->currentOrigin[2] > -100)
++		{
++			const int lohn = owga_ware_lohn[r.ware] + (w.bande ? 0 : r.weg == 1 ? 150 : 80);
++			OWGA_Dazu("beute", lohn);
++			OWGA_Dazu("ruf", owga_ware_ruf[r.ware], 100);
++			OWGA_Lager(r.ware == 1 ? 3 : r.ware == 2 ? -3 : 0, r.ware == 1 ? 0 : 3);
++			OWGA_Dazu("fahrten", 1);
++			OWGA_Setz("r_zuletzt", r.ware);
++			OW_Holonetz(va("^3DIE RINNE:^7 Geliefert. %d Credits liegen auf dem Tisch in der Halle und warten darauf, dass du teilst.", lohn));
++			OWGA_Ruf("ga_rinne_ende", va("%d", r.ware));
++			OWGA_RinneAus();
++		}
++	}
++
++	void OWGA_Kontrolle(const int wie) // 1 bribed, 2 talked over, 3 fight, 4 gave it away
++	{
++		const int k = owga_r.entdeckt - 1;
++		if (k < 0 || k > 1)
++		{
++			return;
++		}
++		owga_r.entdeckt = 0;
++		owga_r.frei[k] = true;
++		if (wie == 1)
++		{
++			OWGA_CreditsDazu(-OWGA_Wert("r_schmier"));
++		}
++		else if (wie == 3)
++		{
++			OWGA_PostenFeind(k);
++		}
++		else if (wie == 4)
++		{
++			OWGA_Lager(0, -4);
++			OWGA_RinneAus();
++			OW_Holonetz("^3DIE RINNE:^7 Die Ware ist weg. Du nicht. Unten nennt man das einen durchschnittlichen Tag.");
++		}
++	}
++
++	// ------------------------------------------------------------------ doors between the two maps
++	struct owga_tuer_t { const char* karte; vec3_t p; const char* text; const char* ziel; };
++	const owga_tuer_t owga_tuer[] = {
++		{ "ow_1313", { -1470, -1200, 24 }, "Benutzen: ins Hideout", "ow_hideout" },
++		{ "ow_hideout", { 0, -1280, 24 }, "Benutzen: hinaus auf Level 1313", "ow_1313" },
++	};
++	int owga_ankunft = 0;
++
++	const owga_tuer_t* OWGA_TuerNah(const gentity_t* pl)
++	{
++		for (const owga_tuer_t& t : owga_tuer)
++		{
++			if (!Q_stricmp(t.karte, level.mapname) && Distance(t.p, pl->currentOrigin) < 80 && (OWGA_Wert("da") || OWGA_Halle() || OWQ_WertVon("rm_clan1") == 4))
++			{
++				return &t;
++			}
++		}
++		return nullptr;
++	}
++
++	void OWGA_TuerFrame(gentity_t* pl)
++	{
++		if (owga_ankunft && level.time - ow_level_start > 200)
++		{
++			vec3_t p = { -1400, -1200, 26 }, w = { 0, 0, 0 };
++			owga_ankunft = 0;
++			TeleportPlayer(pl, p, w);
++		}
++		const bool taste = (pl->client->usercmd.buttons & BUTTON_USE) != 0;
++		const bool neu = taste && !owga_tuer_taste;
++		owga_tuer_taste = taste;
++		if (!neu || in_camera || OW_DialogOffen() || OW_DuellLaeuft() || owga_ueberfall || pl->health <= 0 || OWF_ReistSchon())
++		{
++			return;
++		}
++		if (const owga_tuer_t* t = OWGA_TuerNah(pl))
++		{
++			if (OWGA_Halle())
++			{
++				gi.cvar_set("ow_clan_tuer", "1");
++			}
++			G_SoundOnEnt(pl, CHAN_AUTO, "sound/movers/doors/door1move.wav");
++			gi.SendConsoleCommand(va("maptransition %s\n", t->ziel));
++		}
++	}
++
++	// ------------------------------------------------------------------ the two camps talk to each other
++	void OWGA_Reden(const gentity_t* pl)
++	{
++		static int zeile = -1, um = 0;
++		if (zeile >= 0 && (level.time >= um || um > level.time + 20000)) // the answer
++		{
++			OWGA_Sag(OWGA_Nr(OWIM_Feld(zeile, 2)), OWIM_Feld(zeile, 3));
++			zeile = -1;
++			return;
++		}
++		if (level.time < owga_spruch_um && owga_spruch_um < level.time + 90000)
++		{
++			return;
++		}
++		owga_spruch_um = level.time + Q_irand(14000, 26000);
++		if (zeile >= 0 || !OWFU_Ruhig(pl))
++		{
++			return;
++		}
++		for (int v = 0; v < 8; v++)
++		{
++			const int z = OWIM_Zeile(OWGA_Halle() ? "ga_zank" : "ga_unterwegs", "");
++			const int a = OWGA_Nr(OWIM_Feld(z, 0)), b = OWGA_Nr(OWIM_Feld(z, 2));
++			const gentity_t* e = OWGA_Ent(a);
++			if (e && Distance(e->currentOrigin, pl->currentOrigin) < 900 && (b < 1 || OWGA_Ent(b)))
++			{
++				OWGA_Sag(a, OWIM_Feld(z, 1));
++				if (b > 0)
++				{
++					zeile = z;
++					um = level.time + OWSD_Dauer(OWIM_Feld(z, 1)) + 500;
++				}
++				return;
++			}
++		}
++	}
++
++	void OWGA_Empfang() // the first thing he hears in the hall
++	{
++		if (OWGA_Wert("alarm"))
++		{
++			owga_ueberfall = 1;
++			owga_ueberfall_um = level.time + 9000;
++			OW_Holonetz("^1ALARM:^7 Jemand hat die Schleuse gefunden. Neun Sekunden.");
++			OWGA_Ruf("ga_ueberfall", "alarm");
++			return;
++		}
++		if (const int f = OWGA_Wert("fordert"))
++		{
++			OWGA_Ruf("ga_fordert", owga_mann[Q_max(1, Q_min(GA_N - 1, f))].id);
++			return;
++		}
++		if (OWGA_Wert("beute") > 0)
++		{
++			OWGA_Ruf("ga_empfang", "beute");
++			return;
++		}
++		if (!OWWB_InMandoRuestung())
++		{
++			OWGA_Ruf("ga_empfang", "nackt"); // the dress code
++			return;
++		}
++		OWGA_Ruf("ga_empfang", OWGA_Wert("kasse") <= 0 ? "leer" : OWGA_Wert("haat") > OWGA_Wert("beroya") + 25 ? "haat" : OWGA_Wert("beroya") > OWGA_Wert("haat") + 25 ? "beroya" : "gut");
++	}
++
++	const char* OWGA_Laune(const int n)
++	{
++		return n >= 75 ? "steht hinter dir" : n >= 50 ? "ist zufrieden" : n >= 30 ? "murrt" : n >= 20 ? "steht kurz davor" : "fordert dich heraus";
++	}
++}
++
++// ------------------------------------------------------------------ for the workbench
++const char* OWGA_Id(const int wer) { return owga_mann[wer < 0 || wer >= GA_N ? 0 : wer].id; }
++const char* OWGA_Name(const int wer) { return owga_mann[wer < 0 || wer >= GA_N ? 0 : wer].name; }
++const char* OWGA_KurzName(const int wer) { return owga_mann[wer < 0 || wer >= GA_N ? 0 : wer].kurz; }
++const char* OWGA_Steckbrief(const int wer) { return OWIM_Satz("ga_brief", OWGA_Id(wer)); }
++int OWGA_Anzahl() { return GA_N; }
++bool OWGA_Da(const int wer) { return wer == 0 ? OWGA_Wert("da") != 0 : OWGA_Mitglied(wer); }
++gentity_t* OWGA_Figur(const int wer) { return OWGA_Ent(wer); }
++
++void OWGA_Schau(const int wer, const char* key)
++{
++	owga_schau_wer = wer;
++	Q_strncpyz(owga_schau_key, key, sizeof owga_schau_key);
++}
++
++void OWGA_Geschmiedet(const int wer, const bool cortosis)
++{
++	OWGA_Dazu("geschmiedet", 1);
++	OWGA_Lager(4, wer > 0 && owga_mann[wer].lager == GA_BEROYA ? 5 : 1);
++	OWGA_Ruf("ga_geschmiedet", cortosis ? "cortosis" : wer ? "clan" : "du");
++}
++
++// ------------------------------------------------------------------ armour in a fight
++bool OWGA_Bolzen(const gentity_t* bolzen, const gentity_t* opfer) // g_missile.cpp: this bolt glances off
++{
++	static int letzt[4] = { -1 }; // the game asks more than once about the same hit
++	const int i = OWGA_Wer(opfer);
++	if (i < 0)
++	{
++		return false;
++	}
++	if (letzt[0] != level.time || letzt[1] != bolzen->s.number || letzt[2] != i)
++	{
++		letzt[0] = level.time;
++		letzt[1] = bolzen->s.number;
++		letzt[2] = i;
++		letzt[3] = Q_irand(1, 100) <= OWWB_ClanAbprall(i);
++	}
++	return letzt[3] != 0;
++}
++
++// wp_saber.cpp: this blow glances off. One throw per swing, not one per frame of it.
++bool OWGA_Klinge(const gentity_t* angreifer, const gentity_t* opfer)
++{
++	static int letzt[GA_N], von[GA_N], aus_bis[GA_N];
++	static bool wurf[GA_N];
++	const int i = OWGA_Wer(opfer);
++	if (i < 0 || !angreifer || !angreifer->client)
++	{
++		return false;
++	}
++	if (letzt[i] > level.time || level.time - letzt[i] > 450 || von[i] != angreifer->s.number)
++	{
++		von[i] = angreifer->s.number;
++		wurf[i] = Q_irand(1, 100) <= OWWB_ClanAbprall(i);
++		if (aus_bis[i] > level.time + 9000)
++		{
++			aus_bis[i] = 0;
++		}
++		if (level.time > aus_bis[i] && !angreifer->client->ps.saberInFlight && Q_irand(1, 100) <= OWWB_ClanLoeschen(i))
++		{
++			wurf[i] = true;
++			aus_bis[i] = level.time + 9000;
++			OWGA_KlingeAus(angreifer->s.number);
++		}
++	}
++	letzt[i] = level.time;
++	return wurf[i];
++}
++
++namespace
++{
++	int owga_aus_ent[4] = { -1, -1, -1, -1 }, owga_aus_bis[4];
++
++	void OWGA_AusFrame() // every frame: a blade that has touched cortosis stays out for three seconds
++	{
++		for (int k = 0; k < 4; k++)
++		{
++			const int n = owga_aus_ent[k];
++			if (n < 0)
++			{
++				continue;
++			}
++			gentity_t* e = &g_entities[n];
++			if (!e->inuse || !e->client || level.time > owga_aus_bis[k] || owga_aus_bis[k] > level.time + 4000)
++			{
++				owga_aus_ent[k] = -1;
++				if (e->inuse && e->client && e->NPC && e->health > 0 && e->client->ps.weapon == WP_SABER)
++				{
++					e->client->ps.SaberActivate();
++				}
++				continue;
++			}
++			if (e->client->ps.weapon == WP_SABER && e->client->ps.SaberActive())
++			{
++				e->client->ps.SaberDeactivate();
++			}
++			e->client->ps.weaponTime = Q_max(e->client->ps.weaponTime, 200);
++		}
++	}
++}
++
++void OWGA_KlingeAus(const int n)
++{
++	int k = 0;
++	for (int i = 0; i < 4; i++)
++	{
++		k = owga_aus_ent[i] < 0 || owga_aus_ent[i] == n ? i : k;
++	}
++	owga_aus_ent[k] = n;
++	owga_aus_bis[k] = level.time + 3000;
++	gentity_t* e = &g_entities[n];
++	e->client->ps.SaberDeactivate();
++	G_Sound(e, G_SoundIndex("sound/weapons/saber/saberoffquick.mp3"));
++	const vec3_t hoch = { 0, 0, 1 };
++	vec3_t p;
++	VectorCopy(e->client->renderInfo.handRPoint, p);
++	G_PlayEffect("sparks/spark_explosion", p, hoch);
++	static bool gesagt = false;
++	if (!gesagt)
++	{
++		gesagt = true;
++		OW_Holonetz(n ? "^5CORTOSIS:^7 Die Klinge ist aus. Drei Sekunden, dann springt sie wieder an." : "^5CORTOSIS:^7 Deine Klinge ist aus. Drei Sekunden.");
++	}
++}
++
++// ------------------------------------------------------------------ hooks
++#include "g_openworld_grube.inc"
++
++bool OWGA_Versteckt(const int fix) // OW_FixGone: not of the clan, out with you, or a mission has him here itself
++{
++	const char* name = ow_fix[fix].name;
++	if (!Q_stricmp(name, "dt_sesk") && ow_fix[fix].quest < 0 && OWQ_WertVon("rm_clan4") >= 2 && OWQ_WertVon("rm_clan4") <= 3)
++	{
++		return true; // the mission has him sit there itself
++	}
++	const int wer = ow_fix[fix].quest < 0 && OWGA_Halle() ? OWGA_Nr(name) : -1;
++	if (wer <= 0)
++	{
++		return false;
++	}
++	if (!OWGA_Mitglied(wer) || OWGA_Wert(va("mit_%s", name)))
++	{
++		return true;
++	}
++	const size_t l = strlen(name);
++	for (int i = 0; i < ow_num_fix; i++)
++	{
++		const ow_fix_t& f = ow_fix[i];
++		if (f.quest >= 0 && !Q_stricmpn(f.name, "gk_", 3) && !Q_stricmpn(f.name + 3, name, static_cast<int>(l)) && OWQ_FigureWanted(f.quest, f.ab, f.bis))
++		{
++			return true;
++		}
++	}
++	return false;
++}
++
++void OWGA_MissionsKleid() // the figures of the clan missions (gk_vekkab ...) wear what the one they are wears
++{
++	for (int i = 0; i < ow_num_fix; i++)
++	{
++		const ow_fix_t& f = ow_fix[i];
++		if (f.ent < MAX_CLIENTS || Q_stricmpn(f.name, "gk_", 3) || !g_entities[f.ent].inuse || !g_entities[f.ent].client || owga_gk_ent[i] == f.ent)
++		{
++			continue;
++		}
++		for (int k = 1; k < GA_N; k++)
++		{
++			char wort[24], m[48], h[48], npc[48];
++			if (!Q_stricmpn(f.name + 3, owga_mann[k].id, static_cast<int>(strlen(owga_mann[k].id))))
++			{
++				owga_gk_ent[i] = f.ent;
++				if (OWWB_ClanSuit(k, "", wort, m, h, npc))
++				{
++					G_KoerperTauschen(&g_entities[f.ent], m, h, npc);
++					memset(g_entities[f.ent].client->renderInfo.customRGBA, 255, 4);
++				}
++				break;
++			}
++		}
++	}
++}
++
++void OWGA_MapInit()
++{
++	for (owga_stand_t& s : owga)
++	{
++		memset(&s, 0, sizeof s);
++		s.ent = -1;
++	}
++	for (int& n : owga_aus_ent)
++	{
++		n = -1;
++	}
++	memset(owga_gk_ent, 0, sizeof owga_gk_ent);
++	owgb_ent = -1;
++	owgb_holen_um = 0;
++	owga_karte = owga_kreis = -1;
++	owga_kreis_ende = owga_schlag_um = owga_schlag_ton = owga_ueberfall = owga_naechst = 0;
++	owga_schau_wer = -1;
++	memset(&owga_r, 0, sizeof owga_r);
++	memset(owga_r.posten, -1, sizeof owga_r.posten);
++	owga_tuer_taste = true;
++	owga_spruch_um = level.time + 22000;
++	owga_melde_um = level.time + 5000;
++	owga_ankunft = 0;
++	owga_buehne_neu = true;
++	const bool halle = OWGA_Halle();
++	owga_da_map = halle || OWGA_Level();
++	if (!owga_da_map)
++	{
++		return;
++	}
++	if (OWGA_Level() && gi.cvar("ow_clan_tuer", "0", 0)->integer)
++	{
++		owga_ankunft = 1;
++		gi.cvar_set("ow_clan_tuer", "0");
++	}
++	if (OWGA_Wert("da"))
++	{
++		OWGA_TagWeiter();
++	}
++	G_EffectIndex("sparks/spark");
++	for (int i = 1; i <= 6; i++)
++	{
++		G_SoundIndex(va("sound/ow_13/hammer%d.wav", i));
++	}
++	if (!halle)
++	{
++		OWGB_SchuldTag();
++		return;
++	}
++	const int p = OWU_Phase();
++	owga_phase = OWGA_Wert("alarm") ? 0 : p < 2 ? 0 : p - 1;
++	for (int i = 1; i < GA_N && !OWL_AutorHier(); i++)
++	{
++		// everybody has a place here, OWGA_Versteckt says who is there: one may join while you stand in the hall
++		OW_AddFixedImpl(owga_mann[i].typen, owga_mann[i].id, owga_mann[i].name, owga_ort[i][owga_phase].p, owga_ort[i][owga_phase].yaw, false, "wache", "keine", false, -1, -1, -1);
++	}
++}
++
++void OWGA_Frame(gentity_t* pl)
++{
++	if (!pl->client)
++	{
++		return;
++	}
++	OWGA_AusFrame();
++	if (!OWGA_Wert("da") && !owga_da_map)
++	{
++		return;
++	}
++	if (owga_da_map)
++	{
++		OWGA_TuerFrame(pl);
++	}
++	const bool halle = OWGA_Halle();
++	if (halle)
++	{
++		for (int i = 1; i < GA_N; i++)
++		{
++			if (owga[i].ent < 0)
++			{
++				owga[i].ent = OW_FixEnt(owga_mann[i].id);
++			}
++			gentity_t* e = OWGA_Ent(i);
++			if (e && owga_kreis != i && owga_ueberfall != 2 && !OWL_AutorHier())
++			{
++				OWGA_Halten(i, e, pl);
++			}
++		}
++	}
++	if (level.time < owga_naechst && owga_naechst - level.time < 2000)
++	{
++		return;
++	}
++	owga_naechst = level.time + 250;
++	if (owga_buehne_neu && owga_da_map)
++	{
++		owga_buehne_neu = false;
++		OWGA_Buehne();
++	}
++	for (int i = 1; i < GA_N; i++)
++	{
++		if (gentity_t* e = OWGA_Ent(i))
++		{
++			OWGA_Kleid(i, e);
++		}
++	}
++	if (!in_camera)
++	{
++		OWGA_MissionsKleid();
++	}
++	OWGA_MitFrame(pl);
++	if (OWGA_Level())
++	{
++		OWGA_RinneFrame(pl);
++		OWGB_Frame(pl);
++		OWGB_Eintreiber(pl);
++	}
++	if (halle && OWGA_Wert("da") && !OWL_AutorHier())
++	{
++		if (owga_kreis >= 0)
++		{
++			OWGA_KreisFrame(pl);
++		}
++		OWGA_UeberfallFrame(pl);
++		if (owga_melde_um && level.time >= owga_melde_um && !OW_DialogOffen() && !in_camera)
++		{
++			owga_melde_um = 0;
++			OWGA_Empfang();
++			if (const int k = OWGA_Wert("aus"))
++			{
++				OW_Holonetz(va("^3KASSE:^7 Einnahmen %d, Sold und Essen %d. Bleiben %d Credits.", OWGA_Wert("ein"), k, OWGA_Wert("kasse")));
++				OWGA_Setz("aus", 0);
++			}
++		}
++	}
++	if (OWGA_Wert("da") && !OW_DialogOffen() && !in_camera && pl->health > 0 && !owga_ueberfall && owga_kreis < 0)
++	{
++		OWGA_Reden(pl);
++	}
++}
++
++int OWGA_Check(const char* w)
++{
++	const char* id = strchr(w, '_') ? strchr(w, '_') + 1 : "";
++	const int wer = OWGA_Nr(id);
++	if (!Q_stricmp(w, "da"))
++	{
++		return OWGA_Wert("da") ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "frei"))
++	{
++		return OWGA_Frei() ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "halle"))
++	{
++		return OWGA_Halle() ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "beute"))
++	{
++		return OWGA_Wert("beute") > 0 ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "ruestung"))
++	{
++		return OWWB_InMandoRuestung() ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "abend"))
++	{
++		return OWU_Phase() >= 2 ? 1 : 0;
++	}
++	if (!Q_stricmpn(w, "m_", 2)) // belongs to the clan
++	{
++		return OWGA_Mitglied(wer) ? 1 : 0;
++	}
++	if (!Q_stricmpn(w, "mit_", 4)) // comes along
++	{
++		return OWGA_Mitglied(wer) && OWGA_Wert(va("mit_%s", id)) ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "platz")) // two at most, and nobody else's troop
++	{
++		return OWGA_MitZahl() < 2 && !owrl_trupp_da ? 1 : 0;
++	}
++	if (!Q_stricmpn(w, "neu_", 4))
++	{
++		return OWGA_Wert(va("t_%s", w + 4)) != OWFU_Tag() + 1 ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "kreis"))
++	{
++		return OWGA_Halle() && OWGA_Frei() && !OW_DuellLaeuft() && owga_kreis < 0 && !owga_ueberfall && (OWGA_Wert("t_kreis") != OWFU_Tag() + 1 || OWGA_Wert("fordert")) ? 1 : 0;
++	}
++	if (!Q_stricmpn(w, "fordert", 7))
++	{
++		const int f = OWGA_Wert("fordert");
++		return f && (!id[0] || f == wer) ? 1 : 0;
++	}
++	if (w[0] == 'a' && w[1] >= '1' && w[1] <= '3' && !w[2])
++	{
++		return owga_karte >= 0 && OWIM_Feld(owga_karte, (w[1] - '0') * 2 - 1)[0] ? 1 : 0;
++	}
++	if (w[0] == 'v' && w[1] >= '1' && w[1] <= '4' && w[2] == '_') // v3_1: quarter 3 is protected
++	{
++		return OWGA_Wert(va("v%c", w[1])) == atoi(w + 3) ? 1 : 0;
++	}
++	if (!Q_stricmpn(w, "bau_", 4)) // can be bought now
++	{
++		const owga_ausbau_t* a = OWGA_Ausbau(id);
++		return a && !OWGA_Wert(va("a_%s", id)) && (!a->vorher[0] || OWGA_Wert(va("a_%s", a->vorher))) && OWGA_Credits() + OWGA_Wert("kasse") >= a->preis ? 1 : 0;
++	}
++	if (!Q_stricmpn(w, "hat_", 4))
++	{
++		return OWGA_Wert(va("a_%s", id)) ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "rinne"))
++	{
++		return OWGA_Frei() && OWGA_Level() && !owga_r.an && OWGA_Wert("t_rinne") != OWFU_Tag() + 1 ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "schmier"))
++	{
++		return OWGA_Credits() >= OWGA_Wert("r_schmier") ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "haat") || !Q_stricmp(w, "beroya")) // this camp stands higher
++	{
++		const int d = OWGA_Wert("haat") - OWGA_Wert("beroya");
++		return (!Q_stricmp(w, "haat") ? d : -d) >= 15 ? 1 : 0;
++	}
++	if (!Q_stricmpn(w, "rede_", 5)) // who of those with you is being spoken to
++	{
++		return OWGA_Wert("rede") == wer ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "grube"))
++	{
++		return owgb_ent < 0 && !OW_DuellLaeuft() && OWGA_Level() && OWGA_Frei() && OWS_GetWert("gr_tag") != OWFU_Tag() + 1 ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "schuld"))
++	{
++		return OWS_GetWert("dt_schuld") > 0 ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "schuldbar"))
++	{
++		return OWS_GetWert("dt_schuld") > 0 && OWGA_Credits() >= OWS_GetWert("dt_schuld") ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "allein"))
++	{
++		return OWGA_Zahl() < 3 ? 1 : 0;
++	}
++	return 0;
++}
++
++void OWGA_Befehl(const char* w, const char* a, const int npc)
++{
++	const int n = atoi(a), wer = OWGA_Nr(a);
++	static const char* const zahlen[] = { "beute", "kasse", "ruf", "beskar", "cortosis", "haat", "beroya", "lehre" };
++	for (const char* z : zahlen)
++	{
++		if (!Q_stricmp(w, z)) // "clan haat -5"
++		{
++			OWGA_Dazu(z, n, !Q_stricmp(z, "beskar") || !Q_stricmp(z, "cortosis") ? 99 : !Q_stricmp(z, "beute") || !Q_stricmp(z, "kasse") ? 99999 : 100);
++			return;
++		}
++	}
++	if (!Q_stricmp(w, "gruenden"))
++	{
++		if (!OWGA_Wert("da"))
++		{
++			OWGA_Setz("da", 1);
++			OWGA_Setz("haat", 50);
++			OWGA_Setz("beroya", 50);
++			OWGA_Setz("ruf", 25);
++			OWGA_Setz("kasse", 400);
++			OWGA_Setz("zeichen", 1);
++			OWGA_Setz("tag", OWFU_Tag() + 1);
++			owga_buehne_neu = true;
++		}
++	}
++	else if (!Q_stricmp(w, "dazu") && wer > 0)
++	{
++		OWGA_Setz(va("m_%s", a), 1);
++		OWGA_Setz(va("weg_%s", a), 0);
++		OW_Holonetz(va("^3CLAN:^7 %s gehoert jetzt dazu.", owga_mann[wer].name));
++	}
++	else if (!Q_stricmp(w, "weg") && wer > 0)
++	{
++		OWGA_Setz(va("weg_%s", a), OWFU_Tag() + 3);
++	}
++	else if (!Q_stricmp(w, "teilen"))
++	{
++		OWGA_Teilen(n);
++	}
++	else if (!Q_stricmp(w, "viertel")) // "clan viertel 32": quarter 3, 2 = squeeze
++	{
++		const int v = n / 10, art = n % 10;
++		if (v >= 1 && v <= 4 && art <= 2)
++		{
++			OWGA_Setz(va("v%d", v), art);
++			owga_buehne_neu = true;
++			OWGA_Text(OWIM_Satz(va("ga_viertel%d", v), va("%d", art)));
++		}
++	}
++	else if (!Q_stricmp(w, "zeichen"))
++	{
++		OWGA_Setz("zeichen", Q_max(1, Q_min(4, n)));
++		owga_buehne_neu = true;
++	}
++	else if (!Q_stricmp(w, "name"))
++	{
++		OWGA_Setz("name", n);
++	}
++	else if (!Q_stricmp(w, "zieh"))
++	{
++		OWGA_Zieh(a);
++	}
++	else if (!Q_stricmp(w, "nimm"))
++	{
++		OWGA_Nimm(n);
++	}
++	else if (!Q_stricmp(w, "kreis") && wer > 0)
++	{
++		OWGA_KreisLos(wer, OWGA_Ent(wer));
++	}
++	else if (!Q_stricmp(w, "mit") && wer > 0)
++	{
++		OWGA_Setz(va("mit_%s", a), 1);
++		if (gentity_t* e = OWGA_Halle() ? OWGA_Ent(wer) : nullptr)
++		{
++			OW_Holonetz(va("^3CLAN:^7 %s kommt mit und wartet draussen.", owga_mann[wer].name));
++			e->contents = 0;
++			OWRL_Weg(owga[wer].ent);
++			owga[wer].ent = -2;
++		}
++	}
++	else if (!Q_stricmp(w, "heim"))
++	{
++		for (int i = 1; i < GA_N; i++)
++		{
++			if (!wer || wer < 0 || i == wer)
++			{
++				OWGA_Setz(va("mit_%s", owga_mann[i].id), 0);
++				OWGA_MitWeg(i);
++			}
++		}
++	}
++	else if (!Q_stricmp(w, "ruestung"))
++	{
++		OWWB_ClanKleider(Q_max(0, wer));
++	}
++	else if (!Q_stricmp(w, "bau"))
++	{
++		const owga_ausbau_t* b = OWGA_Ausbau(a);
++		if (b && OWGA_Check(va("bau_%s", a)))
++		{
++			const int kasse = OWGA_Wert("kasse"), k = Q_min(kasse, b->preis);
++			OWGA_Setz("kasse", kasse - k);
++			OWGA_CreditsDazu(k - b->preis);
++			OWGA_Setz(va("a_%s", b->key), 1);
++			OWGA_Lager(!Q_stricmpn(a, "helme", 5) || !Q_stricmp(a, "felle") ? 6 : 1, !Q_stricmpn(a, "helme", 5) ? -1 : 5);
++			owga_buehne_neu = true;
++			OWGA_Text(OWIM_Satz("ga_bau", a));
++		}
++	}
++	else if (!Q_stricmp(w, "ware"))
++	{
++		OWGA_Setz("r_ware", n);
++	}
++	else if (!Q_stricmp(w, "rinne"))
++	{
++		OWGA_Setz("r_weg", n);
++		OWGA_RinneLos();
++	}
++	else if (!Q_stricmp(w, "kontrolle"))
++	{
++		OWGA_Kontrolle(n);
++	}
++	else if (!Q_stricmp(w, "grube"))
++	{
++		OWGB_Los();
++	}
++	else if (!Q_stricmp(w, "leihe") && OWS_GetWert("dt_schuld") <= 0)
++	{
++		OWS_PutWert("dt_schuld", n + n / 10);
++		OWS_PutWert("dt_tag", OWFU_Tag() + 1);
++		OWS_PutWert("dt_seit", OWFU_Tag() + 1);
++		OWGA_CreditsDazu(n);
++	}
++	else if (!Q_stricmp(w, "zahlen") && OWGA_Check("schuldbar"))
++	{
++		OWGA_CreditsDazu(-OWS_GetWert("dt_schuld"));
++		OWS_PutWert("dt_schuld", 0);
++	}
++	else if (!Q_stricmp(w, "alarm"))
++	{
++		OWGA_Setz("alarm", 1);
++		if (OWGA_Halle())
++		{
++			owga_melde_um = level.time + 1000;
++		}
++	}
++	else if (!Q_stricmp(w, "waesche")) // the door behind the laundry
++	{
++		gentity_t* t = nullptr;
++		while ((t = G_Find(t, FOFS(targetname), "ow13_waesche")) != nullptr)
++		{
++			GEntity_UseFunc(t, &g_entities[0], &g_entities[0]);
++		}
++	}
++	else if (!Q_stricmp(w, "text"))
++	{
++		OWGA_Text(OWIM_Satz(a));
++	}
++	else if (!Q_stricmp(w, "sag") && npc >= MAX_CLIENTS)
++	{
++		OWSD_Sag(npc, OWIM_Satz(a), level.time, OWSD_Dauer(OWIM_Satz(a)) + 900);
++	}
++}
++
++const char* OWGA_Platzhalter(const char* p, int* l)
++{
++	static char t[900];
++	auto ist = [&](const char* w)
++	{
++		*l = static_cast<int>(strlen(w));
++		return !Q_stricmpn(p, w, *l);
++	};
++	if (!Q_stricmpn(p, "$ga_", 4))
++	{
++		if (ist("$ga_text"))
++		{
++			return owga_text;
++		}
++		if (ist("$ga_clan"))
++		{
++			return OWGA_ClanName();
++		}
++		if (ist("$ga_a1") || ist("$ga_a2") || ist("$ga_a3"))
++		{
++			return OWIM_Feld(owga_karte, (p[5] - '0') * 2 - 1);
++		}
++		if (ist("$ga_beute") || ist("$ga_kasse") || ist("$ga_beskar") || ist("$ga_cortosis") || ist("$ga_ruf"))
++		{
++			char w[16];
++			Q_strncpyz(w, p + 4, Q_min(static_cast<int>(sizeof w), *l - 3));
++			return va("%d", OWGA_Wert(w));
++		}
++		if (ist("$ga_schmier"))
++		{
++			return va("%d", OWGA_Wert("r_schmier"));
++		}
++		if (ist("$ga_schuld") || ist("$ga_preis"))
++		{
++			return va("%d", p[4] == 's' ? OWS_GetWert("dt_schuld") : OWGB_Preis());
++		}
++		if (ist("$ga_gegner"))
++		{
++			const int z = OWIM_Zeile("ga_grube", va("%d", OWGB_Stufe() + 1));
++			return z >= 0 ? OWIM_Feld(z, 1) : "";
++		}
++		if (ist("$ga_stand"))
++		{
++			static const char* const art[3] = { "unbesetzt", "unter Schutz", "zahlt" };
++			static const char* const ort[4] = { "Werkstattviertel", "Neonstrasse", "Hafen", "Schwarzmarkt" };
++			Com_sprintf(t, sizeof t, "%s. Leute: %d. Ruf auf der Strasse: %d von 100.\n\nAlte Lehre: %s (%d).\nCredits: %s (%d).\n\nKasse %d, auf dem Tisch %d, Vorrat %d Beskar und %d Cortosis.\n", OWGA_ClanName(),
++				OWGA_Zahl(), OWGA_Wert("ruf"), OWGA_Laune(OWGA_Wert("haat")), OWGA_Wert("haat"), OWGA_Laune(OWGA_Wert("beroya")), OWGA_Wert("beroya"), OWGA_Wert("kasse"), OWGA_Wert("beute"),
++				OWGA_Wert("beskar"), OWGA_Wert("cortosis"));
++			for (int v = 0; v < 4; v++)
++			{
++				Q_strcat(t, sizeof t, va("%s%s: %s", v ? ", " : "", ort[v], art[Q_max(0, Q_min(2, OWGA_Wert(va("v%d", v + 1))))]));
++			}
++			return t;
++		}
++	}
++	*l = 0;
++	return nullptr;
++}
++
++bool OWGA_Marker(vec3_t pos, char* text, const int size)
++{
++	const gentity_t* pl = &g_entities[0];
++	if (!owga_da_map || !pl->client)
++	{
++		return false;
++	}
++	if (owga_r.an)
++	{
++		if (owga_r.an == 1)
++		{
++			VectorCopy(owga_abholen, pos);
++			Q_strncpyz(text, "Die Rinne: Hol die Ware am Kai", size);
++			return true;
++		}
++		VectorCopy(owga_abgeben, pos);
++		const char* s = owga_r.schatten ? "Sensorschatten, jetzt vorbei" : owga_r.scan >= 1 ? va("Scanner %d %%", static_cast<int>(owga_r.scan)) : va("Bring die Ware heim (%s)", owga_weg[owga_r.weg].name);
++		Q_strncpyz(text, va("Die Rinne: %s", s), size);
++		return true;
++	}
++	if (const owga_tuer_t* t = OWGA_TuerNah(pl))
++	{
++		VectorCopy(t->p, pos);
++		pos[2] += 40;
++		Q_strncpyz(text, t->text, size);
++		return true;
++	}
++	return false;
++}
++
++const char* OWGA_Stand() // a line for "Mein Leben"
++{
++	return OWGA_Wert("da") ? va(" Clan: %s, %d Leute, Ruf %d.", OWGA_ClanName(), OWGA_Zahl(), OWGA_Wert("ruf")) : "";
++}
++
++bool OWGA_Konsole(const char* cmd)
++{
++	if (Q_stricmp(cmd, "ow_clan"))
++	{
++		return false;
++	}
++	char a[2][48] = {};
++	for (int i = 0; i < 2 && i + 1 < gi.argc(); i++)
++	{
++		Q_strncpyz(a[i], gi.argv(i + 1), sizeof a[i]);
++	}
++	if (!Q_stricmp(a[0], "ist"))
++	{
++		gi.Printf("[CLAN] %s = %d\n", a[1], OWGA_Check(a[1]));
++	}
++	else if (a[0][0] && Q_stricmp(a[0], "stand"))
++	{
++		OWGA_Befehl(a[0], a[1], -1);
++	}
++	gi.Printf("[CLAN] da %d Leute %d Haat %d Beroya %d Ruf %d Kasse %d Beute %d Beskar %d Cortosis %d Rinne %d/%d/%d Scan %.0f Kreis %d Ueberfall %d\n", OWGA_Wert("da"), OWGA_Zahl(), OWGA_Wert("haat"),
++		OWGA_Wert("beroya"), OWGA_Wert("ruf"), OWGA_Wert("kasse"), OWGA_Wert("beute"), OWGA_Wert("beskar"), OWGA_Wert("cortosis"), owga_r.an, owga_r.ware, owga_r.weg, owga_r.scan, owga_kreis, owga_ueberfall);
++	for (int i = 0; i < GA_N; i++)
++	{
++		const gentity_t* e = OWGA_Ent(i);
++		gi.Printf("  %-6s da %d Figur %d %s an %.0f %.0f %.0f, prallt ab %d, loescht %d, Anzug %s\n", owga_mann[i].id, OWGA_Da(i), owga[i].ent, owga[i].mit ? "(unterwegs)" : "", e ? e->currentOrigin[0] : 0,
++			e ? e->currentOrigin[1] : 0, e ? e->currentOrigin[2] : 0, OWWB_ClanAbprall(i), OWWB_ClanLoeschen(i), owga[i].kleid);
++	}
++	gi.Printf("%s\n", owga_text);
++	return true;
 +}
 diff --git a/code/game/g_openworld_gedanken.inc b/code/game/g_openworld_gedanken.inc
 new file mode 100644
@@ -41661,6 +43629,170 @@ index 0000000..a2446de
 +	OWGR_Befehl(a, b);
 +	return true;
 +}
+diff --git a/code/game/g_openworld_grube.inc b/code/game/g_openworld_grube.inc
+new file mode 100644
+index 0000000..8eca55b
+--- /dev/null
++++ b/code/game/g_openworld_grube.inc
+@@ -0,0 +1,158 @@
++// v2.74 Level 1313: the pit on the lower level (one fight a day against somebody who does it for a living), the credit office
++// (what you borrow grows every day, and on the fourth somebody asks for it) and the talk of those of the clan who walk with you.
++// Texts: openworld/gang.txt, "ga_grube STUFE | Typen (a/b) | Name | wie er vorgestellt wird | dein Sieg | seine Worte, wenn er gewinnt".
++// Saved: gr_stufe (0 to 4), gr_tag, dt_schuld, dt_tag (last day it grew), dt_seit (day of the loan), dt_holt (last day they came)
++
++namespace
++{
++	constexpr int GR_STUFEN = 5;
++	const vec3_t owgb_mitte = { -500, 0, -355 };
++	int owgb_ent = -1, owgb_zeile = -1, owgb_ende = 0, owgb_holen_um = 0;
++
++	int OWGB_Stufe() { return Q_max(0, Q_min(GR_STUFEN - 1, OWS_GetWert("gr_stufe"))); }
++	int OWGB_Preis() { return 200 + 200 * OWGB_Stufe(); }
++
++	void OWGB_Los()
++	{
++		if (owgb_ent >= 0 || !OWGA_Level() || OW_DuellLaeuft() || OWS_GetWert("gr_tag") == OWFU_Tag() + 1)
++		{
++			return;
++		}
++		owgb_zeile = OWIM_Zeile("ga_grube", va("%d", OWGB_Stufe() + 1));
++		if (owgb_zeile < 0)
++		{
++			return;
++		}
++		gentity_t* pl = &g_entities[0];
++		vec3_t a = { owgb_mitte[0] + 90, owgb_mitte[1], owgb_mitte[2] + 2 }, b = { owgb_mitte[0] - 90, owgb_mitte[1], owgb_mitte[2] + 2 };
++		vec3_t wa = { 0, 180, 0 };
++		gentity_t* e = OWRL_Figur(OWGA_Typen(OWIM_Feld(owgb_zeile, 0)), OWIM_Feld(owgb_zeile, 1), b, 0);
++		if (!e)
++		{
++			return;
++		}
++		TeleportPlayer(pl, a, wa);
++		e->flags |= FL_UNDYING;
++		G_SetWeapon(e, WP_MELEE);
++		if (OW_DuellStartEnt(e->s.number, 240 + 130 * OWGB_Stufe(), 20, false) < 0)
++		{
++			G_FreeEntity(e);
++			return;
++		}
++		ow_duell_phase = 3;
++		OW_DuellKnien();
++		owgb_ent = e->s.number;
++		owgb_ende = 0;
++		OWS_PutWert("gr_tag", OWFU_Tag() + 1);
++		OW_Holonetz(va("^3DIE GRUBE:^7 %s", OWIM_Feld(owgb_zeile, 2)));
++	}
++
++	void OWGB_Frame(gentity_t* pl)
++	{
++		if (owgb_ent < 0)
++		{
++			return;
++		}
++		gentity_t* e = &g_entities[owgb_ent];
++		if (!e->inuse || !e->client)
++		{
++			owgb_ent = -1;
++			return;
++		}
++		if (OW_DuellLaeuft())
++		{
++			return;
++		}
++		if (!owgb_ende)
++		{
++			owgb_ende = level.time + 5000;
++			const bool sieg = OW_BesiegtEnt() == owgb_ent;
++			if (sieg)
++			{
++				const int p = OWGB_Preis();
++				OWGA_CreditsDazu(p);
++				OWS_PutWert("gr_stufe", OWS_GetWert("gr_stufe") + 1);
++				if (OWGA_Wert("da"))
++				{
++					OWGA_Dazu("ruf", 2, 100);
++				}
++				OW_Holonetz(va("^3DIE GRUBE:^7 %s (+%d Credits)", OWIM_Feld(owgb_zeile, 3), p));
++			}
++			else
++			{
++				OW_Holonetz(va("^3DIE GRUBE:^7 %s", OWIM_Feld(owgb_zeile, 4)));
++			}
++			return;
++		}
++		if (level.time < owgb_ende)
++		{
++			return;
++		}
++		if (OW_BesiegtEnt() == owgb_ent)
++		{
++			OW_BesiegtLos();
++		}
++		OWRL_Weg(owgb_ent);
++		owgb_ent = -1;
++		pl->health = pl->client->ps.stats[STAT_HEALTH] = Q_max(pl->health, pl->client->ps.stats[STAT_MAX_HEALTH] / 2);
++	}
++
++	// ---- the credit office
++	void OWGB_SchuldTag()
++	{
++		const int heute = OWFU_Tag() + 1, schuld = OWS_GetWert("dt_schuld"), alt = OWS_GetWert("dt_tag");
++		if (schuld <= 0 || heute <= alt)
++		{
++			return;
++		}
++		int s = schuld;
++		for (int i = 0; i < Q_min(10, heute - alt); i++)
++		{
++			s += s / 12;
++		}
++		OWS_PutWert("dt_schuld", Q_min(6000, s));
++		OWS_PutWert("dt_tag", heute);
++		if (heute - OWS_GetWert("dt_seit") >= 4 && OWS_GetWert("dt_holt") != heute)
++		{
++			OWS_PutWert("dt_holt", heute);
++			owgb_holen_um = level.time + Q_irand(25000, 50000);
++		}
++	}
++
++	void OWGB_Eintreiber(const gentity_t* pl)
++	{
++		if (!owgb_holen_um || level.time < owgb_holen_um)
++		{
++			return;
++		}
++		if (OWS_GetWert("dt_schuld") <= 0)
++		{
++			owgb_holen_um = 0;
++			return;
++		}
++		if (owga_r.an || !OWGA_Frei() || !OWFU_Ruhig(pl) || OW_DialogOffen())
++		{
++			owgb_holen_um = level.time + 8000;
++			return;
++		}
++		owgb_holen_um = 0;
++		if (OWRL_Angriff(OWGA_Typen(OWIM_Satz("ga_eintreiber")), 3))
++		{
++			owrl_feinde = 0;
++			OW_Holonetz(va("^3SCHULDEN:^7 \"%d Credits. Der Schalter hat auch abends offen. Wir sind der Schalter.\"", OWS_GetWert("dt_schuld")));
++		}
++	}
++}
++
++const char* OWGA_DialogName(const int ent) // somebody of the clan who walks with you
++{
++	for (int i = 1; i < GA_N; i++)
++	{
++		if (owga[i].mit && owga[i].ent == ent)
++		{
++			OWS_PutWert("ga_rede", i);
++			return "clan_mit";
++		}
++	}
++	return nullptr;
++}
 diff --git a/code/game/g_openworld_holo.inc b/code/game/g_openworld_holo.inc
 new file mode 100644
 index 0000000..59cb4d6
@@ -43502,7 +45634,7 @@ index 0000000..b2982de
 +}
 diff --git a/code/game/g_openworld_imperium.inc b/code/game/g_openworld_imperium.inc
 new file mode 100644
-index 0000000..e1dd049
+index 0000000..aea6d8e
 --- /dev/null
 +++ b/code/game/g_openworld_imperium.inc
 @@ -0,0 +1,1668 @@
@@ -43584,7 +45716,7 @@ index 0000000..e1dd049
 +		}
 +		owim_da = true;
 +		std::string alles;
-+		for (const char* datei : { "openworld/imperium.txt", "openworld/rebellen.txt", "openworld/separatisten.txt", "openworld/zweige.txt" }) // v2.71 rb_ and fw_, v2.72 ku_: the same kind of lines
++		for (const char* datei : { "openworld/imperium.txt", "openworld/rebellen.txt", "openworld/separatisten.txt", "openworld/zweige.txt", "openworld/gang.txt" }) // v2.71 rb_ and fw_, v2.72 ku_: the same kind of lines
 +		{
 +			char* buf = nullptr;
 +			const int len = gi.FS_ReadFile(datei, reinterpret_cast<void**>(&buf));
@@ -46157,10 +48289,10 @@ index 0000000..267d302
 +}
 diff --git a/code/game/g_openworld_kostuem.inc b/code/game/g_openworld_kostuem.inc
 new file mode 100644
-index 0000000..d1caa10
+index 0000000..cbba794
 --- /dev/null
 +++ b/code/game/g_openworld_kostuem.inc
-@@ -0,0 +1,476 @@
+@@ -0,0 +1,504 @@
 +// ======================================================================
 +// v2.69 KOSTUEM (Joel, 24.12. 00:07: uniforms as an item for a slot of their own in the character window, for every figure).
 +// Included by g_openworld_werkbank.inc inside its namespace. Data: openworld/werkbank.txt
@@ -46180,7 +48312,7 @@ index 0000000..d1caa10
 +	char wer[32], modell[48], skin[48], bild[MAX_QPATH];
 +	unsigned char rgba[4];
 +};
-+owwb_kost_t owwb_kost[40];
++owwb_kost_t owwb_kost[64];
 +int owwb_nk = 0;
 +bool owwb_kost_gesucht = false;
 +struct owwb_basis_t
@@ -46321,10 +48453,38 @@ index 0000000..d1caa10
 +		return;
 +	}
 +	owwb_kost_gesucht = true;
-+	int platz[40];
++	int platz[64];
 +	for (int& i : platz)
 +	{
 +		i = 99;
++	}
++	for (int i = 0; i < owwb_nk; i++) // v2.74: "modell:skin" instead of the name of a figure
++	{
++		owwb_kost_t& k = owwb_kost[i];
++		char t[96];
++		Q_strncpyz(t, k.npc, sizeof t);
++		int n = 0;
++		for (char* q = t; q && !k.da; n++)
++		{
++			char* e = strchr(q, '|');
++			if (e)
++			{
++				*e++ = 0;
++			}
++			if (char* d = strchr(q, ':'))
++			{
++				*d++ = 0;
++				if (OWWB_DateiDa(va("models/players/%s/model.glm", q)) && OWWB_HautDa(q, d))
++				{
++					platz[i] = n;
++					k.da = true;
++					Q_strncpyz(k.modell, q, sizeof k.modell);
++					Q_strncpyz(k.skin, d, sizeof k.skin);
++					k.rgba[0] = k.rgba[1] = k.rgba[2] = k.rgba[3] = 255;
++				}
++			}
++			q = e;
++		}
 +	}
 +	const char* p = NPCParms;
 +	COM_BeginParseSession();
@@ -57747,7 +59907,7 @@ index 0000000..15ab787
 +}
 diff --git a/code/game/g_openworld_outfit.inc b/code/game/g_openworld_outfit.inc
 new file mode 100644
-index 0000000..f93cf43
+index 0000000..7520594
 --- /dev/null
 +++ b/code/game/g_openworld_outfit.inc
 @@ -0,0 +1,186 @@
@@ -57765,7 +59925,7 @@ index 0000000..f93cf43
 +	char modell[48], skin[48], npc[32], bild[MAX_QPATH];
 +	signed char da; // 0 not asked yet
 +};
-+owwb_outfit_t owwb_outfit[112];
++owwb_outfit_t owwb_outfit[190];
 +int owwb_nout = 0;
 +
 +void OWWB_OutfitZeile(const char* wer, const char* name, const char* koerper, const char* text)
@@ -60198,10 +62358,10 @@ index 0000000..b6f7a4b
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..3702e37
+index 0000000..7104fca
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,8635 @@
+@@ -0,0 +1,8642 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -60249,6 +62409,8 @@ index 0000000..3702e37
 +const char* OWFR_Platzhalter(const char* p, int* l); // v2.70
 +const char* OWRE_Platzhalter(const char* p, int* l); // v2.71 g_openworld_rebellen.inc
 +bool OWRE_Marker(vec3_t pos, char* text, int size);
++const char* OWGA_Platzhalter(const char* p, int* l); // v2.74 g_openworld_gang.inc
++bool OWGA_Marker(vec3_t pos, char* text, int size);
 +const char* OWKU_Platzhalter(const char* p, int* l); // v2.72 g_openworld_separatisten.inc
 +const char* OWZW_Platzhalter(const char* p, int* l); // v2.73 g_openworld_zweige.inc
 +bool OWZW_Marker(vec3_t pos, char* text, int size);
@@ -60761,7 +62923,7 @@ index 0000000..3702e37
 +			{ "the_citadel", "Kamino: Citadel (Training) [Sternkarte 5: Klonkriege]" },
 +			{ "ffa_bespin_city", "Bespin: Cloud City Stadt [Sternkarte 1: Kernwelten]" },
 +			{ "FFA_New_bespin", "Bespin: Cloud City Plattform [Sternkarte 1: Kernwelten]" },
-+			{ "CoruscantStreets", "Coruscant: Strassen [Sternkarte 1: Kernwelten]" },
++			{ "CoruscantStreets", "Coruscant: Strassen [Sternkarte 1: Kernwelten]" }, { "ow_1313", "Coruscant: Level 1313" }, { "ow_hideout", "Coruscant: Hideout des Clans" },
 +			{ "dex_club", "Coruscant: Dex' Diner [Sternkarte 1: Kernwelten]" },
 +			{ "EpIIIPalpatineRooftopFinalMap2", "Coruscant: Kanzler Buero [Sternkarte 1: Kernwelten]" },
 +			{ "jedhacity", "Jedha: Heilige Stadt [Sternkarte 3: Unterwelt]" },
@@ -61663,7 +63825,7 @@ index 0000000..3702e37
 +	};
 +	const owe_karte_t owe_karten[] = {
 +		{ "ffa_ns_streets", K_STADT, 7 }, { "ffa_ns_hideout", K_STADT | K_VERSTECK, 7 }, { "spice", K_STADT, 7 },
-+		{ "2010_16", K_STADT | K_VERSTECK, 7 }, { "2010_16a", K_STADT | K_VERSTECK, 7 }, { "CoruscantStreets", K_STADT, 7 },
++		{ "2010_16", K_STADT | K_VERSTECK, 7 }, { "2010_16a", K_STADT | K_VERSTECK, 7 }, { "CoruscantStreets", K_STADT, 7 }, { "ow_1313", K_STADT | K_VERSTECK, 7 },
 +		{ "dex_club", K_STADT, 7 }, { "bridgestreet_tcl", K_STADT, 7 }, { "cwtp", K_STADT | K_VERSTECK, 7 },
 +		{ "alzoc3", K_STADT, 7 }, { "tatooine_rpg", K_STADT, 7 }, { "duel_mos_espa", K_STADT, 7 },
 +		{ "mos_eisley_trap_v1", K_STADT, 7 }, { "SJC_JKG_PREVIEW", K_STADT, 7 },
@@ -61801,7 +63963,7 @@ index 0000000..3702e37
 +		{
 +			return types;
 +		}
-+		static const char* const cor[] = { "CoruscantStreets", "dex_club", "corheights2", "spice", "bacrana", "2010_16", "2010_16a",
++		static const char* const cor[] = { "CoruscantStreets", "ow_1313", "dex_club", "corheights2", "spice", "bacrana", "2010_16", "2010_16a",
 +			"EpIIIPalpatineRooftopFinalMap2", "md_ch_palp", "duel_office", "duel_senate", "duel_coruscantcity",
 +			"duel_coruscantlp", "duel_jeditemple", "duel_jt_garden", "duel_jt_outside", "duel_jt_training", "duel_jt_tfu" };
 +		for (const char* m : cor)
@@ -65799,6 +67961,11 @@ index 0000000..3702e37
 +				rep = r29;
 +				skip = l;
 +			}
++			else if (const char* r30 = OWGA_Platzhalter(p, &l)) // v2.74
++			{
++				rep = r30;
++				skip = l;
++			}
 +			else if (const char* r28 = OWKU_Platzhalter(p, &l)) // v2.72
 +			{
 +				rep = r28;
@@ -66149,7 +68316,7 @@ index 0000000..3702e37
 +		extern bool OWL_Marker(vec3_t pos, char* text, int size);
 +		vec3_t lp;
 +		char lt[192];
-+		if (OWFR_Marker(lp, lt, sizeof lt) || OWRE_Marker(lp, lt, sizeof lt) || OWZW_Marker(lp, lt, sizeof lt) || OWL_Marker(lp, lt, sizeof lt) || OWIM_Marker(lp, lt, sizeof lt) || OWRL_Marker(lp, lt, sizeof lt) || OWDI_Marker(lp, lt, sizeof lt))
++		if (OWFR_Marker(lp, lt, sizeof lt) || OWRE_Marker(lp, lt, sizeof lt) || OWZW_Marker(lp, lt, sizeof lt) || OWL_Marker(lp, lt, sizeof lt) || OWIM_Marker(lp, lt, sizeof lt) || OWRL_Marker(lp, lt, sizeof lt) || OWGA_Marker(lp, lt, sizeof lt) || OWDI_Marker(lp, lt, sizeof lt))
 +		{
 +			VectorCopy(lp, owq_mk_pos);
 +			Q_strncpyz(owq_mk_text, lt, sizeof owq_mk_text);
@@ -73912,10 +76079,10 @@ index 0000000..47608c2
 +}
 diff --git a/code/game/g_openworld_rollen.inc b/code/game/g_openworld_rollen.inc
 new file mode 100644
-index 0000000..4bdfd4d
+index 0000000..f4527dd
 --- /dev/null
 +++ b/code/game/g_openworld_rollen.inc
-@@ -0,0 +1,2103 @@
+@@ -0,0 +1,2105 @@
 +// ======================================================================
 +// v2.64 (Joel 22.12.2026: "Alle muessen ihr eigenes leben fuehren"): LEBEN JE ROLLE. Included at the end of g_openworld.cpp.
 +//
@@ -73938,6 +76105,7 @@ index 0000000..4bdfd4d
 +void OWIM_EchoZeigen(const char* typen, const vec3_t ort);
 +extern void OW_RunCommandString(const char* cmds, int npc);
 +const char* OWKU_Stand(); // v2.72 g_openworld_separatisten.inc
++const char* OWGA_Stand(); // v2.74 g_openworld_gang.inc
 +const char* OWKU_TruppDialog(int k);
 +bool OWKU_SitzWeicht();
 +const char* OWZW_Stand(); // v2.73 g_openworld_zweige.inc
@@ -75395,6 +77563,7 @@ index 0000000..4bdfd4d
 +				OWRL_Faeden()));
 +			break;
 +		}
++		Q_strcat(t, sizeof t, OWGA_Stand()); // v2.74
 +		return t;
 +	}
 +
@@ -76018,6 +78187,138 @@ index 0000000..4bdfd4d
 +	gi.Printf("[Leben] %d Taten, %d Saetze, %d Akten geladen. Rolle: %s, Rang %d, Punkte %d, Tag %d\n%s\n", owrl_tats, owrl_saetze, owrl_akten,
 +		owrl_wort[OWRL_Rolle()], OWRL_Rang(), OWRL_Wert("pkt"), OWRL_Heute(), OWRL_Tagesplan());
 +	return true;
++}
+diff --git a/code/game/g_openworld_ruestung.inc b/code/game/g_openworld_ruestung.inc
+new file mode 100644
+index 0000000..3d433d1
+--- /dev/null
++++ b/code/game/g_openworld_ruestung.inc
+@@ -0,0 +1,126 @@
++// ======================================================================
++// v2.74 RUESTKAMMER (Joel 24.12.2026: armour in slots and parts, for him and for everybody of the clan).
++// Included by g_openworld_werkbank.inc inside its namespace. Page 4 of the workbench: armour (how it looks), helmet, chest, arms.
++//   teil mhelm|mbrust|marme KEY | Name | abprall 8 loeschen 15 schutz 2 beskar 2 cortosis 1 credits 300 | Satz    (werkbank.txt)
++//     abprall = percent of bolts and blades that glance off, loeschen = percent of blade hits that make the blade go out
++//     beskar, cortosis, credits = what the smith takes for it. No price = everybody has it
++//   outfit vekka+orsk KEY | Name | modell:skin, NPC | Satz                the whole suit of a member of the clan
++// A part is forged for one person: there is one body it fits.
++// Saved numbers: rk_WER_h|b|a (what is worn, hash of the key), rk_WER_h_KEY (forged), rk_WER_k (suit). WER = du or OWGA_Id.
++// More slots (jet pack, flame thrower, hook) go into owwb_rslot and OWWB_SlotArt.
++// ======================================================================
++
++int owwb_mando = 0; // whose armour is on the page, 0 = the player
++
++bool OWWB_IstRuest(const int art)
++{
++	return art >= WB_MHELM && art <= WB_MARME;
++}
++
++int OWWB_RuestHash(const char* key)
++{
++	return key[0] ? static_cast<int>(OWWB_Hash(key) & 0x3fffffff) : 0;
++}
++
++const char* OWWB_RuestWort(const int wer, const int art)
++{
++	static const char* const kurz[3] = { "h", "b", "a" };
++	return va("rk_%s_%s", OWGA_Id(wer), art == WB_MKLEID ? "k" : kurz[art - WB_MHELM]);
++}
++
++int OWWB_RuestTeil(const int wer, const int art) // index in owwb_teil, -1 = plain steel
++{
++	const int h = OWS_GetWert(OWWB_RuestWort(wer, art));
++	for (int i = 0; h && i < owwb_nt; i++)
++	{
++		if (owwb_teil[i].art == art && OWWB_RuestHash(owwb_teil[i].key) == h)
++		{
++			return i;
++		}
++	}
++	return -1;
++}
++
++const char* OWWB_RuestGebaut(const int wer, const int art, const char* key)
++{
++	return va("%s_%s", OWWB_RuestWort(wer, art), key);
++}
++
++bool OWWB_RuestDa(const int wer, const int t) // forged for him, or needs no forging
++{
++	const owwb_teil_t& e = owwb_teil[t];
++	return (!e.preis[0] && !e.preis[1] && !e.preis[2]) || OWS_GetWert(OWWB_RuestGebaut(wer, e.art, e.key));
++}
++
++const char* OWWB_RuestPreis(const int t)
++{
++	const owwb_teil_t& e = owwb_teil[t];
++	static char s[160];
++	Com_sprintf(s, sizeof s, "Schmieden:%s%s %d Credits. Im Vorrat: %d Beskar, %d Cortosis.", e.preis[0] ? va(" %d Beskar,", e.preis[0]) : "",
++		e.preis[1] ? va(" %d Cortosis,", e.preis[1]) : "", e.preis[2], OWS_GetWert("ga_beskar"), OWS_GetWert("ga_cortosis"));
++	return s;
++}
++
++// ---- the suits of the clan: lines "outfit WER ...", WER = OWGA_Id
++bool OWWB_SuitPasst(owwb_outfit_t& o, const int wer)
++{
++	const char* id = OWGA_Id(wer);
++	const size_t l = strlen(id);
++	for (const char* p = o.wer; p; p = strchr(p, '+') ? strchr(p, '+') + 1 : nullptr)
++	{
++		if ((!Q_stricmpn(p, id, static_cast<int>(l)) && (!p[l] || p[l] == '+')) || (wer > 0 && !Q_stricmp(p, "clan")))
++		{
++			return OWWB_OutfitDa(o);
++		}
++	}
++	return false;
++}
++
++owwb_outfit_t* OWWB_Suit(const int wer, const char* key) // key "" = the one he wears: the saved one, else the first that is installed
++{
++	OWWB_Lies();
++	const int h = key[0] ? 0 : OWS_GetWert(OWWB_RuestWort(wer, WB_MKLEID));
++	owwb_outfit_t* erster = nullptr;
++	for (int i = 0; i < owwb_nout; i++)
++	{
++		owwb_outfit_t& o = owwb_outfit[i];
++		if ((key[0] && Q_stricmp(o.key, key)) || !OWWB_SuitPasst(o, wer))
++		{
++			continue;
++		}
++		if (key[0] || (h && OWWB_RuestHash(o.key) == h))
++		{
++			return &o;
++		}
++		erster = erster ? erster : &o;
++	}
++	return key[0] ? nullptr : erster;
++}
++
++// what all his parts give together, percent
++int OWWB_RuestSumme(const int wer, const int k)
++{
++	int n = 0;
++	for (int a = WB_MHELM; a <= WB_MARME; a++)
++	{
++		const int t = OWWB_RuestTeil(wer, a);
++		n += t >= 0 ? owwb_teil[t].b[k] : 0;
++	}
++	return n;
++}
++
++void OWWB_RuestJetzt(const int art, char* out, const int size)
++{
++	if (art == WB_MKLEID)
++	{
++		const owwb_outfit_t* o = OWWB_Suit(owwb_mando, "");
++		Q_strncpyz(out, o ? o->key : "", size);
++		return;
++	}
++	int t = OWWB_RuestTeil(owwb_mando, art);
++	for (int i = 0; t < 0 && i < owwb_nt; i++) // plain steel, the first line of the slot
++	{
++		t = owwb_teil[i].art == art ? i : t;
++	}
++	Q_strncpyz(out, t >= 0 ? owwb_teil[t].key : "", size);
 +}
 diff --git a/code/game/g_openworld_sabacc.inc b/code/game/g_openworld_sabacc.inc
 new file mode 100644
@@ -85569,7 +87870,7 @@ index 0000000..cd8d640
 +}
 diff --git a/code/game/g_openworld_sternkarte.inc b/code/game/g_openworld_sternkarte.inc
 new file mode 100644
-index 0000000..5b6f086
+index 0000000..517d42c
 --- /dev/null
 +++ b/code/game/g_openworld_sternkarte.inc
 @@ -0,0 +1,203 @@
@@ -85588,7 +87889,7 @@ index 0000000..5b6f086
 +static const char* const owsk_planeten[] = { "coruscant", "byss", "corellia", "garnison", "onderon", "jedha", "naboo", "taris", "malachor", "dantooine", "mygeeto", "yavin", "korriban", "mandalore", "narshaddaa", "geonosis", "tatooine", "mustafar", "nur", "utapau", "scarif", "kamino", "hoth", "bespin", "ilum", "rand", "flotte", "todesstern", "schlund", "ossus" };
 +static const char* const owsk_karten[][2] = {
 +	{ "spice", "coruscant" }, { "bacrana", "coruscant" }, { "2010_16", "coruscant" }, { "2010_16a", "coruscant" },
-+	{ "CoruscantStreets", "coruscant" }, { "dex_club", "coruscant" }, { "EpIIIPalpatineRooftopFinalMap2", "coruscant" }, { "md_ch_palp", "coruscant" },
++	{ "CoruscantStreets", "coruscant" }, { "ow_1313", "coruscant" }, { "ow_hideout", "coruscant" }, { "dex_club", "coruscant" }, { "EpIIIPalpatineRooftopFinalMap2", "coruscant" }, { "md_ch_palp", "coruscant" },
 +	{ "duel_jeditemple", "coruscant" }, { "duel_jt_garden", "coruscant" }, { "duel_jt_outside", "coruscant" }, { "duel_jt_training", "coruscant" },
 +	{ "duel_jt_tfu", "coruscant" }, { "duel_coruscantlp", "coruscant" }, { "duel_office", "coruscant" }, { "duel_senate", "coruscant" },
 +	{ "duel_coruscantcity", "coruscant" }, { "impfact", "coruscant" }, { "byss_outpost", "byss" }, { "bridgestreet_tcl", "corellia" },
@@ -89995,7 +92296,7 @@ index 0000000..e5e599c
 +}
 diff --git a/code/game/g_openworld_wachen.inc b/code/game/g_openworld_wachen.inc
 new file mode 100644
-index 0000000..a0c2d18
+index 0000000..c9a4d5e
 --- /dev/null
 +++ b/code/game/g_openworld_wachen.inc
 @@ -0,0 +1,715 @@
@@ -90154,7 +92455,7 @@ index 0000000..a0c2d18
 +
 +	bool OWWA_Coruscant()
 +	{
-+		static const char* const cor[] = { "CoruscantStreets", "dex_club", "corheights2", "spice", "bacrana", "2010_16", "2010_16a", "md_ch_palp" };
++		static const char* const cor[] = { "CoruscantStreets", "ow_1313", "dex_club", "corheights2", "spice", "bacrana", "2010_16", "2010_16a", "md_ch_palp" };
 +		for (const char* m : cor)
 +		{
 +			if (!Q_stricmp(level.mapname, m))
@@ -93734,10 +96035,10 @@ index 0000000..4eee145
 +}
 diff --git a/code/game/g_openworld_werkbank.inc b/code/game/g_openworld_werkbank.inc
 new file mode 100644
-index 0000000..b4cc001
+index 0000000..ca8d689
 --- /dev/null
 +++ b/code/game/g_openworld_werkbank.inc
-@@ -0,0 +1,3208 @@
+@@ -0,0 +1,3439 @@
 +// ======================================================================
 +// v2.67 KLINGE UND ERBE, part 1: the workbench, the crate and the character window (Joel's model: SWTOR).
 +// Included by g_openworld_dialog.cpp behind the HUD. Data: openworld/werkbank.txt
@@ -93745,6 +96046,7 @@ index 0000000..b4cc001
 +// - Every weapon and the clothes have four slots. A hilt is changed as a whole, its crystal, sound and lens move on with the player.
 +// - Page 0 lightsaber (hilt, crystal, sound, lens), page 1 blaster (weapon, gas = colour of the bolt, barrel, sight),
 +//   page 2 character (torso, legs = parts of his own model, belt, relic).
++// v2.74: page 4, the armour of the clan (g_openworld_ruestung.inc).
 +// - "blaupausen": hilts of the lost legends can only be built. Everything else is loot, a gift or a find.
 +// v2.69: page 2 has a fifth slot, the costume (g_openworld_kostuem.inc).
 +// Saved numbers: wb_ART_KEY (1 = in the crate, 2 = in use), wb_b_KEY (blueprint), wb_x_KEY (this sword of a known figure is taken).
@@ -93783,12 +96085,22 @@ index 0000000..b4cc001
 +void G_KoerperTauschen(gentity_t* ent, const char* modell, const char* skin, const char* npc); // g_client.cpp
 +void OWBG_Schau(int wer, const char* key); // g_openworld_begleiter.inc
 +void OWMU_Datei(const char* ort, const char* liste); // g_openworld_musik.inc
++const char* OWGA_Id(int wer); // v2.74 g_openworld_gang.inc: 0 = the player ("du"), then the clan
++const char* OWGA_Name(int wer);
++const char* OWGA_KurzName(int wer);
++const char* OWGA_Steckbrief(int wer);
++int OWGA_Anzahl();
++bool OWGA_Da(int wer);
++gentity_t* OWGA_Figur(int wer);
++void OWGA_Schau(int wer, const char* key);
++void OWGA_Geschmiedet(int wer, bool cortosis);
 +void OWTR_Gross(const char* titel, const char* text, const char* neu); // g_openworld_triumph.inc
 +
 +enum owwb_art_t { WB_GRIFF, WB_KYBER, WB_KLANG, WB_LINSE, WB_WAFFE, WB_GAS, WB_LAUF, WB_VISIER, WB_OBEN, WB_BEINE, WB_GUERTEL, WB_RELIKT,
 +	WB_CWAFFE, WB_CPLATTEN, WB_CMODUL, WB_CANDENKEN, // v2.68: these four belong to the crew
-+	WB_KOSTUEM, WB_CKLEID, WB_ARTEN }; // v2.70b: the clothes of the crew
-+enum owwb_bonus_t { WBB_SCHADEN, WBB_SCHUSS, WBB_SCHUTZ, WBB_BLOCKEN, WBB_MACHT, WBB_HEILUNG, WBB_BEUTE, WBB_LEBEN, WBB_TEMPO, WBB_ANZAHL };
++	WB_KOSTUEM, WB_CKLEID,
++	WB_MHELM, WB_MBRUST, WB_MARME, WB_MKLEID, WB_ARTEN }; // v2.74: armour of the clan // v2.70b: the clothes of the crew
++enum owwb_bonus_t { WBB_SCHADEN, WBB_SCHUSS, WBB_SCHUTZ, WBB_BLOCKEN, WBB_MACHT, WBB_HEILUNG, WBB_BEUTE, WBB_LEBEN, WBB_TEMPO, WBB_ABPRALL, WBB_LOESCHEN, WBB_ANZAHL };
 +
 +extern char SaberParms[];
 +extern vmCvar_t cg_com_kotor;
@@ -93797,23 +96109,24 @@ index 0000000..b4cc001
 +namespace
 +{
 +	constexpr int OWWB_TEILE = 220, OWWB_GRIFFE = 128, OWWB_OPT = 128, OWWB_ECHOS = 64, OWWB_KACHELN = 4, OWWB_TOENE = 120;
-+	const char* owwb_kurz[WB_ARTEN] = { "g", "y", "k", "l", "w", "s", "r", "v", "t", "u", "e", "x", "c", "p", "m", "n", "o", "q" };
-+	const char* owwb_wort[WB_ARTEN] = { "griff", "kyber", "klang", "linse", "waffe", "gas", "lauf", "visier", "oben", "beine", "guertel", "relikt", "cwaffe", "platten", "modul", "andenken", "kostuem", "ckleid" };
-+	const char* owwb_titel[WB_ARTEN] = { "Griff", "Kyberkristall", "Klang", "Linse", "Waffe", "Gaskammer", "Lauf", "Visier", "Oberkoerper", "Beine", "Guertel", "Relikt", "Waffe", "Platten", "Modul", "Andenken", "Kostuem", "Kleidung" };
++	const char* owwb_kurz[WB_ARTEN] = { "g", "y", "k", "l", "w", "s", "r", "v", "t", "u", "e", "x", "c", "p", "m", "n", "o", "q", "mh", "mb", "ma", "mk" };
++	const char* owwb_wort[WB_ARTEN] = { "griff", "kyber", "klang", "linse", "waffe", "gas", "lauf", "visier", "oben", "beine", "guertel", "relikt", "cwaffe", "platten", "modul", "andenken", "kostuem", "ckleid", "mhelm", "mbrust", "marme", "mkleid" };
++	const char* owwb_titel[WB_ARTEN] = { "Griff", "Kyberkristall", "Klang", "Linse", "Waffe", "Gaskammer", "Lauf", "Visier", "Oberkoerper", "Beine", "Guertel", "Relikt", "Waffe", "Platten", "Modul", "Andenken", "Kostuem", "Kleidung", "Helm", "Brustplatte", "Armschienen", "Ruestung" };
 +	const char* owwb_kiste[WB_ARTEN] = { "GRIFFE IN DEINER KISTE", "KRISTALLE IN DEINER KISTE", "ALLE SCHWERTKLAENGE", "LINSEN IN DEINER KISTE",
 +		"WAFFEN BEI DIR", "GASPATRONEN IN DEINER KISTE", "LAEUFE IN DEINER KISTE", "VISIERE IN DEINER KISTE",
 +		"GEFUNDENE KLEIDUNG", "GEFUNDENE KLEIDUNG", "GUERTEL IN DEINER KISTE", "RELIKTE IN DEINER KISTE",
-+		"WAFFEN FUER DIE CREW", "PLATTEN FUER DIE CREW", "MODULE FUER DIE CREW", "ANDENKEN FUER DIE CREW", "KOSTUEME UND UNIFORMEN", "KLEIDUNG UND RUESTUNGEN" };
-+	const char* owwb_art_wirkt[WB_ARTEN] = { "sichtbar", "Klingenfarbe", "hoerbar", "nur Wert", "", "Schussfarbe", "nur Wert", "nur Wert", "sichtbar", "sichtbar", "nur Wert", "nur Wert", "sichtbar", "nur Wert", "nur Wert", "nur Wert", "Aussehen, Tarnung", "sichtbar" };
-+	const char* owwb_bild[WB_ARTEN] = { "", "wb_kristall", "wb_klang", "wb_linse", "", "wb_gas", "wb_lauf", "wb_visier", "", "", "wb_guertel", "wb_relikt", "", "wb_platten", "wb_modul", "wb_andenken", "", "" };
-+	const char* owwb_bonus_wort[WBB_ANZAHL] = { "schaden", "schuss", "schutz", "blocken", "macht", "heilung", "beute", "leben", "tempo" };
-+	const char* owwb_bonus_text[WBB_ANZAHL] = { "Schwert +%d %%", "Blaster +%d %%", "Schutz +%d %%", "Blocken +%d %%", "Macht erholt sich +%d %%", "Heilt ausser Kampf (%d)", "Fundglueck +%d %%", "Leben +%d %%", "Tempo +%d %%" };
++		"WAFFEN FUER DIE CREW", "PLATTEN FUER DIE CREW", "MODULE FUER DIE CREW", "ANDENKEN FUER DIE CREW", "KOSTUEME UND UNIFORMEN", "KLEIDUNG UND RUESTUNGEN", "HELME AUS DER SCHMIEDE", "PLATTEN AUS DER SCHMIEDE", "SCHIENEN AUS DER SCHMIEDE", "RUESTUNGEN DES CLANS" };
++	const char* owwb_art_wirkt[WB_ARTEN] = { "sichtbar", "Klingenfarbe", "hoerbar", "nur Wert", "", "Schussfarbe", "nur Wert", "nur Wert", "sichtbar", "sichtbar", "nur Wert", "nur Wert", "sichtbar", "nur Wert", "nur Wert", "nur Wert", "Aussehen, Tarnung", "sichtbar", "wirkt im Kampf", "wirkt im Kampf", "wirkt im Kampf", "sichtbar" };
++	const char* owwb_bild[WB_ARTEN] = { "", "wb_kristall", "wb_klang", "wb_linse", "", "wb_gas", "wb_lauf", "wb_visier", "", "", "wb_guertel", "wb_relikt", "", "wb_platten", "wb_modul", "wb_andenken", "", "", "wb_platten", "wb_platten", "wb_platten", "" };
++	const char* owwb_bonus_wort[WBB_ANZAHL] = { "schaden", "schuss", "schutz", "blocken", "macht", "heilung", "beute", "leben", "tempo", "abprall", "loeschen" };
++	const char* owwb_bonus_text[WBB_ANZAHL] = { "Schwert +%d %%", "Blaster +%d %%", "Schutz +%d %%", "Blocken +%d %%", "Macht erholt sich +%d %%", "Heilt ausser Kampf (%d)", "Fundglueck +%d %%", "Leben +%d %%", "Tempo +%d %%", "Laesst %d %% abprallen", "Loescht Klingen, %d %%" };
 +
 +	struct owwb_teil_t
 +	{
 +		signed char art;
 +		char key[32], name[48], text[180];
 +		signed char b[WBB_ANZAHL];
++		short preis[3]; // v2.74 beskar, cortosis, credits
 +	};
 +	struct owwb_griff_t // what the .sab file says, read once per hilt
 +	{
@@ -93890,16 +96203,25 @@ index 0000000..b4cc001
 +
 +	int OWWB_Slots(const int seite) // v2.69: the character has five
 +	{
-+		return seite >= 2 ? 5 : 4; // v2.70b: the crew too
++		return seite == 2 || seite == 3 ? 5 : 4; // v2.70b: the crew too
 +	}
 +
++	extern int owwb_mando;
 +	int OWWB_SlotArt(const int seite, const int i)
 +	{
++		if (seite == 4) // v2.74: his own suit is the costume, so it is one and the same thing on both pages
++		{
++			return i ? WB_MHELM + i - 1 : owwb_mando ? WB_MKLEID : WB_KOSTUEM;
++		}
 +		return i == 4 ? seite == 3 ? WB_CKLEID : WB_KOSTUEM : seite * 4 + i;
 +	}
 +
 +	int OWWB_SlotNr()
 +	{
++		if (owwb_slot >= WB_MHELM || owwb_seite == 4)
++		{
++			return owwb_slot >= WB_MHELM && owwb_slot <= WB_MARME ? owwb_slot - WB_MHELM + 1 : 0;
++		}
 +		return owwb_slot >= WB_KOSTUEM ? 4 : owwb_slot % 4;
 +	}
 +
@@ -94028,6 +96350,11 @@ index 0000000..b4cc001
 +				{
 +					e.b[k] = static_cast<signed char>(wert);
 +				}
++			}
++			for (int k = 0; k < 3; k++)
++			{
++				static const char* const wort[3] = { "beskar", "cortosis", "credits" };
++				e.preis[k] = !Q_stricmp(w, wort[k]) ? static_cast<short>(wert) : e.preis[k];
 +			}
 +			p += len;
 +		}
@@ -94363,6 +96690,7 @@ index 0000000..b4cc001
 +
 +#include "g_openworld_kostuem.inc"
 +#include "g_openworld_outfit.inc" // v2.70b clothes of the crew
++#include "g_openworld_ruestung.inc" // v2.74 armour of the clan
 +
 +	bool OWWB_EigenerHeld() // v2.68: the cvars of the own hero stay behind when he plays Vader, so his body is asked too
 +	{
@@ -94418,6 +96746,12 @@ index 0000000..b4cc001
 +		case WB_CANDENKEN:
 +			OWWB_CrewHat(owwb_wer, art, out, size);
 +			break;
++		case WB_MHELM:
++		case WB_MBRUST:
++		case WB_MARME:
++		case WB_MKLEID:
++			OWWB_RuestJetzt(art, out, size);
++			break;
 +		case WB_CKLEID:
 +			Q_strncpyz(out, OWWB_Outfit(owwb_wer) ? OWWB_Outfit(owwb_wer)->key : "", size);
 +			break;
@@ -94448,9 +96782,9 @@ index 0000000..b4cc001
 +		art = OWWB_Quelle(art, owwb_wer);
 +		const int t = OWWB_Teil(art, key);
 +		out[0] = 0;
-+		if (art == WB_CKLEID)
++		if (art == WB_CKLEID || art == WB_MKLEID)
 +		{
-+			const owwb_outfit_t* k = key[0] ? OWWB_OutfitVon(owwb_wer, key) : nullptr;
++			const owwb_outfit_t* k = !key[0] ? nullptr : art == WB_MKLEID ? OWWB_Suit(owwb_mando, key) : OWWB_OutfitVon(owwb_wer, key);
 +			Q_strncpyz(out, k ? k->name : "Wie immer", size);
 +		}
 +		else if (!key[0])
@@ -94654,7 +96988,7 @@ index 0000000..b4cc001
 +		owwb_no = 0;
 +		char j[48];
 +		OWWB_Jetzt(art, j, sizeof j);
-+		if (art == WB_KLANG || art == WB_GAS || art >= WB_CWAFFE)
++		if (art == WB_KLANG || art == WB_GAS || (art >= WB_CWAFFE && art < WB_MHELM))
 +		{
 +			OWWB_Dazu("", false); // as it left the factory
 +		}
@@ -94662,7 +96996,24 @@ index 0000000..b4cc001
 +		{
 +			OWWB_Dazu(j, false);
 +		}
-+		if (art == WB_CKLEID)
++		if (art == WB_MKLEID || OWWB_IstRuest(art)) // v2.74
++		{
++			for (int i = 0; art == WB_MKLEID && i < owwb_nout; i++)
++			{
++				if (OWWB_SuitPasst(owwb_outfit[i], owwb_mando))
++				{
++					OWWB_Dazu(owwb_outfit[i].key, false);
++				}
++			}
++			for (int i = 0; art != WB_MKLEID && i < owwb_nt; i++)
++			{
++				if (owwb_teil[i].art == art)
++				{
++					OWWB_Dazu(owwb_teil[i].key, !OWWB_RuestDa(owwb_mando, i));
++				}
++			}
++		}
++		else if (art == WB_CKLEID)
 +		{
 +			for (int i = 0; i < owwb_nout; i++)
 +			{
@@ -94728,7 +97079,7 @@ index 0000000..b4cc001
 +				{
 +					continue; // clothes of another species
 +				}
-+				if (art == WB_KOSTUEM && !OWWB_KostuemPasst(name + 5))
++				if (art == WB_KOSTUEM && (!OWWB_KostuemPasst(name + 5) || (owwb_seite == 4 && Q_stricmpn(name + 5, "mando", 5) && Q_stricmp(name + 5, "deathwatch"))))
 +				{
 +					continue;
 +				}
@@ -94775,7 +97126,8 @@ index 0000000..b4cc001
 +	{
 +		const bool crewkleid = owwb_seite == 3 && owwb_slot == WB_CKLEID && owwb_wahl < owwb_no; // v2.70b: he puts it on while you look at it
 +		OWBG_Schau(crewkleid ? owwb_wer : -1, crewkleid ? owwb_opt[owwb_wahl].key : "");
-+		if (owwb_seite != 2)
++		OWGA_Schau(owwb_seite == 4 && owwb_slot == WB_MKLEID && owwb_wahl < owwb_no ? owwb_mando : -1, owwb_wahl < owwb_no ? owwb_opt[owwb_wahl].key : "");
++		if (owwb_seite != 2 && owwb_seite != 4)
 +		{
 +			return;
 +		}
@@ -94808,7 +97160,11 @@ index 0000000..b4cc001
 +
 +	const char* OWWB_OptText(const owwb_opt_t& o) // the sentence below a piece
 +	{
-+		const owwb_outfit_t* k = owwb_slot == WB_CKLEID && o.key[0] ? OWWB_OutfitVon(owwb_wer, o.key) : nullptr;
++		if (OWWB_IstRuest(owwb_slot) && o.plan && o.teil >= 0)
++		{
++			return OWWB_RuestPreis(o.teil);
++		}
++		const owwb_outfit_t* k = owwb_slot == WB_MKLEID ? OWWB_Suit(owwb_mando, o.key) : owwb_slot == WB_CKLEID && o.key[0] ? OWWB_OutfitVon(owwb_wer, o.key) : nullptr;
 +		return k ? k->text : o.teil >= 0 ? owwb_teil[o.teil].text : owwb_slot == WB_CKLEID ? "Was er immer traegt." : "";
 +	}
 +
@@ -94822,7 +97178,7 @@ index 0000000..b4cc001
 +	void OWWB_Seite(const int s)
 +	{
 +		owwb_seite = s;
-+		OWWB_Slot(s * 4);
++		OWWB_Slot(OWWB_SlotArt(s, 0));
 +	}
 +
 +	void OWWB_Zu()
@@ -94833,6 +97189,7 @@ index 0000000..b4cc001
 +		}
 +		owwb_offen = false;
 +		OWBG_Schau(-1, "");
++		OWGA_Schau(-1, "");
 +		if (OWWB_EigenerHeld())
 +		{
 +			OWWB_HautSetzen(g_char_skin_torso->string, g_char_skin_legs->string);
@@ -94852,7 +97209,7 @@ index 0000000..b4cc001
 +
 +	bool OWWB_DarfAendern() // hilt, crystal, lens, blaster parts need a bench; clothes, belt and relic do not
 +	{
-+		return owwb_bank || owwb_seite == 2 || owwb_slot == WB_CKLEID || owwb_slot == WB_WAFFE || (owwb_seite == 3 && !Q_stricmp(level.mapname, "yt2000e"));
++		return owwb_bank || owwb_seite == 2 || owwb_seite == 4 || owwb_slot == WB_CKLEID || owwb_slot == WB_WAFFE || (owwb_seite == 3 && !Q_stricmp(level.mapname, "yt2000e"));
 +	}
 +
 +	bool OWWB_AufWarten(const char* key) // is this the one in use?
@@ -94874,6 +97231,40 @@ index 0000000..b4cc001
 +		if (!OWWB_DarfAendern())
 +		{
 +			OWWB_Melde("Dafuer brauchst du eine Werkbank: auf deinem Schiff, im Versteck oder beim Mechaniker.");
++			return;
++		}
++		if (OWWB_IstRuest(art) || art == WB_MKLEID) // v2.74
++		{
++			if (o.plan)
++			{
++				const short* preis = owwb_teil[o.teil].preis;
++				if (Q_stricmp(level.mapname, "ow_hideout"))
++				{
++					OWWB_Melde("Geschmiedet wird nur an der Esse im Hideout.");
++					return;
++				}
++				if (OWS_GetWert("ga_beskar") < preis[0] || OWS_GetWert("ga_cortosis") < preis[1] || ow_credits->integer < preis[2])
++				{
++					OWWB_Melde(OWWB_RuestPreis(o.teil));
++					return;
++				}
++				OWS_PutWert("ga_beskar", OWS_GetWert("ga_beskar") - preis[0]);
++				OWS_PutWert("ga_cortosis", OWS_GetWert("ga_cortosis") - preis[1]);
++				gi.cvar_set("ow_credits", va("%d", ow_credits->integer - preis[2]));
++				OWS_PutWert(OWWB_RuestGebaut(owwb_mando, art, o.key), 1);
++				OWGA_Geschmiedet(owwb_mando, preis[1] > 0);
++			}
++			else if (OWWB_AufWarten(o.key))
++			{
++				OWWB_Melde("Das wird schon getragen.");
++				return;
++			}
++			OWS_PutWert(OWWB_RuestWort(owwb_mando, art), OWWB_RuestHash(o.key));
++			G_SoundOnEnt(pl, CHAN_AUTO, o.plan ? "sound/ow_13/amboss_fertig.wav" : "sound/weapons/w_pkup.wav");
++			OWWB_Melde(va(owwb_mando ? "%s traegt jetzt: %s" : "%s: %s", owwb_mando ? OWGA_Name(owwb_mando) : owwb_titel[art], o.name));
++			const int wahl = owwb_wahl;
++			OWWB_Liste();
++			owwb_wahl = wahl < owwb_no ? wahl : 0;
 +			return;
 +		}
 +		if (o.plan) // build it
@@ -95005,7 +97396,12 @@ index 0000000..b4cc001
 +
 +	bool OWWB_Zerlegbar()
 +	{
-+		return owwb_wahl < owwb_no && !owwb_opt[owwb_wahl].plan && owwb_opt[owwb_wahl].key[0] && owwb_bank && owwb_slot != WB_WAFFE &&
++		if (OWWB_IstRuest(owwb_slot))
++		{
++			return owwb_wahl < owwb_no && !owwb_opt[owwb_wahl].plan && owwb_opt[owwb_wahl].teil >= 0 && owwb_teil[owwb_opt[owwb_wahl].teil].preis[2] &&
++				!Q_stricmp(level.mapname, "ow_hideout") && !OWWB_AufWarten(owwb_opt[owwb_wahl].key);
++		}
++		return owwb_slot != WB_MKLEID && owwb_wahl < owwb_no && !owwb_opt[owwb_wahl].plan && owwb_opt[owwb_wahl].key[0] && owwb_bank && owwb_slot != WB_WAFFE &&
 +			owwb_slot != WB_KLANG && owwb_slot != WB_CKLEID && !(owwb_slot == WB_CWAFFE && OWBG_FuehrtSaebel(owwb_wer)) && !OWWB_AufWarten(owwb_opt[owwb_wahl].key);
 +	}
 +
@@ -95018,6 +97414,16 @@ index 0000000..b4cc001
 +		}
 +		const owwb_opt_t o = owwb_opt[owwb_wahl];
 +		const int art = owwb_slot;
++		if (OWWB_IstRuest(art)) // melted down: one bar less than it took
++		{
++			const short* preis = owwb_teil[o.teil].preis;
++			OWS_PutWert(OWWB_RuestGebaut(owwb_mando, art, o.key), 0);
++			OWS_PutWert("ga_beskar", OWS_GetWert("ga_beskar") + Q_max(0, preis[0] - 1));
++			OWS_PutWert("ga_cortosis", OWS_GetWert("ga_cortosis") + Q_max(0, preis[1] - 1));
++			OWWB_Liste();
++			OWWB_Melde(va("%s eingeschmolzen. Ein Barren bleibt im Feuer, das ist der Preis.", o.name));
++			return;
++		}
 +		OWS_PutWert(OWWB_WertName(art, o.key), 0);
 +		if (art == WB_KYBER && OWS_Ding(OWWB_KyberDing(o.key)))
 +		{
@@ -95459,9 +97865,21 @@ index 0000000..b4cc001
 +			}
 +			return;
 +		}
-+		if (art == WB_CKLEID)
++		if (OWWB_IstRuest(art))
 +		{
-+			owwb_outfit_t* k = OWWB_OutfitVon(owwb_wer, key);
++			const int t = OWWB_Teil(art, key);
++			const vec4_t stahl = { 0.45f, 0.47f, 0.5f, 1 }, beskar = { 0.86f, 0.93f, 1.0f, 1 }, cortosis = { 0.72f, 0.45f, 0.95f, 1 };
++			const bool plan = t >= 0 && !OWWB_RuestDa(owwb_mando, t);
++			vec4_t f;
++			VectorCopy(t >= 0 && owwb_teil[t].preis[1] ? cortosis : t >= 0 && owwb_teil[t].preis[0] ? beskar : stahl, f);
++			f[3] = plan ? 0.4f : 1.0f;
++			static const char* const bild[3] = { "wb_mhelm", "wb_mbrust", "wb_marme" };
++			OWHUD_Bild(va("gfx/ow/%s", bild[art - WB_MHELM]), bx, by, bw, bh, f);
++			return;
++		}
++		if (art == WB_CKLEID || art == WB_MKLEID)
++		{
++			owwb_outfit_t* k = art == WB_MKLEID ? OWWB_Suit(owwb_mando, key) : OWWB_OutfitVon(owwb_wer, key);
 +			if (k)
 +			{
 +				OWHUD_Bild(OWWB_OutfitBild(*k), bx, by, bw, bh, owhud_weiss);
@@ -95488,7 +97906,7 @@ index 0000000..b4cc001
 +
 +	constexpr float WB_SX = 358, WB_SY = 78, WB_SW = 248, WB_SH = 60, WB_SD = 67; // slots on the right
 +	constexpr float WB_KX = 34, WB_KY = 374, WB_KW = 82, WB_KH = 58, WB_KD = 88;  // tiles at the bottom
-+	constexpr float WB_TX = 344, WB_TD = 64, WB_TW = 61;                         // tabs
++	constexpr float WB_TX = 344, WB_TD = 51.5f, WB_TW = 49.5f;                   // tabs
 +	float OWWB_SlotHoch()
 +	{
 +		return owwb_seite >= 2 ? 50.0f : WB_SH;
@@ -95499,7 +97917,12 @@ index 0000000..b4cc001
 +		return WB_SY + i * (owwb_seite >= 2 ? 53.5f : WB_SD);
 +	}
 +
-+	const char* owwb_seiten[] = { "Lichtschwert", "Blaster", "Charakter", "Crew" };
++	const char* owwb_seiten[] = { "Lichtschwert", "Blaster", "Charakter", "Crew", "Mando" };
++	int OWWB_Seiten() // the last page is there as soon as there is a clan
++	{
++		return OWGA_Da(0) ? 5 : 4;
++	}
++
 +
 +	void OWWB_Linie(const float x1, const float y1, const float x2, const float y2)
 +	{
@@ -95647,6 +98070,53 @@ index 0000000..b4cc001
 +		}
 +	}
 +
++	void OWWB_MaleClan() // v2.74: page 4, one of the clan
++	{
++		for (int i = 0, k = 0; i < OWGA_Anzahl(); i++)
++		{
++			if (!OWGA_Da(i))
++			{
++				continue;
++			}
++			const float x = 34 + k % 4 * 54.0f, y = 74.0f + k / 4 * 21;
++			const bool an = i == owwb_mando;
++			OWWB_Rahmen(x, y, 52, 18, an ? owwb_feld : owwb_bg, an ? owhud_gold : OWWB_Drauf(x, y, 52, 18) ? owhud_weiss : owwb_stumm);
++			OWWB_Passend(x + 4, y + 3, OWGA_KurzName(i), an ? owhud_gold : owhud_grau, 0.46f, 44);
++			k++;
++		}
++		OWWB_Passend(34, 118, OWGA_Name(owwb_mando), owhud_weiss, 0.72f, 214);
++		char zeile[7][160];
++		int nl = OWHUD_Umbruch(OWGA_Steckbrief(owwb_mando), zeile, 7, 214, 0.48f);
++		float y = 138;
++		for (int i = 0; i < nl; i++, y += 13)
++		{
++			OWHUD_Text(34, y, zeile[i], owhud_grau, 0.48f);
++		}
++		const int ab = OWWB_RuestSumme(owwb_mando, WBB_ABPRALL), lo = OWWB_RuestSumme(owwb_mando, WBB_LOESCHEN);
++		y = 240;
++		const vec4_t cortosis = { 0.72f, 0.45f, 0.95f, 1 }, beskar = { 0.86f, 0.93f, 1.0f, 1 };
++		auto balken = [&](const char* t, const int n, const vec4_t c)
++		{
++			OWHUD_Text(34, y, t, owhud_gold, 0.5f);
++			OWHUD_Text(222, y, va("%d %%", n), owhud_weiss, 0.5f);
++			CG_FillRect(34, y + 14, 214, 5, owwb_dunkel);
++			CG_FillRect(34, y + 14, 2.14f * static_cast<float>(Q_min(100, n)), 5, c);
++			y += 26;
++		};
++		balken("Bolzen und Klingen prallen ab", ab, beskar);
++		balken("Fremde Klingen gehen aus", lo, cortosis);
++		OWWB_Passend(34, y, va("Vorrat: %d Beskar, %d Cortosis, %d Credits", OWS_GetWert("ga_beskar"), OWS_GetWert("ga_cortosis"), ow_credits->integer), owwb_gruen, 0.5f, 214);
++		OWWB_Rahmen(258, 74, 92, 268, owwb_dunkel, owwb_stumm);
++		if (gentity_t* e = owwb_mando ? OWGA_Figur(owwb_mando) : &g_entities[0])
++		{
++			OWWB_MaleHeld(e, 259, 75, 90, 266);
++		}
++		else
++		{
++			OWHUD_Text(274, 200, "nicht hier", owwb_stumm, 0.5f);
++		}
++	}
++
 +	void OWWB_MaleWerte()
 +	{
 +		const gentity_t* pl = &g_entities[0];
@@ -95667,7 +98137,7 @@ index 0000000..b4cc001
 +		{
 +			zeile("Macht", va("%d", ps.forcePowerMax));
 +		}
-+		static const char* kurz[WBB_ANZAHL] = { "Schwert", "Blaster", "Schutz", "Blocken", "Erholung", "Heilung", "Fundglueck", "Leben", "Tempo" };
++		static const char* kurz[WBB_ANZAHL] = { "Schwert", "Blaster", "Schutz", "Blocken", "Erholung", "Heilung", "Fundglueck", "Leben", "Tempo", "Abprall", "Loeschen" };
 +		for (int k = 0; k < WBB_ANZAHL; k++)
 +		{
 +			if (owwb_bonus[k])
@@ -95758,15 +98228,15 @@ index 0000000..b4cc001
 +		OWWB_Jetzt(OWWB_SlotArt(owwb_seite, i), k, sizeof k);
 +		belegt += k[0] ? 1 : 0;
 +	}
-+	OWHUD_Text(34, 56, va("%s, %d von %d Slots belegt", owwb_seite == 3 && OWBG_InCrew(owwb_wer) ? OWBG_KurzName(owwb_wer) : owwb_seiten[owwb_seite], belegt, slots), owhud_grau, 0.55f);
-+	for (int i = 0; i < 4; i++)
++	OWHUD_Text(34, 56, va("%s, %d von %d Slots belegt", owwb_seite == 3 && OWBG_InCrew(owwb_wer) ? OWBG_KurzName(owwb_wer) : owwb_seite == 4 ? OWGA_Name(owwb_mando) : owwb_seiten[owwb_seite], belegt, slots), owhud_grau, 0.55f);
++	for (int i = 0; i < OWWB_Seiten(); i++)
 +	{
 +		const float x = WB_TX + i * WB_TD;
 +		const bool an = i == owwb_seite;
 +		const char* titel = i ? owwb_seiten[i] : "Schwert";
 +		const float b = cgi_R_Font_StrLenPixels(titel, cgs.media.qhFontMedium, 0.46f);
 +		OWWB_Rahmen(x, 28, WB_TW, 22, an ? owwb_feld : owwb_bg, an ? owhud_gold : OWWB_Drauf(x, 28, WB_TW, 22) ? owhud_weiss : owwb_stumm);
-+		OWHUD_Text(x + (WB_TW - b) * 0.5f, 33, titel, an ? owhud_gold : owhud_grau, 0.46f);
++		OWWB_Passend(b < WB_TW - 4 ? x + (WB_TW - b) * 0.5f : x + 2, 33, titel, an ? owhud_gold : owhud_grau, 0.46f, WB_TW - 4);
 +	}
 +	const vec4_t rot = { 0.95f, 0.45f, 0.35f, 1 };
 +	OWHUD_Text(612, 20, "X", OWWB_Drauf(604, 18, 22, 22) ? rot : owhud_grau, 0.7f);
@@ -95846,6 +98316,10 @@ index 0000000..b4cc001
 +	else if (owwb_seite == 3)
 +	{
 +		OWWB_MaleCrew();
++	}
++	else if (owwb_seite == 4)
++	{
++		OWWB_MaleClan();
 +	}
 +	else
 +	{
@@ -95938,7 +98412,7 @@ index 0000000..b4cc001
 +		const bool an = owwb_erste + i == owwb_wahl;
 +		OWWB_Rahmen(x, WB_KY, WB_KW, WB_KH, owwb_dunkel, an ? owhud_gold : OWWB_Drauf(x, WB_KY, WB_KW, WB_KH) ? owhud_weiss : owwb_stumm);
 +		OWWB_Symbol(owwb_slot, e.key, 2 + i, x + 2, WB_KY + 3, WB_KW - 4, WB_KH - 20);
-+		Q_strncpyz(n, e.plan ? va("Plan: %s", e.name) : e.name, sizeof n);
++		Q_strncpyz(n, e.plan && owwb_seite != 4 ? va("Plan: %s", e.name) : e.name, sizeof n);
 +		OWHUD_Kuerzen(n, WB_KW - 8, 0.46f);
 +		OWHUD_Text(x + (WB_KW - cgi_R_Font_StrLenPixels(n, cgs.media.qhFontMedium, 0.46f)) * 0.5f, WB_KY + WB_KH - 15, n, an ? owhud_weiss : owhud_grau, 0.46f);
 +	}
@@ -95959,8 +98433,8 @@ index 0000000..b4cc001
 +	{
 +		OWWB_Knopf(392, 374, 100, "Anhoeren", false, true);
 +	}
-+	OWWB_Knopf(392, 408, 100, "Zerlegen", false, OWWB_Zerlegbar());
-+	OWWB_Knopf(500, 408, 106, o && o->plan ? "Bauen" : "Einsetzen", true, o && OWWB_DarfAendern() && !OWWB_AufWarten(o->key));
++	OWWB_Knopf(392, 408, 100, owwb_seite == 4 ? "Einschmelzen" : "Zerlegen", false, OWWB_Zerlegbar());
++	OWWB_Knopf(500, 408, 106, o && o->plan ? owwb_seite == 4 ? "Schmieden" : "Bauen" : "Einsetzen", true, o && OWWB_DarfAendern() && !OWWB_AufWarten(o->key));
 +	if (level.time < owwb_meldung_bis)
 +	{
 +		OWWB_Passend(34, 441, owwb_meldung, owhud_gold, 0.55f, 572);
@@ -96091,7 +98565,7 @@ index 0000000..b4cc001
 +	{
 +		return true;
 +	}
-+	for (int i = 0; i < 4; i++)
++	for (int i = 0; i < OWWB_Seiten(); i++)
 +	{
 +		if (OWWB_Drauf(WB_TX + i * WB_TD, 28, WB_TW, 22))
 +		{
@@ -96107,6 +98581,16 @@ index 0000000..b4cc001
 +			OWWB_Slot(owwb_slot);
 +			return true;
 +		}
++	}
++	for (int i = 0, k = 0; owwb_seite == 4 && i < OWGA_Anzahl(); i++) // v2.74: another one of the clan
++	{
++		if (OWGA_Da(i) && OWWB_Drauf(34 + k % 4 * 54.0f, 74.0f + k / 4 * 21, 52, 18))
++		{
++			owwb_mando = i;
++			OWWB_Slot(OWWB_SlotArt(4, OWWB_SlotNr()));
++			return true;
++		}
++		k += OWGA_Da(i) ? 1 : 0;
 +	}
 +	for (int i = 0; owwb_slot == WB_KLANG && i < 8 && owwb_erste + i < owwb_no; i++)
 +	{
@@ -96398,7 +98882,9 @@ index 0000000..b4cc001
 +		}
 +		for (int i = 0; i < WBB_ANZAHL; i++)
 +		{
-+			owwb_bonus[i] = sum[i] > 25 ? 25 : sum[i];
++			sum[i] += OWWB_RuestSumme(0, i); // v2.74
++			const int hoch = i >= WBB_ABPRALL ? 70 : 25;
++			owwb_bonus[i] = sum[i] > hoch ? hoch : sum[i];
 +		}
 +		OWWB_Angelegt(WB_KLANG, owwb_klang, sizeof owwb_klang);
 +		OWWB_Angelegt(WB_GAS, owwb_gas, sizeof owwb_gas);
@@ -96815,7 +99301,7 @@ index 0000000..b4cc001
 +	{
 +		OWWB_Zu();
 +		owwb_seit = -1; // opens when the talk is closed
-+		owwb_seite = !Q_stricmp(w2, "crew") ? 3 : !Q_stricmp(w2, "charakter") ? 2 : !Q_stricmp(w2, "blaster") ? 1 : !Q_stricmp(w2, "schwert") ? 0 : -1;
++		owwb_seite = !Q_stricmp(w2, "ruestung") ? 4 : !Q_stricmp(w2, "crew") ? 3 : !Q_stricmp(w2, "charakter") ? 2 : !Q_stricmp(w2, "blaster") ? 1 : !Q_stricmp(w2, "schwert") ? 0 : -1;
 +		owwb_bank = Q_stricmp(w2, "charakter") != 0;
 +	}
 +}
@@ -96839,7 +99325,7 @@ index 0000000..b4cc001
 +	const char* a = gi.argc() > 1 ? gi.argv(1) : "auf";
 +	if (!Q_stricmp(a, "seite") && owwb_offen)
 +	{
-+		OWWB_Seite(atoi(gi.argv(2)) % 4);
++		OWWB_Seite(atoi(gi.argv(2)) % OWWB_Seiten());
 +	}
 +	else if (!Q_stricmp(a, "slot") && owwb_offen)
 +	{
@@ -96935,6 +99421,52 @@ index 0000000..b4cc001
 +			OWWB_OutfitSetzen(i, key);
 +		}
 +	}
++}
++
++// ---- v2.74 the clan (g_openworld_gang.inc) ----
++void OWWB_ClanKleider(const int wer)
++{
++	OWWB_Oeffnen(4, !Q_stricmp(level.mapname, "ow_hideout"));
++	if (owwb_offen)
++	{
++		owwb_mando = wer;
++		OWWB_Slot(OWWB_SlotArt(4, 0));
++	}
++}
++
++bool OWWB_ClanSuit(const int wer, const char* key, char* wort, char* modell, char* skin, char* npc) // 24, 48, 48, 48. key "" = what he wears
++{
++	const owwb_outfit_t* o = OWWB_Suit(wer, key);
++	if (!o)
++	{
++		return false;
++	}
++	Q_strncpyz(wort, o->key, 24);
++	Q_strncpyz(modell, o->modell, 48);
++	Q_strncpyz(skin, o->skin, 48);
++	Q_strncpyz(npc, o->npc, 48);
++	return true;
++}
++
++int OWWB_ClanAbprall(const int wer)
++{
++	OWWB_Lies();
++	return Q_min(70, OWWB_RuestSumme(wer, WBB_ABPRALL));
++}
++
++int OWWB_ClanLoeschen(const int wer)
++{
++	OWWB_Lies();
++	return Q_min(70, OWWB_RuestSumme(wer, WBB_LOESCHEN));
++}
++
++bool OWWB_InMandoRuestung() // the dress code of the clan
++{
++	char k[48];
++	OWWB_Angelegt(WB_KOSTUEM, k, sizeof k);
++	const gentity_t* pl = &g_entities[0];
++	return !Q_stricmpn(k, "mando", 5) || !Q_stricmp(k, "deathwatch") || (pl->client && (pl->client->NPC_class == CLASS_MANDALORIAN || pl->client->NPC_class == CLASS_BOBAFETT ||
++		pl->client->NPC_class == CLASS_JANGO || pl->client->NPC_class == CLASS_JANGODUAL));
 +}
 +
 +void OWWB_CrewKleider(const int wer) // from a talk: straight to what he can wear
@@ -98153,10 +100685,36 @@ index 814bdfe..90913aa 100644
  		if (ent->client->ps.groundEntityNum == ENTITYNUM_WORLD
  			&& ent->s.weapon != WP_STUN_BATON
 diff --git a/code/game/wp_saber.cpp b/code/game/wp_saber.cpp
-index 8058d78..17d07b7 100644
+index 8058d78..d5fe038 100644
 --- a/code/game/wp_saber.cpp
 +++ b/code/game/wp_saber.cpp
-@@ -32583,6 +32583,10 @@ static void ForceRepulseThrow(gentity_t* self, int charge_time, const qboolean b
+@@ -295,6 +295,7 @@ extern int MB2_ParryMove(gentity_t* self, vec3_t hitloc, qboolean missile_block)
+ extern int MB2_BodyHitDamage(const gentity_t* attacker, const gentity_t* victim, int damage, int* d_flags);
+ extern void g_fatigue_bp_knockaway(gentity_t* blocker);
+ void G_Beskar_Attack_Bounce(const gentity_t* self, gentity_t* other);
++bool OWGA_Klinge(const gentity_t* angreifer, const gentity_t* opfer); // v2.74 g_openworld_gang.inc: armour of beskar and cortosis
+ extern qboolean Mandalorian_Character(const gentity_t* self);
+ extern void jet_fly_stop(gentity_t* self);
+ extern qboolean g_standard_humanoid(gentity_t* self);
+@@ -2968,7 +2969,7 @@ static qboolean WP_SaberApplyDamageJKA(gentity_t* ent, const float base_damage,
+ 						//dflags |= DAMAGE_NO_HIT_LOC;
+ 					}
+ 
+-					if (victim->flags & FL_SABERDAMAGE_RESIST && (!Q_irand(0, 3)))
++					if ((victim->flags & FL_SABERDAMAGE_RESIST && (!Q_irand(0, 3))) || OWGA_Klinge(ent, victim))
+ 					{
+ 						dflags |= DAMAGE_NO_DAMAGE;
+ 						G_Beskar_Attack_Bounce(ent, victim);
+@@ -3576,7 +3577,7 @@ static qboolean WP_SaberApplyDamageMD(gentity_t* ent, const float base_damage, c
+ 						}
+ 					}
+ 
+-					if (victim->flags & FL_SABERDAMAGE_RESIST && (!Q_irand(0, 3)))
++					if ((victim->flags & FL_SABERDAMAGE_RESIST && (!Q_irand(0, 3))) || OWGA_Klinge(ent, victim))
+ 					{
+ 						dflags |= DAMAGE_NO_DAMAGE;
+ 						G_Beskar_Attack_Bounce(ent, victim);
+@@ -32583,6 +32584,10 @@ static void ForceRepulseThrow(gentity_t* self, int charge_time, const qboolean b
  
  	for (int x = 0; x < ent_count; x++)
  	{
@@ -98167,7 +100725,7 @@ index 8058d78..17d07b7 100644
  		if (push_target[x]->client)
  		{
  			//SIGH band-aid...
-@@ -34377,6 +34381,7 @@ void ForceTelepathy(gentity_t* self)
+@@ -34377,6 +34382,7 @@ void ForceTelepathy(gentity_t* self)
  
  void ForceAbsorb(gentity_t* self);
  
@@ -98175,7 +100733,7 @@ index 8058d78..17d07b7 100644
  void ForceGrip(gentity_t* self)
  {
  	trace_t tr;
-@@ -34634,7 +34639,7 @@ void ForceGrip(gentity_t* self)
+@@ -34634,7 +34640,7 @@ void ForceGrip(gentity_t* self)
  			return;
  		}
  
@@ -98184,7 +100742,7 @@ index 8058d78..17d07b7 100644
  		{
  		case CLASS_GALAKMECH: //cant grip him, he's in armor
  			G_AddVoiceEvent(traceEnt, Q_irand(EV_PUSHED1, EV_PUSHED3), Q_irand(3000, 5000));
-@@ -34794,7 +34799,7 @@ void ForceGrip(gentity_t* self)
+@@ -34794,7 +34800,7 @@ void ForceGrip(gentity_t* self)
  			jedi_jedi_master_high(traceEnt))
  		{
  			//if we pick up & carry, drop their weap
@@ -98193,7 +100751,7 @@ index 8058d78..17d07b7 100644
  				&& traceEnt->client->NPC_class != CLASS_ROCKETTROOPER
  				&& traceEnt->client->NPC_class != CLASS_VEHICLE
  				&& traceEnt->client->NPC_class != CLASS_HAZARD_TROOPER
-@@ -42981,7 +42986,7 @@ void ForceGrasp(gentity_t* self)
+@@ -42981,7 +42987,7 @@ void ForceGrasp(gentity_t* self)
  			return;
  		}
  
@@ -98202,7 +100760,7 @@ index 8058d78..17d07b7 100644
  		{
  		case CLASS_GALAKMECH: //cant grip him, he's in armor
  			G_AddVoiceEvent(traceEnt, Q_irand(EV_PUSHED1, EV_PUSHED3), Q_irand(3000, 5000));
-@@ -43136,7 +43141,7 @@ void ForceGrasp(gentity_t* self)
+@@ -43136,7 +43142,7 @@ void ForceGrasp(gentity_t* self)
  		if (self->client->ps.forcePowerLevel[FP_GRASP] > FORCE_LEVEL_2 || traceEnt->s.weapon == WP_SABER)
  		{
  			//if we pick up & carry, drop their weap
@@ -98211,7 +100769,7 @@ index 8058d78..17d07b7 100644
  				&& traceEnt->client->NPC_class != CLASS_ROCKETTROOPER
  				&& traceEnt->client->NPC_class != CLASS_VEHICLE
  				&& traceEnt->client->NPC_class != CLASS_HAZARD_TROOPER
-@@ -45582,7 +45587,7 @@ static void wp_force_power_run(gentity_t* self, forcePowers_t force_power, userc
+@@ -45582,7 +45588,7 @@ static void wp_force_power_run(gentity_t* self, forcePowers_t force_power, userc
  				}
  			}
  
