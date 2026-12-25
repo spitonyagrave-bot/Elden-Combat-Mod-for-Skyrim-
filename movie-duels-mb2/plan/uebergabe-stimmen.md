@@ -11,3 +11,5 @@ Joels Wahl (25.12.2026): Effekt BLECH in wip/stimmen/tools/einpacken.py (Hörpro
 Blöcke (25.12.2026, Joels Idee): mehrere Sätze je Aufnahme mit `[pause 2s]` (Pausenzeichen von debpalash/VoiceStudio, höchstens 10 s). `bloecke.py` baut 163 Textdateien und `bloecke.csv`. Ablauf mit Joels Aufnahmen: `tools/schneiden.py bloecke.csv Aufnahmen Clips`, dann einzeln neu erzeugte Clips (KLON_012.wav) darüberkopieren, dann `tools/einpacken.py`. Unsichere Blöcke werden gemeldet und nicht geschnitten. Die Blockeinteilung nicht neu bauen, solange Aufnahmen unterwegs sind.
 
 Rauer Klang (25.12.2026): `rau(1)` und `rau(2)` in tools/einpacken.py, je Stimme über RAUH einschalten. Hörprobe: stimmen/Hoerprobe-rau.mp3. Joel wählt noch.
+
+Bethesda-Methode (Joel, 25.12.2026): sechs Sprecher für 51 Rollen, Tonhöhe je Rolle in `wip/stimmen/sprecher.py`, einpacken.py wendet sie an. Blockeinteilung unverändert, Paket stimmen/Stimmen-Runde-1-Sprecher.zip.
