@@ -20,8 +20,16 @@ def purge(v):
     return ('aresample=44100,acompressor=threshold=-24dB:ratio=5:attack=3:release=80:makeup=2,highpass=f=150,volume=14dB,asoftclip=type=tanh,'
         f"firequalizer=gain='cubic_interpolate(f)':gain_entry='entry(20,-60);{eq}':delay=0.03,lowpass=f=5200:p=2,lowpass=f=5600:p=2,loudnorm=I=-18:TP=-3,aresample=44100[s];"
         'anoisesrc=color=pink:sample_rate=44100:amplitude=0.138:seed=7,highpass=f=180,lowpass=f=1100:p=2[n];[s][n]amix=2:duration=first:normalize=0,alimiter=limit=0.8,')
+# Mandalorianer (Joel, 25.12.2026: "bei mando frau und mann einen helm sound effekt"): enger Helm mit Lautsprecher. Mitten vorn, leicht angezerrt, kurze Rueckwuerfe
+# der Helmschale (5 bis 11 ms), Funkband 220 bis 4600 Hz. Die Stimme selbst bleibt unveraendert, Verstaendlichkeit geht vor.
+def mando(mitte): return ('aresample=44100,highpass=f=220:p=2,acompressor=threshold=-24dB:ratio=4:attack=4:release=90:makeup=2,volume=7dB,asoftclip=type=tanh,'
+    f'equalizer=f={mitte}:t=q:w=1.1:g=5,equalizer=f=2600:t=q:w=1.4:g=3.5,equalizer=f=420:t=q:w=1.2:g=-3,aecho=0.85:0.8:5|8|11:0.32|0.24|0.16,lowpass=f=4600:p=2,lowpass=f=5200:p=2,aresample=22050,')
+# Diese Rollen hat Joel mit je eigener Stimme aufgenommen (25.12.2026): keine Tonhoehe mehr dazu. Ausnahme PURGE-2: auf die Stimme von PURGE-1 gezogen
+# (gemessen 173 gegen 158 Hz), Joel will nur EINE Purge-Stimme.
+EIGEN='ADEL ADMIRALIN ALTER ARBEITER BIB BOSSK BUERGER-F1 BUERGER-F2 GANOVE-1 GANOVE-3 ILA IMP-1 IMP-2 INQUISITOR-1 INQUISITOR-2 JAEGER-1 JEDI-F JEDI-M2 KLON MANDO-1 MANDO-2 MANDO-F MEISTER NIMA OFFIZIER PURGE-1 QUILL REBELL-2 SCHUSS SITH-1 WIRT ZAMBA'.split()
+HOEHE={**{r:f for r,f in HOEHE.items() if r not in EIGEN},'PURGE-2':.913}
 def ton(f): return f'asetrate=22050*{f},aresample=22050,atempo={min(2,max(.5,(1+1/f)/2)):.3f},'   # tiefer oder hoeher, dabei etwas langsamer oder schneller
-F={'IMP-1':HELM,'IMP-2':HELM,'PURGE-1':purge('PURGE-1'),'PURGE-2':purge('PURGE-2'),'KLON':HELM,'MANDO-1':HELM,'MANDO-2':HELM,'MANDO-F':HELM,'PYKE':MASKE,'INQUISITOR-1':MASKE,'INQUISITOR-2':MASKE,
+F={'IMP-1':HELM,'IMP-2':HELM,'PURGE-1':purge('PURGE-1'),'PURGE-2':purge('PURGE-2'),'KLON':HELM,'MANDO-1':mando(900),'MANDO-2':mando(1000),'MANDO-F':mando(1250),'PYKE':MASKE,'INQUISITOR-1':MASKE,'INQUISITOR-2':MASKE,
 'HOLONETZ':BLECH,'DROIDE-B':BLECH,'DROIDE-P':BLECH,'BX':BLECH}
 AL={'huttisch':ton(.84),'rodian':ton(1.16)+'chorus=0.7:0.8:22:0.35:0.6:1.6,','trando':ton(.74)+'asoftclip=type=tanh:threshold=0.6,','jawa':ton(1.5),'tief':ton(.68)+'aecho=0.8:0.6:26:0.4,'}
 Z={r['id'].lower():r for r in csv.DictReader(open(sys.argv[1],encoding='utf-8'),delimiter=';')}
@@ -37,8 +45,9 @@ for o,_,fs in os.walk(sys.argv[2]):
         else: fremd.append(f)
 # JOELS REGEL (25.12.2026): alle Gedanken mit Hall wie ein innerer Monolog. Der erste (-4 dB, 1,9 s) war ihm VIEL zu stark, man verstand kaum etwas:
 # Verstaendlichkeit geht vor. Der Hall setzt spaeter ein, ist duenn und wird leiser, solange gesprochen wird; er blueht nur in den Luecken auf.
+# JOELS WAHL (25.12.2026): Stufe 2, "das zweite gedanken beispiel ist gut so".
 # Stufe: (Hall gegen Stimme in dB, Ausklang in s, Zugabe am Ende in s). Andere Stufe zum Probieren: Umgebungsvariable HALL=1 oder 2.
-HALL={'1':(-15,.8,.7),'2':(-10,1.2,1.0)}[os.environ.get('HALL','1')]
+HALL={'1':(-15,.8,.7),'2':(-10,1.2,1.0)}[os.environ.get('HALL','2')]
 def raum():
     import tempfile,wave,numpy as np
     sr=44100; g=np.random.default_rng(4); t=np.arange(int(sr*HALL[1]*1.1))/sr; h=g.normal(size=len(t))*10**(-3*t/HALL[1])*(1-np.exp(-t/.015))

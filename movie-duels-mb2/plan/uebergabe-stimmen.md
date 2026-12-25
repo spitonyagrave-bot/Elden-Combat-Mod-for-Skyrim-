@@ -21,3 +21,10 @@ Erste Aufnahme (25.12.2026): PURGE-1_N01, trocken in stimmen/aufnahmen/. Purge-H
 Purge Trooper fertig (25.12.2026): 31 Sätze, Joels Wahl Fassung A mit 14 dB Verzerrung, Gedanken zusätzlich mit Hall. `tools/paket.py` ergänzt das bisherige spieldateien/zzz_OpenWorld_Stimmen.pk3 um die neuen Clips (nie lose mp3 aus dem Projektordner nehmen, dort kommen Kopfdaten dazu) (braucht v2.74 oder v2.73).
 
 Gedanken-Hall (Joels Regel, 25.12.2026): `gedanke()` in einpacken.py, automatisch für jede Zeile der Art Gedanke, nach Helm oder anderem Klang. Erste Fassung (-4 dB) war Joel viel zu stark, man verstand kaum etwas. Jetzt Stufe 1 (-15 dB, 0,8 s) oder 2 (-10 dB, 1,2 s) in HALL, eingebaut ist 1, Joels Wahl offen.
+
+Alle Rollen (25.12.2026, Branch claude/project-thread-9hixw8 = v2.74 + Stimmen-Werkzeuge): 106 Blöcke, 33 Rollen, 925 Sätze. Paket `OpenWorld-Stimmen-2-Alle-Rollen.zip`.
+- `schneiden.py`: `VORLAUT` = Rollen, deren Stimme vor jedem Satz „SE“ oder „anee“ spricht (wird weggeschnitten). Atem und Rauschen vor und nach dem Satz erkennt `ruhe()` am stillstehenden Klangbild. `HAND` und `FEHLT` sind am Klangbild geprüfte Einzelfälle. `LAUT_RAUSCHT` wird entrauscht, `KNISTERT` (MANDO-2, PURGE-2) sucht die Stimme nur zwischen 1,5 und 3,8 kHz.
+- Neue Aufnahme einer Rolle: erst die Klangbilder ansehen, dann diese Listen ergänzen. Eine Texterkennung gab es hier nicht.
+- `einpacken.py`: `mando()` ist der Helm für MANDO-1, MANDO-2, MANDO-F. `EIGEN` = Rollen mit eigener Aufnahme, sie bekommen keine Tonhöhe mehr. PURGE-2 wird auf die Höhe von PURGE-1 gezogen (0,913). Gedanken-Hall Stufe 2 ist Standard.
+- Die Datei „jäger 2 N01“ war dieselbe Aufnahme wie „jäger 1 g01“ und enthält JAEGER-1_G01. JAEGER-2 fehlt. In SCHUSS_S01 fehlt Satz 1.
+- Venator: `wip/venator/klangliste_weg.py` nimmt die alte sound.txt aus venator.pk3 (Fehler „3 missing sound sets“).
