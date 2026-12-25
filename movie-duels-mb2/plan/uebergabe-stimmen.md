@@ -15,3 +15,5 @@ Rauer Klang (25.12.2026): `rau(1)` und `rau(2)` in tools/einpacken.py, je Stimme
 Bethesda-Methode (Joel, 25.12.2026): sechs Sprecher für 51 Rollen, Tonhöhe je Rolle in `wip/stimmen/sprecher.py`, einpacken.py wendet sie an. Blockeinteilung unverändert, Paket stimmen/Stimmen-Runde-1-Sprecher.zip.
 
 Klon-Vorlagen: `tools/vorlagen.py` (Gemini TTS, künstliche Stimmen, Tageslimit), Ergebnis stimmen/Klon-Vorlagen.zip. Joel wählt je Sprecher eine.
+
+Erste Aufnahme (25.12.2026): PURGE-1_N01, trocken in stimmen/aufnahmen/. Purge-Helm `purge()` in einpacken.py nach Joels Vorbild eingemessen. schneiden.py entfernt die kurzen Vorlaute der geklonten Stimme (`vorlaut`). Offen: Joel wählt Fassung A (Stimme unverändert) oder B (PURGE-1 auf 0,82, so steht es in sprecher.py).

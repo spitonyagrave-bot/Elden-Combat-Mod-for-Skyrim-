@@ -15,6 +15,12 @@ def pausen(x):
     if not lauf: return [],0,0
     p=[(a[1],b[0]) for a,b in zip(lauf,lauf[1:]) if b[0]-a[1]>=30]
     return [(a*F/SR,b*F/SR) for a,b in p],lauf[0][0]*F/SR,lauf[-1][1]*F/SR
+def vorlaut(x,u,v):
+    """Geklonte Stimmen geben vor dem Satz manchmal einen kurzen leisen Laut von sich. Kurz, leise und danach eine Luecke: weg damit."""
+    y=x[int(u*SR):int(v*SR)]; n=len(y)//F; e=np.sqrt((y[:n*F].reshape(n,F).astype(np.float64)**2).mean(1)); an=e>30; an[:2]=True
+    k=np.flatnonzero(np.diff(np.r_[0,an.astype(int),0])); l=list(zip(k[::2],k[1::2])); m=e.max(); i=0
+    while i+1<len(l) and l[i][1]<=60 and l[i][1]-l[i][0]<=24 and e[l[i][0]:l[i][1]].max()<m*.42: i+=1
+    return u+l[i][0]*F/SR if i and l[i][0]-l[0][1]>=8 else u
 def schnitt(x,texte):
     """Gibt (Stuecke, Warnung). Die laengsten Pausen sind die Trennstellen, wenn sie klar laenger sind als alle Atempausen."""
     p,a,b=pausen(x); n=len(texte)-1; l=sorted((q[1]-q[0] for q in p),reverse=True)
@@ -35,6 +41,7 @@ if __name__=='__main__':
             r=B[k]; x=laden(os.path.join(o,f)); s,w=schnitt(x,[q['text'] for q in r])
             if s is None: print('NICHT GESCHNITTEN',f,w); continue
             for (u,v),q in zip(s,r):
+                u=vorlaut(x,u,v)
                 c=x[max(0,int((u-RAND)*SR)):int((v+RAND)*SR)]
                 subprocess.run(['ffmpeg','-y','-v','error','-f','s16le','-ar',str(SR),'-ac','1','-i','-',f"{sys.argv[3]}/{q['id']}.wav"],input=c.tobytes(),check=True); gut+=1
             for i in w: print('ANHOEREN',f,'Satz',i+1,r[i]['id'],r[i]['text'])
