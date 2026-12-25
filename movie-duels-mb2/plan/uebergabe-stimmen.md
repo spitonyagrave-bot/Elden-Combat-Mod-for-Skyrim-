@@ -13,3 +13,5 @@ Blöcke (25.12.2026, Joels Idee): mehrere Sätze je Aufnahme mit `[pause 2s]` (P
 Rauer Klang (25.12.2026): `rau(1)` und `rau(2)` in tools/einpacken.py, je Stimme über RAUH einschalten. Hörprobe: stimmen/Hoerprobe-rau.mp3. Joel wählt noch.
 
 Bethesda-Methode (Joel, 25.12.2026): sechs Sprecher für 51 Rollen, Tonhöhe je Rolle in `wip/stimmen/sprecher.py`, einpacken.py wendet sie an. Blockeinteilung unverändert, Paket stimmen/Stimmen-Runde-1-Sprecher.zip.
+
+Klon-Vorlagen: `tools/vorlagen.py` (Gemini TTS, künstliche Stimmen, Tageslimit), Ergebnis stimmen/Klon-Vorlagen.zip. Joel wählt je Sprecher eine.
