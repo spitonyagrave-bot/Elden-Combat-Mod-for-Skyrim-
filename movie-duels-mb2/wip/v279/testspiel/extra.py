@@ -90,7 +90,8 @@ void OWLO_Test()
 		for (int k = 0; k < 2; k++) { G_Damage(pl, &g_entities[1], &g_entities[1], nullptr, pl->currentOrigin, 5000, DAMAGE_NO_PROTECTION, MOD_BLASTER); gi.Printf("[T] toedlich %d: Leben %d\\n", k, pl->health); }
 		return;
 	}
-	int f[8], n = 0;
+	int f[8], n = 0; pl->client->ps.blockPoints = 20; pl->client->ps.forcePower = 20;
+	{ int a = 0; for (int i = 1; i < globals.num_entities; i++) if (OWLO_Feind(&g_entities[i], pl)) { vec3_t o; VectorCopy(pl->currentOrigin, o); o[0] += 90 + 60 * a; o[1] += 40 * a; o[2] += 4; G_SetOrigin(&g_entities[i], o); VectorCopy(o, g_entities[i].client->ps.origin); a++; } }
 	for (int i = 1; i < globals.num_entities && n < 8; i++) if (OWLO_Feind(&g_entities[i], pl)) f[n++] = i;
 	gi.Printf("[T] Feinde %d Waffe %d\\n", n, pl->client->ps.weapon);
 	for (int w = 0; w < OWLO_ANZAHL; w++)
