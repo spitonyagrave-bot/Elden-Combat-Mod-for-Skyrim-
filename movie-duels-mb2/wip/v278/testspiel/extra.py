@@ -62,3 +62,8 @@ assert _s.count(_a)==1
 _s=_s.replace(_a,"""	{ static int dz=0; if (level.time>dz) { dz=level.time+300; gi.Printf("[T] ego visier %d maus %d aktiv %d art %d w %d ws %d 3p %d zoom %d lehn %.1f cam %d ow %.1f\\n", ow_visier->integer, maus, OWE_Aktiv(), OWE_Art(ent), ent->client->ps.weapon, ent->client->ps.weaponstate, cg.renderingThirdPerson, cg.zoomMode, owe_lehn, in_camera, owe_lehnBild); } }
 """+_a)
 open(_p,'w',encoding='latin-1').write(_s)
+
+ers(G + 'g_openworld.cpp', '	if (!Q_stricmp(cmd, "ow_tkill"))', '''	if (!Q_stricmp(cmd, "ow_talarm")) { OW_AlarmTon("^1ALARM^7 Test"); gi.Printf("[T] alarm\\n"); return true; }
+	if (!Q_stricmp(cmd, "ow_tkill"))''')
+_p2='code/game/g_openworld_beute.inc'; _s=open(_p2,encoding='latin-1').read(); assert '].next = level.time + 60000;' in _s
+open(_p2,'w',encoding='latin-1').write(_s.replace('].next = level.time + 60000;','].next = level.time + 5000;'))
