@@ -9,8 +9,8 @@ text $kampfgefuehl
 antwort m_kampf | Rueckprall: stark | kampfart schwung 2
 antwort m_kampf | Rueckprall: normal | kampfart schwung 1
 antwort m_kampf | Rueckprall: aus | kampfart schwung 0
-antwort m_kampf | Frueher Klick im Kombo: merken | kampfart puffer 250
-antwort m_kampf | Frueher Klick im Kombo: nicht merken | kampfart puffer 0
+antwort m_kampf | Frueher Klick in der Kombo: merken | kampfart puffer 250
+antwort m_kampf | Frueher Klick in der Kombo: nicht merken | kampfart puffer 0
 antwort m_kampf | Entwaffnen: perfekter Block und Angriff antippen | kampfart entwaffnen 1
 antwort m_kampf | Entwaffnen: zusaetzlich Richtungstasten wie in Movie Battles | kampfart entwaffnen 0
 antwort m_optionen | Zurueck.

@@ -9,10 +9,12 @@ ers('code/game/g_openworld.cpp', '	if (!Q_stricmp(cmd, "ow_tkill"))', '''	if (!Q
 		for (int i = 1; i < globals.num_entities; i++) if (g_entities[i].inuse && g_entities[i].client && g_entities[i].NPC && g_entities[i].health > 0 && (!e || Distance(g_entities[i].currentOrigin, pl->currentOrigin) < Distance(e->currentOrigin, pl->currentOrigin))) e = &g_entities[i];
 		if (!Q_stricmp(w, "tipp")) { gi.SendConsoleCommand(x ? "+attack\\\\n" : "-attack\\\\n"); return true; }
 		if (!Q_stricmp(w, "log")) { cg_tk_log = x; return true; }
+		if (!Q_stricmp(w, "kraft")) { extern void OWT_Kraft(int); OWT_Kraft(x); return true; }
 		if (!Q_stricmp(w, "waffe")) { extern void G_SetWeapon(gentity_t*, int); pl->client->ps.weapons[WP_SABER] = 1; G_SetWeapon(pl, WP_SABER); pl->client->ps.weaponstate = WEAPON_READY; pl->client->ps.SaberActivate(); return true; }
 		if (!e) { gi.Printf("[T] tk %s: kein Gegner\\\\n", w); return true; }
 		vec3_t f; AngleVectors(pl->client->ps.viewangles, f, nullptr, nullptr); f[2] = 0; VectorNormalize(f);
 		if (!Q_stricmp(w, "hin")) { vec3_t z, a; VectorMA(pl->currentOrigin, x ? x : 60, f, z); G_SetOrigin(e, z); VectorCopy(z, e->client->ps.origin); vectoangles(f, a); a[YAW] += 180; SetClientViewAngle(e, a); if (e->NPC) { e->NPC->desiredYaw = AngleNormalize180(a[YAW]); e->NPC->nextBStateThink = level.time + 999999; } e->contents = CONTENTS_BODY; gi.linkentity(e); e->enemy = pl; pl->enemy = e; }
+		if (!Q_stricmp(w, "nah")) { vec3_t z, a, r; VectorSubtract(e->currentOrigin, pl->currentOrigin, r); if (VectorLength(r) > 90) { VectorMA(e->currentOrigin, -x, f, z); z[2] += 4; TeleportPlayer(pl, z, pl->client->ps.viewangles); VectorSubtract(e->currentOrigin, z, r); } vectoangles(r, a); a[PITCH] = 0; SetClientViewAngle(pl, a); e->enemy = pl; return true; }
 		if (!Q_stricmp(w, "treffer") || !Q_stricmp(w, "npc")) // attacker quad, side
 		{
 			gentity_t* b = !Q_stricmp(w, "npc") ? e : pl; gentity_t* a = b == e ? pl : e;
@@ -43,3 +45,5 @@ ers('code/cgame/cg_players.cpp', '''		if (MB2_Schwung(cent->currentState.number,
 		}
 		if (tk_da) // v2.78''')
 _p='code/cgame/cg_players.cpp'; _s=open(_p,encoding='latin-1').read(); open(_p,'w',encoding='latin-1').write(_s+'\nint cg_tk_log = 0;\n')
+
+_p="code/game/bg_pmove.cpp"; _s=open(_p,encoding="latin-1").read(); open(_p,"w",encoding="latin-1").write(_s+"\nvoid OWT_Kraft(int x) { for (int i = 0; i < MAX_SHOWPOWERS; i++) if (showPowers[i] == x) cg.forcepowerSelect = i; }\n")
