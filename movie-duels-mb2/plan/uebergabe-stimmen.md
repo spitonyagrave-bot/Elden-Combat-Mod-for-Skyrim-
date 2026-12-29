@@ -36,3 +36,12 @@ Runde 2, Dialogbox (25.12.2026): Ila und Crew, 528 Texte, 62 Blöcke, `stimmen/S
 - Grundlage: Joels installierte lose dialoge.txt plus dialoge_dienste.txt aus v2.74 plus die Dialogdateien der Karten-Pakete.
 
 Kein Ton im Spiel (Joel, 25.12.2026, 05:33): Die Engine lehnt jede mp3 ab, die nicht 44100 Hz hat (`C_MP3_IsValid`, „Source file is not sampled @ 44100“), unsere waren alle 22050 Hz, auch die 24 alten Stimmen in v2.74. Behoben in `OpenWorld-Stimmen-3-Ton-Reparatur.zip`: 925 Sätze plus die 24 alten, 44100 Hz mono, 64 kbit/s. Jede mp3 vor der Lieferung mit `tools/mp3pruefer.c` (Original-Decoder der Engine) prüfen, `paket.py` bricht bei falschem Format ab.
+
+## v2.74b (29.12.2026, Branch claude/project-thread-3peu9d)
+- Ursache der falschen Stimmen: Eine Aufnahme wurde nur über den Text gefunden (KEY.mp3), und Gedanken wurden nach grober Gruppe verteilt. Jetzt heißt jede Datei KEY_SPRECHER.mp3 (Sprecher klein, ohne "-", beide Purge = `purge`), KEY_x-SPRECHER.mp3 = Satz, den nur eine Figur sagt. `OWST_Stimmen()` in `g_openworld_stimme.inc` sagt, welche Sprecher zu einer Figur passen, die erste Stimme bleibt ihr.
+- IMP-1/IMP-2 gibt es doppelt: `imp1/2` mit Helm, `amt1/2` ohne Helm (Offiziere, Beamte). einpacken.py macht beides.
+- Kurze Sätze: `openworld/grussworte.txt` aus `wip/v277/texte/kurz.txt` und `holo.txt`. Gedanken: `wip/v277/texte/gedanken_dazu.txt`. Bauen: `wip/v277/tools/mach.sh` (52 bekannte Fehler, "WEGE 0 Fehler"). Patch neu: `wip/v277/tools/patchneu.sh`, Basis 2ee6492 (nicht HEAD des Klons). Paket: `wip/v277/tools/paket.sh`.
+- Einsprechliste: `wip/stimmen/liste3.py`, dazu zuordnung3.csv und bloecke3.csv. Blöcke ROLLE_K01 (kurz), _D01 (Gedanken), _A01 (Inquisitorin und Sith-Frau sagen, was die Männer sagen). Neue Stimmen: INQUISITORIN, SITH-F.
+- Kommen Aufnahmen: schneiden.py mit bloecke3.csv (Runde 1: bloecke.csv, Runde 2: bloecke2.csv), einpacken.py mit der passenden zuordnung, dann paket.py mit dem jetzigen spieldateien/zzz_OpenWorld_Stimmen.pk3. Vertonte Sätze nie umschreiben.
+- Alien-Laute kommen aus sound/chars/ART/misc des Grundspiels (`OWST_Alien`). Schalter: ow_stimmen, ow_leiser, ow_tippen.
+- Falle: patchwindows.sh hat ohne gültigen Commit den Arbeitsordner überschrieben, jetzt bricht es ab.
