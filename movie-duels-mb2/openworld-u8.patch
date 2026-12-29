@@ -1,5 +1,5 @@
 diff --git a/code/cgame/FX_Blaster.cpp b/code/cgame/FX_Blaster.cpp
-index 6be7570..1934491 100644
+index 6be7570..d207648 100644
 --- a/code/cgame/FX_Blaster.cpp
 +++ b/code/cgame/FX_Blaster.cpp
 @@ -27,6 +27,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
@@ -10,7 +10,14 @@ index 6be7570..1934491 100644
  
  /*
  -------------------------
-@@ -74,7 +75,7 @@ void FX_BlasterProjectileThink(centity_t* cent, const weaponInfo_s* weapon)
+@@ -68,13 +69,13 @@ void FX_BlasterProjectileThink(centity_t* cent, const weaponInfo_s* weapon)
+ 		VectorScale(forward, scale, forward);
+ 	}
+ 
+-	if (cent->gent && cent->gent->owner && cent->gent->owner->s.number > 0)
++	if (cent->gent && cent->gent->owner && cent->gent->owner->s.number > 0 && !ow_fx_gas.alles)
+ 	{
+ 		theFxScheduler.PlayEffect("blaster/NPCshot", cent->lerpOrigin, forward);
  	}
  	else
  	{
@@ -41,7 +48,7 @@ index 7b0511b..c53ce0e 100644
  
  /*
 diff --git a/code/cgame/FX_BryarPistol.cpp b/code/cgame/FX_BryarPistol.cpp
-index 05b8550..008b363 100644
+index 05b8550..71f52bd 100644
 --- a/code/cgame/FX_BryarPistol.cpp
 +++ b/code/cgame/FX_BryarPistol.cpp
 @@ -26,6 +26,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
@@ -52,7 +59,14 @@ index 05b8550..008b363 100644
  
  /*
  -------------------------
-@@ -69,7 +70,7 @@ void FX_BryarProjectileThink(centity_t* cent, const weaponInfo_s* weapon)
+@@ -63,13 +64,13 @@ void FX_BryarProjectileThink(centity_t* cent, const weaponInfo_s* weapon)
+ 		VectorScale(forward, scale, forward);
+ 	}
+ 
+-	if (cent->gent && cent->gent->owner && cent->gent->owner->s.number > 0)
++	if (cent->gent && cent->gent->owner && cent->gent->owner->s.number > 0 && !ow_fx_gas.alles)
+ 	{
+ 		theFxScheduler.PlayEffect("bryar/NPCshot", cent->lerpOrigin, forward);
  	}
  	else
  	{
@@ -155,6 +169,248 @@ index a426629..99a2abf 100644
  }
  
  /*
+diff --git a/code/cgame/FxScheduler.cpp b/code/cgame/FxScheduler.cpp
+index 1b67037..49ca11b 100644
+--- a/code/cgame/FxScheduler.cpp
++++ b/code/cgame/FxScheduler.cpp
+@@ -441,6 +441,47 @@ void CFxScheduler::Clean(const bool bRemoveTemplates /*= true*/, const int idToP
+ // Return:
+ //	int handle to the effect
+ //------------------------------------------------------
++ow_fx_gas_t ow_fx_gas = { -1, false, nullptr };
++
++int CFxScheduler::Tint(const int id)
++{
++	const char* gas = OWWB_Gas();
++	if (!gas[0] || id < 1 || id >= FX_MAX_EFFECTS || !mEffectTemplates[id].mInUse || mEffectTemplates[id].mCopy || (!ow_fx_gas.alles && ow_fx_gas.wer != 0))
++	{
++		return id;
++	}
++	const char* name = mEffectTemplates[id].mEffectName;
++	if (!name[0] || strchr(name, '@') || !Q_stricmpn(name, "ow/", 3))
++	{
++		return id;
++	}
++	if (!ow_fx_gas.alles)
++	{
++		// the player is drawn: only what comes out of the gun in his hand
++		if (!player || !player->client || player->client->ps.weapon <= WP_SABER || player->client->ps.weapon >= WP_NUM_WEAPONS)
++		{
++			return id;
++		}
++		const weaponData_t& w = weaponData[player->client->ps.weapon];
++		bool ist = false;
++		for (const char* m : { w.mMuzzleEffect, w.mAltMuzzleEffect, w.mOverloadMuzzleEffect, w.mTrueOverloadMuzzleEffect })
++		{
++			ist = ist || (m[0] && !Q_stricmp(m, name));
++		}
++		if (!ist)
++		{
++			return id;
++		}
++	}
++	char datei[MAX_QPATH];
++	Q_strncpyz(datei, name, sizeof datei);
++	const ow_fx_gas_t vorher = ow_fx_gas;
++	ow_fx_gas.lade = gas;
++	const int neu = RegisterEffect(datei);
++	ow_fx_gas = vorher;
++	return neu > 0 ? neu : id;
++}
++
+ int CFxScheduler::RegisterEffect(const char* path, const bool b_has_correct_path /*= false*/)
+ {
+ 	// Dealing with file names:
+@@ -473,7 +514,14 @@ int CFxScheduler::RegisterEffect(const char* path, const bool b_has_correct_path
+ 		COM_StripExtension(path, filename_no_ext, sizeof filename_no_ext);
+ 	}
+ 
+-	const auto itr = mEffectIDs.find(filename_no_ext);
++	char eigener_name[MAX_QPATH]; // v2.75: "blaster/wall_impact@gruen" while one is read in the player's colour
++	Q_strncpyz(eigener_name, filename_no_ext, sizeof eigener_name);
++	const bool farbig = ow_fx_gas.lade && strlen(filename_no_ext) + strlen(ow_fx_gas.lade) + 2 < sizeof eigener_name;
++	if (farbig)
++	{
++		Com_sprintf(eigener_name, sizeof eigener_name, "%s@%s", filename_no_ext, ow_fx_gas.lade);
++	}
++	const auto itr = mEffectIDs.find(eigener_name);
+ 
+ 	if (itr != mEffectIDs.end())
+ 	{
+@@ -498,10 +546,18 @@ int CFxScheduler::RegisterEffect(const char* path, const bool b_has_correct_path
+ 	CGenericParser2 parser;
+ 	if (!parser.Parse(pfile))
+ 	{
++		if (farbig)
++		{
++			// not readable now: use the plain one from here on, do not open the file at every shot
++			const auto alt = mEffectIDs.find(filename_no_ext);
++			const int id = alt != mEffectIDs.end() ? alt->second : 0;
++			mEffectIDs[eigener_name] = id;
++			return id;
++		}
+ 		return false;
+ 	}
+ 	// Lets convert the effect file into something that we can work with
+-	return ParseEffect(filename_no_ext, parser.GetBaseParseGroup());
++	return ParseEffect(eigener_name, parser.GetBaseParseGroup());
+ }
+ 
+ //------------------------------------------------------
+@@ -561,6 +617,8 @@ int CFxScheduler::ParseEffect(const char* file, const CGPGroup& base)
+ 
+ 			prim->mType = pos->second;
+ 			prim->ParsePrimitive(primitive_group);
++			extern void OwGasNach(CPrimitiveTemplate & prim);
++			OwGasNach(*prim); // v2.75
+ 
+ 			// Add our primitive template to the effect list
+ 			AddPrimitiveToEffect(effect, prim);
+@@ -847,7 +905,7 @@ void CFxScheduler::PlayEffect(const char* file, const int client_id, const bool
+ 
+ 	// Get an extenstion stripped version of the file
+ 	COM_StripExtension(file, sfile, sizeof sfile);
+-	int id = mEffectIDs[sfile];
++	int id = Tint(mEffectIDs[sfile]); // v2.75
+ 
+ #ifndef FINAL_BUILD
+ 	if (id == 0)
+@@ -1123,9 +1181,10 @@ void CFxScheduler::CreateEffect(CPrimitiveTemplate* fx, const int client_id) con
+ // Return:
+ //	none
+ //------------------------------------------------------
+-void CFxScheduler::PlayEffect(const int id, vec3_t origin, vec3_t axis[3], const int boltInfo, const int entNum,
++void CFxScheduler::PlayEffect(int id, vec3_t origin, vec3_t axis[3], const int boltInfo, const int entNum,
+ 	const bool isPortal, const int i_loop_time, const bool is_relative)
+ {
++	id = Tint(id); // v2.75
+ 	int delay = 0;
+ 	float factor = 0.0f;
+ 	bool forceScheduling = false;
+diff --git a/code/cgame/FxScheduler.h b/code/cgame/FxScheduler.h
+index 54e51bd..573ce79 100644
+--- a/code/cgame/FxScheduler.h
++++ b/code/cgame/FxScheduler.h
+@@ -21,6 +21,32 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
+ */
+ 
+ #pragma once
++
++// v2.75 (Joel: "gruener Schuss mit rotem Muzzle-Feuer"): colour of the player's blaster gas for muzzle, impact and deflection
++struct ow_fx_gas_t
++{
++	int wer; // entity that is drawn right now, -1 = nobody
++	bool alles; // every effect belongs to one of his bolts
++	const char* lade; // not null: an effect is being read in this colour
++};
++extern ow_fx_gas_t ow_fx_gas;
++extern const char* OWWB_Gas(); // "" = the colour the weapon came with
++extern const float* OWWB_GasFarbe();
++extern bool OWWB_GasSchuss(int ent, int waffe);
++
++struct ow_fx_scope_t // names whose effects are played until the end of the block
++{
++	ow_fx_gas_t vorher;
++	explicit ow_fx_scope_t(const int wer, const bool alles = false) : vorher(ow_fx_gas)
++	{
++		ow_fx_gas.wer = wer;
++		ow_fx_gas.alles = alles;
++	}
++	~ow_fx_scope_t()
++	{
++		ow_fx_gas = vorher;
++	}
++};
+ #if !defined(FX_UTIL_H_INC)
+ #include "FxUtil.h"
+ #endif
+@@ -712,6 +738,9 @@ public:
+ 
+ 	int RegisterEffect(const char* path, bool b_has_correct_path = false); // handles pre-caching
+ 
++	// v2.75: the same effect in the colour of the player's blaster gas ("blaster/muzzle_flash" -> "blaster/muzzle_flash@gruen")
++	int Tint(int id);
++
+ 	// Nasty overloaded madness
+ 	void PlayEffect(int id, vec3_t origin, bool isPortal = false); // uses a default up axis
+ 	void PlayEffect(int id, vec3_t origin, vec3_t forward, bool isPortal = false);
+diff --git a/code/cgame/FxTemplate.cpp b/code/cgame/FxTemplate.cpp
+index fe26a17..a3fd24f 100644
+--- a/code/cgame/FxTemplate.cpp
++++ b/code/cgame/FxTemplate.cpp
+@@ -1403,6 +1403,55 @@ bool CPrimitiveTemplate::ParseLengthFlags(const gsl::cstring_view& val)
+ // return:
+ //	success of parse operation.
+ //------------------------------------------------------
++// v2.75: the pictures of muzzle and impact are painted red or orange. In the player's colour the glowing ones are replaced by white
++// ones, smoke, burn marks and debris stay as they are.
++static int ow_gas_art; // the primitive that is read: 0 = no picture yet, 1 = stays, 2 = was white already, 3 = replaced
++
++static int OwGasShader(const char* name)
++{
++	for (const char* w : { "smoke", "steam", "burn", "mark", "damage", "scorch", "crater", "debris", "chunk", "black", "blood", "dirt", "dust",
++		"water", "ripple", "refract", "distort", "crack", "glass", "wood", "rock", "metal" })
++	{
++		if (Q_stristr(name, w))
++		{
++			ow_gas_art = 1;
++			return cgi_R_RegisterShader(name);
++		}
++	}
++	if (Q_stristr(name, "white"))
++	{
++		ow_gas_art = 2;
++		return cgi_R_RegisterShader(name);
++	}
++	ow_gas_art = 3;
++	return cgi_R_RegisterShader(Q_stristr(name, "sideflash") ? "gfx/ow/gas_seite" : Q_stristr(name, "flash") || Q_stristr(name, "flare") ? "gfx/ow/gas_vorn" :
++		"gfx/effects/whiteGlow");
++}
++
++static void OwGasFarbe(CFxRange& r, CFxRange& g, CFxRange& b, const bool ersetzt)
++{
++	const float* gas = OWWB_GasFarbe();
++	const float hoch = std::max(r.GetMax(), std::max(g.GetMax(), b.GetMax())), tief = std::min(r.GetMax(), std::min(g.GetMax(), b.GetMax()));
++	const float hell_min = std::max(r.GetMin(), std::max(g.GetMin(), b.GetMin()));
++	const float weiss = hoch <= 0.0f || (hoch - tief) / hoch > 0.25f ? 0.0f : ersetzt ? 0.2f : 0.6f; // the white core of a bolt stays nearly white
++	CFxRange* ziel[3] = { &r, &g, &b };
++	for (int i = 0; i < 3; i++)
++	{
++		const float f = gas[i] + (1.0f - gas[i]) * weiss;
++		ziel[i]->SetRange(hell_min * f, hoch * f);
++	}
++}
++
++// after a primitive is read (FxScheduler.cpp)
++void OwGasNach(CPrimitiveTemplate& prim)
++{
++	if (ow_fx_gas.lade && ow_gas_art != 1 && prim.mType != Decal && prim.mType != Emitter && prim.mType != Sound && prim.mType != CameraShake && prim.mType != FxRunner)
++	{
++		OwGasFarbe(prim.mRedStart, prim.mGreenStart, prim.mBlueStart, ow_gas_art == 3); // v2.75
++		OwGasFarbe(prim.mRedEnd, prim.mGreenEnd, prim.mBlueEnd, ow_gas_art == 3);
++	}
++}
++
+ bool CPrimitiveTemplate::ParseShaders(const CGPProperty& grp)
+ {
+ 	bool any = false;
+@@ -1411,7 +1460,7 @@ bool CPrimitiveTemplate::ParseShaders(const CGPProperty& grp)
+ 		if (!value.empty())
+ 		{
+ 			any = true;
+-			const int handle = theFxHelper.RegisterShader(value);
++			const int handle = ow_fx_gas.lade ? OwGasShader(std::string(value.begin(), value.end()).c_str()) : theFxHelper.RegisterShader(value);
+ 			mMediaHandles.AddHandle(handle);
+ 		}
+ 	}
+@@ -1759,6 +1808,7 @@ bool CPrimitiveTemplate::ParseLength(const CGPGroup& grp)
+ //------------------------------------------------------
+ bool CPrimitiveTemplate::ParsePrimitive(const CGPGroup& grp)
+ {
++	ow_gas_art = 0; // v2.75
+ 	// Property
+ 	for (auto& prop : grp.GetProperties())
+ 	{
 diff --git a/code/cgame/cg_draw.cpp b/code/cgame/cg_draw.cpp
 index 855d1a4..8a605ee 100644
 --- a/code/cgame/cg_draw.cpp
@@ -427,10 +683,10 @@ index 855d1a4..8a605ee 100644
  /*
 diff --git a/code/cgame/cg_ego.inc b/code/cgame/cg_ego.inc
 new file mode 100644
-index 0000000..c42a09c
+index 0000000..8674f7a
 --- /dev/null
 +++ b/code/cgame/cg_ego.inc
-@@ -0,0 +1,812 @@
+@@ -0,0 +1,916 @@
 +// v2.65b (Joel 23.12.): the modern first person view. Included by cg_players.cpp.
 +//
 +//  - The camera sits at the eyes of the player's own body, calmed (no head bobbing of the animation), and looks exactly
@@ -571,10 +827,93 @@ index 0000000..c42a09c
 +	return OWE_Aktiv() ? owe.t : 0.0f;
 +}
 +
++// ---------------------------------------------------------------- v2.75 (Joel, M50): leaning with Q and E while aiming
++
++static float owe_lehn = 0.0f; // where he leans now: -20 (left) .. 20 (right)
++static float owe_lehnBild = 0.0f; // the same, smoothed for the picture
++static cvar_t* ow_lehnen = nullptr;
++
++bool OWE_Lehnt() // the player leans this way: he may shoot, and nobody else changes ps.leanofs
++{
++	return owe_lehn != 0.0f;
++}
++
++// aiming with a gun: Q and E lean, the force powers stay as they are
++bool OWE_ZieltBlaster()
++{
++	const gentity_t* ent = &g_entities[0];
++	if (!ow_lehnen)
++	{
++		ow_lehnen = gi.cvar("ow_lehnen", "1", CVAR_ARCHIVE);
++	}
++	return ow_lehnen->integer && ent->client && ent->client->ps.weapon != WP_SABER && ent->client->ps.weapon != WP_MELEE
++		&& !cg.renderingThirdPerson && (owe.ziel || cg.zoomMode == 2);
++}
++
++static void OWE_LehnFrame(const usercmd_t* ucmd)
++{
++	extern int OW_LehnTasten(); // g_openworld_absturz.cpp
++	static int letzte = 0;
++	int ms = ucmd->serverTime - letzte;
++	letzte = ucmd->serverTime;
++	ms = ms < 0 ? 0 : ms > 60 ? 60 : ms;
++	gentity_t* ent = &g_entities[0];
++	if (!ent->client || cg.renderingThirdPerson || ent->health <= 0)
++	{
++		if (owe_lehn != 0.0f && ent->client)
++		{
++			ent->client->ps.leanofs = 0;
++		}
++		owe_lehn = 0.0f;
++		return;
++	}
++	const playerState_t& ps = ent->client->ps;
++	float soll = 0.0f;
++	if (OWE_ZieltBlaster() && ps.groundEntityNum != ENTITYNUM_NONE)
++	{
++		soll = 20.0f * static_cast<float>(OW_LehnTasten());
++	}
++	if (soll != 0.0f)
++	{
++		// not through a wall
++		const vec3_t mi = { -7, -7, -4 }, ma = { 7, 7, 4 }, gier = { 0, ps.viewangles[YAW], 0 };
++		vec3_t start, end, rechts;
++		trace_t tr;
++		VectorCopy(ps.origin, start);
++		start[2] += ps.viewheight;
++		AngleVectors(gier, nullptr, rechts, nullptr);
++		VectorMA(start, soll, rechts, end);
++		gi.trace(&tr, start, mi, ma, end, 0, MASK_PLAYERSOLID, static_cast<EG2_Collision>(0), 0);
++		soll = tr.startsolid ? 0.0f : soll * tr.fraction;
++	}
++	else if (owe_lehn == 0.0f)
++	{
++		return;
++	}
++	const float schritt = 20.0f * static_cast<float>(ms) / 170.0f;
++	owe_lehn = soll > owe_lehn ? fminf(soll, owe_lehn + schritt) : fmaxf(soll, owe_lehn - schritt);
++	ent->client->ps.leanofs = static_cast<int>(owe_lehn);
++}
++
++// the picture (cg_view.cpp): how far the head is to the side. alt: what the engine says (old way of leaning)
++float OWE_LehnBild(const int alt)
++{
++	static int zeit = 0;
++	const float dt = Com_Clamp(0.0f, 0.1f, static_cast<float>(cg.time - zeit) * 0.001f);
++	zeit = cg.time;
++	const float ziel = OWE_Lehnt() ? owe_lehn : 0.0f;
++	owe_lehnBild += (ziel - owe_lehnBild) * (1.0f - exp(-dt / 0.045f));
++	if (fabsf(owe_lehnBild) < 0.05f)
++	{
++		owe_lehnBild = 0.0f;
++	}
++	return OWE_Lehnt() || owe_lehnBild != 0.0f ? owe_lehnBild : static_cast<float>(alt);
++}
++
 +extern bool OW_RechteMaus(); // g_openworld_absturz.cpp: is the button itself held down, no matter what is bound to it
 +
 +// ClientThink of the player: the right mouse button raises the sight. What is bound to it rests as long as it does.
-+void OWE_Eingabe(const gentity_t* ent, usercmd_t* ucmd)
++static void OWE_ZielEingabe(const gentity_t* ent, usercmd_t* ucmd)
 +{
 +	OWE_Cvars();
 +	owe.ziel = false;
@@ -631,6 +970,12 @@ index 0000000..c42a09c
 +	ucmd->buttons &= ~BUTTON_GRAPPLE; // no sprint
 +	ucmd->forwardmove = static_cast<signed char>(ucmd->forwardmove * 0.55f);
 +	ucmd->rightmove = static_cast<signed char>(ucmd->rightmove * 0.55f);
++}
++
++void OWE_Eingabe(const gentity_t* ent, usercmd_t* ucmd)
++{
++	OWE_ZielEingabe(ent, ucmd);
++	OWE_LehnFrame(ucmd);
 +}
 +
 +// a shot through the sight scatters much less
@@ -1083,6 +1428,21 @@ index 0000000..c42a09c
 +			VectorCopy(tr.endpos, cam);
 +		}
 +	}
++	vec3_t gerade; // the eyes without leaning
++	VectorCopy(cam, gerade);
++	if (owe_lehnBild != 0.0f)
++	{
++		const vec3_t mi = { -3, -3, -3 }, ma = { 3, 3, 3 };
++		vec3_t zur;
++		trace_t tr;
++		VectorMA(cam, -owe_lehnBild, yl, zur);
++		zur[2] -= fabsf(owe_lehnBild) * 0.13f;
++		CG_Trace(&tr, cam, mi, ma, zur, cg.snap->ps.clientNum, MASK_SOLID | CONTENTS_PLAYERCLIP);
++		if (!tr.startsolid && !tr.allsolid)
++		{
++			VectorCopy(tr.endpos, cam);
++		}
++	}
 +	VectorCopy(cam, cg.refdef.vieworg);
 +	AnglesToAxis(cg.refdefViewAngles, cg.refdef.viewaxis);
 +
@@ -1158,7 +1518,7 @@ index 0000000..c42a09c
 +	if (w && w->ok)
 +	{
 +		vec3_t ab;
-+		VectorSubtract(sicht, cam, ab);
++		VectorSubtract(sicht, gerade, ab);
 +		const bool neuGreifen = owe.frisch || owe.waffenNr != cent->currentState.weapon || owe.halt < 0.6f;
 +		owe.waffenNr = cent->currentState.weapon;
 +		// slower than the animation of a shot and of the steps: both stay visible in the picture
@@ -1190,7 +1550,7 @@ index 0000000..c42a09c
 +
 +			// the smoothed gun in the world, and where it should be
 +			vec3_t g[3], q, platz;
-+			VectorCopy(cam, q);
++			VectorCopy(gerade, q);
 +			VectorCopy(cam, platz);
 +			for (int b = 0; b < 3; b++)
 +			{
@@ -1244,7 +1604,7 @@ index 0000000..c42a09c
 +	return true;
 +}
 diff --git a/code/cgame/cg_ents.cpp b/code/cgame/cg_ents.cpp
-index 5f5abc1..920121b 100644
+index 5f5abc1..fd4f4b6 100644
 --- a/code/cgame/cg_ents.cpp
 +++ b/code/cgame/cg_ents.cpp
 @@ -139,6 +139,8 @@ FUNCTIONS CALLED EACH FRAME
@@ -1287,8 +1647,39 @@ index 5f5abc1..920121b 100644
  	CG_AddRefEntWithTransportEffect(cent, &ent);
  
  	if (cent->gent && cent->gent->health <= 0
+@@ -1324,6 +1336,8 @@ static void CG_Missile(centity_t* cent)
+ 	}
+ 	const weaponInfo_t* weapon = &cg_weapons[s1->weapon];
+ 	const weaponData_t* w_data = &weaponData[s1->weapon];
++	const bool ow_gas = OWWB_GasSchuss(s1->number, s1->weapon); // v2.75
++	const ow_fx_scope_t ow_farbe(-1, ow_gas);
+ 
+ 	if (s1->pos.trType != TR_INTERPOLATE)
+ 	{
+@@ -1415,8 +1429,8 @@ static void CG_Missile(centity_t* cent)
+ 		// add dynamic light
+ 		if (w_data->alt_missileDlight)
+ 			cgi_R_AddLightToScene(cent->lerpOrigin, w_data->alt_missileDlight,
+-				w_data->alt_missileDlightColor[0], w_data->alt_missileDlightColor[1],
+-				w_data->alt_missileDlightColor[2]);
++				ow_gas ? OWWB_GasFarbe()[0] : w_data->alt_missileDlightColor[0], ow_gas ? OWWB_GasFarbe()[1] : w_data->alt_missileDlightColor[1],
++				ow_gas ? OWWB_GasFarbe()[2] : w_data->alt_missileDlightColor[2]);
+ 
+ 		// add missile sound
+ 		if (weapon->alt_missileSound)
+@@ -1435,8 +1449,8 @@ static void CG_Missile(centity_t* cent)
+ 		// add dynamic light
+ 		if (w_data->missileDlight)
+ 			cgi_R_AddLightToScene(cent->lerpOrigin, w_data->missileDlight,
+-				w_data->missileDlightColor[0], w_data->missileDlightColor[1],
+-				w_data->missileDlightColor[2]);
++				ow_gas ? OWWB_GasFarbe()[0] : w_data->missileDlightColor[0], ow_gas ? OWWB_GasFarbe()[1] : w_data->missileDlightColor[1],
++				ow_gas ? OWWB_GasFarbe()[2] : w_data->missileDlightColor[2]);
+ 
+ 		// add missile sound
+ 		if (weapon->missileSound)
 diff --git a/code/cgame/cg_event.cpp b/code/cgame/cg_event.cpp
-index 9d4e537..b6bd025 100644
+index 9d4e537..892bb8f 100644
 --- a/code/cgame/cg_event.cpp
 +++ b/code/cgame/cg_event.cpp
 @@ -446,6 +446,15 @@ void CG_EntityEvent(centity_t* cent, vec3_t position)
@@ -1307,8 +1698,46 @@ index 9d4e537..b6bd025 100644
  	case EV_FALL_SHORT:
  		DEBUGNAME("EV_FALL_SHORT");
  		cgi_S_StartSound(nullptr, es->number, CHAN_AUTO, cgs.media.landSound);
+@@ -1121,6 +1130,7 @@ void CG_EntityEvent(centity_t* cent, vec3_t position)
+ 		DEBUGNAME("EV_PLAY_EFFECT");
+ 		{
+ 			vec3_t axis[3];
++			const ow_fx_scope_t ow_farbe(-1, OWWB_GasSchuss(es->number, -1)); // v2.75: his bolt bounced off a blade or a wall
+ 			const bool portal_ent = !!es->isPortalEnt;
+ 			//the fxrunner spawning this effect is within a skyportal, so only render this effect within that portal.
+ 
+diff --git a/code/cgame/cg_main.cpp b/code/cgame/cg_main.cpp
+index cab29b9..a8d9974 100644
+--- a/code/cgame/cg_main.cpp
++++ b/code/cgame/cg_main.cpp
+@@ -5261,6 +5261,12 @@ CG_NextForcePower_f
+ */
+ void CG_NextForcePower_f()
+ {
++	extern bool OWE_ZieltBlaster(); // v2.75 cg_ego.inc: Q and E lean while aiming with a gun
++	if (OWE_ZieltBlaster())
++	{
++		return;
++	}
++
+ 	const gentity_t* player = &g_entities[0];
+ 
+ 	if (!cg.snap || in_camera)
+@@ -5310,6 +5316,12 @@ CG_PrevForcePower_f
+ */
+ void CG_PrevForcePower_f()
+ {
++	extern bool OWE_ZieltBlaster(); // v2.75 cg_ego.inc: Q and E lean while aiming with a gun
++	if (OWE_ZieltBlaster())
++	{
++		return;
++	}
++
+ 	const gentity_t* player = &g_entities[0];
+ 
+ 	if (!cg.snap || in_camera)
 diff --git a/code/cgame/cg_players.cpp b/code/cgame/cg_players.cpp
-index 8bab9fb..33d5c1c 100644
+index 8bab9fb..1875752 100644
 --- a/code/cgame/cg_players.cpp
 +++ b/code/cgame/cg_players.cpp
 @@ -37,6 +37,44 @@ constexpr auto LOOK_SWING_SCALE = 0.5f;
@@ -1516,7 +1945,59 @@ index 8bab9fb..33d5c1c 100644
  	if (gent->client->ps.powerups[PW_DISRUPTION] < cg.time)
  	{
  		//disruptor
-@@ -15329,7 +15504,8 @@ float CG_GetSelfTorsoAnimPoint()
+@@ -13910,6 +14085,9 @@ void CG_CheckSaberInWater(const centity_t* cent,
+ 	client->ps.saberEventFlags &= ~SEF_INWATER;
+ }
+ 
++#define OWSS_SPUR
++#include "cg_schwert.inc" // v2.75 the realistic trail
++
+ static void CG_AddSaberBladeGo(centity_t* cent, centity_t* scent, const int renderfx, const int modelIndex,
+ 	vec3_t origin, vec3_t angles, const int saberNum, const int bladeNum)
+ {
+@@ -14545,6 +14723,18 @@ static void CG_AddSaberBladeGo(centity_t* cent, centity_t* scent, const int rend
+ 		no_dlight = qtrue;
+ 	}
+ 
++	// v2.75 (M57): the realistic trail instead of the one of the game, whatever kind of blade is chosen
++	const int spur_stil = WP_SaberBladeUseSecondBladeStyle(&client->ps.saber[saberNum], bladeNum) ? client->ps.saber[saberNum].trailStyle2
++		: client->ps.saber[saberNum].trailStyle;
++	const bool spur = OWSS_SpurAn() && spur_stil == 0 && client->ps.saber[saberNum].type != SABER_SITH_SWORD;
++	if (spur)
++	{
++		vec3_t spur_rgb;
++		CG_RGBForSaberColor(client->ps.saber[saberNum].blade[bladeNum].color, spur_rgb);
++		VectorScale(spur_rgb, 255.0f, spur_rgb);
++		OWSS_Spur(cent->currentState.number, saberNum, bladeNum, org, end, axis[0], length, client->ps.saber[saberNum].blade[bladeNum].color, spur_rgb);
++	}
++
+ 	if (cg_SFXSabers.integer == 0 || cg_SFXSabers.integer == 9 || cg_SFXSabers.integer == 10 || cg_SFXSabers.integer == 11)
+ 	{
+ 		if (!WP_SaberBladeUseSecondBladeStyle(&client->ps.saber[saberNum], bladeNum) &&
+@@ -14621,7 +14811,7 @@ static void CG_AddSaberBladeGo(centity_t* cent, centity_t* scent, const int rend
+ 
+ 					const float diff = cg.time - saber_trail->lastTime;
+ 					// I'm not sure that clipping this is really the best idea
+-					if (diff <= SABER_TRAIL_TIME * 2)
++					if (diff <= SABER_TRAIL_TIME * 2 && !spur)
+ 					{
+ 						// build a quad
+ 						auto fx = new CTrail;
+@@ -15132,7 +15322,12 @@ static void CG_AddSaberBladeGo(centity_t* cent, centity_t* scent, const int rend
+ 			}
+ 		}
+ 
+-		if (cg.time > saber_trail->inAction)
++		if (spur)
++		{
++			saber_trail->inAction = cg.time;
++			delete fx; // v2.75: OWSS_Spur has drawn the trail
++		}
++		else if (cg.time > saber_trail->inAction)
+ 		{
+ 			saber_trail->inAction = cg.time;
+ 
+@@ -15329,7 +15524,8 @@ float CG_GetSelfTorsoAnimPoint()
   ===============
   */
  
@@ -1526,7 +2007,7 @@ index 8bab9fb..33d5c1c 100644
  {
  	const float leg_anim_point = CG_GetSelfLegAnimPoint();
  	const float torso_anim_point = CG_GetSelfTorsoAnimPoint();
-@@ -15723,8 +15899,12 @@ static void SmoothTrueView(vec3_t eye_angles)
+@@ -15723,8 +15919,12 @@ static void SmoothTrueView(vec3_t eye_angles)
  			}
  		}
  	}
@@ -1539,7 +2020,15 @@ index 8bab9fb..33d5c1c 100644
  /*
  ===============
  CG_Player
-@@ -15835,6 +16015,17 @@ void CG_Player(centity_t* cent)
+@@ -15826,6 +16026,7 @@ static void CG_Z6SpinBarrel(centity_t* cent)
+ 
+ void CG_Player(centity_t* cent)
+ {
++	const ow_fx_scope_t ow_farbe(cent->currentState.number); // v2.75
+ 	clientInfo_t* ci = nullptr;
+ 	qboolean shadow, static_scale = qfalse;
+ 	float shadow_plane = 0.0f;
+@@ -15835,6 +16036,17 @@ void CG_Player(centity_t* cent)
  	{
  		return;
  	}
@@ -1557,7 +2046,7 @@ index 8bab9fb..33d5c1c 100644
  
  	//make sure this thing has a gent and client
  	if (!cent->gent)
-@@ -15858,7 +16049,8 @@ void CG_Player(centity_t* cent)
+@@ -15858,7 +16070,8 @@ void CG_Player(centity_t* cent)
  	//Get the player's light level for stealth calculations
  	CG_GetPlayerLightLevel(cent);
  
@@ -1567,7 +2056,7 @@ index 8bab9fb..33d5c1c 100644
  	{
  		return;
  	}
-@@ -16283,7 +16475,10 @@ void CG_Player(centity_t* cent)
+@@ -16283,7 +16496,10 @@ void CG_Player(centity_t* cent)
  			}
  		}
  
@@ -1579,7 +2068,7 @@ index 8bab9fb..33d5c1c 100644
  		VectorCopy(tempAngles, cent->renderAngles);
  
  		//Initialize all these to *some* valid data
-@@ -16364,7 +16559,7 @@ void CG_Player(centity_t* cent)
+@@ -16364,7 +16580,7 @@ void CG_Player(centity_t* cent)
  			// this model's eye position from trueview.cfg (looked up again when the model changes)
  			CG_TrueViewCheckModel(cent->gent && cent->gent->client ? cent->gent->client->renderInfo.legsModelName : "");
  
@@ -1588,7 +2077,7 @@ index 8bab9fb..33d5c1c 100644
  				(cg_trueguns.integer || cent->currentState.weapon == WP_SABER || cent->currentState.weapon == WP_MELEE) &&
  				!cg.zoomMode)
  			{
-@@ -16989,6 +17184,12 @@ void CG_Player(centity_t* cent)
+@@ -16989,6 +17205,12 @@ void CG_Player(centity_t* cent)
  					AngleVectors(cent->gent->client->renderInfo.eyeAngles, cent->gent->client->renderInfo.muzzleDir,
  						nullptr, nullptr);
  				}
@@ -1601,7 +2090,7 @@ index 8bab9fb..33d5c1c 100644
  				cent->gent->client->renderInfo.mPCalcTime = cg.time;
  			}
  
-@@ -17260,7 +17461,9 @@ void CG_Player(centity_t* cent)
+@@ -17260,7 +17482,9 @@ void CG_Player(centity_t* cent)
  				CG_ForceElectrocution(cent, ent.origin, tempAngles, cgs.media.drainShader, qtrue);
  			}
  
@@ -1612,6 +2101,273 @@ index 8bab9fb..33d5c1c 100644
  			{
  				//doing the electrocuting
  				//FIXME: if the target is absorbing or blocking lightning w/saber, draw a beam from my hand to his (hand?chest?saber?)
+@@ -18030,6 +18254,14 @@ void CG_Player(centity_t* cent)
+ 
+ 			val += Q_flrand(0.0f, 1.0f) * 0.5f;
+ 
++			if (OWWB_Gas()[0] && ps->weapon != WP_DEMP2) // v2.75: loading up glows in the colour of his gas too
++			{
++				shader = cgi_R_RegisterShader("gfx/ow/gas_vorn");
++				for (int i = 0; i < 3; i++)
++				{
++					white[i] = OWWB_GasFarbe()[i] + (1.0f - OWWB_GasFarbe()[i]) * 0.2f;
++				}
++			}
+ 			FX_AddSprite(cent->gent->client->renderInfo.muzzlePoint, nullptr, nullptr, 3.0f * val * scale, 0.7f, 0.7f,
+ 				white, white, Q_flrand(0.0f, 1.0f) * 360, 0.0f, 1.0f, shader, FX_USE_ALPHA);
+ 		}
+diff --git a/code/cgame/cg_schwert.inc b/code/cgame/cg_schwert.inc
+new file mode 100644
+index 0000000..202e791
+--- /dev/null
++++ b/code/cgame/cg_schwert.inc
+@@ -0,0 +1,246 @@
++// ======================================================================
++// v2.75 (Joel, M56/M57). Included at the end of cg_syscalls.cpp (sounds) and in cg_players.cpp (trail, OWSS_SPUR defined).
++//
++// SOUNDS: "ow_schwertklang" 0 the game, 1 Episode 2, 2 Episode 5. The sets lie under sound/ow_schwert/ep2|ep5. Every saber sound that has
++//         a counterpart in the chosen set is exchanged at the moment it is played, so the option works at once.
++// TRAIL:  "ow_schwertspur" 1 the trail of "Key's Lightsaber Trail Effects" (shader gfx/ow/schwertspur), 0 the game.
++// ======================================================================
++#ifndef OWSS_SPUR
++
++struct owssKlang_t
++{
++	sfxHandle_t sfx;   // what the game wants
++	char name[2][24];  // the file in the set ("" = none, the old one plays)
++	sfxHandle_t neu[2]; // 0 not loaded yet
++};
++static std::unordered_map<int, owssKlang_t> owss_klaenge;
++static cvar_t* ow_schwertklang = nullptr;
++
++static bool OWSS_Hat(const char* a, const char* b)
++{
++	return strstr(a, b) != nullptr;
++}
++
++// saber/vaderblock2.mp3 -> ep2 saberblock3.mp3, ep5 saberblock2.mp3
++static bool OWSS_Zuordnen(const char* pfad, char* ep2, char* ep5, const int size)
++{
++	ep2[0] = ep5[0] = 0;
++	char p[MAX_QPATH];
++	Q_strncpyz(p, pfad, sizeof p);
++	Q_strlwr(p);
++	const bool prall = !strncmp(p, "sound/weapons/blaster/reflect", 29);
++	if (!prall && strncmp(p, "sound/weapons/saber", 19) != 0)
++	{
++		return false;
++	}
++	char* b = strrchr(p, '/') + 1;
++	if (char* punkt = strrchr(b, '.'))
++	{
++		*punkt = 0;
++	}
++	int n = 0; // the number at the end, or something steady out of the name
++	const char* z = b + strlen(b);
++	while (z > b && z[-1] >= '0' && z[-1] <= '9')
++	{
++		z--;
++	}
++	n = atoi(z);
++	if (n < 1)
++	{
++		for (const char* c = b; *c; c++)
++		{
++			n += *c;
++		}
++	}
++	const int k = n - 1;
++	if (prall)
++	{
++		Com_sprintf(ep2, size, "reflect%d.mp3", k % 3 + 1);
++		return true;
++	}
++	// what the sets do not have: walls, locks, throwing, burning, special moves, voices
++	static const char* nicht[] = { "wall", "lock", "throw", "catch", "burn", "impale", "special", "kata", "attack", "scream", "kill", "stab", "smash",
++		"knock", "fizz", "boil", "water", "spinoff", "spin_end", "staff_bolt" };
++	const bool block = OWSS_Hat(b, "block") && !OWSS_Hat(b, "staff_bolt") || OWSS_Hat(b, "goodparry") || OWSS_Hat(b, "clash");
++	if (!block)
++	{
++		for (const char* w : nicht)
++		{
++			if (OWSS_Hat(b, w))
++			{
++				return false;
++			}
++		}
++	}
++	const bool finster = OWSS_Hat(b, "enemy") || OWSS_Hat(b, "vader") || OWSS_Hat(b, "sidi") || OWSS_Hat(b, "savage") || OWSS_Hat(b, "tavion")
++		|| OWSS_Hat(b, "malicos") || OWSS_Hat(b, "trilla") || OWSS_Hat(b, "inq") || OWSS_Hat(b, "kylo") || OWSS_Hat(b, "maul") || OWSS_Hat(b, "dooku")
++		|| OWSS_Hat(b, "qimir") || OWSS_Hat(b, "sith");
++	if (block)
++	{
++		Com_sprintf(ep2, size, "saberblock%d.mp3", k % 8 + 2); // this set begins with 2
++		Com_sprintf(ep5, size, "saberblock%d.mp3", k % 9 + 1);
++	}
++	else if (OWSS_Hat(b, "bounce"))
++	{
++		Com_sprintf(ep2, size, "saberbounce%d.mp3", k % 3 + 1);
++		Q_strncpyz(ep5, ep2, size);
++	}
++	else if (OWSS_Hat(b, "hit"))
++	{
++		if (OWSS_Hat(b, "droid"))
++		{
++			return false;
++		}
++		Q_strncpyz(ep2, k % 2 ? "saberhit2.mp3" : "saberhit.mp3", size); // Episode 5 brings none of its own
++	}
++	else if (OWSS_Hat(b, "hum"))
++	{
++		Com_sprintf(ep2, size, "saberhum%d.wav", k % 5 + 1);
++		Q_strncpyz(ep5, ep2, size);
++	}
++	else if (OWSS_Hat(b, "hup") || OWSS_Hat(b, "lowswing"))
++	{
++		Com_sprintf(ep2, size, "saberhup%d.mp3", k % 9 + 1);
++		Q_strncpyz(ep5, ep2, size);
++	}
++	else if (OWSS_Hat(b, "spin"))
++	{
++		Q_strncpyz(ep2, z[0] == '1' ? "saberspin1.wav" : z[0] == '3' ? "saberspin3.wav" : "saberspin.wav", size);
++	}
++	else if (OWSS_Hat(b, "offquick"))
++	{
++		Q_strncpyz(ep2, "saberoffquick.mp3", size);
++		Q_strncpyz(ep5, ep2, size);
++	}
++	else if (OWSS_Hat(b, "saberoff") || OWSS_Hat(b, "saber_off"))
++	{
++		Q_strncpyz(ep2, finster ? "enemy_saber_off.mp3" : "saberoff.mp3", size);
++		Q_strncpyz(ep5, ep2, size);
++	}
++	else if (OWSS_Hat(b, "onquick"))
++	{
++		Q_strncpyz(ep2, "saberon.mp3", size);
++		Q_strncpyz(ep5, "saberonquick.mp3", size);
++	}
++	else if (OWSS_Hat(b, "saberon") || OWSS_Hat(b, "saber_on") || OWSS_Hat(b, "yodaon") || OWSS_Hat(b, "dookuon"))
++	{
++		Q_strncpyz(ep2, finster ? "enemy_saber_on.mp3" : "saberon.mp3", size);
++		Q_strncpyz(ep5, ep2, size);
++	}
++	return ep2[0] || ep5[0];
++}
++
++static void OWSS_Merken(const char* name, const sfxHandle_t sfx)
++{
++	if (sfx <= 0 || !name || Q_stricmpn(name, "sound/weapons/", 14) != 0 || owss_klaenge.count(sfx))
++	{
++		return;
++	}
++	owssKlang_t k = {};
++	k.sfx = sfx;
++	if (OWSS_Zuordnen(name, k.name[0], k.name[1], sizeof k.name[0]))
++	{
++		owss_klaenge[sfx] = k;
++	}
++}
++
++// the sound that is really played
++static sfxHandle_t OWSS_Klang(const sfxHandle_t sfx)
++{
++	if (!ow_schwertklang)
++	{
++		ow_schwertklang = gi.cvar("ow_schwertklang", "0", CVAR_ARCHIVE);
++	}
++	const int satz = ow_schwertklang->integer - 1;
++	if (satz < 0 || satz > 1)
++	{
++		return sfx;
++	}
++	const auto it = owss_klaenge.find(sfx);
++	if (it == owss_klaenge.end() || !it->second.name[satz][0])
++	{
++		return sfx;
++	}
++	owssKlang_t& k = it->second;
++	if (!k.neu[satz])
++	{
++		k.neu[satz] = Q_syscall(CG_S_REGISTERSOUND, va("sound/ow_schwert/%s/%s", satz ? "ep5" : "ep2", k.name[satz]));
++		if (k.neu[satz] <= 0)
++		{
++			k.neu[satz] = sfx; // the file is missing: the old one plays
++		}
++	}
++	return k.neu[satz];
++}
++
++#else
++
++// one slice of the trail per picture, for every blade that moves fast enough
++static void OWSS_Spur(const int nr, const int saber, const int blade, const vec3_t org, const vec3_t end, const vec3_t dir, const float laenge,
++	const int farbe, const float* rgb)
++{
++	struct stand_t
++	{
++		vec3_t base, tip;
++		int zeit;
++	};
++	static stand_t alt[MAX_GENTITIES][2][4];
++	static qhandle_t hell = 0, dunkel = 0;
++	if (nr < 0 || nr >= MAX_GENTITIES || saber < 0 || saber > 1 || blade < 0 || blade > 3)
++	{
++		return;
++	}
++	stand_t& a = alt[nr][saber][blade];
++	vec3_t tip;
++	VectorMA(end, 3.0f, dir, tip);
++	const int diff = cg.time - a.zeit;
++	if (diff >= 0 && diff <= 2)
++	{
++		return; // very small slices would flood the effect system
++	}
++	if (diff > 0 && diff <= 80 && laenge > 8.0f)
++	{
++		const float weg = Distance(tip, a.tip);
++		if (weg > 0.35f * diff && weg < 200.0f) // faster than 350 units a second, and no jump of the figure
++		{
++			if (!hell)
++			{
++				hell = cgi_R_RegisterShader("gfx/ow/schwertspur");
++				dunkel = cgi_R_RegisterShader("gfx/ow/schwertspur_schwarz");
++			}
++			constexpr float dauer = 45.0f;
++			const float s = Com_Clamp(0.0f, 0.9f, diff / dauer);
++			auto fx = new CTrail;
++			fx->mShader = farbe == SABER_BLACK ? dunkel : hell;
++			VectorCopy(org, fx->mVerts[0].origin);
++			VectorCopy(tip, fx->mVerts[1].origin);
++			VectorCopy(a.tip, fx->mVerts[2].origin);
++			VectorCopy(a.base, fx->mVerts[3].origin);
++			for (int i = 0; i < 4; i++)
++			{
++				VectorCopy(rgb, fx->mVerts[i].rgb);
++				fx->mVerts[i].alpha = 255.0f;
++				fx->mVerts[i].ST[0] = i < 2 ? 0.0f : s;
++				fx->mVerts[i].ST[1] = i == 0 || i == 3 ? 0.99f : 0.0f;
++				fx->mVerts[i].destST[0] = fx->mVerts[i].ST[0] + 0.99f;
++				fx->mVerts[i].destST[1] = fx->mVerts[i].ST[1];
++			}
++			CEffect* base_fx = fx;
++			FX_AddPrimitive(&base_fx, dauer);
++		}
++	}
++	VectorCopy(org, a.base);
++	VectorCopy(tip, a.tip);
++	a.zeit = cg.time;
++}
++
++static bool OWSS_SpurAn()
++{
++	static cvar_t* spur = nullptr;
++	if (!spur)
++	{
++		spur = gi.cvar("ow_schwertspur", "1", CVAR_ARCHIVE);
++	}
++	return spur->integer != 0;
++}
++#endif
 diff --git a/code/cgame/cg_servercmds.cpp b/code/cgame/cg_servercmds.cpp
 index 3bc0a2e..eafa2f9 100644
 --- a/code/cgame/cg_servercmds.cpp
@@ -1631,8 +2387,60 @@ index 3bc0a2e..eafa2f9 100644
  	CG_CenterPrint(CG_Argv(1), SCREEN_HEIGHT * 0.25);
  }
  
+diff --git a/code/cgame/cg_syscalls.cpp b/code/cgame/cg_syscalls.cpp
+index b97e742..9f08d2b 100644
+--- a/code/cgame/cg_syscalls.cpp
++++ b/code/cgame/cg_syscalls.cpp
+@@ -213,6 +213,9 @@ void cgi_CM_SnapPVS(vec3_t origin, byte* buffer)
+ 	Q_syscall(CG_CM_SNAPPVS, origin, buffer);
+ }
+ 
++#include <unordered_map>
++#include "cg_schwert.inc" // v2.75 other sounds for the whole saber combat
++
+ void cgi_S_StopSounds()
+ {
+ 	Q_syscall(CG_S_STOPSOUNDS);
+@@ -220,7 +223,7 @@ void cgi_S_StopSounds()
+ 
+ void cgi_S_StartSound(const vec3_t origin, const int entityNum, const int entchannel, const sfxHandle_t sfx)
+ {
+-	Q_syscall(CG_S_STARTSOUND, origin, entityNum, entchannel, sfx);
++	Q_syscall(CG_S_STARTSOUND, origin, entityNum, entchannel, OWSS_Klang(sfx));
+ }
+ 
+ void cgi_AS_ParseSets()
+@@ -250,7 +253,7 @@ sfxHandle_t cgi_AS_GetBModelSound(const char* name, const int stage)
+ 
+ void cgi_S_StartLocalSound(const sfxHandle_t sfx, const int channelNum)
+ {
+-	Q_syscall(CG_S_STARTLOCALSOUND, sfx, channelNum);
++	Q_syscall(CG_S_STARTLOCALSOUND, OWSS_Klang(sfx), channelNum);
+ }
+ 
+ void cgi_S_ClearLoopingSounds()
+@@ -261,7 +264,7 @@ void cgi_S_ClearLoopingSounds()
+ void cgi_S_AddLoopingSound(const int entityNum, const vec3_t origin, const vec3_t velocity, const sfxHandle_t sfx,
+ 	const soundChannel_t chan)
+ {
+-	Q_syscall(CG_S_ADDLOOPINGSOUND, entityNum, origin, velocity, sfx, chan);
++	Q_syscall(CG_S_ADDLOOPINGSOUND, entityNum, origin, velocity, OWSS_Klang(sfx), chan);
+ }
+ 
+ void cgi_S_UpdateEntityPosition(const int entityNum, const vec3_t origin)
+@@ -276,7 +279,9 @@ void cgi_S_Respatialize(const int entityNum, const vec3_t origin, vec3_t axis[3]
+ 
+ sfxHandle_t cgi_S_RegisterSound(const char* sample)
+ {
+-	return Q_syscall(CG_S_REGISTERSOUND, sample);
++	const sfxHandle_t sfx = Q_syscall(CG_S_REGISTERSOUND, sample);
++	OWSS_Merken(sample, sfx);
++	return sfx;
+ }
+ 
+ void cgi_S_StartBackgroundTrack(const char* intro, const char* loop, const qboolean bForceStart)
 diff --git a/code/cgame/cg_view.cpp b/code/cgame/cg_view.cpp
-index f44cd4e..b918359 100644
+index f44cd4e..1b9d392 100644
 --- a/code/cgame/cg_view.cpp
 +++ b/code/cgame/cg_view.cpp
 @@ -53,6 +53,8 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
@@ -1644,7 +2452,27 @@ index f44cd4e..b918359 100644
  #define MASK_CAMERACLIP (MASK_SOLID)
  constexpr auto CAMERA_SIZE = 4;
  
-@@ -1900,6 +1902,10 @@ static qboolean CG_CalcFov()
+@@ -1674,13 +1676,16 @@ static void CG_OffsetFirstPersonView(const qboolean first_person_saber)
+ 	CG_StepOffset();
+ 
+ 	// Lean offset.
+-	if (cg.snap->ps.leanofs != 0)
++	extern float OWE_LehnBild(int alt); // v2.75 cg_ego.inc
++	extern bool OWE_Lehnt();
++	const float lehn = OWE_LehnBild(cg.snap->ps.leanofs);
++	if (lehn != 0.0f)
+ 	{
+ 		vec3_t right;
+ 
+-		cg.refdefViewAngles[2] += (float)cg.snap->ps.leanofs / 2.0f;
++		cg.refdefViewAngles[2] += lehn * (OWE_Lehnt() ? 0.4f : 0.5f);
+ 		AngleVectors(cg.refdefViewAngles, NULL, right, NULL);
+-		VectorMA(cg.refdef.vieworg, (float)cg.snap->ps.leanofs, right, cg.refdef.vieworg);
++		VectorMA(cg.refdef.vieworg, lehn, right, cg.refdef.vieworg);
+ 	}
+ 
+ 	// Neck pivot (disabled).
+@@ -1900,6 +1905,10 @@ static qboolean CG_CalcFov()
  		{
  			fov_x = cg_fov.value;
  		}
@@ -1655,7 +2483,7 @@ index f44cd4e..b918359 100644
  		if (fov_x < 1)
  		{
  			fov_x = 1;
-@@ -2914,7 +2920,7 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
+@@ -2914,7 +2923,7 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
  
  	// Base mouse speed scaling: FOV‑based, optionally slowed by matrix mode.
  	float speed = cg.refdef.fov_y / 75.0f *
@@ -1664,7 +2492,7 @@ index f44cd4e..b918359 100644
  
  	// Track transitions into force speed to trigger a camera smoothing effect.
  	static qboolean was_force_speed = qfalse;
-@@ -3175,6 +3181,14 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
+@@ -3175,6 +3184,14 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
  	}
  
  	cg.renderingThirdPerson = (third_person == qtrue) ? qtrue : qfalse;
@@ -1679,7 +2507,7 @@ index f44cd4e..b918359 100644
  
  	// -------------------------------------------------------------------------
  	// Camera / view calculation.
-@@ -3184,6 +3198,11 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
+@@ -3184,6 +3201,11 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
  	{
  		// The scripted camera takes over the view.
  		CGCam_RenderScene();
@@ -1691,7 +2519,7 @@ index f44cd4e..b918359 100644
  	}
  	else
  	{
-@@ -3192,6 +3211,25 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
+@@ -3192,6 +3214,25 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
  
  		// Build cg.refdef (view origin, angles, FOV, etc.).
  		inwater = CG_CalcViewValues();
@@ -1717,7 +2545,7 @@ index f44cd4e..b918359 100644
  	}
  
  	// Zoom‑based fog handling.
-@@ -3295,6 +3333,10 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
+@@ -3295,6 +3336,10 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
  	if (cg.hyperspace == qfalse)
  	{
  		CG_AddLocalEntities();
@@ -1728,7 +2556,7 @@ index f44cd4e..b918359 100644
  	}
  
  	// Copy areamask from snapshot into refdef.
-@@ -3331,6 +3373,10 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
+@@ -3331,6 +3376,10 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
  		// Actually issue the rendering calls.
  		CG_DrawActive(stereo_view);
  	}
@@ -1740,7 +2568,7 @@ index f44cd4e..b918359 100644
  
  //Checks to see if the current camera position is valid based on the last known safe location.  If it's not safe, place
 diff --git a/code/cgame/cg_weapons.cpp b/code/cgame/cg_weapons.cpp
-index 34e3839..3a14471 100644
+index 34e3839..51a18c3 100644
 --- a/code/cgame/cg_weapons.cpp
 +++ b/code/cgame/cg_weapons.cpp
 @@ -29,6 +29,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
@@ -1751,7 +2579,15 @@ index 34e3839..3a14471 100644
  
  extern vmCvar_t cg_gunMomentumDamp;
  extern vmCvar_t cg_gunMomentumFall;
-@@ -1826,7 +1827,9 @@ void CG_AddViewWeapon(playerState_t* ps)
+@@ -1743,6 +1744,7 @@ void CG_AddViewWeaponDuals(playerState_t* ps);
+ 
+ void CG_AddViewWeapon(playerState_t* ps)
+ {
++	const ow_fx_scope_t ow_farbe(ps->clientNum); // v2.75
+ 	refEntity_t hand;
+ 	refEntity_t flash;
+ 	vec3_t angles;
+@@ -1826,7 +1828,9 @@ void CG_AddViewWeapon(playerState_t* ps)
  		return; // drawn from the player's own entity, used unchecked further down
  	}
  
@@ -1762,7 +2598,7 @@ index 34e3839..3a14471 100644
  	{
  		//doing the electrocuting
  		vec3_t temp;
-@@ -2364,7 +2367,9 @@ void CG_AddViewWeaponDuals(playerState_t* ps)
+@@ -2364,7 +2368,9 @@ void CG_AddViewWeaponDuals(playerState_t* ps)
  		return; // drawn from the player's own entity, used unchecked further down
  	}
  
@@ -1773,7 +2609,7 @@ index 34e3839..3a14471 100644
  	{
  		//doing the electrocuting
  		vec3_t temp;
-@@ -4687,6 +4692,11 @@ CG_NextWeapon_f
+@@ -4687,6 +4693,11 @@ CG_NextWeapon_f
  */
  void CG_NextWeapon_f()
  {
@@ -1785,7 +2621,7 @@ index 34e3839..3a14471 100644
  	if (CG_MDWheel_SwitchRing())
  	{
  		return; // the mouse wheel switches the radial wheel's rings
-@@ -4973,6 +4983,11 @@ CG_PrevWeapon_f
+@@ -4973,6 +4984,11 @@ CG_PrevWeapon_f
  */
  void CG_PrevWeapon_f()
  {
@@ -1797,7 +2633,7 @@ index 34e3839..3a14471 100644
  	if (CG_MDWheel_SwitchRing())
  	{
  		return; // the mouse wheel switches the radial wheel's rings
-@@ -5300,6 +5315,11 @@ extern void G_SetWeapon(gentity_t* self, int wp);
+@@ -5300,6 +5316,11 @@ extern void G_SetWeapon(gentity_t* self, int wp);
  
  void CG_Weapon_f()
  {
@@ -1809,6 +2645,22 @@ index 34e3839..3a14471 100644
  	const int n_cur_wpn = cg.predictedPlayerState.weapon;
  
  	if (cg.weaponSelectTime + 200 > cg.time)
+@@ -5842,6 +5863,7 @@ Caused by an EV_MISSILE_MISS event, or directly by local bullet tracing
+ */
+ void CG_MissileHitWall(const centity_t* cent, const int weapon, vec3_t origin, vec3_t dir, const qboolean alt_fire)
+ {
++	const ow_fx_scope_t ow_farbe(-1, OWWB_GasSchuss(cent->currentState.number, weapon)); // v2.75
+ 	int parm = 0;
+ 
+ 	switch (weapon)
+@@ -6078,6 +6100,7 @@ CG_MissileHitPlayer
+ 
+ void CG_MissileHitPlayer(const centity_t* cent, const int weapon, vec3_t origin, vec3_t dir, const qboolean alt_fire)
+ {
++	const ow_fx_scope_t ow_farbe(-1, OWWB_GasSchuss(cent->currentState.number, weapon)); // v2.75
+ 	gentity_t* other = nullptr;
+ 	qboolean humanoid = qtrue;
+ 
 diff --git a/code/game/AI_Stormtrooper.cpp b/code/game/AI_Stormtrooper.cpp
 index 845081a..798842e 100644
 --- a/code/game/AI_Stormtrooper.cpp
@@ -1841,6 +2693,23 @@ index 6b97b4d..f9c6c32 100644
  	"${SPDir}/game/g_target.cpp"
  	"${SPDir}/game/G_Timer.cpp"
  	"${SPDir}/game/g_trigger.cpp"
+diff --git a/code/game/NPC.cpp b/code/game/NPC.cpp
+index b6edddc..3e94084 100644
+--- a/code/game/NPC.cpp
++++ b/code/game/NPC.cpp
+@@ -2481,8 +2481,11 @@ void NPC_InitGame()
+ 	G_ParseAnimFileSet("_humanoid"); //GET THIS CACHED NOW BEFORE CGAME STARTS
+ }
+ 
+-void NPC_SetAnim(gentity_t* ent, int set_anim_parts, const int anim, const int set_anim_flags, const int i_blend)
++int OWPU_Anim(const gentity_t* e, int anim); // v2.75 g_openworld_pult.inc: buttons are only pressed where there is a console
++
++void NPC_SetAnim(gentity_t* ent, int set_anim_parts, const int anim_soll, const int set_anim_flags, const int i_blend)
+ {
++	const int anim = OWPU_Anim(ent, anim_soll);
+ 	// FIXME : once torsoAnim and legsAnim are in the same structure for NCP and Players
+ 	// rename PM_SETAnimFinal to PM_SetAnim and have both NCP and Players call PM_SetAnim
+ 
 diff --git a/code/game/NPC_behavior.cpp b/code/game/NPC_behavior.cpp
 index 7ec45b6..3539f44 100644
 --- a/code/game/NPC_behavior.cpp
@@ -1951,6 +2820,46 @@ index e0ab625..d4edf00 100644
  	//Must not be me
  	if (enemy == self)
  		return qfalse;
+diff --git a/code/game/bg_pangles.cpp b/code/game/bg_pangles.cpp
+index f46fd4d..583471f 100644
+--- a/code/game/bg_pangles.cpp
++++ b/code/game/bg_pangles.cpp
+@@ -1836,6 +1836,8 @@ qboolean PM_AdjustAnglesForHeldByMonster(gentity_t* ent, const gentity_t* monste
+ 	return qtrue;
+ }
+ 
++extern bool OWE_Lehnt(); // v2.75 cg_ego.inc
++
+ qboolean G_OkayToLean(const playerState_t* ps, const usercmd_t* cmd, const qboolean interruptOkay)
+ {
+ 	if ((ps->clientNum < MAX_CLIENTS || G_ControlledByPlayer(&g_entities[ps->clientNum])) //player
+@@ -2313,7 +2315,7 @@ void PM_UpdateViewAngles(int saberAnimLevel, playerState_t* ps, usercmd_t* cmd,
+ 			}
+ 		}
+ 	}
+-	else //BUTTON_USE
++	else if (!(ps->clientNum == 0 && OWE_Lehnt())) //BUTTON_USE; v2.75: leaning while aiming sets it by itself
+ 	{
+ 		if (ps->leanofs > 0)
+ 		{
+@@ -2616,7 +2618,7 @@ void PM_UpdateViewAngles(int saberAnimLevel, playerState_t* ps, usercmd_t* cmd,
+ 				}
+ 			}
+ 		}
+-		else //BUTTON_USE
++		else if (!(ps->clientNum == 0 && OWE_Lehnt())) //BUTTON_USE; v2.75: leaning while aiming sets it by itself
+ 		{
+ 			if (ps->leanofs > 0)
+ 			{
+@@ -2874,7 +2876,7 @@ void PM_UpdateViewAngles(int saberAnimLevel, playerState_t* ps, usercmd_t* cmd,
+ 					}
+ 				}
+ 			}
+-			else //BUTTON_USE
++			else if (!(ps->clientNum == 0 && OWE_Lehnt())) //BUTTON_USE; v2.75: leaning while aiming sets it by itself
+ 			{
+ 				if (ps->leanofs > 0)
+ 				{
 diff --git a/code/game/bg_panimate.cpp b/code/game/bg_panimate.cpp
 index a85e608..9e615d4 100644
 --- a/code/game/bg_panimate.cpp
@@ -2009,10 +2918,20 @@ index da8903b..8800817 100644
  		{
  			switch (pm->ps->weapon)
 diff --git a/code/game/g_active.cpp b/code/game/g_active.cpp
-index 7a7ef9b..299ad32 100644
+index 7a7ef9b..fcc9417 100644
 --- a/code/game/g_active.cpp
 +++ b/code/game/g_active.cpp
-@@ -11726,6 +11726,15 @@ void ClientThink(const int clientNum, usercmd_t* ucmd)
+@@ -9951,7 +9951,8 @@ static void ClientThink_real(gentity_t* ent, usercmd_t* ucmd)
+ 			ucmd->upmove = 0;
+ 			PM_AdjustAnglesToGripper(ent, ucmd);
+ 		}
+-		if (ent->client->ps.leanofs)
++		extern bool OWE_Lehnt(); // v2.75 cg_ego.inc: aiming around the corner
++		if (ent->client->ps.leanofs && !(ent->s.number == 0 && OWE_Lehnt()))
+ 		{
+ 			//no shooting while leaning
+ 			ucmd->buttons &= ~BUTTON_ATTACK;
+@@ -11726,6 +11727,15 @@ void ClientThink(const int clientNum, usercmd_t* ucmd)
  	{
  		ucmd->buttons &= ~(BUTTON_ATTACK | BUTTON_ALT_ATTACK);
  	}
@@ -2282,10 +3201,43 @@ index a9fa1dd..16039f0 100644
  	if (player && gi.WE_IsShaking(player->currentOrigin))
  	{
 diff --git a/code/game/g_missile.cpp b/code/game/g_missile.cpp
-index f210c19..73b3013 100644
+index f210c19..e293635 100644
 --- a/code/game/g_missile.cpp
 +++ b/code/game/g_missile.cpp
-@@ -1989,6 +1989,8 @@ static void G_SpawnNoghriGasCloud(gentity_t* ent)
+@@ -116,8 +116,24 @@ extern int G_PickPainAnim(const gentity_t* self, const vec3_t point, int hit_loc
+ extern qboolean PM_SaberInMassiveBounce(int move);
+ extern cvar_t* in_joystick;
+ //-------------------------------------------------------------------------
++extern bool ow_gas_effekt; // v2.75 g_utils.cpp
++extern bool OWWB_GasSchuss(int ent, int waffe);
++
++struct ow_gas_effekt_t
++{
++	explicit ow_gas_effekt_t(const gentity_t* bolzen)
++	{
++		ow_gas_effekt = OWWB_GasSchuss(bolzen->s.number, bolzen->s.weapon);
++	}
++	~ow_gas_effekt_t()
++	{
++		ow_gas_effekt = false;
++	}
++};
++
+ static void G_MissileBounceEffect(const gentity_t* ent, vec3_t org, vec3_t dir, const qboolean hit_world)
+ {
++	const ow_gas_effekt_t farbe(ent);
+ 	switch (ent->s.weapon)
+ 	{
+ 	case WP_BOWCASTER:
+@@ -152,6 +168,7 @@ static void G_MissileBounceEffect(const gentity_t* ent, vec3_t org, vec3_t dir,
+ 
+ void G_MissileReflectEffect(const gentity_t* ent, vec3_t dir)
+ {
++	const ow_gas_effekt_t farbe(ent);
+ 	switch (ent->s.weapon)
+ 	{
+ 	case WP_BOWCASTER:
+@@ -1989,6 +2006,8 @@ static void G_SpawnNoghriGasCloud(gentity_t* ent)
  	ent->s.time = level.time;
  }
  
@@ -2294,7 +3246,7 @@ index f210c19..73b3013 100644
  static qboolean G_IsBeskarDeflect(const gentity_t* ent, const gentity_t* other)
  {
  	if (ent == NULL || other == NULL)
-@@ -1996,10 +1998,6 @@ static qboolean G_IsBeskarDeflect(const gentity_t* ent, const gentity_t* other)
+@@ -1996,10 +2015,6 @@ static qboolean G_IsBeskarDeflect(const gentity_t* ent, const gentity_t* other)
  		return qfalse;
  	}
  
@@ -2305,7 +3257,7 @@ index f210c19..73b3013 100644
  
  	if (ent->splashDamage ||
  		ent->splashRadius ||
-@@ -2024,7 +2022,7 @@ static qboolean G_IsBeskarDeflect(const gentity_t* ent, const gentity_t* other)
+@@ -2024,7 +2039,7 @@ static qboolean G_IsBeskarDeflect(const gentity_t* ent, const gentity_t* other)
  		return qfalse;
  	}
  
@@ -2316,10 +3268,10 @@ index f210c19..73b3013 100644
  static qboolean G_IsBobaDeflect(const gentity_t* ent, const gentity_t* other)
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..6681bc8
+index 0000000..181a703
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,13107 @@
+@@ -0,0 +1,13207 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -2373,6 +3325,7 @@ index 0000000..6681bc8
 +extern int OWB_GildenRang();
 +extern const char* OWB_Spontan();
 +extern void OW_Holonetz(const char* text);
++extern void OW_AlarmTon(const char* text); // v2.75 g_openworld_quest.cpp
 +extern void G_AddVoiceEvent(const gentity_t* self, int event, int speak_debounce_time);
 +// v2.39 mission levels (g_openworld_level.inc, included at the end of this file)
 +bool OWL_FinalPos(int quest, int ab, vec3_t pos, float& yaw, const char* name);
@@ -2422,6 +3375,11 @@ index 0000000..6681bc8
 +void OWES_MapInit(); // v2.57 stille Szenen (g_openworld_ensemble.inc)
 +void OWES_Frame(gentity_t* player);
 +bool OWES_Ist(int n);
++namespace // v2.75
++{
++	bool OWCR_Kampf(const gentity_t* player);
++	int OWCR_Wer(int ent);
++}
 +bool OWES_InGruppe(const char* g); // v2.58: this map belongs to a group of ensembles.txt
 +const char* OWES_ListeDatei();
 +void OWU_Frame(gentity_t* player); // v2.58 day and night (g_openworld_zeit.inc)
@@ -2623,6 +3581,9 @@ index 0000000..6681bc8
 +void OWTR_MapInit(); // v2.67 g_openworld_triumph.inc
 +void OWMU_MapInit(); // v2.67 g_openworld_musik.inc
 +void OWMU_Frame();
++void OWPU_MapInit(); // v2.75 g_openworld_pult.inc
++void OWPU_Frame();
++bool OWPU_Konsole(const char* cmd);
 +void OWGE_MapInit(); // Gesichter der Macht (g_openworld_gesicht.inc)
 +void OWGE_Frame(gentity_t* pl);
 +bool OWGE_Konsole(const char* cmd);
@@ -4547,7 +5508,8 @@ index 0000000..6681bc8
 +		// v2.35c: not as a member of the Separatists (Joel 9.12.: clones ignored him as Separatist)
 +		if (OW_Klasse() && !(OW_Fraktion() == 7 && (!ow_aera || ow_aera->integer == 1)))
 +		{
-+			if (OWS_GetWert("klon_deserteur") > 0 && ow_aera && ow_aera->integer != 1)
++			// v2.75: who serves the Empire, the Sith or the Inquisitors today is no deserter any more, whatever he once refused
++			if (OWS_GetWert("klon_deserteur") > 0 && ow_aera && ow_aera->integer != 1 && OW_Fraktion() != 1 && OW_Fraktion() != 5 && OW_Fraktion() != 6)
 +			{
 +				return 1; // v2.37: refused Order 66 (Rex, Gregor): the army hunts him
 +			}
@@ -4638,6 +5600,12 @@ index 0000000..6681bc8
 +			return 0;
 +		}
 +	}
++
++	int ow_treffer_wer[MAX_GENTITIES]; // v2.75: who hit this NPC last (entity number), when, and how often the player did
++	int ow_treffer_um[MAX_GENTITIES];
++	int ow_treffer_pl[MAX_GENTITIES];
++	int ow_treffer_pl_um[MAX_GENTITIES];
++	bool OW_Verziehen(const gentity_t* e);
 +
 +	void OW_SetTeam(gentity_t* npc, const team_t team, const bool look)
 +	{
@@ -6414,6 +7382,12 @@ index 0000000..6681bc8
 +			gentity_t** friends = ga;
 +			gentity_t** foes = gb;
 +			int nf = na, nf2 = nb;
++			// v2.75 (Joel: "wieder von der ganzen faction angeschossen"): droids against clones after Order 66 are both "dark". The second
++			// group became the target of the player's companions then, even when it was his own army. His own side is never the foe.
++			if (rel_a == rel_b && OW_EigeneSeite(ow_types[pick->b].seite) && !OW_EigeneSeite(ow_types[pick->a].seite))
++			{
++				rel_a = rel_b - 1;
++			}
 +			if (rel_a < rel_b)
 +			{
 +				friends = gb;
@@ -10078,6 +11052,7 @@ index 0000000..6681bc8
 +	OWTR_MapInit();
 +	OWMU_MapInit();
 +	OWGE_MapInit();
++	OWPU_MapInit();
 +	OWGD_MapInit(); // v2.63: characters, thoughts
 +	OWF_MapInit(); // v2.49: arrival title after a hyperspace jump, first steps of a new hero
 +	OWC_MapInit(); // v2.59: the doctor, if he wakes up here
@@ -10413,6 +11388,35 @@ index 0000000..6681bc8
 +	}
 +}
 +
++// v2.75: this hit is no reason for the whole faction to turn on the player
++namespace
++{
++	bool OW_Verziehen(const gentity_t* e)
++	{
++		const int n = e->s.number;
++		const gentity_t* pl = &g_entities[0];
++		if (e->health > 0 && ow_treffer_um[n] <= level.time && level.time - ow_treffer_um[n] < 1000 && ow_treffer_wer[n] != 0)
++		{
++			return true; // somebody else hit him, whoever he is looking at
++		}
++		const int ti = ow_type_of[n];
++		if (ti < 0 || ti >= ow_num_types || !pl->inuse || !pl->client)
++		{
++			return false;
++		}
++		const int syn = ow_types[ti].syn1 - 1;
++		if (!(syn >= 0 ? syn == OW_SynMitglied() : OW_EigeneSeite(ow_types[ti].seite)) || ow_hostile_until[n] > level.time)
++		{
++			return false; // not his own people, or they have a reason already
++		}
++		if (OWCR_Kampf(pl))
++		{
++			return true;
++		}
++		return e->health > 0 && ow_treffer_pl[n] < 4; // calm all around: four hits within eight seconds are meant
++	}
++}
++
 +// Called by the game when the player keeps hitting an ally. In the open world this never means "mission failed":
 +// the NPC (and for our NPCs his faction) simply turns on the player.
 +bool OW_AllyTurns(gentity_t* self)
@@ -10425,6 +11429,17 @@ index 0000000..6681bc8
 +	if (OW_IsOurs(self) && OW_Duellruhe(n))
 +	{
 +		return true; // v2.62b: a hit that went wide in a training duel is nobody's reason for a war
++	}
++	if (OW_IsOurs(self) && OW_Verziehen(self))
++	{
++		// v2.75: stray shots into the own ranks while enemies are around
++		self->svFlags &= ~SVF_LOCKEDENEMY;
++		G_ClearEnemy(self);
++		if (self->NPC)
++		{
++			self->NPC->ffireCount = 0;
++		}
++		return true;
 +	}
 +	ow_player_hurt[n] = level.time;
 +	if (OW_IsOurs(self))
@@ -11941,6 +12956,7 @@ index 0000000..6681bc8
 +			OWBG_Frame(&g_entities[0]); // v2.68 your crew
 +			OWP_Frame(&g_entities[0]); // v2.50 clock, dark side reactions, visions
 +		}
++		OWPU_Frame(); // v2.75
 +		OWSL_Frame(&g_entities[0]); // v2.69 the brain of the guards (self-throttled)
 +		OWF_Frame(); // v2.49 hyperspace jump, new hero
 +		{
@@ -12063,8 +13079,15 @@ index 0000000..6681bc8
 +				// the hours played as inquisitor). Moral (light/dark) is kept per faction now, like the orders:
 +				// leaving a faction stores its moral, joining one brings back what you had there (new: 0).
 +				OWS_PutWert(va("moral_f%d", last_fraktion), moral_jetzt);
-+				const int had = OWS_GetWert(va("moral_f%d_da", k));
-+				gi.cvar_set("ow_moral", va("%d", had ? OWS_GetWert(va("moral_f%d", k)) : 0));
++				// v2.75 (Joel: "die macht korruption hat sich wieder geresetted"): the darkness goes with you from one dark or grey
++				// faction to the next (Inquisitorius, Sith, Imperium, Separatisten, none). Joining the Imperium set it to 0 before.
++				// Only Rebellen and the two Jedi ways keep a moral of their own.
++				const auto hell = [](const int f) { return f >= 2 && f <= 4; };
++				if (hell(k) || hell(last_fraktion))
++				{
++					const int had = OWS_GetWert(va("moral_f%d_da", k));
++					gi.cvar_set("ow_moral", va("%d", had ? OWS_GetWert(va("moral_f%d", k)) : 0));
++				}
 +				OWS_PutWert(va("moral_f%d_da", last_fraktion), 1);
 +				OWS_PutWert(va("moral_f%d_da", k), 1);
 +				gi.Printf("[OpenWorld] Moral dieser Fraktion: %d\n", gi.cvar("ow_moral", "0", CVAR_ARCHIVE)->integer);
@@ -12090,6 +13113,17 @@ index 0000000..6681bc8
 +			if (k != last_fraktion)
 +			{
 +				OWS_PutWert("moral_letzte", k + 1);
++			}
++			if (!OWS_GetWert("moral_v275") && !(k >= 2 && k <= 4))
++			{
++				// once: what a change between the dark factions has cost him comes back (the darkest of them counts)
++				OWS_PutWert("moral_v275", 1);
++				int m = gi.cvar("ow_moral", "0", CVAR_ARCHIVE)->integer;
++				for (const int f : { 1, 5, 6, 7 })
++				{
++					m = OWS_GetWert(va("moral_f%d_da", f)) && OWS_GetWert(va("moral_f%d", f)) < m ? OWS_GetWert(va("moral_f%d", f)) : m;
++				}
++				gi.cvar_set("ow_moral", va("%d", m));
 +			}
 +			const int moral_neu = gi.cvar("ow_moral", "0", CVAR_ARCHIVE)->integer;
 +			if (OWS_GetWert(va("moral_f%d", k)) != moral_neu)
@@ -12127,8 +13161,10 @@ index 0000000..6681bc8
 +		else
 +		{
 +			const int ti = ow_type_of[i];
-+			if (ti >= 0 && ti < ow_num_types && ow_types[ti].seite != OW_SEITE_KEINE && e->health < ow_last_hp[i] &&
-+				e->enemy == player)
++			// v2.75: a hit counts for the player only when he made it himself (not his companion, not a stranger), and the own side
++			// forgives stray shots in a fight
++			const bool gemeint = e->health < ow_last_hp[i] && e->enemy == player && !OW_Verziehen(e);
++			if (ti >= 0 && ti < ow_num_types && ow_types[ti].seite != OW_SEITE_KEINE && gemeint)
 +			{
 +				if (ow_alarm[ow_types[ti].seite] < level.time)
 +				{
@@ -12147,7 +13183,7 @@ index 0000000..6681bc8
 +					ow_alarm[ow_types[ti].seite] = level.time + 30000;
 +				}
 +			}
-+			if (e->health < ow_last_hp[i] && e->enemy == player)
++			if (gemeint)
 +			{
 +				ow_player_hurt[i] = level.time;
 +			}
@@ -12196,7 +13232,7 @@ index 0000000..6681bc8
 +					{
 +						OW_SynKill(ow_types[ow_type_of[i]].syn1 - 1);
 +					}
-+					const bool befehl = OWFR_Schlacht() || OWRE_Bruch() || (OW_EigeneSeite(ks) && OWR_StoryLaeuft()); // v2.70: a mission put them in his way
++					const bool befehl = OWFR_Schlacht() || OWRE_Bruch() || (OW_EigeneSeite(ks) && (OWR_StoryLaeuft() || OWCR_Kampf(player))); // v2.75: or a stray shot in a fight. v2.70: a mission put them in his way
 +					if (!befehl)
 +					{
 +						OW_RufAddSeite(ks, -5);
@@ -12519,7 +13555,7 @@ index 0000000..6681bc8
 +		OWDJ_Start(gi.argc() > 1 ? gi.argv(1) : "jarek");
 +		return true;
 +	}
-+	if (OWGA_Konsole(cmd) || OWRE_Konsole(cmd) || OWKU_Konsole(cmd) || OWZW_Konsole(cmd) || OWGE_Konsole(cmd) || OWBG_Konsole(cmd) || OWWB_Konsole(cmd) || OWUE_Konsole(cmd) || OWLA_Konsole(cmd) || OWRL_Konsole(cmd) || OWDN_Konsole(cmd) || OWWE_Konsole(cmd) || OWIM_Konsole(cmd) || OWER_Konsole(cmd) || OWFR_Konsole(cmd) || OWSL_Konsole(cmd) || OWSN_Konsole(cmd) || OWLE_Konsole(cmd) || OWCR_Konsole(cmd) || OWGR_Konsole(cmd)) // v2.61: ow_crew, ow_grab_test
++	if (OWPU_Konsole(cmd) || OWGA_Konsole(cmd) || OWRE_Konsole(cmd) || OWKU_Konsole(cmd) || OWZW_Konsole(cmd) || OWGE_Konsole(cmd) || OWBG_Konsole(cmd) || OWWB_Konsole(cmd) || OWUE_Konsole(cmd) || OWLA_Konsole(cmd) || OWRL_Konsole(cmd) || OWDN_Konsole(cmd) || OWWE_Konsole(cmd) || OWIM_Konsole(cmd) || OWER_Konsole(cmd) || OWFR_Konsole(cmd) || OWSL_Konsole(cmd) || OWSN_Konsole(cmd) || OWLE_Konsole(cmd) || OWCR_Konsole(cmd) || OWGR_Konsole(cmd)) // v2.61: ow_crew, ow_grab_test
 +	{
 +		return true;
 +	}
@@ -12901,6 +13937,10 @@ index 0000000..6681bc8
 +	{
 +		return "begleiter";
 +	}
++	if (OWCR_Wer(entnum) >= 0)
++	{
++		return "crew"; // v2.75: BX-41 on board was shown as "Gegner, Bande"
++	}
 +	return OW_RoleName(ow_role_of[entnum]);
 +}
 +
@@ -12917,7 +13957,7 @@ index 0000000..6681bc8
 +		return "";
 +	}
 +	const int ti = ow_type_of[entnum];
-+	if (ti < 0 || ti >= ow_num_types || ow_types[ti].seite == OW_SEITE_KEINE)
++	if (ti < 0 || ti >= ow_num_types || ow_types[ti].seite == OW_SEITE_KEINE || (ow_types[ti].seite == OW_SEITE_BANDE && OWCR_Wer(entnum) >= 0))
 +	{
 +		return "";
 +	}
@@ -14165,6 +15205,17 @@ index 0000000..6681bc8
 +// v2.32: NPC_Pain hook: how the player hurt the nemesis (scar), and an attack ends the Emperor's truce
 +void OW_NemesisTreffer(const gentity_t* self, const gentity_t* other, const int mod)
 +{
++	if (ow_aktiv && ow_aktiv->integer && self && other && self->s.number >= MAX_CLIENTS)
++	{
++		const int n = self->s.number;
++		ow_treffer_wer[n] = other->s.number;
++		ow_treffer_um[n] = level.time;
++		if (other->s.number == 0)
++		{
++			ow_treffer_pl[n] = level.time - ow_treffer_pl_um[n] < 8000 && level.time >= ow_treffer_pl_um[n] ? ow_treffer_pl[n] + 1 : 1;
++			ow_treffer_pl_um[n] = level.time;
++		}
++	}
 +	if (!ow_aktiv || !ow_aktiv->integer || !self || !other || other->s.number != 0)
 +	{
 +		return;
@@ -15367,6 +16418,7 @@ index 0000000..6681bc8
 +#include "g_openworld_beute.inc" // v2.66 Gefangene, Kopfgeld auf dich
 +#include "g_openworld_uebung.inc" // v2.67 Uebungsduelle, Verstecke, Meditation, Schlummernde Gabe
 +#include "g_openworld_begleiter.inc" // v2.68 Deine Crew
++#include "g_openworld_pult.inc" // v2.75 the look at the console
 +
 +// v2.70b (Joel 24.12.): maps that are gone from the star map. Everything that still points there (an order that runs, a saved place)
 +// leads to the map that took over.
@@ -15429,10 +16481,10 @@ index 0000000..6681bc8
 +#include "g_openworld_wege.inc" // v2.70c Was kommt zuerst, was danach: Kampagnen, Nebenmissionen, Einstieg je Fraktion
 diff --git a/code/game/g_openworld_absturz.cpp b/code/game/g_openworld_absturz.cpp
 new file mode 100644
-index 0000000..15bc6e8
+index 0000000..6e25801
 --- /dev/null
 +++ b/code/game/g_openworld_absturz.cpp
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,168 @@
 +// v2.64c Open World: what was going on when the game fell over (Joel's station crash could not be reproduced here).
 +// The game itself writes nothing for an access violation. This writes openworld/absturz.txt: where in which file it
 +// happened and the last things the open world did. No game headers here, windows.h does not go together with them.
@@ -15582,6 +16634,23 @@ index 0000000..15bc6e8
 +#else
 +	extern int OW_CvarZahl(const char* name);
 +	return OW_CvarZahl("ow_ziel_test") != 0; // only for the test build
++#endif
++}
++
++// v2.75 (M50): Q and E while aiming: -1 left, 1 right, 0 none or both
++int OW_LehnTasten()
++{
++#ifdef _WIN32
++	DWORD wer = 0;
++	GetWindowThreadProcessId(GetForegroundWindow(), &wer);
++	if (wer != GetCurrentProcessId())
++	{
++		return 0;
++	}
++	return ((GetAsyncKeyState('E') & 0x8000) != 0 ? 1 : 0) - ((GetAsyncKeyState('Q') & 0x8000) != 0 ? 1 : 0);
++#else
++	extern int OW_CvarZahl(const char* name);
++	return OW_CvarZahl("ow_lehn_test"); // only for the test build
 +#endif
 +}
 diff --git a/code/game/g_openworld_bacta.inc b/code/game/g_openworld_bacta.inc
@@ -18305,10 +19374,10 @@ index 0000000..e791c66
 +}
 diff --git a/code/game/g_openworld_beute.inc b/code/game/g_openworld_beute.inc
 new file mode 100644
-index 0000000..84afc28
+index 0000000..a15ded5
 --- /dev/null
 +++ b/code/game/g_openworld_beute.inc
-@@ -0,0 +1,976 @@
+@@ -0,0 +1,1017 @@
 +// ======================================================================
 +// v2.66 (Joel, Whiteboard 3 Nr. 13.3 to 13.5): PRISONERS. Included at the end of g_openworld.cpp after g_openworld_reise.inc.
 +//
@@ -18974,6 +20043,10 @@ index 0000000..84afc28
 +	{
 +		return OWBE_Da() ? 1 : 0;
 +	}
++	if (!Q_stricmp(w, "geht")) // v2.75 (M63): he walks with you right now
++	{
++		return OWBE_Da() && owbe_geleit && OWBE_Lebt() ? 1 : 0;
++	}
 +	if (!Q_stricmp(w, "platz"))
 +	{
 +		return OWBE_Da() ? 0 : 1;
@@ -19063,6 +20136,43 @@ index 0000000..84afc28
 +		}
 +		const std::string name = e->fullName && e->fullName[0] ? e->fullName : "Gefangener";
 +		OWBE_Nimm(e, name.c_str(), "Unterschlagung", atoi(w3), 0);
++	}
++	else if (!Q_stricmp(w2, "abfuehren"))
++	{
++		// v2.75 (M63): the one you talk to brings him to your ship, unhurt, and comes back to you. You stay here
++		const int crew = OWCR_Wer(ent);
++		const bool ila = OWSch_Ist(ent);
++		if (!OWBE_Da() || !owbe_geleit || !OWBE_Lebt() || (crew < 0 && !ila))
++		{
++			return;
++		}
++		const int g = owbe_ent;
++		gentity_t* e = &g_entities[g];
++		owbe_geleit = false;
++		owbe_ent = -1;
++		OWS_PutWert("gef_plus", 25);
++		e->client->leader = nullptr;
++		if (e->NPC)
++		{
++			e->NPC->behaviorState = e->NPC->defaultBehavior = BS_DEFAULT;
++		}
++		ow_kadett[g] = false;
++		OW_SendAway(g);
++		OW_Holonetz(va("^3GEFANGENER:^7 %s bringt %s auf dein Schiff und kommt dann zurueck. Unverletzt, das bringt ein Viertel mehr.",
++			ila ? "Ila Shen" : owcr_liste[crew].name, OWBE_Name()));
++		if (ila)
++		{
++			OWSch_Weg("");
++			gi.cvar_set("ow_schueler_dabei", "1"); // if you travel on before that, she is with you there
++			owsch_versuche = 0;
++			owsch_auto = level.time + 60000; // OWSch_Frame calls her
++		}
++		else
++		{
++			OWCR_Gehen(crew);
++			owcr[crew].versuche = 0;
++			owcr[crew].next = level.time + 60000; // still on the list: OWCR_Frame brings him back
++		}
 +	}
 +	else if (!Q_stricmp(w2, "laufen"))
 +	{
@@ -19287,7 +20397,7 @@ index 0000000..84afc28
 +}
 diff --git a/code/game/g_openworld_crew.inc b/code/game/g_openworld_crew.inc
 new file mode 100644
-index 0000000..3baa602
+index 0000000..af6f01a
 --- /dev/null
 +++ b/code/game/g_openworld_crew.inc
 @@ -0,0 +1,968 @@
@@ -19338,7 +20448,7 @@ index 0000000..3baa602
 +		// v2.64: Nima Sool, the one who laughed in the wrong place when Ordan told his story. Only for a Jedi in exile
 +		{ "nima", "Nima Sool", "Nima", "md_jed5|~jedi+kotor|~kotor+jedi|JediF|Jedi", "c6", 1, "NIMA: Ich habe Brot. Es ist von gestern. Also, von gestern GESTERN. Iss." },
 +		// v2.63: the Jedi master, a friend beside you. Only for Jedi in the Clone Wars (g_openworld_meister.inc)
-+		{ "meister", "Ordan Veyl", "Ordan", "md_jedimaster3_jt|md_jedimaster5_jt|md_jediveteran3_jt|md_jed15|md_jed3", "c5", 1, "ORDAN: Atme. Langsamer. Siehst du, das meiste davon war gar nicht deins." },
++		{ "meister", "Ordan Veyl", "Ordan", "ow_ordan|md_jedimaster3_jt|md_jedimaster5_jt|md_jediveteran3_jt|md_jed15|md_jed3", "c5", 1, "ORDAN: Atme. Langsamer. Siehst du, das meiste davon war gar nicht deins." },
 +	};
 +	constexpr int OWCR_N = sizeof owcr_liste / sizeof owcr_liste[0];
 +	constexpr int OWCR_MEISTER = OWCR_N - 1;
@@ -21388,7 +22498,7 @@ index 0000000..e0d9d5e
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..fff509b
+index 0000000..6f0b238
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
 @@ -0,0 +1,5122 @@
@@ -21671,9 +22781,9 @@ index 0000000..fff509b
 +
 +namespace
 +{
-+	constexpr int OWD_MAX_DIALOGS = 1536; // v2.61 (was 512, 464 used) // v2.40: was 96, dialoge.txt has 109 (all after the 96th were lost)
-+	constexpr int OWD_MAX_NODES = 6144; // v2.46
-+	constexpr int OWD_MAX_ANSWERS = 12288; // v2.46
++	constexpr int OWD_MAX_DIALOGS = 2048; // v2.75 (was 1536) // v2.61 (was 512, 464 used) // v2.40: was 96, dialoge.txt has 109 (all after the 96th were lost)
++	constexpr int OWD_MAX_NODES = 8192; // v2.75 (was 6144)
++	constexpr int OWD_MAX_ANSWERS = 16384; // v2.75 (was 12288, 11327 used)
 +	constexpr int OWD_MAX_RAND = 6;
 +	constexpr int OWD_SHOW = 12; // answers on screen at most: ten in a talk, twelve in the two columns of the Holonetz (OWD_Zeigt)
 +
@@ -21698,7 +22808,7 @@ index 0000000..fff509b
 +	owd_var_t owd_vars[OWD_MAX_VARS];
 +	int owd_num_vars = 0;
 +	// v2.28: "anrede NAME | text": the NPC talks differently to a clone, a Sith ... (replaces the node text)
-+	constexpr int OWD_MAX_ANR = 512;
++	constexpr int OWD_MAX_ANR = 1024; // v2.75: 512 was full with all packs
 +	struct owd_anr_t
 +	{
 +		int node;
@@ -25674,7 +26784,7 @@ index 0000000..fff509b
 +			const char* wort;
 +			const char* text;
 +		} rollen[] = { { "buerger", "Buerger" }, { "wache", "Wache" }, { "trupp", "Soldat" }, { "gruppe", "Buerger" }, { "gegner", "Gegner" },
-+			{ "begleiter", "Deine Crew" } },
++			{ "begleiter", "Deine Crew" }, { "crew", "Deine Crew" } },
 +			seiten[] = { { "imperium", "Imperium" }, { "republik", "Republik" }, { "jedi", "Jedi" }, { "sith", "Sith" },
 +			{ "inquisitor", "Inquisitorius" }, { "rebellen", "Rebellen" }, { "separatisten", "Separatisten" }, { "unterwelt", "Unterwelt" },
 +			{ "hutten", "Hutten" }, { "bande", "Bande" } };
@@ -26516,10 +27626,10 @@ index 0000000..fff509b
 +}
 diff --git a/code/game/g_openworld_dienst.inc b/code/game/g_openworld_dienst.inc
 new file mode 100644
-index 0000000..4e6a14c
+index 0000000..01c1f71
 --- /dev/null
 +++ b/code/game/g_openworld_dienst.inc
-@@ -0,0 +1,1155 @@
+@@ -0,0 +1,1171 @@
 +// ======================================================================
 +// v2.69 "DIENST": what was there already, put together (B1, B2, B4 to B9). Included at the end of g_openworld.cpp.
 +//
@@ -27567,6 +28677,22 @@ index 0000000..4e6a14c
 +		const int i = OWDN_TatJetzt();
 +		const owrl_tat_t* a = i >= 0 ? OWRL_Tat(i) : nullptr;
 +		Q_strncpyz(t, a ? a->titel : "", sizeof t);
++		return t;
++	}
++	if (ist("$dn_lage")) // v2.75 (Joel: Fenn says nothing after "Dienst"): he always says how things stand
++	{
++		static const char* wann[4] = { "am Morgen", "am Mittag", "am Abend", "in der Nacht" };
++		int spaeter = -1;
++		for (int i = OWU_Phase() + 1; i < 4 && spaeter < 0; i++)
++		{
++			spaeter = OWRL_Rolle() && OWRL_Tat(i) && OWRL_Stand(i) == OWRL_OFFEN ? i : -1;
++		}
++		const owrl_tat_t* a = owrl_lauf >= 0 ? OWRL_Tat(owrl_lauf) : spaeter >= 0 ? OWRL_Tat(spaeter) : nullptr;
++		Com_sprintf(t, sizeof t, "%s", !OWRL_Rolle() ? "Sie stehen in keiner meiner Listen. Wer einer Fraktion beitritt, bekommt von mir jeden Tag einen Zettel (Holonetz, [Auftraege], [Fraktionen])."
++			: owrl_lauf >= 0 && a ? va("Auf Ihrem Zettel laeuft schon etwas: %s. Erst das, dann Neues.", a->titel)
++			: OWDN_TatJetzt() >= 0 ? "Ein Punkt steht heute noch offen. Alles andere, was auf Sie wartet, liegt darunter."
++			: a ? va("Der naechste Punkt auf Ihrem Zettel ist erst %s dran: %s. Bis dahin liegt das hier.", wann[spaeter], a->titel)
++			: "Fuer heute ist alles abgehakt. Morgen frueh liegt ein neuer Zettel da (Holonetz, [Warten]).");
 +		return t;
 +	}
 +	if (ist("$dn_sitz"))
@@ -35599,10 +36725,10 @@ index 0000000..71e6220
 +}
 diff --git a/code/game/g_openworld_funk.inc b/code/game/g_openworld_funk.inc
 new file mode 100644
-index 0000000..23ce1ec
+index 0000000..42a2720
 --- /dev/null
 +++ b/code/game/g_openworld_funk.inc
-@@ -0,0 +1,811 @@
+@@ -0,0 +1,812 @@
 +// ======================================================================
 +// v2.66 (Joel 23.12.2026, Paket 4 "Reisen, Kopfgeld, Funk"): FUNK UND NACHRICHTEN. Included at the end of g_openworld.cpp.
 +//
@@ -35865,6 +36991,7 @@ index 0000000..23ce1ec
 +		const owfu_ruf_t& r = owfu_rufe[i];
 +		if (!OW_HoloAnruf(va("funk_%s", r.key.c_str()), va("%s", r.titel.c_str()), r.typen.c_str()))
 +		{
++			OW_Holonetz(va("^3FUNK:^7 %s: Die Leitung steht nicht. Der Anruf bleibt in der Liste.", r.titel.c_str()));
 +			return false; // no room for the hologram: he stays in the list
 +		}
 +		OWFU_Weg(platz);
@@ -40765,10 +41892,10 @@ index 0000000..f2d6f67
 +}
 diff --git a/code/game/g_openworld_gefaengnis.inc b/code/game/g_openworld_gefaengnis.inc
 new file mode 100644
-index 0000000..9c74c60
+index 0000000..74895f9
 --- /dev/null
 +++ b/code/game/g_openworld_gefaengnis.inc
-@@ -0,0 +1,531 @@
+@@ -0,0 +1,532 @@
 +// ======================================================================
 +// v2.46 (Joel 16.12.2026, Build B Unterwelt): DAS GEFAENGNIS.
 +// Included at the end of g_openworld.cpp (same unit: fixed figures, spawner, gear, level).
@@ -40803,6 +41930,7 @@ index 0000000..9c74c60
 +
 +	void OWO_TitelPub(const char* text)
 +	{
++		OW_AlarmTon(text);
 +		gi.SendServerCommand(0, va("cp \"%s\"", text));
 +	}
 +
@@ -44019,10 +45147,10 @@ index 0000000..8eca55b
 +}
 diff --git a/code/game/g_openworld_holo.inc b/code/game/g_openworld_holo.inc
 new file mode 100644
-index 0000000..fa904f1
+index 0000000..3a7646f
 --- /dev/null
 +++ b/code/game/g_openworld_holo.inc
-@@ -0,0 +1,790 @@
+@@ -0,0 +1,801 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: Prototyp Runde 10 (15.12.2026), included at the end of g_openworld_dialog.cpp
@@ -44431,7 +45559,18 @@ index 0000000..fa904f1
 +	Q_strncpyz(t, titel, sizeof t);
 +	Com_sprintf(y, sizeof y, "%s|protocol|protocol_imp|protocol_gold", typen); // v2.70: his figure is not installed: the droid reads it out
 +	ow_holo_objekt = { "@", d, t, y, nullptr };
++	if (owd_active)
++	{
++		return false; // v2.75: another talk is still open, the call must not count as taken
++	}
 +	OW_HoloStart(&g_entities[0], "@");
++	if (!owd_active)
++	{
++		// v2.75 (Joel: "nachrichten und funk geht nicht wenn ich diese aufrufe"): the figure of the caller is known but cannot
++		// appear (model missing, no room): the droid reads the call out instead of nothing at all
++		Q_strncpyz(y, "protocol|protocol_imp|protocol_gold|r2d2|r5d2", sizeof y);
++		OW_HoloStart(&g_entities[0], "@");
++	}
 +	return owd_active;
 +}
 +
@@ -62486,12 +63625,193 @@ index 0000000..b6f7a4b
 +	OWMP_Befehl(a, b, -1);
 +	return true;
 +}
+diff --git a/code/game/g_openworld_pult.inc b/code/game/g_openworld_pult.inc
+new file mode 100644
+index 0000000..9e9e222
+--- /dev/null
++++ b/code/game/g_openworld_pult.inc
+@@ -0,0 +1,175 @@
++// ======================================================================
++// v2.75 (Joel 29.12.2026, M24): WHOEVER PRESSES BUTTONS LOOKS AT THE CONSOLE. Included at the end of g_openworld.cpp.
++// "im venator auf der bruecke sind die klone noch die konsole in der luft am bedienen, richte sie so das sie die konsole facen ... ueberall"
++// Every figure of the open world that plays BOTH_CONSOLE1 or 2 is looked at, wherever the animation came from (scenes, crew, shops, gang):
++// - lines all around at the height of the hands and of the eyes: something low with free sight above it is a console, a wall counts less.
++// - the best one within reach is the direction from now on; it is measured once per place (again when he has moved).
++// - nothing near: he stands instead of pressing the air (OWPU_Anim, asked by NPC_SetAnim).
++// Console: ow_pult = who faces what. Off: ow_pulte 0
++// ======================================================================
++int OWD_Npc(); // g_openworld_dialog.cpp
++
++namespace
++{
++	struct owpu_t { vec3_t wo; float yaw; signed char art; float weit; bool da; }; // art 0 nothing, 1 console, 2 wall
++	owpu_t owpu[MAX_GENTITIES];
++
++	bool OWPU_Taste(const int anim)
++	{
++		return anim == BOTH_CONSOLE1START || anim == BOTH_CONSOLE1 || anim == BOTH_CONSOLE1STOP || anim == BOTH_CONSOLE2START || anim == BOTH_CONSOLE2 ||
++			anim == BOTH_CONSOLE2STOP;
++	}
++
++	float OWPU_Strahl(const gentity_t* e, const float hoch, const vec3_t dir, const float weit)
++	{
++		vec3_t von, nach;
++		const vec3_t mi = { -2, -2, -2 }, ma = { 2, 2, 2 };
++		VectorCopy(e->currentOrigin, von);
++		von[2] += hoch;
++		VectorMA(von, weit, dir, nach);
++		trace_t tr;
++		gi.trace(&tr, von, mi, ma, nach, e->s.number, CONTENTS_SOLID | CONTENTS_PLAYERCLIP | CONTENTS_MONSTERCLIP, static_cast<EG2_Collision>(0), 0);
++		return tr.startsolid ? weit : tr.fraction * weit;
++	}
++
++	void OWPU_Messen(const gentity_t* e, owpu_t& p)
++	{
++		constexpr int N = 24;
++		constexpr float WEIT = 110.0f;
++		float tief[N], hoch[N], wert[N];
++		for (int i = 0; i < N; i++)
++		{
++			const float r = DEG2RAD(i * 360.0f / N);
++			const vec3_t dir = { cosf(r), sinf(r), 0 };
++			tief[i] = Q_min(OWPU_Strahl(e, 2.0f, dir, WEIT), OWPU_Strahl(e, 14.0f, dir, WEIT)); // the edge of a desk, 26 and 38 above the floor
++			hoch[i] = OWPU_Strahl(e, 38.0f, dir, WEIT + 60.0f); // the eyes
++		}
++		float best = 1e9f;
++		p.art = 0;
++		p.yaw = e->client->ps.viewangles[YAW];
++		p.weit = 0;
++		for (int i = 0; i < N; i++)
++		{
++			const float d = tief[i];
++			if (d >= 96.0f)
++			{
++				wert[i] = 1e9f;
++				continue;
++			}
++			const bool pult = hoch[i] > d + 14.0f;
++			// a broad front, not the edge of a pillar: the neighbours hit it as well
++			const float l = tief[(i + N - 1) % N], r = tief[(i + 1) % N];
++			const float schmal = (l > d + 22.0f ? 14.0f : 0.0f) + (r > d + 22.0f ? 14.0f : 0.0f) + fabsf(l - r) * 0.5f;
++			const float dreh = fabsf(AngleSubtract(i * 360.0f / N, e->client->ps.viewangles[YAW]));
++			wert[i] = d + (pult ? 0.0f : 34.0f) + schmal + dreh * 0.06f;
++			if (wert[i] < best)
++			{
++				best = wert[i];
++				p.art = pult ? 1 : d < 60.0f ? 2 : 0;
++				p.yaw = i * 360.0f / N;
++				p.weit = d;
++			}
++		}
++		VectorCopy(e->currentOrigin, p.wo);
++		p.da = true;
++	}
++}
++
++// 0 = no figure at a console, otherwise the direction he has to look in
++bool OWPU_Yaw(const int n, float* yaw)
++{
++	if (n < MAX_CLIENTS || n >= MAX_GENTITIES || !owpu[n].da || !owpu[n].art || !g_entities[n].client ||
++		(!OWPU_Taste(g_entities[n].client->ps.legsAnim) && !OWPU_Taste(g_entities[n].client->ps.torsoAnim)))
++	{
++		return false;
++	}
++	*yaw = owpu[n].yaw;
++	return true;
++}
++
++// NPC_SetAnim asks before the hands go up: the same animation, or a quiet stand where there is nothing to press
++int OWPU_Anim(const gentity_t* e, const int anim)
++{
++	static cvar_t* an = nullptr;
++	an = an ? an : gi.cvar("ow_pulte", "1", CVAR_ARCHIVE);
++	const int n = e ? e->s.number : 0;
++	if (!an->integer || !OWPU_Taste(anim) || n < MAX_CLIENTS || n >= MAX_GENTITIES || !e->client || !e->NPC)
++	{
++		return anim;
++	}
++	owpu_t& p = owpu[n];
++	if (!p.da || Distance(p.wo, e->currentOrigin) > 6.0f)
++	{
++		OWPU_Messen(e, p);
++	}
++	return (p.art || in_camera) && !(OW_DialogOffen() && OWD_Npc() == n) ? anim : PM_HasAnimation(e, BOTH_STAND4) ? BOTH_STAND4 : BOTH_STAND1;
++}
++
++void OWPU_MapInit()
++{
++	memset(owpu, 0, sizeof owpu);
++}
++
++void OWPU_Frame()
++{
++	static cvar_t* an = nullptr;
++	an = an ? an : gi.cvar("ow_pulte", "1", CVAR_ARCHIVE);
++	if (!an->integer)
++	{
++		return;
++	}
++	for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++	{
++		gentity_t* e = &g_entities[i];
++		if (!e->inuse || !e->client || !e->NPC || e->health <= 0 || e->enemy)
++		{
++			owpu[i].da = false;
++			continue;
++		}
++		const bool beine = OWPU_Taste(e->client->ps.legsAnim), arme = OWPU_Taste(e->client->ps.torsoAnim);
++		if (!beine && !arme)
++		{
++			continue; // the place stays known: gestures in between do not measure again
++		}
++		const owpu_t& p = owpu[i];
++		if (OW_DialogOffen() && OWD_Npc() == i) // he talks: hands off, and he may look at you
++		{
++			NPC_SetAnim(e, SETANIM_BOTH, e->client->ps.legsAnim, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
++			continue;
++		}
++		if (!p.da || !p.art)
++		{
++			continue;
++		}
++		e->NPC->desiredYaw = e->NPC->lockedDesiredYaw = p.yaw;
++		if (fabsf(AngleSubtract(e->client->ps.viewangles[YAW], p.yaw)) > 4.0f && e->svFlags & SVF_ICARUS_FREEZE)
++		{
++			// frozen figures do not turn by themselves everywhere: turn them, a step per frame
++			const float d = AngleSubtract(p.yaw, e->client->ps.viewangles[YAW]);
++			vec3_t w = { 0, AngleNormalize360(e->client->ps.viewangles[YAW] + (d > 12.0f ? 12.0f : d < -12.0f ? -12.0f : d)), 0 };
++			SetClientViewAngle(e, w);
++		}
++	}
++}
++
++bool OWPU_Konsole(const char* cmd)
++{
++	if (Q_stricmp(cmd, "ow_pult"))
++	{
++		return false;
++	}
++	for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++	{
++		const gentity_t* e = &g_entities[i];
++		if (e->inuse && e->client && e->NPC && !owpu[i].da && (OWPU_Taste(e->client->ps.legsAnim) || OWPU_Taste(e->client->ps.torsoAnim)))
++		{
++			OWPU_Messen(e, owpu[i]);
++		}
++		if (e->inuse && e->client && owpu[i].da)
++		{
++			gi.Printf("[Pult] %d %s '%s' bei %s: %s in %.0f, Blick %.0f soll %.0f\n", i, e->NPC_type, e->fullName ? e->fullName : "", vtos(e->currentOrigin),
++				owpu[i].art == 1 ? "Pult" : owpu[i].art == 2 ? "Wand" : "nichts", owpu[i].weit, e->client->ps.viewangles[YAW], owpu[i].yaw);
++		}
++	}
++	return true;
++}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..7104fca
+index 0000000..edb404d
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,8642 @@
+@@ -0,0 +1,8664 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -65872,8 +67192,30 @@ index 0000000..7104fca
 +	return owb_rang_name[OWB_Rang()];
 +}
 +
++// v2.75 (Joel, M61): whenever a line says ALARM the sirens howl, like on the Death Star (a real horn, sound/ow_alarm/alarm.wav)
++void OW_AlarmTon(const char* text)
++{
++	static int ruhe = 0;
++	const char* t = text;
++	while (*t == '^' && t[1])
++	{
++		t += 2;
++	}
++	if (text[0] != '^' || text[1] != '1' || (Q_stricmpn(t, "ALARM", 5) != 0 && Q_stricmpn(t, "ENTERALARM", 10) != 0) || !g_entities[0].client)
++	{
++		return;
++	}
++	if (level.time < ruhe && ruhe - level.time <= 15000)
++	{
++		return; // it still howls
++	}
++	ruhe = level.time + 15000;
++	G_SoundOnEnt(&g_entities[0], CHAN_AUTO, "sound/ow_alarm/alarm.wav");
++}
++
 +void OW_Holonetz(const char* text)
 +{
++	OW_AlarmTon(text);
 +	OWQ_Notify(text);
 +}
 +
@@ -73058,7 +74400,7 @@ index 0000000..0936191
 +}
 diff --git a/code/game/g_openworld_rebellen.inc b/code/game/g_openworld_rebellen.inc
 new file mode 100644
-index 0000000..59d80af
+index 0000000..daf3371
 --- /dev/null
 +++ b/code/game/g_openworld_rebellen.inc
 @@ -0,0 +1,1520 @@
@@ -73477,7 +74819,7 @@ index 0000000..59d80af
 +		}
 +		OWRE_Sagen("rb_alarm");
 +		G_SoundOnEnt(pl, CHAN_AUTO, "sound/movers/camera_on.mp3");
-+		gi.SendServerCommand(0, "cp \"^1ALARM\n^7Raus hier\"");
++		OWO_TitelPub("^1ALARM\n^7Raus hier"); // v2.75: with the sirens
 +	}
 +
 +	void OWRE_BruchLos(gentity_t* pl)
@@ -81424,7 +82766,7 @@ index 0000000..1d0f838
 +bool OWX_Konsole(const char* cmd);
 diff --git a/code/game/g_openworld_schwarzerstern.inc b/code/game/g_openworld_schwarzerstern.inc
 new file mode 100644
-index 0000000..9126548
+index 0000000..25bd8c2
 --- /dev/null
 +++ b/code/game/g_openworld_schwarzerstern.inc
 @@ -0,0 +1,3623 @@
@@ -82140,7 +83482,7 @@ index 0000000..9126548
 +			owx.hilfe_um = level.time + 6000;
 +			owx.sirene = 0;
 +			OWX_Licht();
-+			OWX_Cp(va("^1ALARM^7\n%s", warum));
++			OWO_TitelPub(va("^1ALARM^7\n%s", warum)); // v2.75: with the sirens
 +			if (owx.s.tarn)
 +			{
 +				owx.s.tarn = 0;
@@ -85296,10 +86638,10 @@ index 0000000..41230f0
 +}
 diff --git a/code/game/g_openworld_senat.inc b/code/game/g_openworld_senat.inc
 new file mode 100644
-index 0000000..c0d7efa
+index 0000000..d71fd2d
 --- /dev/null
 +++ b/code/game/g_openworld_senat.inc
-@@ -0,0 +1,1096 @@
+@@ -0,0 +1,1103 @@
 +// ======================================================================
 +// v2.69 "DIE SENATSBUEHNE" (Joel 23.12.2026). Included at the end of g_openworld.cpp.
 +//
@@ -85350,7 +86692,7 @@ index 0000000..c0d7efa
 +
 +	bool OWSN_MissionHier()
 +	{
-+		return OWD_Bedingung("quest rm_funke3 aktiv") || OWD_Bedingung("quest rm_funke6 aktiv");
++		return OWD_Bedingung("braucht quest rm_funke3 aktiv") || OWD_Bedingung("braucht quest rm_funke6 aktiv");
 +	}
 +
 +	bool OWSN_Hier()
@@ -86346,6 +87688,13 @@ index 0000000..c0d7efa
 +		}
 +		break;
 +	case OWSN_NICHTS:
++		if (!owsn_gemeldet && !owsn_ruhe && level.time - ow_level_start > 6000 && !in_camera)
++		{
++			owsn_gemeldet = true; // v2.75: whoever comes at the wrong hour hears why nobody speaks
++			OW_Holonetz(OWU_Phase() >= 3 ? "^3SENAT:^7 Nachts ist die Halle leer. Morgen frueh spricht wieder jemand (Holonetz, [Warten])."
++				: OWSN_Heute() ? "^3SENAT:^7 Die Sitzung von heute ist vorbei. Morgen spricht wieder jemand (Holonetz, [Warten])."
++				: "^3SENAT:^7 Heute steht niemand auf der Rednerliste.");
++		}
 +		OWSN_Frei(pl);
 +		break;
 +	default:
@@ -96949,10 +98298,10 @@ index 0000000..4eee145
 +}
 diff --git a/code/game/g_openworld_werkbank.inc b/code/game/g_openworld_werkbank.inc
 new file mode 100644
-index 0000000..44a2fe7
+index 0000000..ceb1bf9
 --- /dev/null
 +++ b/code/game/g_openworld_werkbank.inc
-@@ -0,0 +1,3514 @@
+@@ -0,0 +1,3571 @@
 +// ======================================================================
 +// v2.67 KLINGE UND ERBE, part 1: the workbench, the crate and the character window (Joel's model: SWTOR).
 +// Included by g_openworld_dialog.cpp behind the HUD. Data: openworld/werkbank.txt
@@ -99695,9 +101044,66 @@ index 0000000..44a2fe7
 +}
 +
 +// cgame/FX_*.cpp: the colour of his bolts comes from the gas chamber
++// v2.75: also muzzle, loading, impact, light and deflection (FxScheduler.cpp, CFxScheduler::Tint)
++static bool owwb_gas_schuss[MAX_GENTITIES]; // this entity is a bolt of the player, or an effect of one
++
++const char* OWWB_Gas()
++{
++	return owwb_gas;
++}
++
++const float* OWWB_GasFarbe()
++{
++	static const struct
++	{
++		const char* key;
++		float rgb[3];
++	} farben[] = { { "blau", { 0.2f, 0.5f, 1.0f } }, { "gelb", { 1.0f, 0.85f, 0.15f } }, { "gruen", { 0.15f, 0.95f, 0.2f } }, { "lila", { 0.7f, 0.2f, 1.0f } },
++		{ "orange", { 1.0f, 0.45f, 0.08f } }, { "rot", { 1.0f, 0.12f, 0.08f } }, { "weiss", { 0.95f, 0.97f, 1.0f } } };
++	for (const auto& f : farben)
++	{
++		if (!Q_stricmp(owwb_gas, f.key))
++		{
++			return f.rgb;
++		}
++	}
++	return farben[6].rgb;
++}
++
++void OWWB_GasMerken(const int ent, const bool sein)
++{
++	if (ent >= 0 && ent < MAX_GENTITIES)
++	{
++		owwb_gas_schuss[ent] = sein;
++	}
++}
++
++bool OWWB_GasSchuss(const int ent, const int waffe)
++{
++	if (!owwb_gas[0] || ent < 0 || ent >= MAX_GENTITIES || !owwb_gas_schuss[ent])
++	{
++		return false;
++	}
++	switch (waffe)
++	{
++	case WP_ROCKET_LAUNCHER: // these do not run on blaster gas
++	case WP_CONCUSSION:
++	case WP_THERMAL:
++	case WP_TRIP_MINE:
++	case WP_DET_PACK:
++	case WP_DEMP2:
++	case WP_DISRUPTOR:
++	case WP_FLECHETTE:
++	case WP_SABER:
++		return false;
++	default:
++		return true;
++	}
++}
++
 +int OWWB_SchussFx(const centity_t* cent, const int fx)
 +{
-+	if (!owwb_gas[0] || !cent || !cent->gent || !cent->gent->owner || cent->gent->owner->s.number != 0)
++	if (!owwb_gas[0] || !cent || !cent->gent || !owwb_gas_schuss[cent->gent->s.number])
 +	{
 +		return fx;
 +	}
@@ -101617,6 +103023,36 @@ index 44cfb60..65c68bd 100644
  	const auto command = static_cast<const svcmd_t*>(
  		Q_LinearSearch(cmd, svcmds, numsvcmds, sizeof svcmds[0], svcmdcmp));
  
+diff --git a/code/game/g_utils.cpp b/code/game/g_utils.cpp
+index cd60c3d..d13fcf8 100644
+--- a/code/game/g_utils.cpp
++++ b/code/game/g_utils.cpp
+@@ -167,6 +167,9 @@ constexpr auto FX_ENT_RADIUS = 32;
+ //-----------------------------
+ 
+ //-----------------------------
++bool ow_gas_effekt = false; // v2.75: the next effects belong to a bolt of the player
++extern void OWWB_GasMerken(int ent, bool sein);
++
+ void G_PlayEffect(const int fx_id, const vec3_t origin, const vec3_t fwd)
+ {
+ 	vec3_t temp;
+@@ -177,6 +180,7 @@ void G_PlayEffect(const int fx_id, const vec3_t origin, const vec3_t fwd)
+ 	VectorSet(tent->maxs, FX_ENT_RADIUS, FX_ENT_RADIUS, FX_ENT_RADIUS);
+ 	VectorScale(tent->maxs, -1, tent->mins);
+ 
++	OWWB_GasMerken(tent->s.number, ow_gas_effekt); // v2.75
+ 	VectorCopy(fwd, tent->pos3);
+ 
+ 	// Assume angles, we'll do a cross product on the other end to finish up
+@@ -1340,6 +1344,7 @@ gentity_t* G_TempEntity(const vec3_t origin, const int event)
+ 	// find cluster for PVS
+ 	gi.linkentity(e);
+ 
++	OWWB_GasMerken(e->s.number, false); // v2.75
+ 	return e;
+ }
+ 
 diff --git a/code/game/g_vehicles.cpp b/code/game/g_vehicles.cpp
 index 85788a4..6a85b2b 100644
 --- a/code/game/g_vehicles.cpp
@@ -101649,7 +103085,7 @@ index 85788a4..6a85b2b 100644
  			G_Damage(pilot, nullptr, nullptr, nullptr, pilot->s.origin, 10000, 0, MOD_SUICIDE);
  		}
 diff --git a/code/game/g_weapon.cpp b/code/game/g_weapon.cpp
-index 814bdfe..90913aa 100644
+index 814bdfe..9587b76 100644
 --- a/code/game/g_weapon.cpp
 +++ b/code/game/g_weapon.cpp
 @@ -148,6 +148,10 @@ gentity_t* CreateMissile(vec3_t org, vec3_t dir, const float vel, const int life
@@ -101663,7 +103099,18 @@ index 814bdfe..90913aa 100644
  	gentity_t* missile = G_Spawn();
  
  	missile->nextthink = level.time + life;
-@@ -2259,7 +2263,8 @@ void FireWeapon(gentity_t* ent, const qboolean alt_fire)
+@@ -158,6 +162,10 @@ gentity_t* CreateMissile(vec3_t org, vec3_t dir, const float vel, const int life
+ 	const Vehicle_t* p_veh = G_IsRidingVehicle(owner);
+ 
+ 	missile->alt_fire = alt_fire;
++	{
++		extern void OWWB_GasMerken(int ent, bool sein);
++		OWWB_GasMerken(missile->s.number, owner && owner->s.number == 0 && !p_veh); // v2.75: his bolt keeps his colour, whoever sends it back
++	}
+ 
+ 	missile->s.pos.trType = TR_LINEAR;
+ 	missile->s.pos.trTime = level.time; // - 10;	// move a bit on the very first frame
+@@ -2259,7 +2267,8 @@ void FireWeapon(gentity_t* ent, const qboolean alt_fire)
  			ent->client->sess.missionStats.shotsFired++;
  		}
  	}
@@ -101674,7 +103121,7 @@ index 814bdfe..90913aa 100644
  		if (ent->client->ps.groundEntityNum == ENTITYNUM_WORLD
  			&& ent->s.weapon != WP_STUN_BATON
 diff --git a/code/game/wp_saber.cpp b/code/game/wp_saber.cpp
-index 8058d78..d5fe038 100644
+index 8058d78..0a024ec 100644
 --- a/code/game/wp_saber.cpp
 +++ b/code/game/wp_saber.cpp
 @@ -295,6 +295,7 @@ extern int MB2_ParryMove(gentity_t* self, vec3_t hitloc, qboolean missile_block)
@@ -101703,7 +103150,22 @@ index 8058d78..d5fe038 100644
  					{
  						dflags |= DAMAGE_NO_DAMAGE;
  						G_Beskar_Attack_Bounce(ent, victim);
-@@ -32583,6 +32584,10 @@ static void ForceRepulseThrow(gentity_t* self, int charge_time, const qboolean b
+@@ -14175,7 +14176,13 @@ void WP_SaberInFlightReflectCheck(gentity_t* self)
+ 				G_ReflectMissile_JKA(self, m, forward);
+ 
+ 			VectorNormalize2(m->s.pos.trDelta, fx_dir);
+-			G_PlayEffect("blaster/deflect", m->currentOrigin, fx_dir);
++			{
++				extern bool ow_gas_effekt; // v2.75
++				extern bool OWWB_GasSchuss(int ent, int waffe);
++				ow_gas_effekt = OWWB_GasSchuss(m->s.number, m->s.weapon);
++				G_PlayEffect("blaster/deflect", m->currentOrigin, fx_dir);
++				ow_gas_effekt = false;
++			}
+ 		}
+ 	}
+ }
+@@ -32583,6 +32590,10 @@ static void ForceRepulseThrow(gentity_t* self, int charge_time, const qboolean b
  
  	for (int x = 0; x < ent_count; x++)
  	{
@@ -101714,7 +103176,7 @@ index 8058d78..d5fe038 100644
  		if (push_target[x]->client)
  		{
  			//SIGH band-aid...
-@@ -34377,6 +34382,7 @@ void ForceTelepathy(gentity_t* self)
+@@ -34377,6 +34388,7 @@ void ForceTelepathy(gentity_t* self)
  
  void ForceAbsorb(gentity_t* self);
  
@@ -101722,7 +103184,7 @@ index 8058d78..d5fe038 100644
  void ForceGrip(gentity_t* self)
  {
  	trace_t tr;
-@@ -34634,7 +34640,7 @@ void ForceGrip(gentity_t* self)
+@@ -34634,7 +34646,7 @@ void ForceGrip(gentity_t* self)
  			return;
  		}
  
@@ -101731,7 +103193,7 @@ index 8058d78..d5fe038 100644
  		{
  		case CLASS_GALAKMECH: //cant grip him, he's in armor
  			G_AddVoiceEvent(traceEnt, Q_irand(EV_PUSHED1, EV_PUSHED3), Q_irand(3000, 5000));
-@@ -34794,7 +34800,7 @@ void ForceGrip(gentity_t* self)
+@@ -34794,7 +34806,7 @@ void ForceGrip(gentity_t* self)
  			jedi_jedi_master_high(traceEnt))
  		{
  			//if we pick up & carry, drop their weap
@@ -101740,7 +103202,7 @@ index 8058d78..d5fe038 100644
  				&& traceEnt->client->NPC_class != CLASS_ROCKETTROOPER
  				&& traceEnt->client->NPC_class != CLASS_VEHICLE
  				&& traceEnt->client->NPC_class != CLASS_HAZARD_TROOPER
-@@ -42981,7 +42987,7 @@ void ForceGrasp(gentity_t* self)
+@@ -42981,7 +42993,7 @@ void ForceGrasp(gentity_t* self)
  			return;
  		}
  
@@ -101749,7 +103211,7 @@ index 8058d78..d5fe038 100644
  		{
  		case CLASS_GALAKMECH: //cant grip him, he's in armor
  			G_AddVoiceEvent(traceEnt, Q_irand(EV_PUSHED1, EV_PUSHED3), Q_irand(3000, 5000));
-@@ -43136,7 +43142,7 @@ void ForceGrasp(gentity_t* self)
+@@ -43136,7 +43148,7 @@ void ForceGrasp(gentity_t* self)
  		if (self->client->ps.forcePowerLevel[FP_GRASP] > FORCE_LEVEL_2 || traceEnt->s.weapon == WP_SABER)
  		{
  			//if we pick up & carry, drop their weap
@@ -101758,7 +103220,7 @@ index 8058d78..d5fe038 100644
  				&& traceEnt->client->NPC_class != CLASS_ROCKETTROOPER
  				&& traceEnt->client->NPC_class != CLASS_VEHICLE
  				&& traceEnt->client->NPC_class != CLASS_HAZARD_TROOPER
-@@ -45582,7 +45588,7 @@ static void wp_force_power_run(gentity_t* self, forcePowers_t force_power, userc
+@@ -45582,7 +45594,7 @@ static void wp_force_power_run(gentity_t* self, forcePowers_t force_power, userc
  				}
  			}
  
