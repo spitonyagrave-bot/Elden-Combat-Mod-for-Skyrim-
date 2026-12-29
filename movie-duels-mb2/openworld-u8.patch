@@ -1244,10 +1244,35 @@ index 0000000..c42a09c
 +	return true;
 +}
 diff --git a/code/cgame/cg_ents.cpp b/code/cgame/cg_ents.cpp
-index 5f5abc1..8488129 100644
+index 5f5abc1..920121b 100644
 --- a/code/cgame/cg_ents.cpp
 +++ b/code/cgame/cg_ents.cpp
-@@ -931,6 +931,14 @@ static void CG_General(centity_t* cent)
+@@ -139,6 +139,8 @@ FUNCTIONS CALLED EACH FRAME
+ ==========================================================================
+ */
+ 
++extern void OW_LeiserPos(int n, const float* auge, float* pos); // open world v2.74b: quieter around a conversation (g_openworld_stimme.inc)
++
+ /*
+ ======================
+ CG_SetEntitySoundPosition
+@@ -155,6 +157,7 @@ vec3_t* CG_SetEntitySoundPosition(const centity_t* cent)
+ 
+ 		const float* v = cgs.inlineModelMidpoints[cent->currentState.modelindex];
+ 		VectorAdd(cent->lerpOrigin, v, origin);
++		OW_LeiserPos(cent->currentState.number, cg.refdef.vieworg, origin);
+ 		cgi_S_UpdateEntityPosition(cent->currentState.number, origin);
+ 		VectorCopy(origin, v3_return);
+ 	}
+@@ -175,6 +178,7 @@ vec3_t* CG_SetEntitySoundPosition(const centity_t* cent)
+ 			//just use my org
+ 			VectorCopy(cent->lerpOrigin, v3_return);
+ 		}
++		OW_LeiserPos(cent->currentState.number, cg.refdef.vieworg, v3_return);
+ 		cgi_S_UpdateEntityPosition(cent->currentState.number, v3_return);
+ 	}
+ 
+@@ -931,6 +935,14 @@ static void CG_General(centity_t* cent)
  		//FIXME: if I'm a rather large model, this will look kind of stupid...
  		CG_ForcePushBlur(cent->lerpOrigin);
  	}
@@ -2291,10 +2316,10 @@ index f210c19..73b3013 100644
  static qboolean G_IsBobaDeflect(const gentity_t* ent, const gentity_t* other)
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..085af77
+index 0000000..6681bc8
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,13106 @@
+@@ -0,0 +1,13107 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -15329,6 +15354,7 @@ index 0000000..085af77
 +#include "g_openworld_raumschlacht.inc" // v2.62 Venator, Bruecke, Raumschlacht, Moff
 +#include "g_openworld_gespraech.inc" // v2.62b kleine Gespraeche ueber den Koepfen
 +#include "g_openworld_gedanken.inc" // v2.63 Charaktere und Gedanken
++#include "g_openworld_stimme.inc" // v2.74b wer mit welcher Stimme spricht, Alien-Laute, Grussworte
 +#include "g_openworld_meister.inc" // v2.63 der Jedi-Meister
 +#include "g_openworld_leben.inc" // v2.63 Leben an Orten, Schiff, Ila, Spuren
 +#include "g_openworld_rollen.inc" // v2.64 Leben je Rolle
@@ -21362,10 +21388,10 @@ index 0000000..e0d9d5e
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..c0f58c1
+index 0000000..fff509b
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,5000 @@
+@@ -0,0 +1,5122 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -21497,7 +21523,7 @@ index 0000000..c0f58c1
 +extern void OWCH_Merke(int npc, int m);
 +extern int OWCH_Chance(int npc, int m);
 +extern const char* OWCH_Nein(int npc, int m);
-+extern void OWGD_Knoten(int npc, const char* dialog, bool erster);
++extern void OWGD_Knoten(int npc, const char* dialog, bool erster, int rede, const char* text);
 +extern const char* OWGD_ImGespraech(float* alpha);
 +extern int OW_BesiegtEnt(); // v2.45 (g_openworld.cpp)
 +int OWWB_Check(const char* w, int npc); // v2.67 g_openworld_werkbank.inc
@@ -21581,8 +21607,17 @@ index 0000000..c0f58c1
 +extern void OWP_Command(const char* what, const char* arg, int npc);
 +// Prototyp Runde 10 (g_openworld_holo.inc, end of this file)
 +void OW_HoloOnClose();
-+void OW_HoloOnNode(int dialog, const char* node, int npc);
-+int OWST_Sprich(int n, const char* text); // v2.72s g_openworld_holo.inc
++int OW_HoloOnNode(int dialog, const char* node, int npc);
++// v2.74b voices: g_openworld_stimme.inc
++int OWST_Sprich(int n, const char* text);
++bool OWST_Hat(int n, const char* text);
++bool OWST_Mann(int n);
++void OWST_Still(int n);
++bool OWST_Gruss(int n, char* out, int size);
++bool OWST_Ware(int n, char* out, int size);
++void OWST_Abschied(int n);
++void OWST_Geraet(const char* anlass, int ent);
++bool OW_HoloIs(int entnum);
 +bool OW_HoloKeepOpen(int npc);
 +void OW_HoloDrawHead(float box_y, float box_x);
 +int OWQ_FigurZiel(const char* fig); // g_openworld_quest.cpp (v2.42e)
@@ -21727,6 +21762,8 @@ index 0000000..c0f58c1
 +	int owd_halt_um = 0; // v2.64c: W or S is held: next step
 +	float owd_pfeil_y[2] = {}; // v2.64c: the arrows on the right side of a long list (top of both), 0 = none
 +	constexpr float OWD_PFEIL = 15.0f;
++	bool owd_erst = true; // v2.74b: the next screen opens a conversation
++	int owd_rede = 0;     // how long the voice of this screen is, ms
 +	char owd_said[700]; // what the NPC says on this screen (random part already picked)
 +	char owd_feedback[160]; // "+50 Credits" etc., shown under the text
 +	// v2.30c (Joel 9.12.: Jedi-Rat, "das Bild wechselt bei jeder Zeile, die nicht von dieser Person ist"):
@@ -23126,10 +23163,22 @@ index 0000000..c0f58c1
 +		if (owd_active && !owd_journal)
 +		{
 +			OWBG_AntwortWeg(); // v2.68
++			if (OW_HoloIs(owd_npc)) // v2.74b (Joel 29.12.): a last short word
++			{
++				if (OWD_RolleIst(owd_dialogs[owd_dialog].roles, "holo_droide"))
++				{
++					OWST_Geraet("holo_zu", -1);
++				}
++			}
++			else
++			{
++				OWST_Abschied(owd_npc);
++			}
 +			OW_HoloOnClose(); // Prototyp: hologram off / surrender ends (before owd_npc is cleared)
 +		}
 +		owd_active = false;
 +		owd_journal = false;
++		owd_erst = true;
 +		owd_npc = -1;
 +		owd_closed_time = level.time;
 +	}
@@ -23400,6 +23449,18 @@ index 0000000..c0f58c1
 +		return owd_nseg > 1 && owd_seg < owd_nseg - 1;
 +	}
 +
++	bool OWD_Waren(const int node) // v2.74b: a page with things to buy
++	{
++		int n = 0;
++		const owd_node_t& k = owd_nodes[node];
++		for (int i = k.first_answer; i < k.first_answer + k.num_answers; i++)
++		{
++			const char* c = owd_answers[i].cmds;
++			n += Q_stristr(c, "credits -") && (Q_stristr(c, "item ") || Q_stristr(c, "waffe ") || Q_stristr(c, "werkbank ") || Q_stristr(c, "laden ")) ? 1 : 0;
++		}
++		return n >= 2 || !Q_stricmpn(k.name, "ware", 4);
++	}
++
 +	void OWD_EnterNode(const int node)
 +	{
 +		if (!Q_stricmp(owd_nodes[node].name, "sp_liste") && owd_sp_first >= 0)
@@ -23419,6 +23480,7 @@ index 0000000..c0f58c1
 +			owd_nodes[node].first_answer = owd_sp_first;
 +			owd_nodes[node].num_answers = n + 1;
 +		}
++		const int alt = owd_node;
 +		owd_node = node;
 +		owd_sel = 0;
 +		owd_first = 0;
@@ -23506,6 +23568,19 @@ index 0000000..c0f58c1
 +		}
 +		char roh[96]; // v2.72s: the line as it stands in the file, for its voice
 +		Q_strncpyz(roh, owd_said, sizeof roh);
++		// v2.74b (Joel 29.12.): whoever you speak to has a short word for you first, and the merchant one for his goods. A line with a
++		// recording of its own needs none
++		const bool erst = owd_erst, droide = OW_HoloIs(owd_npc) && OWD_RolleIst(owd_dialogs[owd_dialog].roles, "holo_droide");
++		owd_erst = false;
++		char wort[96] = { 0 };
++		if (!OW_HoloIs(owd_npc) && !OWST_Hat(owd_npc, roh) && ((erst && OWST_Gruss(owd_npc, wort, sizeof wort)) ||
++			(node != alt && OWD_Waren(node) && OWST_Ware(owd_npc, wort, sizeof wort))))
++		{
++			char tmp[700];
++			Com_sprintf(tmp, sizeof tmp, "%s %s", wort, owd_said);
++			Q_strncpyz(owd_said, tmp, sizeof owd_said);
++			Q_strncpyz(roh, wort, sizeof roh);
++		}
 +		OWR_DialogKnoten(); // v2.52: fresh next steps ($haken1..3, wert haken1..3) before text and answers are built
 +		{
 +			char tmp[700];
@@ -23515,11 +23590,24 @@ index 0000000..c0f58c1
 +		OWBG_Einwurf(OWLA_Rolle(), owd_nodes[node].name, owd_npc, owd_said, sizeof owd_said); // v2.68: a companion puts a word in
 +		OWD_SplitSpeakers();
 +		OWD_BuildVisible();
-+		OWGD_Knoten(owd_npc, owd_dialogs[owd_dialog].roles, !Q_stricmp(owd_nodes[node].name, "start")); // v2.63 a thought behind the words
-+		if (!OWST_Sprich(owd_npc, roh))
++		owd_rede = OWST_Sprich(owd_npc, roh[0] == '(' && erst ? "Gruss" : roh); // an alien answers also when only his face is described
++		if (!owd_rede)
 +		{
-+			OW_HoloOnNode(owd_dialog, owd_nodes[node].name, owd_npc); // Prototyp: spoken line, if a sound file exists
++			owd_rede = OW_HoloOnNode(owd_dialog, owd_nodes[node].name, owd_npc); // Prototyp: spoken line, if a sound file exists
 +		}
++		if (!owd_rede)
++		{
++			OWST_Still(owd_npc); // his thought does not run on into the next screen
++		}
++		if (droide && node != alt)
++		{
++			// the droid of the Holonetz says a few words to every page, another time others
++			if (erst || Q_stricmp(owd_nodes[node].name, "start"))
++			{
++				OWST_Geraet(erst ? "holo_auf" : va("holo_%s", owd_nodes[node].name), owd_npc);
++			}
++		}
++		OWGD_Knoten(owd_npc, owd_dialogs[owd_dialog].roles, !Q_stricmp(owd_nodes[node].name, "start"), owd_rede, owd_said); // v2.63 a thought behind the words
 +		// first selectable answer
 +		for (int i = 0; i < owd_nvis; i++)
 +		{
@@ -23819,10 +23907,14 @@ index 0000000..c0f58c1
 +			if (const char* nein = OWCH_Nein(owd_npc, methode))
 +			{
 +				Q_strncpyz(owd_said, nein, sizeof owd_said);
-+				OWST_Sprich(owd_npc, owd_said);
++				owd_rede = OWST_Sprich(owd_npc, owd_said);
++				if (!owd_rede)
++				{
++					OWST_Still(owd_npc);
++				}
 +				OWD_SplitSpeakers();
 +				OWD_Feedback("Das zieht hier nicht. Versuch es anders.");
-+				OWGD_Knoten(owd_npc, owd_dialogs[owd_dialog].roles, true);
++				OWGD_Knoten(owd_npc, owd_dialogs[owd_dialog].roles, true, owd_rede, owd_said);
 +				return;
 +			}
 +		}
@@ -25738,6 +25830,12 @@ index 0000000..c0f58c1
 +			}
 +		}
 +	}
++	static std::string tipp; // v2.74b (Joel 29.12.): the words appear letter by letter
++	static int tipp_ab = 0;
++	if (!owd_active || owd_journal)
++	{
++		tipp.clear();
++	}
 +	if (owd_active && owd_journal)
 +	{
 +		if (owj_open)
@@ -25893,10 +25991,45 @@ index 0000000..c0f58c1
 +		}
 +	}
 +
-+	float cy = y + 8.0f + line_h * 1.25f;
-+	for (size_t i = 0; i < lines.size(); i++)
++	// the box has its full size at once, only the letters come one by one, as fast as he speaks. Off: ow_tippen 0
++	if (tipp != said)
 +	{
-+		const owds_zeile_t& z = lines[i];
++		tipp = said;
++		tipp_ab = cg.time;
++	}
++	const int lang = static_cast<int>(tipp.size());
++	float tempo = OW_HoloIs(owd_npc) ? 130.0f : 55.0f; // letters in a second
++	if (owd_rede > 400 && !OW_HoloIs(owd_npc))
++	{
++		tempo = lang * 1000.0f / (owd_rede * 0.92f);
++		tempo = tempo < 24.0f ? 24.0f : tempo > 75.0f ? 75.0f : tempo;
++	}
++	int noch = gi.cvar("ow_tippen", "1", CVAR_ARCHIVE)->integer && cg.time >= tipp_ab ? static_cast<int>((cg.time - tipp_ab) * 0.001f * tempo) + 1 : 100000;
++	noch = noch > lang ? 100000 : noch;
++
++	float cy = y + 8.0f + line_h * 1.25f;
++	for (size_t i = 0; i < lines.size() && noch > 0; i++)
++	{
++		owds_zeile_t& z = lines[i];
++		if (noch < static_cast<int>(z.vorn.size()))
++		{
++			z.vorn.resize(noch);
++			z.text.clear();
++			noch = 0;
++		}
++		else
++		{
++			noch -= static_cast<int>(z.vorn.size());
++			if (noch < static_cast<int>(z.text.size()))
++			{
++				z.text.resize(noch);
++				noch = 0;
++			}
++			else
++			{
++				noch -= static_cast<int>(z.text.size());
++			}
++		}
 +		vec4_t nf, tf;
 +		OWDS_Farbe(z.wer, true, nf);
 +		OWDS_Farbe(z.wer, false, tf);
@@ -25908,6 +26041,7 @@ index 0000000..c0f58c1
 +		OWDS_Zeichne(z, x + rand, cy, scale, nf, z.art == OWDS_TUN ? owds_tun : tf);
 +		cy += line_h;
 +	}
++	cy = y + 8.0f + line_h * 1.25f + text_h;
 +	if (owd_feedback[0])
 +	{
 +		cgi_R_Font_DrawString(static_cast<int>(x + rand), static_cast<int>(cy + 2), owd_feedback, green, font, -1,
@@ -26136,6 +26270,20 @@ index 0000000..c0f58c1
 +bool OW_DialogOffen()
 +{
 +	return owd_active;
++}
++
++bool OW_DialogSpricht(const int ent) // v2.74b: he takes part in the open conversation
++{
++	if (!owd_active || owd_journal)
++	{
++		return true; // nobody is in the way of a conversation here
++	}
++	bool da = ent == owd_npc;
++	for (int i = 0; i < owd_nseg; i++)
++	{
++		da = da || owd_seg_ent[i] == ent;
++	}
++	return da;
 +}
 +
 +extern bool OWZ_Untertitel(const char*& wer, const char*& text, float& alpha, bool& kino);
@@ -36286,10 +36434,10 @@ index 0000000..e79a74a
 +int OWQ_SternkartenZiele(nk_ziel_t* out, int max);
 diff --git a/code/game/g_openworld_galaxis.inc b/code/game/g_openworld_galaxis.inc
 new file mode 100644
-index 0000000..afa6079
+index 0000000..0d84b7c
 --- /dev/null
 +++ b/code/game/g_openworld_galaxis.inc
-@@ -0,0 +1,1600 @@
+@@ -0,0 +1,1602 @@
 +// ======================================================================
 +// Neue Sternkarte (Joel 23.12.2026: "gestreched", "die fonts wie die dialog box. die boxen wie die dialog box",
 +// "Quest objective zu sehen", "uebersichtlicher und mit nummern", "routings von funktionen").
@@ -36766,6 +36914,7 @@ index 0000000..afa6079
 +		nk_my = NK.h * 0.55f;
 +		NK_Zeit(true);
 +		NK_Klang("sound/interface/menuroam.wav");
++		OWST_Geraet("karte", -1); // v2.74b (Joel 29.12.)
 +	}
 +
 +	void NK_Tu(const nk_feld_t& f)
@@ -36791,6 +36940,7 @@ index 0000000..afa6079
 +			nk_ort_wahl = f.wert;
 +			return;
 +		case NKT_FLUG:
++			OWST_Geraet("navi", -1); // v2.74b
 +			NK_Flieg(nk_ort_wahl);
 +			return;
 +		case NKT_MERKEN:
@@ -40049,10 +40199,10 @@ index 0000000..fd50d4b
 +}
 diff --git a/code/game/g_openworld_gedanken.inc b/code/game/g_openworld_gedanken.inc
 new file mode 100644
-index 0000000..62a2120
+index 0000000..f2d6f67
 --- /dev/null
 +++ b/code/game/g_openworld_gedanken.inc
-@@ -0,0 +1,513 @@
+@@ -0,0 +1,560 @@
 +// ======================================================================
 +// v2.63 CHARACTERS AND THOUGHTS (Joel 23.12., whiteboard 4: 6.3 and 6.4)
 +//
@@ -40073,12 +40223,15 @@ index 0000000..62a2120
 +//   gedanke ANLASS WER AERA | Text
 +//     ANLASS passiv, kauf, angst, stur, pflicht, gut, v_mutig v_angst v_gier v_fanat v_falsch, v_luege v_preis v_schutz
 +//            v_freund v_rivale v_mehr
-+//     WER    a group of gespraeche.txt, "alle", name:Ila_Shen, dialog:NAME (only while this dialogue is open)
++//     v2.74b ANLASS auge (yellow eyes, first veins), fratze (the face is ruined), klinge (your blade burns): what they think of your looks
++//     WER    a group of gespraeche.txt, "alle", crew:ID (ila, ilad = dark, bx, jarek, schuss, zamba, nima, meister), name:Ila_Shen, dialog:NAME (only while this dialogue is open)
 +//     AERA   alle, klon, order66, nachklon, imperium
 +//   nein METHODE ART | Text        what he does when this method does nothing for him
 +// Included at the end of g_openworld.cpp, after g_openworld_gespraech.inc.
 +// ======================================================================
 +
++int OWST_Denk(int n, const char* text); // v2.74b g_openworld_stimme.inc
++void OWST_Frame();
 +int OWV_Gedanke(int npc); // g_openworld_quest.cpp: 0 no interrogation, 1..5 attitude, 11..16 twist
 +bool OWSch_Ist(int ent);
 +
@@ -40198,8 +40351,8 @@ index 0000000..62a2120
 +		//                              greedy fear stubborn duty kind
 +		static const int buerger[] = { 16, 30, 18, 0, 36 }, unterwelt[] = { 46, 20, 28, 0, 6 }, truppe[] = { 16, 22, 22, 40, 0 },
 +			klon[] = { 0, 8, 22, 55, 15 }, macht[] = { 0, 8, 62, 30, 0 };
-+		const int* v = OWSD_Hat(g, ng, "jedi") || OWSD_Hat(g, ng, "sith") || OWSD_Hat(g, ng, "saeuberer") ? macht
-+			: OWSD_Hat(g, ng, "klon") ? klon : OWSD_Hat(g, ng, "truppe") || OWSD_Hat(g, ng, "imperium") ? truppe
++		const int* v = OWSD_Hat(g, ng, "jedi") || OWSD_Hat(g, ng, "sith") || OWSD_Hat(g, ng, "saeuberer") || OWSD_Hat(g, ng, "inquisitor") ? macht
++			: OWSD_Hat(g, ng, "klon") || OWSD_Hat(g, ng, "klon66") ? klon : OWSD_Hat(g, ng, "truppe") || OWSD_Hat(g, ng, "imperium") ? truppe
 +			: OWSD_Hat(g, ng, "unterwelt") || OWSD_Hat(g, ng, "jaeger") ? unterwelt : buerger;
 +		int w = Q_irand(1, 100), art = 0;
 +		while (art < OWCH_N - 1 && w > v[art])
@@ -40220,12 +40373,23 @@ index 0000000..62a2120
 +		return k;
 +	}
 +
++	const char* OWGD_Crew(const int n) // v2.74b: she and the crew think their own thoughts, never those of a group
++	{
++		const int k = OWSch_Ist(n) ? -1 : OWCR_Wer(n);
++		return OWSch_Ist(n) ? OWCR_IlaWort() : k >= 0 ? owcr_liste[k].id : nullptr;
++	}
++
 +	// a thought of figure n. dialog = the open dialogue or ""
 +	const char* OWGD_Such(const int n, const char* anlass, const char* dialog)
 +	{
 +		const gentity_t* e = &g_entities[n];
 +		const char* g[5];
-+		const int ng = OWSD_Gruppen(n, g);
++		const char* crew = OWGD_Crew(n);
++		const int ng = crew ? 0 : OWSD_Gruppen(n, g);
++		// v2.74b (Joel): clones, Purge, Inquisitors, Sith and Jedi never think what everybody thinks. In an interrogation the
++		// general ones stay: there the thought is the clue
++		const bool eigen = ng > 0 && (!Q_stricmpn(g[0], "klon", 4) || !Q_stricmp(g[0], "saeuberer") || !Q_stricmp(g[0], "inquisitor") ||
++			!Q_stricmp(g[0], "sith") || !Q_stricmp(g[0], "jedi"));
 +		char name[48] = "name:";
 +		Q_strcat(name, sizeof name, e->fullName ? e->fullName : "");
 +		for (char* c = name; *c; c++)
@@ -40250,9 +40414,13 @@ index 0000000..62a2120
 +			{
 +				gew = e->fullName && !Q_stricmp(t.wer, name) ? 60 : 0;
 +			}
++			else if (!Q_stricmpn(t.wer, "crew:", 5))
++			{
++				gew = crew && !Q_stricmp(t.wer + 5, crew) ? 5 : 0;
++			}
 +			else if (!Q_stricmp(t.wer, "alle"))
 +			{
-+				gew = ng > 0 ? 2 : 0;
++				gew = ng > 0 && (!eigen || !Q_stricmpn(anlass, "v_", 2)) ? 2 : 0;
 +			}
 +			else
 +			{
@@ -40262,6 +40430,7 @@ index 0000000..62a2120
 +			{
 +				gew = a == i + 1 ? 0 : gew;
 +			}
++			gew *= gew && OWST_Hat(n, t.text) ? 4 : 1; // v2.74b: the ones with his voice come first
 +			summe += gew;
 +			if (gew && Q_irand(1, summe) <= gew)
 +			{
@@ -40276,14 +40445,28 @@ index 0000000..62a2120
 +		return owgd[treffer].text;
 +	}
 +
++	// v2.74b (Joel 29.12.: "warum starrt er mich so an? diese Augen..."): what is to be seen of you, "" = nothing special
++	const char* OWGD_Aussehen()
++	{
++		const gentity_t* pl = &g_entities[0];
++		const int s = OWGE_Stufe();
++		if (s > 0 && Q_irand(1, 100) <= 20 + s * 12)
++		{
++			return s >= 3 ? "fratze" : "auge";
++		}
++		return pl->client && pl->client->ps.weapon == WP_SABER && pl->client->ps.SaberActive() && Q_irand(0, 1) ? "klinge" : "";
++	}
++
 +	bool OWGD_Zeig(const int n, const char* anlass)
 +	{
-+		const char* t = OWGD_Such(n, anlass, "");
++		const char* aus = OWGD_Aussehen();
++		const char* t = aus[0] ? OWGD_Such(n, aus, "") : nullptr;
++		t = t ? t : OWGD_Such(n, anlass, "");
 +		if (!t)
 +		{
 +			return false;
 +		}
-+		OWSD_Sag(n, t, level.time, OWSD_Dauer(t) + 900);
++		OWSD_Sag(n, t, level.time, OWSD_Dauer(t) + 900, true);
 +		for (owsd_blase_t& b : owsd_b)
 +		{
 +			b.gedanke = b.ent == n ? true : b.gedanke;
@@ -40306,6 +40489,7 @@ index 0000000..62a2120
 +		owch_art[n] = 0;
 +		owch_nein[n] = 0;
 +		owgd_kennt[n] = 0;
++		OWST_Neu(n);
 +	}
 +}
 +
@@ -40399,9 +40583,11 @@ index 0000000..62a2120
 +}
 +
 +// a new screen of a conversation: maybe a thought behind the words
-+void OWGD_Knoten(const int npc, const char* dialog, const bool erster)
++// rede = how long he speaks on this screen (ms), 0 = no voice. text = what he says
++void OWGD_Knoten(const int npc, const char* dialog, const bool erster, const int rede, const char* text)
 +{
 +	owgd_text[0] = 0;
++	owgd_ton = -1;
 +	dialog += !Q_stricmpn(dialog, "figur ", 6) ? 6 : 0;
 +	if (npc < MAX_CLIENTS || npc >= MAX_GENTITIES || !g_entities[npc].client || g_entities[npc].health <= 0 || OW_HoloIs(npc) || OWES_Tot(npc) ||
 +		!gi.cvar("ow_gedanken", "1", CVAR_ARCHIVE)->integer || !OWGD_FuehltMacht())
@@ -40427,11 +40613,17 @@ index 0000000..62a2120
 +	else
 +	{
 +		// not on every screen: the first one often, later now and then
-+		if (Q_irand(1, 100) > (erster ? 60 : 38))
++		if (Q_irand(1, 100) > (erster ? 85 : 50))
 +		{
 +			return;
 +		}
 +		t = OWGD_Such(npc, "dialog", dialog);
++		const char* aus = OWGD_Aussehen();
++		if (aus[0] && (!t || Q_irand(0, 2) == 0))
++		{
++			const char* a = OWGD_Such(npc, aus, dialog);
++			t = a ? a : t;
++		}
 +		if (!t && Q_strncmp(dialog, "crew_", 5) && Q_strncmp(dialog, "ila", 3) && Q_strncmp(dialog, "schueler", 8))
 +		{
 +			t = OWGD_Such(npc, Q_irand(0, 3) ? owch_wort[OWCH_Art(npc)] : "passiv", dialog);
@@ -40440,7 +40632,10 @@ index 0000000..62a2120
 +	if (t)
 +	{
 +		Q_strncpyz(owgd_text, t, sizeof owgd_text);
-+		owgd_ab = level.time + (v > 0 ? 500 : 1100);
++		// v2.74b (Joel 25.12.): "monolog kommt erst wenn er zuende gesprochen hat und man etwas wartet mit der antwort". Without a voice: the
++		// time it takes to read what he says
++		const int lesen = 1200 + static_cast<int>(strlen(text)) * 38;
++		owgd_ab = level.time + (rede ? rede + 1800 : lesen > 7000 ? 7000 : lesen);
 +		owgd_bis = owgd_ab + 9000;
 +		owgd_ton = npc;
 +	}
@@ -40476,11 +40671,13 @@ index 0000000..62a2120
 +	}
 +	owgd_letzt = level.time;
 +	owst_bis = owst_bis > level.time + 60000 ? 0 : owst_bis; // a new map
-+	if (owgd_ton >= 0 && level.time >= owgd_ab && level.time >= owst_bis) // v2.72s: the thought behind the words, when he has finished speaking
++	OWST_Frame();
++	if (owgd_ton >= 0 && level.time >= owgd_ab) // v2.72s: the thought behind the words, when he has finished speaking
 +	{
 +		if (owgd_text[0] && level.time < owgd_bis && OW_DialogOffen())
 +		{
-+			OWST_Sprich(owgd_ton, owgd_text);
++			const int ms = OWST_Denk(owgd_ton, owgd_text);
++			owgd_bis = ms && owgd_bis < level.time + ms + 900 ? level.time + ms + 900 : owgd_bis;
 +		}
 +		owgd_ton = -1;
 +	}
@@ -40529,7 +40726,7 @@ index 0000000..62a2120
 +			neben = i;
 +		}
 +	}
-+	bool redet = false; // somebody talks aloud right now: no thought between the lines
++	bool redet = owst_bis > level.time - 1200; // somebody talks aloud right now, or has just finished: no thought between the lines
 +	for (const owsd_blase_t& b : owsd_b)
 +	{
 +		redet = redet || (b.ent && b.sicht && level.time <= b.bis);
@@ -40539,7 +40736,7 @@ index 0000000..62a2120
 +		owgd_blick = vorn;
 +		owgd_blick_seit = level.time;
 +	}
-+	else if (vorn >= 0 && level.time - owgd_blick_seit > 1300 && VectorLength(pl->client->ps.velocity) < 40.0f)
++	else if (vorn >= 0 && !redet && level.time - owgd_blick_seit > 1300 && VectorLength(pl->client->ps.velocity) < 40.0f)
 +	{
 +		const char* wort = Q_irand(0, 2) ? owch_wort[OWCH_Art(vorn)] : "passiv";
 +		if (OWGD_Zeig(vorn, wort) || OWGD_Zeig(vorn, "passiv"))
@@ -41724,10 +41921,10 @@ index 0000000..c984a5e
 +}
 diff --git a/code/game/g_openworld_gespraech.inc b/code/game/g_openworld_gespraech.inc
 new file mode 100644
-index 0000000..d2f6389
+index 0000000..23e5bc4
 --- /dev/null
 +++ b/code/game/g_openworld_gespraech.inc
-@@ -0,0 +1,856 @@
+@@ -0,0 +1,882 @@
 +// ======================================================================
 +// v2.62b SIDE DIALOGUE (Joel 23.12., picture 14): people talk to each other, small text over their heads above the life bar.
 +//
@@ -41744,7 +41941,10 @@ index 0000000..d2f6389
 +// ======================================================================
 +
 +int OWGE_Stufe(); // g_openworld_gesicht.inc
-+int OWST_Such(int n, const char* text, char* path, int size); // v2.72s voices, g_openworld_holo.inc
++int OWST_Such(int n, const char* text, char* path, int size); // v2.72s voices, g_openworld_stimme.inc
++bool OWST_Hat(int n, const char* text);
++void OWST_Neu(int n);
++int OWST_Denk(int n, const char* text);
 +int OWST_Sprich(int n, const char* text);
 +extern int owst_bis;
 +
@@ -41886,7 +42086,8 @@ index 0000000..d2f6389
 +		const int seite = ti >= 0 && ti < ow_num_types ? ow_types[ti].seite : OW_SEITE_KEINE;
 +		const int syn = ti >= 0 && ti < ow_num_types ? ow_types[ti].syn1 - 1 : -1;
 +		const int aera = ow_aera ? ow_aera->integer : 1;
-+		const bool klon = !Q_stricmpn(t, "md_clo", 6) || !Q_stricmpn(t, "KAM", 3) || Q_stristr(t, "shadowclone") || Q_stristr(t, "clonemarine");
++		const bool klon = !Q_stricmpn(t, "md_clo", 6) || !Q_stricmpn(t, "KAM", 3) || Q_stristr(t, "clonemarine");
++		const bool elite = Q_stristr(t, "shadowclone") != nullptr; // v2.74b (Joel): the Elite Squad are men with officers' voices, no clones
 +		if (Q_stristr(t, "battledroid") || Q_stristr(t, "bxdroid"))
 +		{
 +			out[k++] = "droide";
@@ -41894,19 +42095,17 @@ index 0000000..d2f6389
 +		}
 +		if (Q_stristr(t, "purge"))
 +		{
-+			out[k++] = "saeuberer";
-+			out[k++] = "imperium";
-+			out[k++] = "truppe";
++			out[k++] = "saeuberer"; // v2.74b (Joel): their own words and thoughts only, never those of a trooper
++			return k;
 +		}
 +		else if (klon)
 +		{
-+			out[k++] = aera == 1 ? "klon" : "klon66";
-+			out[k++] = "truppe";
++			out[k++] = aera == 1 ? "klon" : "klon66"; // v2.74b (Joel): "klon monologe, nicht die menschlichen"
++			return k;
 +		}
-+		else if (Q_stristr(t, "inquisitor") || Q_stristr(t, "sister") || Q_stristr(t, "brother"))
++		else if (Q_stristr(t, "inquisitor") || Q_stristr(t, "sister") || Q_stristr(t, "brother") || Q_stristr(t, "md_reva"))
 +		{
 +			out[k++] = "inquisitor";
-+			out[k++] = "sith";
 +			return k; // they never talk about the weather
 +		}
 +		else if (syn >= 0 && syn < OW_SYN_N)
@@ -41921,7 +42120,12 @@ index 0000000..d2f6389
 +			out[k++] = "jaeger";
 +			out[k++] = "unterwelt";
 +		}
-+		else if (seite == OW_SEITE_IMPERIUM || !Q_stricmpn(t, "Imp", 3) || !Q_stricmpn(t, "st", 2))
++		else if (Q_stristr(t, "templeguard"))
++		{
++			out[k++] = "jedi";
++			return k;
++		}
++		else if (elite || seite == OW_SEITE_IMPERIUM || !Q_stricmpn(t, "Imp", 3) || !Q_stricmpn(t, "st", 2))
 +		{
 +			out[k++] = "imperium";
 +			if (ow_role_of[n] != OW_BUERGER)
@@ -41931,8 +42135,8 @@ index 0000000..d2f6389
 +		}
 +		else if (seite == OW_SEITE_REPUBLIK)
 +		{
-+			out[k++] = "klon";
-+			out[k++] = "truppe";
++			// v2.74b: no clone: guards and officers, senators and their people
++			out[k++] = ow_role_of[n] != OW_BUERGER ? "truppe" : "buerger";
 +		}
 +		else if (seite == OW_SEITE_REBELLEN || Q_stristr(t, "rebel") || !Q_stricmpn(t, "rcom", 4))
 +		{
@@ -41988,7 +42192,7 @@ index 0000000..d2f6389
 +			e->client->playerTeam != TEAM_ENEMY;
 +	}
 +
-+	void OWSD_Sag(const int n, const char* text, const int ab, const int dauer)
++	void OWSD_Sag(const int n, const char* text, const int ab, const int dauer, const bool denkt = false)
 +	{
 +		int frei = 0;
 +		for (int i = 0; i < OWSD_BLASEN; i++)
@@ -42010,7 +42214,7 @@ index 0000000..d2f6389
 +		b.sicht = true;
 +		b.gedanke = false;
 +		Q_strncpyz(b.text, text, sizeof b.text);
-+		const int ms = OWST_Sprich(n, text); // v2.72s: the text stays as long as the voice
++		const int ms = denkt ? OWST_Denk(n, text) : OWST_Sprich(n, text); // v2.72s: the text stays as long as the voice
 +		b.bis = ms && b.bis < ab + ms + 500 ? ab + ms + 500 : b.bis;
 +	}
 +
@@ -42044,8 +42248,8 @@ index 0000000..d2f6389
 +		NPC_SetLookTarget(e, zu, level.time + 2500);
 +	}
 +
-+	// a word of this figure to the player, by his group and by what the player is
-+	bool OWSD_Reaktion(const int n)
++	// a word of this figure to the player, by his group and by what the player is. nur_ton: only one that is recorded. -1 = none
++	int OWSD_ReaktionWahl(const int n, const bool nur_ton)
 +	{
 +		const char* g[5];
 +		const int ng = OWSD_Gruppen(n, g);
@@ -42079,7 +42283,10 @@ index 0000000..d2f6389
 +					{
 +						alt = alt || a == i + 1;
 +					}
-+					if (!alt && Q_irand(1, ++nt) == 1)
++					const bool ton = !alt && OWST_Hat(n, owsd_r[i].text); // v2.74b: what somebody has recorded comes first
++					const int gew = alt || (nur_ton && !ton) ? 0 : ton ? 5 : 1;
++					nt += gew;
++					if (gew && Q_irand(1, nt) <= gew)
 +					{
 +						treffer = i;
 +					}
@@ -42087,14 +42294,24 @@ index 0000000..d2f6389
 +				if (treffer >= 0)
 +				{
 +					owsd_rea_alt[owsd_rea_n++ % 12] = treffer + 1;
-+					const char* t = owsd_r[treffer].text;
-+					OWSD_Sag(n, t, level.time, OWSD_Dauer(t) + 600);
-+					OWSD_Geste(n, 0);
-+					return true;
++					return treffer;
 +				}
 +			}
 +		}
-+		return false;
++		return -1;
++	}
++
++	bool OWSD_Reaktion(const int n)
++	{
++		const int i = OWSD_ReaktionWahl(n, false);
++		if (i < 0)
++		{
++			return false;
++		}
++		const char* t = owsd_r[i].text;
++		OWSD_Sag(n, t, level.time, OWSD_Dauer(t) + 600);
++		OWSD_Geste(n, 0);
++		return true;
 +	}
 +
 +	// one box for the whole group: the newest line at the bottom, the ones before fade above it
@@ -42230,7 +42447,13 @@ index 0000000..d2f6389
 +					alt = alt || x == i + 1;
 +				}
 +				const bool allg = !Q_stricmp(t.a, "alle") || !Q_stricmp(t.b, "alle");
-+				const int g = alt ? 0 : t.drei ? 5 : allg ? 1 : 4; // their own talks come first
++				int g = alt ? 0 : t.drei ? 5 : allg ? 1 : 4; // their own talks come first
++				int ton = 0;
++				for (int z = 0; g && z < t.n; z++)
++				{
++					ton += OWST_Hat(rund[t.wer[z] < kreis ? t.wer[z] : 1], t.text[z]) ? 1 : 0;
++				}
++				g *= ton == t.n ? 6 : ton ? 2 : 1; // v2.74b: and those with voices
 +				summe += g;
 +				if (g && Q_irand(1, summe) <= g)
 +				{
@@ -43796,10 +44019,10 @@ index 0000000..8eca55b
 +}
 diff --git a/code/game/g_openworld_holo.inc b/code/game/g_openworld_holo.inc
 new file mode 100644
-index 0000000..59cb4d6
+index 0000000..fa904f1
 --- /dev/null
 +++ b/code/game/g_openworld_holo.inc
-@@ -0,0 +1,884 @@
+@@ -0,0 +1,790 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: Prototyp Runde 10 (15.12.2026), included at the end of g_openworld_dialog.cpp
@@ -44223,111 +44446,12 @@ index 0000000..59cb4d6
 +	return npc >= 0 && (OWMP_Figur(npc) || OWX_Figur(npc) || npc == ow_holo_ent || (ow_erg_state == 2 && npc == ow_erg_ent));
 +}
 +
-+// ---------------- v2.72s: a voice for every line (Joel 24.12.) ----------------
-+// Any line said over a head, thought, said by the crew or in a dialogue box is looked up by its own text:
-+//   sound/ow_stimme/t/KEY.mp3      KEY = FNV-1a over the first 90 characters, as in wip/stimmen/liste.py
-+//   KEY_m.mp3 and KEY_w.mp3        the same line for a man and for a woman. No file: the text alone, as before
-+// Played through cgame on purpose: G_SoundIndex would use up one of the few sound slots of the map for every line.
-+// Files are 64 kbit/s, so the length is known from the size. Off: ow_stimmen 0
-+namespace
-+{
-+	bool OWST_Frau(const gentity_t* e)
-+	{
-+		static const char* wort[] = { "fem", "_f1", "_f2", "_f3", "_f4", "_f_", "JediF", "frau", "schmugglerin", "tanz", "2ndsister", "7thsister", "9thsister",
-+			"mothma", "leia", "padme", "ahsoka", "shaak", "luminara", "barriss", "ventress", "bokatan", "bo_katan" };
-+		for (const char* w : wort)
-+		{
-+			if (e->NPC_type && Q_stristr(e->NPC_type, w))
-+			{
-+				return true;
-+			}
-+		}
-+		return false;
-+	}
-+
-+	// Aliens (Joel 24.12.): the text stays German, the voice is one of a few recordings in their own tongue.
-+	// sound/ow_stimme/alien/ART_K_N.mp3   K = kurz, mittel, lang by the length of the text, N = 1..4 by the text: a line always sounds the same
-+	const char* OWST_Alien(const gentity_t* e)
-+	{
-+		static const char* art[][2] = { { "rodian", "rodian" }, { "trando", "trando" }, { "jawa", "jawa" }, { "weequay", "huttisch" }, { "gran", "huttisch" },
-+			{ "ithorian", "tief" }, { "aqualish", "tief" }, { "ugnaught", "jawa" }, { "sullustan", "rodian" }, { "bith", "rodian" } };
-+		if (!e->NPC_type || (e->fullName && Q_stristr(e->fullName, "Zamba")) || Q_stristr(e->NPC_type, "grand"))
-+		{
-+			return nullptr; // the crew has voices of its own
-+		}
-+		for (const auto& a : art)
-+		{
-+			if (Q_stristr(e->NPC_type, a[0]))
-+			{
-+				return a[1];
-+			}
-+		}
-+		return nullptr;
-+	}
-+
-+	int OWST_Laenge(const char* path) // ms, 0 = no such file
-+	{
-+		fileHandle_t f = 0;
-+		const int len = gi.FS_FOpenFile(path, &f, FS_READ);
-+		if (f)
-+		{
-+			gi.FS_FCloseFile(f);
-+		}
-+		return len > 0 ? len / 8 : 0;
-+	}
-+}
-+
-+// the recording of this line for this figure. Returns its length in ms, 0 = none
-+int OWST_Such(const int n, const char* text, char* path, const int size)
-+{
-+	if (n < MAX_CLIENTS || n >= MAX_GENTITIES || !g_entities[n].inuse || !text || !text[0] || !gi.cvar("ow_stimmen", "1", CVAR_ARCHIVE)->integer)
-+	{
-+		return 0;
-+	}
-+	unsigned int h = 0x811c9dc5u;
-+	for (int i = 0; text[i] && i < 90; i++)
-+	{
-+		h = (h ^ static_cast<unsigned char>(text[i])) * 0x01000193u;
-+	}
-+	if (const char* art = OWST_Alien(&g_entities[n]))
-+	{
-+		const int l = static_cast<int>(strlen(text));
-+		Com_sprintf(path, size, "sound/ow_stimme/alien/%s_%s_%u.mp3", art, l < 25 ? "kurz" : l < 60 ? "mittel" : "lang", h % 4 + 1);
-+		if (const int ms = OWST_Laenge(path))
-+		{
-+			return ms;
-+		}
-+	}
-+	Com_sprintf(path, size, "sound/ow_stimme/t/%08x_%c.mp3", h, OWST_Frau(&g_entities[n]) ? 'w' : 'm');
-+	int ms = OWST_Laenge(path);
-+	if (!ms)
-+	{
-+		Com_sprintf(path, size, "sound/ow_stimme/t/%08x.mp3", h);
-+		ms = OWST_Laenge(path);
-+	}
-+	return ms;
-+}
-+
-+int owst_bis = 0; // the last voice is over then
-+
-+int OWST_Sprich(const int n, const char* text)
-+{
-+	char path[MAX_QPATH];
-+	const int ms = OWST_Such(n, text, path, sizeof path);
-+	if (ms)
-+	{
-+		cgi_S_StartSound(nullptr, n, CHAN_VOICE, cgi_S_RegisterSound(path));
-+		owst_bis = level.time + ms;
-+	}
-+	return ms;
-+}
-+
-+// a new dialogue screen: its spoken line, sound/ow_stimme/<dialog>_<knoten>.mp3
-+void OW_HoloOnNode(const int dialog, const char* node, const int npc)
++// a new dialogue screen: its spoken line and how long it is, sound/ow_stimme/<dialog>_<knoten>.mp3
++int OW_HoloOnNode(const int dialog, const char* node, const int npc)
 +{
 +	if (dialog < 0 || dialog >= owd_num_dialogs || npc < MAX_CLIENTS || npc >= MAX_GENTITIES || !g_entities[npc].inuse)
 +	{
-+		return;
++		return 0;
 +	}
 +	char name[40];
 +	Q_strncpyz(name, owd_dialogs[dialog].roles, sizeof name);
@@ -44339,18 +44463,23 @@ index 0000000..59cb4d6
 +			break;
 +		}
 +	}
++	if (!Q_stricmp(name, "ergeben") && !OWST_Mann(npc))
++	{
++		return 0; // v2.74b: a man has recorded it
++	}
 +	if (!Q_stricmp(name, "holo_droide") && !Q_stricmp(node, "start"))
 +	{
-+		return; // v2.59: the compact menu has one line, the old greeting does not fit any more (and came at every "Zurueck")
++		return 0; // v2.59: the compact menu has one line, the old greeting does not fit any more (and came at every "Zurueck")
 +	}
 +	const char* path = va("sound/ow_stimme/%s_%s.mp3", name, node);
 +	if (!OW_HoloFileExists(path))
 +	{
-+		return;
++		return 0;
 +	}
 +	char keep[MAX_QPATH];
 +	Q_strncpyz(keep, path, sizeof keep);
 +	G_SoundOnEnt(&g_entities[npc], npc == ow_holo_ent ? CHAN_VOICE_GLOBAL : CHAN_VOICE, keep);
++	return static_cast<int>(cgi_S_GetSampleLength(cgi_S_RegisterSound(keep)));
 +}
 +
 +// ---------------- cgame side ----------------
@@ -88078,6 +88207,760 @@ index 0000000..517d42c
 +	OWR_HakenBerechnen();
 +	OWR_HakenStart(n);
 +}
+diff --git a/code/game/g_openworld_stimme.inc b/code/game/g_openworld_stimme.inc
+new file mode 100644
+index 0000000..444a44c
+--- /dev/null
++++ b/code/game/g_openworld_stimme.inc
+@@ -0,0 +1,748 @@
++// ======================================================================
++// v2.74b VOICES (Joel 25.12.: "Ila hat einen Gedanken von einem Mann", "der Purge Trooper teilt sich Gedanken mit einem anderen")
++//
++// Proven cause: a recording was found by its TEXT alone (KEY.mp3), so whoever got the line spoke with the voice of the one who
++// had recorded it. Now every recording carries its speaker:
++//   sound/ow_stimme/t/KEY_SPRECHER.mp3    KEY = FNV-1a over the first 90 characters, SPRECHER as in wip/stimmen/besetzung.py
++//                                         (small letters, without "-"; both Purge speakers are one: "purge")
++//   KEY_x-SPRECHER.mp3                    a line only one figure in the game ever says: always allowed
++// OWST_Stimmen says which speakers fit a figure (woman, man, clone, Purge, order, crew). No fitting recording: text alone.
++// A figure keeps the first voice it used.
++//
++// ALIENS who speak no Basic answer with the sounds of their own kind that the game has (sound/chars/ART/misc).
++// IN A CONVERSATION everybody else is a little quieter (OW_LeiserPos), and a thought waits until the partner has finished.
++// Off: ow_stimmen 0, ow_leiser 0. Included at the end of g_openworld.cpp behind g_openworld_gedanken.inc.
++// ======================================================================
++#include <algorithm>
++#include <string>
++#include <vector>
++
++extern sfxHandle_t cgi_S_RegisterSound(const char* sample); // cg_syscalls.cpp
++extern void cgi_S_StartSound(const vec3_t origin, int entityNum, int entchannel, sfxHandle_t sfx);
++extern void cgi_S_StartLocalSound(sfxHandle_t sfx, int channelNum);
++extern float cgi_S_GetSampleLength(sfxHandle_t sfx);
++bool OW_HoloIs(int entnum); // g_openworld_holo.inc
++bool OW_DialogSpricht(int ent); // g_openworld_dialog.cpp: takes part in the open conversation
++
++// which speakers fit. typ = NPC type, name = his shown name, gruppe = his first group in gespraeche.txt. Pure: wip/v277/tools/stimmtest.cpp
++const char* OWST_Stimmen(const char* typ, const char* name, const char* gruppe, const bool frau)
++{
++	const auto T = [typ](std::initializer_list<const char*> w)
++	{
++		for (const char* x : w)
++		{
++			if (Q_stristr(typ, x))
++			{
++				return true;
++			}
++		}
++		return false;
++	};
++	const auto G = [gruppe](std::initializer_list<const char*> w)
++	{
++		for (const char* x : w)
++		{
++			if (!Q_stricmp(gruppe, x))
++			{
++				return true;
++			}
++		}
++		return false;
++	};
++	// figures with a voice of their own
++	static const char* const eigen[][2] = { { "Quill", "quill" }, { "Bib Fortuna", "bib" }, { "Bossk", "bossk" }, { "Boba Fett", "jaeger2" },
++		{ "Corva Dane", "admiralin" }, { "Admiralin", "admiralin" }, { "offizierin", "offizierin" } };
++	for (const auto& e : eigen)
++	{
++		if (Q_stristr(name, e[0]))
++		{
++			return e[1];
++		}
++	}
++	if (T({ "bossk" }))
++	{
++		return "bossk";
++	}
++	if (T({ "boba" }))
++	{
++		return "jaeger2";
++	}
++	// known from the films: nobody else's voice
++	if (T({ "vader", "palp", "sidious", "emperor", "yoda", "windu", "obi", "luke", "leia", "han_", "lando", "hondo", "cadbane", "thrawn", "tarkin",
++		"krennic", "grievous", "dooku", "ahsoka", "padme", "mothma", "bail_", "rex_", "cody", "fox", "_ani", "anakin", "kenobi", "plo_", "quinlan",
++		"vos", "ventress", "maul_tcw", "plagueis", "kanan", "caleb", "shaak", "kyle", "bokatan", "embo", "jabba", "exar", "ragnos", "sion", "nihilus",
++		"traya", "kreia", "bane", "dryden", "qira", "vizsla", "desann", "royal", "magnaguard", "sbd", "R2D2", "R5D2", "gonk", "mouse", "probe",
++		"NRSD", "rancor", "wampa", "tauntaun", "howler" }) && !T({ "md_clo_fox", "md_clo_cody", "bobafett" }))
++	{
++		return "";
++	}
++	if (T({ "protocol", "3po" }))
++	{
++		return "droidep";
++	}
++	if (T({ "battledroid", "bxdroid", "droid" }))
++	{
++		return "droideb";
++	}
++	if (T({ "purge" }))
++	{
++		return "purge";
++	}
++	// the people of the bridge and of the palace, as they were cast
++	static const char* const besetzt[][2] = {
++		{ "Leutnant Hask", "offizier" }, { "offizier Tarn", "offizier" }, { "Sensorstation", "technik1" }, { "Navigation", "technik1" }, { "Funkstation", "technik1" },
++		{ "Schildkontrolle", "technik1" }, { "Hangarkontrolle", "technik1" }, { "Steuermann", "technik2" }, { "Maschinenraum", "technik2" },
++		{ "Waffenleitung", "technik2" }, { "Funker", "technik2" }, { "Taumelnder Gast", "ganove1" }, { "Berauschter Gast", "ganove2" }, { "Falschspieler", "ganove2" } };
++	for (const auto& e : besetzt)
++	{
++		if (!frau && Q_stristr(name, e[0]))
++		{
++			return e[1];
++		}
++	}
++	if (G({ "klon", "klon66" }))
++	{
++		return "klon";
++	}
++	if (T({ "young" }))
++	{
++		return "kind";
++	}
++	if (G({ "inquisitor" }))
++	{
++		return frau ? "inquisitorin" : "inquisitor1 inquisitor2";
++	}
++	if (G({ "sith" }))
++	{
++		return frau ? "sithf" : "sith1 sith2";
++	}
++	if (G({ "jedi" }))
++	{
++		return frau ? "jedif" : "jedim1 jedim2";
++	}
++	if (T({ "mando" }) || G({ "deathwatch", "nachtfalken", "superkommandos", "kollektiv" }))
++	{
++		return frau ? "mandof" : "mando1 mando2";
++	}
++	if (T({ "pyke" }))
++	{
++		return "pyke";
++	}
++	if (G({ "imperium" }))
++	{
++		if (frau)
++		{
++			return "offizierin admiralin";
++		}
++		// a trooper speaks through his helmet, an officer does not (amt1 and amt2 are the same two men without the helmet)
++		return T({ "offic", "command", "isb", "flotte", "work", "impweptech", "beamter", "civ" }) ? "offizier amt1 amt2 technik1 technik2 nebenrolle"
++			: "imp1 imp2 offizier nebenrolle";
++	}
++	if (frau)
++	{
++		return "buergerf1 buergerf2";
++	}
++	if (G({ "rebell", "truppe" }))
++	{
++		return "rebell1 rebell2 technik1 technik2 nebenrolle";
++	}
++	if (G({ "jaeger" }))
++	{
++		return "jaeger1 jaeger2 ganove1 ganove2 ganove3 nebenrolle";
++	}
++	if (G({ "unterwelt", "syndikat", "hutten", "pykes", "blacksun", "crimsondawn", "piraten" }))
++	{
++		return "ganove1 ganove2 ganove3 jaeger1 wirt arbeiter nebenrolle haendler adel";
++	}
++	return "buergerm1 buergerm2 alter arbeiter adel wirt haendler offizier ganove1 ganove2 ganove3 jaeger1 rebell2 nebenrolle";
++}
++
++// the folders of the game with the voices of this kind, "" = he speaks Basic
++const char* OWST_Alien(const char* typ, const char* gruppe)
++{
++	static const char* const art[][2] = {
++		{ "greedo", "greedo rodian1 rodian2" }, { "rodian", "rodian1 rodian2 greedo" }, { "trando", "trandoshan1" }, { "weequay", "weequay nikto nikto2" },
++		{ "jawa", "jawa" }, { "ugnaught", "jawa" }, { "tusken", "tusken tusken_fem" }, { "md_tus", "tusken tusken_fem" }, { "ithorian", "ithorian" },
++		{ "aqualish", "aqualish" }, { "sullustan", "sullustan niennunb" }, { "nien_nunb", "niennunb sullustan" }, { "bith", "bith" }, { "gamorrean", "gamorrean" },
++		{ "chewb", "chewbacca" }, { "wookie", "chewbacca" }, { "kubaz", "kubaz" }, { "snivvian", "snivvian" }, { "snaggle", "snivvian" }, { "talz", "talz" },
++		{ "arcona", "arcona" }, { "advozse", "advozse" }, { "morseerian", "ongree" }, { "nabrun", "ongree" }, { "gotal", "gotal" }, { "quarren", "quarren" },
++		{ "nikto", "nikto nikto2" }, { "abyssin", "abyssin" }, { "jabba", "jabba" }, { "poggle", "poggle" }, { "noghri", "noghri1" }, { "gran", "gran1 gran2" } };
++	if (!Q_stricmp(gruppe, "jedi") || !Q_stricmp(gruppe, "sith") || !Q_stricmp(gruppe, "inquisitor") || !Q_stricmpn(typ, "md_jed", 6) ||
++		Q_stristr(typ, "grand") || Q_stristr(typ, "young"))
++	{
++		return ""; // who has studied in the Temple speaks Basic
++	}
++	for (const auto& a : art)
++	{
++		if (Q_stristr(typ, a[0]))
++		{
++			return a[1];
++		}
++	}
++	return "";
++}
++
++namespace
++{
++	bool OWST_Frau(const gentity_t* e)
++	{
++		static const char* const wort[] = { "fem", "_f1", "_f2", "_f3", "_f4", "_f_", "JediF", "HumanF", "jedi_f", "frau", "wirtin", "schmugglerin", "tanz", "2ndsister",
++			"7thsister", "9thsister", "13thsister", "reva", "bastila", "mothma", "leia", "padme", "ahsoka", "shaak", "luminara", "barriss", "ventress", "bokatan",
++			"bo_katan", "kreia", "traya", "visas", "qira", "twileknpctn2", "twilek2npctn2", "trando_f" };
++		if (e->NPC && e->NPC->stats.sex == SEX_FEMALE)
++		{
++			return true;
++		}
++		for (const char* w : wort)
++		{
++			if (e->NPC_type && Q_stristr(e->NPC_type, w))
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
++	std::vector<std::string> owst_da;            // every recording, "KEY_sprecher", sorted
++	bool owst_gelesen = false;
++	char owst_stimme[MAX_GENTITIES][14];         // the voice this figure keeps
++	const void* owst_wer[MAX_GENTITIES];         // whom it belongs to
++	int owst_redet[MAX_GENTITIES];               // his last voice is over then
++	struct owst_letzt_t                          // the last search: asking for the length and then speaking gives the same recording
++	{
++		unsigned int h;
++		int bis, ms;
++		char path[MAX_QPATH];
++	};
++	owst_letzt_t owst_letzt[MAX_GENTITIES];
++	struct owst_laute_t                          // the sounds of one kind
++	{
++		std::string art;
++		std::vector<std::string> frage, sonst;   // "yes?", "what?" for the first word, and the rest
++		std::vector<std::string> alt;            // the last ones, not again so soon
++	};
++	std::vector<owst_laute_t> owst_laute;
++
++	std::string OWST_Klein(std::string s)
++	{
++		for (char& c : s)
++		{
++			c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
++		}
++		return s;
++	}
++
++	void OWST_Lesen()
++	{
++		owst_gelesen = true;
++		static char liste[262144];
++		const int n = gi.FS_GetFileList("sound/ow_stimme/t", ".mp3", liste, sizeof liste);
++		const char* p = liste;
++		for (int i = 0; i < n; i++, p += strlen(p) + 1)
++		{
++			const std::string s = OWST_Klein(p);
++			if (s.size() > 13 && s[8] == '_')
++			{
++				owst_da.push_back(s.substr(0, s.size() - 4));
++			}
++		}
++		std::sort(owst_da.begin(), owst_da.end());
++	}
++
++	int OWST_Laenge(const char* path) // ms, 0 = no such file. Our files are 64 kbit/s, so the size tells
++	{
++		fileHandle_t f = 0;
++		const int len = gi.FS_FOpenFile(path, &f, FS_READ);
++		if (f)
++		{
++			gi.FS_FCloseFile(f);
++		}
++		return len > 0 ? len / 8 : 0;
++	}
++
++	owst_laute_t& OWST_Laute(const char* ordner)
++	{
++		for (owst_laute_t& l : owst_laute)
++		{
++			if (l.art == ordner)
++			{
++				return l;
++			}
++		}
++		owst_laute.push_back({});
++		owst_laute_t& l = owst_laute.back();
++		l.art = ordner;
++		static const char* const nein[] = { "pain", "death", "choke", "jump", "land", "gasp", "falling", "gurp", "drown", "pushed" };
++		static const char* const ja[] = { "confuse", "sound", "suspicious", "look", "sight", "chatter", "ffwarn" };
++		char ord[80];
++		Q_strncpyz(ord, ordner, sizeof ord);
++		for (char* o = ord; *o;)
++		{
++			char* ende = strchr(o, ' ');
++			if (ende)
++			{
++				*ende = 0;
++			}
++			static char liste[16384];
++			const int n = gi.FS_GetFileList(va("sound/chars/%s/misc", o), ".mp3", liste, sizeof liste);
++			const char* p = liste;
++			for (int i = 0; i < n; i++, p += strlen(p) + 1)
++			{
++				const std::string s = OWST_Klein(p);
++				bool raus = false, frage = false;
++				for (const char* w : nein)
++				{
++					raus = raus || s.rfind(w, 0) == 0;
++				}
++				for (const char* w : ja)
++				{
++					frage = frage || s.rfind(w, 0) == 0;
++				}
++				const std::string path = std::string("sound/chars/") + o + "/misc/" + s;
++				if (!raus && path.size() < MAX_QPATH)
++				{
++					(frage ? l.frage : l.sonst).push_back(path);
++				}
++			}
++			o = ende ? ende + 1 : o + strlen(o);
++		}
++		return l;
++	}
++
++	// a sound of his kind. erster = the first word to you
++	bool OWST_AlienLaut(const char* ordner, const bool erster, char* path, const int size)
++	{
++		owst_laute_t& l = OWST_Laute(ordner);
++		const size_t alle = l.frage.size() + l.sonst.size();
++		if (!alle)
++		{
++			return false;
++		}
++		for (int versuch = 0; versuch < 12; versuch++)
++		{
++			const bool frage = l.sonst.empty() || (!l.frage.empty() && Q_irand(1, 100) <= (erster ? 75 : 40));
++			const std::vector<std::string>& v = frage ? l.frage : l.sonst;
++			const std::string& s = v[Q_irand(0, static_cast<int>(v.size()) - 1)];
++			if (versuch < 11 && std::find(l.alt.begin(), l.alt.end(), s) != l.alt.end())
++			{
++				continue;
++			}
++			l.alt.push_back(s);
++			if (l.alt.size() > (alle > 16 ? 9 : alle / 2))
++			{
++				l.alt.erase(l.alt.begin());
++			}
++			Q_strncpyz(path, s.c_str(), size);
++			return true;
++		}
++		return false;
++	}
++
++	const char* OWST_Gruppe(const int n)
++	{
++		const char* g[5];
++		return OWSD_Gruppen(n, g) > 0 ? g[0] : "";
++	}
++
++	const char* OWST_AlienVon(const int n)
++	{
++		const gentity_t* e = &g_entities[n];
++		if (!e->NPC_type || OWCR_Wer(n) >= 0 || OWSch_Ist(n) || Q_stristr(e->NPC_type, "bossk") || (e->fullName && Q_stristr(e->fullName, "Bossk")))
++		{
++			return ""; // the crew has voices of its own
++		}
++		return OWST_Alien(e->NPC_type, OWST_Gruppe(n));
++	}
++
++	const char* OWST_StimmenVon(const int n)
++	{
++		if (OWSch_Ist(n))
++		{
++			return "ila";
++		}
++		if (const int k = OWCR_Wer(n); k >= 0)
++		{
++			return owcr_liste[k].id; // bx, jarek, schuss, zamba, nima, meister
++		}
++		const gentity_t* e = &g_entities[n];
++		return OWST_Stimmen(e->NPC_type ? e->NPC_type : "", e->fullName ? e->fullName : "", OWST_Gruppe(n), OWST_Frau(e));
++	}
++
++	// the speaker for this line and this figure, "" = nobody. Remembers nothing
++	std::string OWST_Wer(const int n, const unsigned int h)
++	{
++		const std::string key = va("%08x_", h);
++		auto i = std::lower_bound(owst_da.begin(), owst_da.end(), key);
++		if (i == owst_da.end() || i->compare(0, 9, key))
++		{
++			return "";
++		}
++		const std::string darf = std::string(" ") + OWST_StimmenVon(n) + " ";
++		const bool fest = owst_wer[n] == g_entities[n].NPC_type && owst_stimme[n][0];
++		std::string wahl;
++		int k = 0;
++		for (; i != owst_da.end() && !i->compare(0, 9, key); ++i)
++		{
++			const std::string s = i->substr(9);
++			if (s.compare(0, 2, "x-") == 0)
++			{
++				return s;
++			}
++			if (darf.find(" " + s + " ") != std::string::npos && (!fest || s == owst_stimme[n]) && !Q_irand(0, k++))
++			{
++				wahl = s;
++			}
++		}
++		return wahl;
++	}
++
++	unsigned int OWST_Hash(const char* text)
++	{
++		unsigned int h = 0x811c9dc5u;
++		for (int i = 0; text[i] && i < 90; i++)
++		{
++			h = (h ^ static_cast<unsigned char>(text[i])) * 0x01000193u;
++		}
++		return h;
++	}
++}
++
++int owst_bis = 0; // the last voice is over then
++
++// is there a recording that fits him? Aliens always have a sound, that is not meant here
++bool OWST_Hat(const int n, const char* text)
++{
++	if (!owst_gelesen)
++	{
++		OWST_Lesen();
++	}
++	return n >= MAX_CLIENTS && n < MAX_GENTITIES && g_entities[n].inuse && text && text[0] && !OWST_AlienVon(n)[0] && !OWST_Wer(n, OWST_Hash(text)).empty();
++}
++
++// the recording of this line for this figure. Returns its length in ms, 0 = none
++int OWST_Such(const int n, const char* text, char* path, const int size)
++{
++	if (n < MAX_CLIENTS || n >= MAX_GENTITIES || !g_entities[n].inuse || !text || !text[0] || !gi.cvar("ow_stimmen", "1", CVAR_ARCHIVE)->integer)
++	{
++		return 0;
++	}
++	if (!owst_gelesen)
++	{
++		OWST_Lesen();
++	}
++	const unsigned int h = OWST_Hash(text);
++	owst_letzt_t& l = owst_letzt[n];
++	if (l.h != h || level.time > l.bis || l.bis > level.time + 5000)
++	{
++		l.h = h;
++		l.bis = level.time + 1500;
++		l.ms = 0;
++		l.path[0] = 0;
++		if (const char* art = OWST_AlienVon(n); art[0])
++		{
++			// a thought has no tongue, and "..." or "(nickt)" is not said
++			if (text[0] != '.' && text[0] != '(' && OWST_AlienLaut(art, OW_DialogOffen() && owst_redet[n] < level.time - 20000, l.path, sizeof l.path))
++			{
++				l.ms = static_cast<int>(cgi_S_GetSampleLength(cgi_S_RegisterSound(l.path)));
++				l.ms = l.ms > 0 ? l.ms : 1500;
++			}
++		}
++		else if (const std::string s = OWST_Wer(n, h); !s.empty())
++		{
++			Com_sprintf(l.path, sizeof l.path, "sound/ow_stimme/t/%08x_%s.mp3", h, s.c_str());
++			l.ms = OWST_Laenge(l.path);
++		}
++	}
++	Q_strncpyz(path, l.path, size);
++	return l.ms;
++}
++
++int OWST_Sprich(const int n, const char* text)
++{
++	char path[MAX_QPATH];
++	const int ms = OWST_Such(n, text, path, sizeof path);
++	if (ms)
++	{
++		cgi_S_StartSound(nullptr, n, CHAN_VOICE, cgi_S_RegisterSound(path));
++		owst_bis = owst_redet[n] = level.time + ms;
++		if (const char* s = strrchr(path, '_'); s && !Q_stricmpn(path, "sound/ow_stimme/t/", 18))
++		{
++			COM_StripExtension(s + (s[1] == 'x' && s[2] == '-' ? 3 : 1), owst_stimme[n], sizeof owst_stimme[n]);
++			owst_wer[n] = g_entities[n].NPC_type;
++		}
++		owst_letzt[n].bis = 0; // the next time an alien says it another way
++	}
++	return ms;
++}
++
++// a thought: only with a recording of his own voice, an alien thinks without a sound
++int OWST_Denk(const int n, const char* text)
++{
++	return OWST_Hat(n, text) ? OWST_Sprich(n, text) : 0;
++}
++
++// he falls silent (a new screen without a voice, while his thought still runs)
++void OWST_Still(const int n)
++{
++	if (n >= MAX_CLIENTS && n < MAX_GENTITIES && owst_redet[n] > level.time && owst_redet[n] < level.time + 60000)
++	{
++		cgi_S_StartSound(nullptr, n, CHAN_VOICE, cgi_S_RegisterSound("sound/ow_stimme/still.mp3"));
++		owst_redet[n] = 0;
++		owst_bis = level.time;
++	}
++}
++
++bool OWST_Redet(const int n) // his voice still runs
++{
++	return n >= 0 && n < MAX_GENTITIES && owst_redet[n] > level.time && owst_redet[n] < level.time + 60000;
++}
++
++// surrender ("ergeben_...") was recorded by one man: no woman, clone, alien or Purge says it
++bool OWST_Mann(const int n)
++{
++	const gentity_t* e = &g_entities[n];
++	const char* g = OWST_Gruppe(n);
++	return !OWST_Frau(e) && !OWST_AlienVon(n)[0] && Q_stricmpn(g, "klon", 4) && Q_stricmp(g, "saeuberer") && Q_stricmp(g, "droide");
++}
++
++// ----------------------------------------------------------------------
++// SHORT WORDS (Joel 29.12.: "wenn ich dialog eroeffne soll ein allgemeiner satz vom npc gesprochen werden", and one at the end)
++// openworld/grussworte.txt
++//   kurz ANLASS SPRECHER ROLLE AERA | Text
++//     ANLASS    gruss, abschied, ware (he shows his goods), holo_KNOTEN (a page of the Holonetz), holo_auf, holo_zu, karte, navi
++//     SPRECHER  as in the names of the recordings, so everybody has his own words in his own voice
++//     ROLLE     what the player is: alle or a word of "anrede"
++// ----------------------------------------------------------------------
++namespace
++{
++	struct owkw_t
++	{
++		std::string anlass, wer, rolle, text;
++		int aera;
++	};
++	std::vector<owkw_t> owkw;
++	bool owkw_da = false;
++	int owkw_alt[40], owkw_alt_n = 0;
++	int owkw_wann[MAX_GENTITIES];               // greeted, not again before
++	int owkw_ab_ent = -1, owkw_ab_um = 0;       // he still has to say goodbye
++
++	void OWKW_Laden()
++	{
++		owkw_da = true;
++		owkw.clear();
++		OWES_Zeilen("openworld/grussworte.txt", [](char* s)
++		{
++			char* t = strchr(s, '|');
++			if (!t)
++			{
++				return;
++			}
++			*t++ = 0;
++			while (*t == ' ')
++			{
++				t++;
++			}
++			char a[24], w[16], r[16], ae[16];
++			if (sscanf(s, "kurz %23s %15s %15s %15s", a, w, r, ae) == 4)
++			{
++				owkw.push_back({ a, w, r, t, OWSD_Aera(ae) });
++				if (!Q_stricmpn(w, "imp", 3)) // the same man without his helmet
++				{
++					owkw.push_back({ a, std::string("amt") + (w + 3), r, t, OWSD_Aera(ae) });
++				}
++			}
++		});
++	}
++
++	bool OWKW_Ton(const owkw_t& k)
++	{
++		return std::binary_search(owst_da.begin(), owst_da.end(), std::string(va("%08x_", OWST_Hash(k.text.c_str()))) + k.wer);
++	}
++
++	// a short word. darf = " a b " the speakers allowed. nur_ton = only with a recording
++	const char* OWKW_Wahl(const char* anlass, const std::string& darf, const bool nur_ton)
++	{
++		if (!owkw_da)
++		{
++			OWKW_Laden();
++		}
++		if (!owst_gelesen)
++		{
++			OWST_Lesen();
++		}
++		char st[8][16];
++		const int ns = OW_StilListe(st, 8);
++		const int aera = OW_EraBit();
++		int treffer = -1, summe = 0;
++		for (int i = 0; i < static_cast<int>(owkw.size()); i++)
++		{
++			const owkw_t& k = owkw[i];
++			if (Q_stricmp(k.anlass.c_str(), anlass) || !(k.aera & aera) || darf.find(" " + k.wer + " ") == std::string::npos)
++			{
++				continue;
++			}
++			int gew = k.rolle == "alle" ? 2 : 0;
++			for (int s = 0; s < ns; s++)
++			{
++				gew = Q_stricmp(st[s], k.rolle.c_str()) ? gew : 5; // meant for somebody like you
++			}
++			const bool ton = gew && OWKW_Ton(k);
++			gew = ton ? gew * 20 : nur_ton ? 0 : gew;
++			for (const int a : owkw_alt)
++			{
++				gew = a == i + 1 && gew ? 1 : gew;
++			}
++			summe += gew;
++			if (gew && Q_irand(1, summe) <= gew)
++			{
++				treffer = i;
++			}
++		}
++		if (treffer < 0)
++		{
++			return nullptr;
++		}
++		owkw_alt[owkw_alt_n++ % 40] = treffer + 1;
++		return owkw[treffer].text.c_str();
++	}
++
++	std::string OWKW_Darf(const int n)
++	{
++		const bool fest = owst_wer[n] == g_entities[n].NPC_type && owst_stimme[n][0];
++		return std::string(" ") + (fest ? owst_stimme[n] : OWST_StimmenVon(n)) + " ";
++	}
++
++	bool OWKW_Kann(const int n) // on speaking terms: not beaten, not dead, no enemy, not walking off
++	{
++		const gentity_t* e = n >= MAX_CLIENTS && n < MAX_GENTITIES ? &g_entities[n] : nullptr;
++		return e && e->inuse && e->client && e->NPC && e->health > 0 && !e->enemy && !ow_leaving[n] && !OWES_Tot(n) && n != OW_BesiegtEnt() &&
++			e->client->playerTeam != TEAM_ENEMY && !OW_HoloIs(n);
++	}
++}
++
++// somebody takes up a conversation with you: his first word. false = none
++bool OWST_Gruss(const int n, char* out, const int size)
++{
++	if (!OWKW_Kann(n) || OWST_AlienVon(n)[0] || (owkw_wann[n] > level.time && owkw_wann[n] < level.time + 60000))
++	{
++		return false;
++	}
++	const char* t = OWKW_Wahl("gruss", OWKW_Darf(n), true);
++	if (!t && OWSD_Kann(n)) // no greeting is recorded yet: a word to you that is
++	{
++		const int i = OWSD_ReaktionWahl(n, true);
++		t = i >= 0 ? owsd_r[i].text : nullptr;
++	}
++	t = t ? t : OWKW_Wahl("gruss", OWKW_Darf(n), false);
++	if (!t)
++	{
++		return false;
++	}
++	owkw_wann[n] = level.time + 45000;
++	owsd_kennt[n] = level.time + 120000; // he has said his word, not again in passing
++	Q_strncpyz(out, t, size);
++	return true;
++}
++
++// a page with goods opens: "sieh dich um"
++bool OWST_Ware(const int n, char* out, const int size)
++{
++	const char* t = OWKW_Kann(n) && !OWST_AlienVon(n)[0] ? OWKW_Wahl("ware", OWKW_Darf(n), false) : nullptr;
++	if (t)
++	{
++		Q_strncpyz(out, t, size);
++	}
++	return t != nullptr;
++}
++
++// the conversation is over
++void OWST_Abschied(const int n)
++{
++	if (OWKW_Kann(n) && !OWST_Redet(n)) // whoever is still speaking finishes his sentence, that is enough
++	{
++		owkw_ab_ent = n;
++		owkw_ab_um = level.time + 300;
++	}
++}
++
++// the droid of the Holonetz, the star map, the navigation: only with a recording. ent -1 = out of the device in your hand
++void OWST_Geraet(const char* anlass, const int ent)
++{
++	const char* t = gi.cvar("ow_stimmen", "1", CVAR_ARCHIVE)->integer ? OWKW_Wahl(anlass, " droidep ", true) : nullptr;
++	if (!t)
++	{
++		return;
++	}
++	const char* path = va("sound/ow_stimme/t/%08x_droidep.mp3", OWST_Hash(t));
++	const sfxHandle_t s = cgi_S_RegisterSound(path);
++	const int ms = static_cast<int>(cgi_S_GetSampleLength(s));
++	if (ent >= MAX_CLIENTS)
++	{
++		cgi_S_StartSound(nullptr, ent, CHAN_VOICE_GLOBAL, s);
++		owst_redet[ent] = level.time + ms;
++	}
++	else
++	{
++		cgi_S_StartLocalSound(s, CHAN_VOICE_GLOBAL);
++	}
++	owst_bis = level.time + ms;
++}
++
++void OWST_Frame() // every frame, g_openworld_gedanken.inc
++{
++	if (owkw_ab_ent < 0 || (level.time < owkw_ab_um && owkw_ab_um < level.time + 1000))
++	{
++		return;
++	}
++	const int n = owkw_ab_ent;
++	owkw_ab_ent = -1;
++	if (level.time > owkw_ab_um + 1500 || OW_DialogOffen() || OWZ_Laeuft() || !OWKW_Kann(n) || OW_DuellLaeuft())
++	{
++		return;
++	}
++	if (OWST_AlienVon(n)[0])
++	{
++		OWST_Sprich(n, "Bis bald.");
++		return;
++	}
++	if (const char* t = OWKW_Wahl("abschied", OWKW_Darf(n), false))
++	{
++		OW_KopfText(n, t);
++	}
++}
++
++void OWST_Neu(const int n) // a new figure in this slot
++{
++	owst_stimme[n][0] = 0;
++	owst_redet[n] = 0;
++	owst_letzt[n].bis = 0;
++	owkw_wann[n] = 0;
++}
++
++// cg_ents.cpp: where the sounds of figure n come from. While you talk to somebody all others move away, that makes everything they
++// say, think and do a little quieter, also what began before. Joel 25.12.: "leicht gedaempft, damit man das gespraech gut hoert"
++void OW_LeiserPos(const int n, const float* auge, float* pos)
++{
++	static float k = 0.0f;
++	static int letzt = 0;
++	if (letzt != level.time)
++	{
++		const float dt = level.time > letzt && level.time < letzt + 500 ? (level.time - letzt) / 450.0f : 0.05f;
++		letzt = level.time;
++		k += OW_DialogOffen() && gi.cvar("ow_leiser", "1", CVAR_ARCHIVE)->integer ? dt : -dt;
++		k = k < 0.0f ? 0.0f : k > 1.0f ? 1.0f : k;
++	}
++	if (k <= 0.0f || n < MAX_CLIENTS || n >= ENTITYNUM_WORLD || OW_DialogSpricht(n))
++	{
++		return;
++	}
++	vec3_t d;
++	VectorSubtract(pos, auge, d);
++	const float weit = VectorNormalize(d);
++	// the mixer of the game: a voice is full up to 768, then loses 0.08 per 100. OpenAL: half at twice the distance of 1500
++	const float ziel = (gi.cvar("s_UseOpenAL", "0", 0)->integer ? 2600.0f : 1150.0f) + weit * 0.3f;
++	if (weit > 1.0f && weit < ziel)
++	{
++		VectorMA(auge, weit + (ziel - weit) * k, d, pos);
++	}
++}
 diff --git a/code/game/g_openworld_szene.inc b/code/game/g_openworld_szene.inc
 new file mode 100644
 index 0000000..3284459
@@ -96036,10 +96919,10 @@ index 0000000..4eee145
 +}
 diff --git a/code/game/g_openworld_werkbank.inc b/code/game/g_openworld_werkbank.inc
 new file mode 100644
-index 0000000..ca8d689
+index 0000000..44a2fe7
 --- /dev/null
 +++ b/code/game/g_openworld_werkbank.inc
-@@ -0,0 +1,3439 @@
+@@ -0,0 +1,3514 @@
 +// ======================================================================
 +// v2.67 KLINGE UND ERBE, part 1: the workbench, the crate and the character window (Joel's model: SWTOR).
 +// Included by g_openworld_dialog.cpp behind the HUD. Data: openworld/werkbank.txt
@@ -96615,6 +97498,56 @@ index 0000000..ca8d689
 +		return art == WB_KYBER && OWS_Ding(OWWB_KyberDing(key)) > 0;
 +	}
 +
++	// v2.74b (Joel 25.12.: "wieder die von Dagan"): one sword, several entries in the game files. "dagan" and "dagan_staff" are the same
++	// weapon to him, and so are two hilts with the same name on them
++	void OWWB_Stamm(const char* key, char* out, const int size)
++	{
++		Q_strncpyz(out, key, size);
++		for (bool weiter = true; weiter;)
++		{
++			weiter = false;
++			for (const char* e : { "_staff", "_single", "_short", "_alt", "_dual", "_left", "_right", "_m" })
++			{
++				const int l = static_cast<int>(strlen(out)), k = static_cast<int>(strlen(e));
++				if (l > k && !Q_stricmp(out + l - k, e))
++				{
++					out[l - k] = 0;
++					weiter = true;
++				}
++			}
++		}
++	}
++
++	bool OWWB_Gleich(const char* a, const char* b)
++	{
++		char sa[40], sb[40];
++		OWWB_Stamm(a, sa, sizeof sa);
++		OWWB_Stamm(b, sb, sizeof sb);
++		if (!Q_stricmp(sa, sb))
++		{
++			return true;
++		}
++		const owwb_griff_t* ga = OWWB_Griff(a);
++		const char* na = ga ? ga->name : "";
++		const owwb_griff_t* gb = na[0] && Q_stricmp(na, a) ? OWWB_Griff(b) : nullptr;
++		return gb && !Q_stricmp(na, gb->name);
++	}
++
++	// he has this sword, its blueprint or another entry of the same one
++	bool OWWB_SchonDa(const char* key)
++	{
++		const char* name;
++		int n;
++		for (int i = 0; OWS_WertNummer(i, name, n); i++)
++		{
++			if (n > 0 && (!Q_stricmpn(name, "wb_g_", 5) || !Q_stricmpn(name, "wb_b_", 5)) && OWWB_Gleich(key, name + 5))
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
 +	// v2.68: the piece somebody of the crew carries: value 10 + his number
 +	void OWWB_CrewHat(const int wer, const int art, char* out, const int size)
 +	{
@@ -96884,7 +97817,7 @@ index 0000000..ca8d689
 +			for (int i = 0; i < 40; i++)
 +			{
 +				const char* key = va("%s_%d", i < 20 ? "single" : "dual", i % 20 + 1);
-+				if (!OWWB_Hat(art, key) && strstr(SaberParms, va("%s", key)) && OWWB_Griff(key) && OWWB_Griff(key)->echt && !Q_irand(0, n++))
++				if (!OWWB_Hat(art, key) && strstr(SaberParms, va("%s", key)) && OWWB_Griff(key) && OWWB_Griff(key)->echt && !OWWB_SchonDa(key) && !Q_irand(0, n++))
 +				{
 +					Q_strncpyz(k, key, sizeof k);
 +				}
@@ -96914,7 +97847,7 @@ index 0000000..ca8d689
 +		int len = 0;
 +		for (const char* p = owwb_legende; sscanf(p, "%31s %n", w, &len) >= 1; p += len)
 +		{
-+			if (!OWS_GetWert(va("wb_b_%s", w)) && !OWWB_Hat(WB_GRIFF, w) && OWWB_Griff(w) && !Q_irand(0, n++))
++			if (!OWS_GetWert(va("wb_b_%s", w)) && !OWWB_Hat(WB_GRIFF, w) && OWWB_Griff(w) && !OWWB_SchonDa(w) && !Q_irand(0, n++))
 +			{
 +				Q_strncpyz(k, w, sizeof k);
 +			}
@@ -98952,7 +99885,12 @@ index 0000000..ca8d689
 +		{
 +			OWS_PutWert(va("wb_x_%s", g->key), 1);
 +		}
++		const bool doppelt = OWWB_SchonDa(g->key);
 +		OWWB_GibGriff(g->key);
++		if (doppelt)
++		{
++			return false; // v2.74b: he has this sword already. The other entry lies in the crate without a word, the loot is something else
++		}
 +		char w[80];
 +		OWWB_WerteText(WB_GRIFF, g->key, w, sizeof w);
 +		const int f = OWWB_FarbeVon(s.blade[0].color);
@@ -99105,9 +100043,28 @@ index 0000000..ca8d689
 +	return false;
 +}
 +
++// v2.74b: whoever has the plan of a legend has it with one and with two blades. Nothing is lost, and nothing is found twice
++static void OWWB_Geschwister()
++{
++	char w[40];
++	int len = 0;
++	for (const char* p = owwb_legende; sscanf(p, "%31s %n", w, &len) >= 1; p += len)
++	{
++		if (!OWS_GetWert(va("wb_b_%s", w)) && !OWWB_Hat(WB_GRIFF, w) && OWWB_Griff(w) && OWWB_SchonDa(w))
++		{
++			OWS_PutWert(va("wb_b_%s", w), 1);
++		}
++		if (!p[len])
++		{
++			break;
++		}
++	}
++}
++
 +bool OWWB_Bauplan(const char* key)
 +{
 +	OWWB_Lies();
++	OWWB_Geschwister();
 +	char k[32];
 +	Q_strncpyz(k, Q_stricmp(key, "zufall") && key[0] ? key : OWWB_ZufallBauplan(), sizeof k);
 +	const owwb_griff_t* g = OWWB_Griff(k);
@@ -99116,6 +100073,7 @@ index 0000000..ca8d689
 +		return false;
 +	}
 +	OWS_PutWert(va("wb_b_%s", k), 1);
++	OWWB_Geschwister();
 +	OW_Holonetz(va("^3BAUPLAN:^7 Das Lichtschwert von %s. Bauen kannst du es an einer Werkbank.", g->name));
 +	return true;
 +}
@@ -99216,7 +100174,7 @@ index 0000000..ca8d689
 +	OWWB_Lies();
 +	const saberInfo_t& s = g_entities[ent].client->ps.saber[0];
 +	const owwb_griff_t* g = s.name && s.name[0] && Q_stricmp(s.name, "none") ? OWWB_Griff(s.name) : nullptr;
-+	return g && g->echt && !OWWB_InListe(owwb_legende, g->key) && !OWWB_Hat(WB_GRIFF, g->key) && !OWS_GetWert(va("wb_x_%s", g->key)) ? "wb_besiegt" : nullptr;
++	return g && g->echt && !OWWB_InListe(owwb_legende, g->key) && !OWWB_SchonDa(g->key) && !OWS_GetWert(va("wb_x_%s", g->key)) ? "wb_besiegt" : nullptr;
 +}
 +
 +int OWWB_Check(const char* w, const int npc)
@@ -100686,7 +101644,7 @@ index 814bdfe..90913aa 100644
  		if (ent->client->ps.groundEntityNum == ENTITYNUM_WORLD
  			&& ent->s.weapon != WP_STUN_BATON
 diff --git a/code/game/wp_saber.cpp b/code/game/wp_saber.cpp
-index 8058d78..d5fe038 100644
+index 65c2d38..d5fe038 100644
 --- a/code/game/wp_saber.cpp
 +++ b/code/game/wp_saber.cpp
 @@ -295,6 +295,7 @@ extern int MB2_ParryMove(gentity_t* self, vec3_t hitloc, qboolean missile_block)
@@ -100697,7 +101655,15 @@ index 8058d78..d5fe038 100644
  extern qboolean Mandalorian_Character(const gentity_t* self);
  extern void jet_fly_stop(gentity_t* self);
  extern qboolean g_standard_humanoid(gentity_t* self);
-@@ -2968,7 +2969,7 @@ static qboolean WP_SaberApplyDamageJKA(gentity_t* ent, const float base_damage,
+@@ -2064,6 +2065,7 @@ static void WP_SaberHitSound(const gentity_t* ent, const int saberNum, const int
+ 	const qboolean saber_in_lunge_attack = PM_LungRollAnim(ent->client->ps.torsoAnim);
+ 	const qboolean saber_in_roll_stab = PM_SaberInRollStab(static_cast<saberMoveName_t>(ent->client->ps.saberMove));
+ 
++
+ 	const int index = Q_irand(1, 3);
+ 	const int index_stab = Q_irand(1, 11);
+ 	const int index_kill = Q_irand(1, 17);
+@@ -2967,7 +2969,7 @@ static qboolean WP_SaberApplyDamageJKA(gentity_t* ent, const float base_damage,
  						//dflags |= DAMAGE_NO_HIT_LOC;
  					}
  
@@ -100706,7 +101672,7 @@ index 8058d78..d5fe038 100644
  					{
  						dflags |= DAMAGE_NO_DAMAGE;
  						G_Beskar_Attack_Bounce(ent, victim);
-@@ -3576,7 +3577,7 @@ static qboolean WP_SaberApplyDamageMD(gentity_t* ent, const float base_damage, c
+@@ -3575,7 +3577,7 @@ static qboolean WP_SaberApplyDamageMD(gentity_t* ent, const float base_damage, c
  						}
  					}
  
@@ -100715,7 +101681,7 @@ index 8058d78..d5fe038 100644
  					{
  						dflags |= DAMAGE_NO_DAMAGE;
  						G_Beskar_Attack_Bounce(ent, victim);
-@@ -32583,6 +32584,10 @@ static void ForceRepulseThrow(gentity_t* self, int charge_time, const qboolean b
+@@ -32582,6 +32584,10 @@ static void ForceRepulseThrow(gentity_t* self, int charge_time, const qboolean b
  
  	for (int x = 0; x < ent_count; x++)
  	{
@@ -100726,7 +101692,7 @@ index 8058d78..d5fe038 100644
  		if (push_target[x]->client)
  		{
  			//SIGH band-aid...
-@@ -34377,6 +34382,7 @@ void ForceTelepathy(gentity_t* self)
+@@ -34376,6 +34382,7 @@ void ForceTelepathy(gentity_t* self)
  
  void ForceAbsorb(gentity_t* self);
  
@@ -100734,7 +101700,7 @@ index 8058d78..d5fe038 100644
  void ForceGrip(gentity_t* self)
  {
  	trace_t tr;
-@@ -34634,7 +34640,7 @@ void ForceGrip(gentity_t* self)
+@@ -34633,7 +34640,7 @@ void ForceGrip(gentity_t* self)
  			return;
  		}
  
@@ -100743,7 +101709,7 @@ index 8058d78..d5fe038 100644
  		{
  		case CLASS_GALAKMECH: //cant grip him, he's in armor
  			G_AddVoiceEvent(traceEnt, Q_irand(EV_PUSHED1, EV_PUSHED3), Q_irand(3000, 5000));
-@@ -34794,7 +34800,7 @@ void ForceGrip(gentity_t* self)
+@@ -34793,7 +34800,7 @@ void ForceGrip(gentity_t* self)
  			jedi_jedi_master_high(traceEnt))
  		{
  			//if we pick up & carry, drop their weap
@@ -100752,7 +101718,23 @@ index 8058d78..d5fe038 100644
  				&& traceEnt->client->NPC_class != CLASS_ROCKETTROOPER
  				&& traceEnt->client->NPC_class != CLASS_VEHICLE
  				&& traceEnt->client->NPC_class != CLASS_HAZARD_TROOPER
-@@ -42981,7 +42987,7 @@ void ForceGrasp(gentity_t* self)
+@@ -39574,6 +39581,7 @@ void WP_DeactivateSaber(const gentity_t* self, const qboolean clear_length)
+ 	const qboolean blocking = ((self->client->ps.ManualBlockingFlags & (1 << MBF_HOLDINGBLOCK)) != 0) ? qtrue : qfalse;
+ 	const qboolean is_holding_block_button_and_attack = ((self->client->ps.ManualBlockingFlags & (1 << MBF_HOLDINGBLOCKANDATTACK)) != 0) ? qtrue : qfalse;
+ 
++
+ 	if (blocking || is_holding_block_button_and_attack)
+ 	{
+ 		return;
+@@ -39606,6 +39614,7 @@ void WP_DeactivateLightSaber(const gentity_t* self, const qboolean clear_length)
+ 	const qboolean blocking = ((self->client->ps.ManualBlockingFlags & (1 << MBF_HOLDINGBLOCK)) != 0) ? qtrue : qfalse;
+ 	const qboolean is_holding_block_button_and_attack = ((self->client->ps.ManualBlockingFlags & (1 << MBF_HOLDINGBLOCKANDATTACK)) != 0) ? qtrue : qfalse;
+ 
++
+ 	if (blocking || is_holding_block_button_and_attack)
+ 	{
+ 		return;
+@@ -42978,7 +42987,7 @@ void ForceGrasp(gentity_t* self)
  			return;
  		}
  
@@ -100761,7 +101743,7 @@ index 8058d78..d5fe038 100644
  		{
  		case CLASS_GALAKMECH: //cant grip him, he's in armor
  			G_AddVoiceEvent(traceEnt, Q_irand(EV_PUSHED1, EV_PUSHED3), Q_irand(3000, 5000));
-@@ -43136,7 +43142,7 @@ void ForceGrasp(gentity_t* self)
+@@ -43133,7 +43142,7 @@ void ForceGrasp(gentity_t* self)
  		if (self->client->ps.forcePowerLevel[FP_GRASP] > FORCE_LEVEL_2 || traceEnt->s.weapon == WP_SABER)
  		{
  			//if we pick up & carry, drop their weap
@@ -100770,7 +101752,7 @@ index 8058d78..d5fe038 100644
  				&& traceEnt->client->NPC_class != CLASS_ROCKETTROOPER
  				&& traceEnt->client->NPC_class != CLASS_VEHICLE
  				&& traceEnt->client->NPC_class != CLASS_HAZARD_TROOPER
-@@ -45582,7 +45588,7 @@ static void wp_force_power_run(gentity_t* self, forcePowers_t force_power, userc
+@@ -45579,7 +45588,7 @@ static void wp_force_power_run(gentity_t* self, forcePowers_t force_power, userc
  				}
  			}
  
