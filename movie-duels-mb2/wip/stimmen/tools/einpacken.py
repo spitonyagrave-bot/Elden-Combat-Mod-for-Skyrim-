@@ -32,7 +32,7 @@ EIGEN='ADEL ADMIRALIN ALTER ARBEITER BIB BOSSK BUERGER-F1 BUERGER-F2 GANOVE-1 GA
 HOEHE={**{r:f for r,f in HOEHE.items() if r not in EIGEN},'PURGE-2':.913}
 def ton(f): return f'asetrate=22050*{f},aresample=22050,atempo={min(2,max(.5,(1+1/f)/2)):.3f},'   # tiefer oder hoeher, dabei etwas langsamer oder schneller
 F={'IMP-1':HELM,'IMP-2':HELM,'PURGE-1':purge('PURGE-1'),'PURGE-2':purge('PURGE-2'),'KLON':HELM,'MANDO-1':mando(900),'MANDO-2':mando(1000),'MANDO-F':mando(1250),'PYKE':MASKE,'INQUISITOR-1':MASKE,'INQUISITOR-2':MASKE,
-'HOLONETZ':BLECH,'DROIDE-B':BLECH,'DROIDE-P':BLECH,'BX':BLECH}
+'HOLONETZ':BLECH,'DROIDE-B':BLECH,'DROIDE-P':BLECH,'BX':BLECH}   # Runde 3: zuordnung3.csv und bloecke3.csv (liste3.py). INQUISITORIN und SITH-F ohne Klang, bis Joel anders waehlt
 AL={'huttisch':ton(.84),'rodian':ton(1.16)+'chorus=0.7:0.8:22:0.35:0.6:1.6,','trando':ton(.74)+'asoftclip=type=tanh:threshold=0.6,','jawa':ton(1.5),'tief':ton(.68)+'aecho=0.8:0.6:26:0.4,'}
 Z={r['id'].lower():r for r in csv.DictReader(open(sys.argv[1],encoding='utf-8'),delimiter=';')}
 for a in AL:
