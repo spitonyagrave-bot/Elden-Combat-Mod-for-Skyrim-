@@ -170,14 +170,66 @@ index a426629..99a2abf 100644
  
  /*
 diff --git a/code/cgame/FxScheduler.cpp b/code/cgame/FxScheduler.cpp
-index 1b67037..49ca11b 100644
+index 1b67037..cdce200 100644
 --- a/code/cgame/FxScheduler.cpp
 +++ b/code/cgame/FxScheduler.cpp
-@@ -441,6 +441,47 @@ void CFxScheduler::Clean(const bool bRemoveTemplates /*= true*/, const int idToP
+@@ -355,6 +355,8 @@ void SEffectTemplate::operator=(const SEffectTemplate& that)
+ 	}
+ }
+ 
++static short ow_uw[FX_MAX_EFFECTS]; // v2.79: number of an effect -> the other look for it, 0 = none
++
+ //------------------------------------------------------
+ // Clean
+ //	Free up any memory we've allocated so we aren't leaking memory
+@@ -402,6 +404,7 @@ void CFxScheduler::Clean(const bool bRemoveTemplates /*= true*/, const int idToP
+ 			}
+ 
+ 			mEffectTemplates[i].mInUse = false;
++			ow_uw[i] = 0; // v2.79
+ 		}
+ 
+ 		if (idToPreserve == 0)
+@@ -441,6 +444,82 @@ void CFxScheduler::Clean(const bool bRemoveTemplates /*= true*/, const int idToP
  // Return:
  //	int handle to the effect
  //------------------------------------------------------
 +ow_fx_gas_t ow_fx_gas = { -1, false, nullptr };
++
++// v2.79 (M58): impacts and explosions of another look lie beside the ones of the game as effects/ow_uw/<name>.efx.
++// ow_einschlag 1 shows them, 0 the ones of the game: at once, without a new map. The sound always comes from the game's own effect.
++static bool ow_uw_ton = false; // only the sounds of an effect are played now
++static int ow_uw_tiefe = 0;
++
++static void OwUwSuchen(CFxScheduler& s, const int id, const char* name)
++{
++	if (id < 1 || id >= FX_MAX_EFFECTS)
++	{
++		return;
++	}
++	ow_uw[id] = 0;
++	if (ow_fx_gas.lade || strchr(name, '@') || !Q_stricmpn(name, "ow", 2) || strlen(name) + 20 > MAX_QPATH)
++	{
++		return;
++	}
++	char neu[MAX_QPATH];
++	Com_sprintf(neu, sizeof neu, "ow_uw/%s", name);
++	Q_strlwr(neu);
++	if (gi.FS_ReadFile(va("%s/%s.efx", FX_FILE_PATH, neu), nullptr) > 0)
++	{
++		ow_uw[id] = static_cast<short>(s.RegisterEffect(neu));
++	}
++}
++
++static bool OwUwAn()
++{
++	static cvar_t* an = nullptr;
++	if (!an)
++	{
++		an = gi.cvar("ow_einschlag", "1", CVAR_ARCHIVE);
++	}
++	return an->integer != 0;
++}
 +
 +int CFxScheduler::Tint(const int id)
 +{
@@ -221,7 +273,7 @@ index 1b67037..49ca11b 100644
  int CFxScheduler::RegisterEffect(const char* path, const bool b_has_correct_path /*= false*/)
  {
  	// Dealing with file names:
-@@ -473,7 +514,14 @@ int CFxScheduler::RegisterEffect(const char* path, const bool b_has_correct_path
+@@ -473,7 +552,14 @@ int CFxScheduler::RegisterEffect(const char* path, const bool b_has_correct_path
  		COM_StripExtension(path, filename_no_ext, sizeof filename_no_ext);
  	}
  
@@ -237,7 +289,7 @@ index 1b67037..49ca11b 100644
  
  	if (itr != mEffectIDs.end())
  	{
-@@ -498,10 +546,18 @@ int CFxScheduler::RegisterEffect(const char* path, const bool b_has_correct_path
+@@ -498,10 +584,20 @@ int CFxScheduler::RegisterEffect(const char* path, const bool b_has_correct_path
  	CGenericParser2 parser;
  	if (!parser.Parse(pfile))
  	{
@@ -253,20 +305,28 @@ index 1b67037..49ca11b 100644
  	}
  	// Lets convert the effect file into something that we can work with
 -	return ParseEffect(filename_no_ext, parser.GetBaseParseGroup());
-+	return ParseEffect(eigener_name, parser.GetBaseParseGroup());
++	const int fertig = ParseEffect(eigener_name, parser.GetBaseParseGroup());
++	OwUwSuchen(*this, fertig, eigener_name); // v2.79
++	return fertig;
  }
  
  //------------------------------------------------------
-@@ -561,6 +617,8 @@ int CFxScheduler::ParseEffect(const char* file, const CGPGroup& base)
+@@ -561,6 +657,14 @@ int CFxScheduler::ParseEffect(const char* file, const CGPGroup& base)
  
  			prim->mType = pos->second;
  			prim->ParsePrimitive(primitive_group);
 +			extern void OwGasNach(CPrimitiveTemplate & prim);
 +			OwGasNach(*prim); // v2.75
++			if (!Q_stricmpn(file, "ow_uw/", 6) && prim->mType != Emitter && prim->mType != FxRunner && prim->mType != Light && prim->mType != CameraShake
++				&& prim->mType != Sound && !prim->mMediaHandles.GetHandle())
++			{
++				delete prim; // v2.79: its picture is not installed here
++				continue;
++			}
  
  			// Add our primitive template to the effect list
  			AddPrimitiveToEffect(effect, prim);
-@@ -847,7 +905,7 @@ void CFxScheduler::PlayEffect(const char* file, const int client_id, const bool
+@@ -847,7 +951,7 @@ void CFxScheduler::PlayEffect(const char* file, const int client_id, const bool
  
  	// Get an extenstion stripped version of the file
  	COM_StripExtension(file, sfile, sizeof sfile);
@@ -275,7 +335,7 @@ index 1b67037..49ca11b 100644
  
  #ifndef FINAL_BUILD
  	if (id == 0)
-@@ -1123,9 +1181,10 @@ void CFxScheduler::CreateEffect(CPrimitiveTemplate* fx, const int client_id) con
+@@ -1123,9 +1227,23 @@ void CFxScheduler::CreateEffect(CPrimitiveTemplate* fx, const int client_id) con
  // Return:
  //	none
  //------------------------------------------------------
@@ -283,10 +343,41 @@ index 1b67037..49ca11b 100644
 +void CFxScheduler::PlayEffect(int id, vec3_t origin, vec3_t axis[3], const int boltInfo, const int entNum,
  	const bool isPortal, const int i_loop_time, const bool is_relative)
  {
-+	id = Tint(id); // v2.75
++	if (!ow_uw_ton && !i_loop_time && id > 0 && id < FX_MAX_EFFECTS && ow_uw[id] > 0 && mEffectTemplates[id].mInUse && !mEffectTemplates[id].mCopy && OwUwAn()) // v2.79
++	{
++		if (!fx_freeze.integer)
++		{
++			ow_uw_ton = true;
++			PlayEffect(id, origin, axis, boltInfo, entNum, isPortal, 0, is_relative);
++			ow_uw_ton = false;
++		}
++		id = ow_uw[id];
++	}
++	if (!ow_uw_ton)
++	{
++		id = Tint(id); // v2.75
++	}
  	int delay = 0;
  	float factor = 0.0f;
  	bool forceScheduling = false;
+@@ -1171,6 +1289,17 @@ void CFxScheduler::PlayEffect(const int id, vec3_t origin, vec3_t axis[3], const
+ 	{
+ 		CPrimitiveTemplate* prim = fx->mPrimitives[i];
+ 
++		if (ow_uw_ton && prim->mType != Sound) // v2.79: only what is heard, also in the effects it starts
++		{
++			if (prim->mType == FxRunner && boltInfo == -1 && ow_uw_tiefe < 3)
++			{
++				ow_uw_tiefe++;
++				PlayEffect(prim->mPlayFxHandles.GetHandle(), origin, axis, boltInfo, entNum, isPortal, 0, is_relative);
++				ow_uw_tiefe--;
++			}
++			continue;
++		}
++
+ 		if (prim->mCullRange)
+ 		{
+ 			if (DistanceSquared(origin, cg.refdef.vieworg) > prim->mCullRange) // cull range has already been squared
 diff --git a/code/cgame/FxScheduler.h b/code/cgame/FxScheduler.h
 index 54e51bd..573ce79 100644
 --- a/code/cgame/FxScheduler.h
@@ -335,7 +426,7 @@ index 54e51bd..573ce79 100644
  	void PlayEffect(int id, vec3_t origin, bool isPortal = false); // uses a default up axis
  	void PlayEffect(int id, vec3_t origin, vec3_t forward, bool isPortal = false);
 diff --git a/code/cgame/FxTemplate.cpp b/code/cgame/FxTemplate.cpp
-index fe26a17..a3fd24f 100644
+index fe26a17..55b6bf6 100644
 --- a/code/cgame/FxTemplate.cpp
 +++ b/code/cgame/FxTemplate.cpp
 @@ -1403,6 +1403,55 @@ bool CPrimitiveTemplate::ParseLengthFlags(const gsl::cstring_view& val)
@@ -394,16 +485,20 @@ index fe26a17..a3fd24f 100644
  bool CPrimitiveTemplate::ParseShaders(const CGPProperty& grp)
  {
  	bool any = false;
-@@ -1411,7 +1460,7 @@ bool CPrimitiveTemplate::ParseShaders(const CGPProperty& grp)
+@@ -1411,7 +1460,11 @@ bool CPrimitiveTemplate::ParseShaders(const CGPProperty& grp)
  		if (!value.empty())
  		{
  			any = true;
 -			const int handle = theFxHelper.RegisterShader(value);
 +			const int handle = ow_fx_gas.lade ? OwGasShader(std::string(value.begin(), value.end()).c_str()) : theFxHelper.RegisterShader(value);
++			if (!handle && grp.GetValues().size() > 1)
++			{
++				continue; // v2.79: one of several pictures is not there: take the others
++			}
  			mMediaHandles.AddHandle(handle);
  		}
  	}
-@@ -1759,6 +1808,7 @@ bool CPrimitiveTemplate::ParseLength(const CGPGroup& grp)
+@@ -1759,6 +1812,7 @@ bool CPrimitiveTemplate::ParseLength(const CGPGroup& grp)
  //------------------------------------------------------
  bool CPrimitiveTemplate::ParsePrimitive(const CGPGroup& grp)
  {
@@ -411,11 +506,155 @@ index fe26a17..a3fd24f 100644
  	// Property
  	for (auto& prop : grp.GetProperties())
  	{
+diff --git a/code/cgame/cg_aufsatz.inc b/code/cgame/cg_aufsatz.inc
+new file mode 100644
+index 0000000..a37a8a5
+--- /dev/null
++++ b/code/cgame/cg_aufsatz.inc
+@@ -0,0 +1,126 @@
++// ======================================================================
++// v2.79 (Joel M43 "wie man sichtbar und spuerbar weapon attachments ... reflektieren kann"): barrel and sight on the weapon in his hand.
++// Included by cg_players.cpp behind cg_ego.inc. Which model: OWAU_Modell (g_openworld_waffen.inc). The models are built like the guns:
++// barrel along -Y, up +Z. A barrel part has its origin at the muzzle, a sight at the foot it stands on.
++// ======================================================================
++
++static void OWAU_Teil(const centity_t* cent, const char* modell, const vec3_t ort, const vec3_t achse[3], const float gross, const bool ego)
++{
++	refEntity_t r;
++	memset(&r, 0, sizeof r);
++	r.hModel = cgi_R_RegisterModel(modell);
++	if (!r.hModel)
++	{
++		return;
++	}
++	VectorCopy(ort, r.origin);
++	for (int i = 0; i < 3; i++)
++	{
++		VectorCopy(achse[i], r.axis[i]);
++		if (ego)
++		{
++			OWE_Richtung(r.axis[i]);
++		}
++		VectorScale(r.axis[i], gross, r.axis[i]);
++	}
++	if (ego)
++	{
++		OWE_Punkt(r.origin);
++	}
++	r.nonNormalizedAxes = gross != 1.0f ? qtrue : qfalse;
++	r.renderfx = RF_LIGHTING_ORIGIN | RF_NOSHADOW;
++	VectorCopy(cent->lerpOrigin, r.lightingOrigin);
++	VectorCopy(r.origin, r.oldorigin);
++	r.shaderRGBA[0] = r.shaderRGBA[1] = r.shaderRGBA[2] = r.shaderRGBA[3] = 255;
++	cgi_R_AddRefEntityToScene(&r);
++}
++
++static void OWAU_Zeichnen(centity_t* cent, const vec3_t winkel, const vec3_t ort, const bool ego)
++{
++	gentity_t* g = cent->gent;
++	const char* lauf = OWAU_Modell(0);
++	const char* visier = OWAU_Modell(1);
++	if ((!lauf[0] && !visier[0]) || !g || !g->client || g->health <= 0 || g->m_pVehicle)
++	{
++		return;
++	}
++	for (int h = 0; h < 2; h++)
++	{
++		const int m = g->weaponModel[h];
++		if (m < 0 || g->ghoul2.size() <= m || g->ghoul2[m].mModelindex == -1)
++		{
++			continue;
++		}
++		const oweWaffe_t* w = OWE_Waffe(g->ghoul2[m].mFileName);
++		if (!w->ok)
++		{
++			continue; // no muzzle in the model: nothing to screw it on
++		}
++		mdxaBone_t mat;
++		if (!gi.G2API_GetBoltMatrix(g->ghoul2, m, 0, &mat, winkel, ort, cg.time, cgs.model_draw, cent->currentState.modelScale))
++		{
++			continue;
++		}
++		vec3_t p, a[3];
++		gi.G2API_GiveMeVectorFromMatrix(mat, ORIGIN, p);
++		gi.G2API_GiveMeVectorFromMatrix(mat, POSITIVE_X, a[0]);
++		gi.G2API_GiveMeVectorFromMatrix(mat, POSITIVE_Y, a[1]);
++		gi.G2API_GiveMeVectorFromMatrix(mat, POSITIVE_Z, a[2]);
++		for (vec3_t& v : a)
++		{
++			VectorNormalize(v);
++		}
++		if (lauf[0])
++		{
++			OWAU_Teil(cent, lauf, p, a, 1.0f, ego);
++		}
++		if (visier[0])
++		{
++			const float lang = w->hinten - w->muendung[1]; // from the muzzle to the rear end of the upper edge
++			const float zurueck = lang > 4.0f && lang < 60.0f ? Com_Clamp(lang * 0.35f, lang * 0.8f, w->schiene - w->muendung[1]) : 6.0f; // where the edge is highest
++			vec3_t q;
++			VectorMA(p, zurueck, a[1], q);
++			VectorMA(q, w->hoehe - w->muendung[2] - 0.15f, a[2], q);
++			VectorMA(q, w->seite - w->muendung[0], a[0], q);
++			OWAU_Teil(cent, visier, q, a, 1.0f, ego);
++		}
++	}
++}
++
++static float OWAU_Lang() // how far the part reaches out in front of the muzzle (tools/aufsatz.py)
++{
++	const char* m = OWAU_Modell(0);
++	return strstr(m, "daempfer") ? 5.4f : strstr(m, "langlauf") ? 5.7f : strstr(m, "rippen") ? 4.2f : strstr(m, "bremse") ? 1.8f : 0.0f;
++}
++
++// only for the picture of the flash: the shot itself keeps its place, else it would start behind a thin wall
++struct owauBlitz_t
++{
++	float* punkt = nullptr;
++	vec3_t war;
++	owauBlitz_t(const centity_t* cent, vec3_t alt, const vec3_t altRichtung)
++	{
++		const float lang = cent->currentState.number || !cent->gent || !cent->gent->client ? 0.0f : OWAU_Lang();
++		if (lang <= 0.0f)
++		{
++			return;
++		}
++		renderInfo_t& ri = cent->gent->client->renderInfo;
++		punkt = ri.muzzlePoint;
++		VectorCopy(punkt, war);
++		VectorMA(punkt, lang, ri.muzzleDir, punkt);
++		if (!VectorCompare(alt, vec3_origin))
++		{
++			VectorMA(alt, lang, altRichtung, alt);
++		}
++	}
++	~owauBlitz_t()
++	{
++		if (punkt)
++		{
++			VectorCopy(war, punkt);
++		}
++	}
++	owauBlitz_t(const owauBlitz_t&) = delete;
++	owauBlitz_t& operator=(const owauBlitz_t&) = delete;
++};
 diff --git a/code/cgame/cg_draw.cpp b/code/cgame/cg_draw.cpp
-index 855d1a4..8a605ee 100644
+index 855d1a4..953a91a 100644
 --- a/code/cgame/cg_draw.cpp
 +++ b/code/cgame/cg_draw.cpp
-@@ -6514,6 +6514,10 @@ static void CG_DrawOverheadBars(const qboolean drawHealth, const qboolean drawBl
+@@ -4543,6 +4543,11 @@ static bool draw_jetpack_fuel_rocket_trooper_player(const centity_t* cent)
+ 		{
+ 			return qtrue;
+ 		}
++		extern bool OWRT_Kann(const gentity_t * self, int was);
++		if (OWRT_Kann(cent->gent, 1) || OWRT_Kann(cent->gent, 2))
++		{
++			return true; // v2.79: jet pack or flame thrower from the armour
++		}
+ 	}
+ 	return qfalse;
+ };
+@@ -6514,6 +6519,10 @@ static void CG_DrawOverheadBars(const qboolean drawHealth, const qboolean drawBl
  static void CG_DrawOverheadName(const centity_t* cent, const char* name, const vec4_t color)
  {
  	float x, y, scale;
@@ -426,7 +665,7 @@ index 855d1a4..8a605ee 100644
  	if (!cent || !cent->gent || !name || !name[0] || !CG_OverheadAnchor(cent, &x, &y, &scale))
  	{
  		return;
-@@ -6538,6 +6542,190 @@ static void CG_DrawOverheadName(const centity_t* cent, const char* name, const v
+@@ -6538,6 +6547,190 @@ static void CG_DrawOverheadName(const centity_t* cent, const char* name, const v
  		name, c, cgs.media.qhFontMenu, -1, fontScale);
  }
  
@@ -617,7 +856,7 @@ index 855d1a4..8a605ee 100644
  void CG_AddBlockPointBarEnt(const int entNum)
  {
  	if (cg_numBlockPointBarEnts >= MAX_BLOCKPOINT_BAR_ENTS)
-@@ -6900,6 +7088,14 @@ static void CG_DrawCrosshair(vec3_t world_point)
+@@ -6900,6 +7093,14 @@ static void CG_DrawCrosshair(vec3_t world_point)
  		w = h = cg_crosshairSize.value;
  	}
  
@@ -632,7 +871,7 @@ index 855d1a4..8a605ee 100644
  	// pulse the size of the crosshair when picking up items
  	float f = cg.time - cg.itemPickupBlendTime;
  
-@@ -9148,6 +9344,7 @@ qboolean cg_usingInFrontOf = qfalse;
+@@ -9148,6 +9349,7 @@ qboolean cg_usingInFrontOf = qfalse;
  qboolean CanUseInfrontOf(const gentity_t*);
  qboolean G_GonkCanGiveBacta(const gentity_t* gonk);
  
@@ -640,7 +879,7 @@ index 855d1a4..8a605ee 100644
  static void CG_UseIcon()
  {
  	cg_usingInFrontOf = CanUseInfrontOf(cg_entities[cg.snap->ps.clientNum].gent);
-@@ -9160,7 +9357,8 @@ static void CG_UseIcon()
+@@ -9160,7 +9362,8 @@ static void CG_UseIcon()
  		show_hint = cg.crosshairClientTime == cg.time && cg.crosshairclientNum > 0 && cg.crosshairclientNum < ENTITYNUM_WORLD
  			&& G_GonkCanGiveBacta(&g_entities[cg.crosshairclientNum]) ? qtrue : qfalse;
  	}
@@ -650,7 +889,7 @@ index 855d1a4..8a605ee 100644
  	{
  		cgi_R_SetColor(nullptr);
  
-@@ -9172,7 +9370,7 @@ static void CG_UseIcon()
+@@ -9172,7 +9375,7 @@ static void CG_UseIcon()
  		// Only show hint if within 256 units (the gonk under the crosshair). CanUseInfrontOf already only finds things
  		// within reach (64 units, or a USE_BUTTON trigger the player stands in), and in front of a console or in a trigger
  		// the crosshair entity is the world or something far away, so the distance check hid the icon there.
@@ -659,7 +898,7 @@ index 855d1a4..8a605ee 100644
  		{
  			if (cg_SerenityJediEngineHudMode.integer == 4)
  			{
-@@ -10040,6 +10238,10 @@ static void CG_Draw2D()
+@@ -10040,6 +10243,10 @@ static void CG_Draw2D()
  	{
  		//still draw the saber clash flare, but nothing else
  		CG_SaberClashFlare();
@@ -670,7 +909,7 @@ index 855d1a4..8a605ee 100644
  		if (cg_pazaakPrintTime && cg.centerPrintTime == cg_pazaakPrintTime)
  		{
  			CG_DrawCenterString(); // "Pazaak is unavailable at this time"
-@@ -10307,6 +10509,10 @@ static void CG_Draw2D()
+@@ -10307,6 +10514,10 @@ static void CG_Draw2D()
  
  	// the radial weapon / force wheel, while its key is held (cg_main.cpp)
  	CG_DrawMDWheel();
@@ -683,10 +922,10 @@ index 855d1a4..8a605ee 100644
  /*
 diff --git a/code/cgame/cg_ego.inc b/code/cgame/cg_ego.inc
 new file mode 100644
-index 0000000..8674f7a
+index 0000000..2fbc324
 --- /dev/null
 +++ b/code/cgame/cg_ego.inc
-@@ -0,0 +1,916 @@
+@@ -0,0 +1,929 @@
 +// v2.65b (Joel 23.12.): the modern first person view. Included by cg_players.cpp.
 +//
 +//  - The camera sits at the eyes of the player's own body, calmed (no head bobbing of the animation), and looks exactly
@@ -1002,6 +1241,9 @@ index 0000000..8674f7a
 +
 +// ---------------------------------------------------------------- the shape of a gun
 +
++extern const char* OWAU_Modell(int platz); // v2.79 a sight on the gun: he looks through it
++constexpr float OWAU_AUGE = 1.35f; // the middle of the sight above its foot (tools/aufsatz.py)
++
 +struct oweWaffe_t
 +{
 +	char name[MAX_QPATH];
@@ -1010,6 +1252,7 @@ index 0000000..8674f7a
 +	float hoehe; // the line of sight, above the hand
 +	float seite; // the middle of the upper edge
 +	float hinten; // how far the upper part reaches back
++	float schiene; // v2.79 where along the barrel the upper edge lies: a sight goes there
 +};
 +
 +// All guns of the game are built alike: the hand at 0 0 0, the barrel along -Y, up is +Z.
@@ -1072,6 +1315,7 @@ index 0000000..8674f7a
 +		float oben = -999.0f;
 +		static float mitte[1024]; // the vertices of the upper edge, sideways
 +		int anzahl = 0;
++		float vorn = 999.0f, rueck = -999.0f;
 +		for (int lauf = 0; lauf < 4 && flaechen > 0 && flaechen < 200; lauf++)
 +		{
 +			// 0: the muzzle, 1: the upper edge near the middle, 2: its middle and its rear end, 3: done
@@ -1121,6 +1365,11 @@ index 0000000..8674f7a
 +							mitte[anzahl++] = x;
 +						}
 +					}
++					if (lauf == 3 && z > oben - 0.6f && fabs(x - w.muendung[0]) < 2.2f)
++					{
++						vorn = fminf(vorn, y);
++						rueck = fmaxf(rueck, y);
++					}
 +					if (lauf == 3 && z > oben - 1.6f && fabs(x - w.muendung[0]) < 2.2f && y > w.hinten)
 +					{
 +						w.hinten = y;
@@ -1136,6 +1385,7 @@ index 0000000..8674f7a
 +		{
 +			w.ok = true;
 +			w.hoehe = oben;
++			w.schiene = rueck > vorn ? (vorn + rueck) * 0.5f : rueck;
 +			std::sort(mitte, mitte + anzahl);
 +			w.seite = w.muendung[0];
 +			if (anzahl)
@@ -1306,6 +1556,8 @@ index 0000000..8674f7a
 +// the end of the picture: the head is back (cg_view.cpp)
 +void OWE_BildEnde()
 +{
++	extern void OWRT_Zurueck();
++	OWRT_Zurueck(); // v2.79 armour in parts
 +	if (owe.kopfZahl)
 +	{
 +		gentity_t* ent = &g_entities[0];
@@ -1496,7 +1748,7 @@ index 0000000..8674f7a
 +		{
 +			VectorMA(sicht, (w->seite - w->muendung[0]) * s, gun[1], sicht);
 +		}
-+		VectorMA(sicht, (w->hoehe + 0.2f - w->muendung[2]) * s, gun[2], sicht);
++		VectorMA(sicht, (w->hoehe + 0.2f + (OWAU_Modell(1)[0] ? OWAU_AUGE : 0.0f) - w->muendung[2]) * s, gun[2], sicht);
 +	}
 +	const float soll = owe.ziel && (art == 4 || haelt) ? 1.0f : 0.0f;
 +	const float schritt = dt / (soll > owe.t ? 0.20f : 0.16f);
@@ -1707,10 +1959,33 @@ index 9d4e537..892bb8f 100644
  			//the fxrunner spawning this effect is within a skyportal, so only render this effect within that portal.
  
 diff --git a/code/cgame/cg_main.cpp b/code/cgame/cg_main.cpp
-index cab29b9..a8d9974 100644
+index cab29b9..f771ce5 100644
 --- a/code/cgame/cg_main.cpp
 +++ b/code/cgame/cg_main.cpp
-@@ -5261,6 +5261,12 @@ CG_NextForcePower_f
+@@ -5175,7 +5175,8 @@ static qboolean CG_PlayerUsesFlamethrower()
+ {
+ 	const gentity_t* player = &g_entities[0];
+ 
+-	return player->client && (player->client->NPC_class == CLASS_BOBAFETT
++	extern bool OWRT_Kann(const gentity_t * self, int was); // v2.79
++	return player->client && (OWRT_Kann(player, 2) && !(player->client->ps.forcePowersKnown & 1 << FP_LIGHTNING) || player->client->NPC_class == CLASS_BOBAFETT
+ 		|| player->client->NPC_class == CLASS_MANDALORIAN
+ 		|| player->client->NPC_class == CLASS_JANGO
+ 		|| player->client->NPC_class == CLASS_JANGODUAL) ? qtrue : qfalse;
+@@ -5223,6 +5224,12 @@ static qboolean ForcePower_Valid(const int index)
+ 		return qtrue;
+ 	}
+ 
++	extern bool OWRT_Kann(const gentity_t * self, int was);
++	if (showPowers[index] == FP_LIGHTNING && OWRT_Kann(player, 2) && player->client->ps.forcePowersKnown)
++	{
++		return qtrue; // v2.79: the flame thrower on the arms of his armour sits where the lightning would be
++	}
++
+ 	return qfalse;
+ }
+ 
+@@ -5261,6 +5268,12 @@ CG_NextForcePower_f
  */
  void CG_NextForcePower_f()
  {
@@ -1723,7 +1998,7 @@ index cab29b9..a8d9974 100644
  	const gentity_t* player = &g_entities[0];
  
  	if (!cg.snap || in_camera)
-@@ -5310,6 +5316,12 @@ CG_PrevForcePower_f
+@@ -5310,6 +5323,12 @@ CG_PrevForcePower_f
  */
  void CG_PrevForcePower_f()
  {
@@ -1737,7 +2012,7 @@ index cab29b9..a8d9974 100644
  
  	if (!cg.snap || in_camera)
 diff --git a/code/cgame/cg_players.cpp b/code/cgame/cg_players.cpp
-index 8bab9fb..9026617 100644
+index 8bab9fb..cd393a0 100644
 --- a/code/cgame/cg_players.cpp
 +++ b/code/cgame/cg_players.cpp
 @@ -37,6 +37,44 @@ constexpr auto LOOK_SWING_SCALE = 0.5f;
@@ -2029,7 +2304,7 @@ index 8bab9fb..9026617 100644
  {
  	const float leg_anim_point = CG_GetSelfLegAnimPoint();
  	const float torso_anim_point = CG_GetSelfTorsoAnimPoint();
-@@ -15723,8 +15934,12 @@ static void SmoothTrueView(vec3_t eye_angles)
+@@ -15723,8 +15934,13 @@ static void SmoothTrueView(vec3_t eye_angles)
  			}
  		}
  	}
@@ -2038,11 +2313,12 @@ index 8bab9fb..9026617 100644
  
 +#include <algorithm>
 +#include "cg_ego.inc" // v2.65b the modern first person view and the iron sight
++#include "cg_aufsatz.inc" // v2.79 barrel and sight on his weapon
 +
  /*
  ===============
  CG_Player
-@@ -15826,6 +16041,7 @@ static void CG_Z6SpinBarrel(centity_t* cent)
+@@ -15826,6 +16042,7 @@ static void CG_Z6SpinBarrel(centity_t* cent)
  
  void CG_Player(centity_t* cent)
  {
@@ -2050,7 +2326,7 @@ index 8bab9fb..9026617 100644
  	clientInfo_t* ci = nullptr;
  	qboolean shadow, static_scale = qfalse;
  	float shadow_plane = 0.0f;
-@@ -15835,6 +16051,17 @@ void CG_Player(centity_t* cent)
+@@ -15835,6 +16052,17 @@ void CG_Player(centity_t* cent)
  	{
  		return;
  	}
@@ -2068,7 +2344,7 @@ index 8bab9fb..9026617 100644
  
  	//make sure this thing has a gent and client
  	if (!cent->gent)
-@@ -15858,7 +16085,8 @@ void CG_Player(centity_t* cent)
+@@ -15858,7 +16086,8 @@ void CG_Player(centity_t* cent)
  	//Get the player's light level for stealth calculations
  	CG_GetPlayerLightLevel(cent);
  
@@ -2078,7 +2354,7 @@ index 8bab9fb..9026617 100644
  	{
  		return;
  	}
-@@ -16283,7 +16511,10 @@ void CG_Player(centity_t* cent)
+@@ -16283,7 +16512,15 @@ void CG_Player(centity_t* cent)
  			}
  		}
  
@@ -2087,10 +2363,15 @@ index 8bab9fb..9026617 100644
 +		refEntity_t ego_bild = ent;
 +		const bool ego = OWE_Bild(cent, tempAngles, ent, ego_bild);
 +		CG_AddRefEntityWithPowerups(ego ? &ego_bild : &ent, cent->currentState.powerups, cent);
++		if (!cent->currentState.number && cent->gent) // v2.79 armour in parts of the body
++		{
++			extern void OWRT_Zeichnen(gentity_t * pl, const refEntity_t * koerper, bool kopf);
++			OWRT_Zeichnen(cent->gent, ego ? &ego_bild : &ent, !ego);
++		}
  		VectorCopy(tempAngles, cent->renderAngles);
  
  		//Initialize all these to *some* valid data
-@@ -16364,7 +16595,7 @@ void CG_Player(centity_t* cent)
+@@ -16364,7 +16601,7 @@ void CG_Player(centity_t* cent)
  			// this model's eye position from trueview.cfg (looked up again when the model changes)
  			CG_TrueViewCheckModel(cent->gent && cent->gent->client ? cent->gent->client->renderInfo.legsModelName : "");
  
@@ -2099,7 +2380,7 @@ index 8bab9fb..9026617 100644
  				(cg_trueguns.integer || cent->currentState.weapon == WP_SABER || cent->currentState.weapon == WP_MELEE) &&
  				!cg.zoomMode)
  			{
-@@ -16989,6 +17220,12 @@ void CG_Player(centity_t* cent)
+@@ -16989,6 +17226,16 @@ void CG_Player(centity_t* cent)
  					AngleVectors(cent->gent->client->renderInfo.eyeAngles, cent->gent->client->renderInfo.muzzleDir,
  						nullptr, nullptr);
  				}
@@ -2109,10 +2390,23 @@ index 8bab9fb..9026617 100644
 +					OWE_Punkt(cent->gent->client->renderInfo.muzzlePoint);
 +					OWE_Richtung(cent->gent->client->renderInfo.muzzleDir);
 +				}
++				if (!cent->currentState.number)
++				{
++					OWAU_Zeichnen(cent, tempAngles, ent.origin, ego); // v2.79 what he has screwed onto his weapon
++				}
  				cent->gent->client->renderInfo.mPCalcTime = cg.time;
  			}
  
-@@ -17260,7 +17497,9 @@ void CG_Player(centity_t* cent)
+@@ -17015,6 +17262,8 @@ void CG_Player(centity_t* cent)
+ 			{
+ 				const char* effect = nullptr;
+ 
++				const owauBlitz_t vorn(cent, old_mp, old_md); // v2.79 the flash comes out of what is screwed onto the barrel
++
+ 				cent->muzzleFlashTime = 0;
+ 
+ 				// Try and get a default muzzle so we have one to fall back on
+@@ -17260,7 +17509,9 @@ void CG_Player(centity_t* cent)
  				CG_ForceElectrocution(cent, ent.origin, tempAngles, cgs.media.drainShader, qtrue);
  			}
  
@@ -2123,7 +2417,7 @@ index 8bab9fb..9026617 100644
  			{
  				//doing the electrocuting
  				//FIXME: if the target is absorbing or blocking lightning w/saber, draw a beam from my hand to his (hand?chest?saber?)
-@@ -18030,6 +18269,14 @@ void CG_Player(centity_t* cent)
+@@ -18030,6 +18281,14 @@ void CG_Player(centity_t* cent)
  
  			val += Q_flrand(0.0f, 1.0f) * 0.5f;
  
@@ -2821,7 +3115,7 @@ index e196924..37176be 100644
  
  	//Attempt to run any pain instructions
 diff --git a/code/game/NPC_utils.cpp b/code/game/NPC_utils.cpp
-index e0ab625..d4edf00 100644
+index e0ab625..f557220 100644
 --- a/code/game/NPC_utils.cpp
 +++ b/code/game/NPC_utils.cpp
 @@ -909,12 +909,17 @@ extern qboolean G_ControlledByPlayer(const gentity_t* self);
@@ -2842,6 +3136,47 @@ index e0ab625..d4edf00 100644
  	//Must not be me
  	if (enemy == self)
  		return qfalse;
+@@ -1596,6 +1601,11 @@ qboolean rocket_trooper_player(const gentity_t* self)
+ 		{
+ 			return qtrue;
+ 		}
++		extern bool OWRT_Kann(const gentity_t * self, int was);
++		if (OWRT_Kann(self, 1))
++		{
++			return qtrue; // v2.79: a jet pack from the armour
++		}
+ 	}
+ 	return qfalse;
+ }
+@@ -1607,8 +1617,7 @@ qboolean JET_Flying(const gentity_t* self)
+ 		return qfalse;
+ 	}
+ 	if (self->client->NPC_class == CLASS_BOBAFETT || self->client->NPC_class == CLASS_MANDALORIAN || self->client->
+-		NPC_class == CLASS_JANGO || self->client->NPC_class == CLASS_JANGODUAL || self->client->NPC_class ==
+-		CLASS_ROCKETTROOPER && rocket_trooper_player(self))
++		NPC_class == CLASS_JANGO || self->client->NPC_class == CLASS_JANGODUAL || rocket_trooper_player(self))
+ 	{
+ 		return Boba_Flying(self);
+ 	}
+@@ -1629,8 +1638,7 @@ void JET_FlyStart(gentity_t* self)
+ 	self->lastInAirTime = level.time;
+ 
+ 	if (self->client->NPC_class == CLASS_BOBAFETT || self->client->NPC_class == CLASS_MANDALORIAN || self->client->
+-		NPC_class == CLASS_JANGO || self->client->NPC_class == CLASS_JANGODUAL || self->client->NPC_class ==
+-		CLASS_ROCKETTROOPER && rocket_trooper_player(self))
++		NPC_class == CLASS_JANGO || self->client->NPC_class == CLASS_JANGODUAL || rocket_trooper_player(self))
+ 	{
+ 		Boba_FlyStart(self);
+ 	}
+@@ -1655,7 +1663,7 @@ void jet_fly_stop(gentity_t* self)
+ 		self->client->NPC_class == CLASS_MANDALORIAN ||
+ 		self->client->NPC_class == CLASS_JANGO ||
+ 		self->client->NPC_class == CLASS_JANGODUAL ||
+-		self->client->NPC_class == CLASS_ROCKETTROOPER && rocket_trooper_player(self))
++		rocket_trooper_player(self))
+ 	{
+ 		Boba_FlyStop(self);
+ 	}
 diff --git a/code/game/bg_pangles.cpp b/code/game/bg_pangles.cpp
 index f46fd4d..583471f 100644
 --- a/code/game/bg_pangles.cpp
@@ -2915,10 +3250,22 @@ index a85e608..9e615d4 100644
  	// this is the ammount of time the gun is considered busy and stays in position after the last shot was fired
  
 diff --git a/code/game/bg_pmove.cpp b/code/game/bg_pmove.cpp
-index da8903b..4f7000c 100644
+index da8903b..2e1283c 100644
 --- a/code/game/bg_pmove.cpp
 +++ b/code/game/bg_pmove.cpp
-@@ -12401,6 +12401,7 @@ static qboolean PM_JetpackGunPose()
+@@ -1533,7 +1533,10 @@ static qboolean PM_CheckJump()
+ 			pm->gent->client->NPC_class == CLASS_MANDALORIAN ||
+ 			pm->gent->client->NPC_class == CLASS_JANGO ||
+ 			pm->gent->client->NPC_class == CLASS_JANGODUAL ||
+-			pm->gent->client->NPC_class == CLASS_ROCKETTROOPER || rocket_trooper_player(pm->gent)) && !pm->ps->hookhasbeenfired)
++			pm->gent->client->NPC_class == CLASS_ROCKETTROOPER || rocket_trooper_player(pm->gent)
++			// v2.79 a jet pack from the armour: who has the force keeps his force jump, the second press in the air starts the pack
++			&& (pm->ps->forcePowerLevel[FP_LEVITATION] < FORCE_LEVEL_1 || JET_Flying(pm->gent)
++				|| pm->ps->groundEntityNum == ENTITYNUM_NONE && !(pm->ps->pm_flags & PMF_JUMP_HELD))) && !pm->ps->hookhasbeenfired)
+ 	{
+ 		//player playing as boba fett
+ 		if (pm->cmd.upmove > 0)
+@@ -12401,6 +12404,7 @@ static qboolean PM_JetpackGunPose()
  
  // The guns the player can aim (walk + block) on the ground, as PM_CanAimGun in bg_panimate: aiming works while
  // jetpacking too (the aim camera zooms in as on the ground)
@@ -2926,7 +3273,7 @@ index da8903b..4f7000c 100644
  static qboolean PM_JetpackCanAimGun()
  {
  	switch (pm->ps->weapon)
-@@ -32353,6 +32354,12 @@ static void PM_Weapon()
+@@ -32353,6 +32357,12 @@ static void PM_Weapon()
  				}
  			}
  		}
@@ -2939,7 +3286,7 @@ index da8903b..4f7000c 100644
  		else
  		{
  			switch (pm->ps->weapon)
-@@ -33162,6 +33169,11 @@ static void PM_Weapon()
+@@ -33162,6 +33172,11 @@ static void PM_Weapon()
  		}
  	}
  
@@ -2951,7 +3298,7 @@ index da8903b..4f7000c 100644
  	pm->ps->weaponTime += add_time;
  	pm->ps->lastShotTime = level.time; //so we know when the last time we fired our gun is
  
-@@ -33331,6 +33343,11 @@ static void PM_VehicleWeapon()
+@@ -33331,6 +33346,11 @@ static void PM_VehicleWeapon()
  		}
  	}
  
@@ -2963,7 +3310,7 @@ index da8903b..4f7000c 100644
  	pm->ps->weaponTime += add_time;
  	pm->ps->lastShotTime = level.time; //so we know when the last time we fired our gun is
  }
-@@ -33350,6 +33367,9 @@ extern void ForceDeadlySight(gentity_t* self);
+@@ -33350,6 +33370,9 @@ extern void ForceDeadlySight(gentity_t* self);
  extern void ForceProjection(gentity_t* self);
  extern void ForceBlast(gentity_t* self);
  
@@ -2973,7 +3320,38 @@ index da8903b..4f7000c 100644
  void PM_CheckForceUseButton(gentity_t* ent, usercmd_t* ucmd)
  {
  	if (!ent)
-@@ -33474,15 +33494,22 @@ void PM_CheckForceUseButton(gentity_t* ent, usercmd_t* ucmd)
+@@ -33357,6 +33380,30 @@ void PM_CheckForceUseButton(gentity_t* ent, usercmd_t* ucmd)
+ 		return;
+ 	}
+ 
++	extern bool OWRT_Kann(const gentity_t * self, int was);
++	static int ow_flamme_seit; // v2.79 flame thrower on the armour, no force: hold the key to burn, tap it for the item as before
++	if (!ent->client->ps.forcePowersKnown && OWRT_Kann(ent, 2))
++	{
++		if (ucmd->buttons & BUTTON_USE_FORCE)
++		{
++			if (!(ent->client->ps.pm_flags & PMF_USEFORCE_HELD))
++			{
++				ow_flamme_seit = level.time;
++			}
++			ent->client->ps.pm_flags |= PMF_USEFORCE_HELD;
++			if (level.time - ow_flamme_seit > 220 || level.time < ow_flamme_seit)
++			{
++				ucmd->buttons |= BUTTON_FORCE_LIGHTNING;
++			}
++			return;
++		}
++		if (ent->client->ps.pm_flags & PMF_USEFORCE_HELD && ow_flamme_seit && level.time >= ow_flamme_seit && level.time - ow_flamme_seit <= 220)
++		{
++			gi.SendConsoleCommand("invuse");
++		}
++		ow_flamme_seit = 0;
++	}
++
+ 	if (ucmd->buttons & BUTTON_USE_FORCE && !ent->client->ps.forcePowersKnown)
+ 	{
+ 		// no force powers: the key uses the selected inventory item once per press
+@@ -33474,15 +33521,22 @@ void PM_CheckForceUseButton(gentity_t* ent, usercmd_t* ucmd)
  			break;
  		case FP_GRIP:
  			ucmd->buttons |= BUTTON_FORCEGRIP;
@@ -2996,7 +3374,7 @@ index da8903b..4f7000c 100644
  			break;
  		case FP_REPULSE:
  			ucmd->buttons |= BUTTON_REPULSE;
-@@ -33499,6 +33526,7 @@ void PM_CheckForceUseButton(gentity_t* ent, usercmd_t* ucmd)
+@@ -33499,6 +33553,7 @@ void PM_CheckForceUseButton(gentity_t* ent, usercmd_t* ucmd)
  	}
  	else
  	{
@@ -3005,10 +3383,22 @@ index da8903b..4f7000c 100644
  	}
  }
 diff --git a/code/game/g_active.cpp b/code/game/g_active.cpp
-index 7a7ef9b..b56c8c9 100644
+index 7a7ef9b..8e50e9e 100644
 --- a/code/game/g_active.cpp
 +++ b/code/game/g_active.cpp
-@@ -9951,7 +9951,8 @@ static void ClientThink_real(gentity_t* ent, usercmd_t* ucmd)
+@@ -8286,6 +8286,11 @@ static void ClientAlterSpeed(gentity_t* ent, usercmd_t* ucmd, const qboolean con
+ 	{
+ 		//Client sets ucmds and such for speed alterations
+ 		client->ps.speed = g_speed->value;
++		if (!ent->s.number)
++		{
++			extern int OWWB_Bonus(int k);
++			client->ps.speed *= (100 + OWWB_Bonus(8)) * 0.01f; // v2.79: WBB_TEMPO, light clothes and heavy plates
++		}
+ 
+ 		float sprintMul = 1.0f;
+ 
+@@ -9951,7 +9956,8 @@ static void ClientThink_real(gentity_t* ent, usercmd_t* ucmd)
  			ucmd->upmove = 0;
  			PM_AdjustAnglesToGripper(ent, ucmd);
  		}
@@ -3018,7 +3408,7 @@ index 7a7ef9b..b56c8c9 100644
  		{
  			//no shooting while leaning
  			ucmd->buttons &= ~BUTTON_ATTACK;
-@@ -11726,6 +11727,17 @@ void ClientThink(const int clientNum, usercmd_t* ucmd)
+@@ -11726,6 +11732,17 @@ void ClientThink(const int clientNum, usercmd_t* ucmd)
  	{
  		ucmd->buttons &= ~(BUTTON_ATTACK | BUTTON_ALT_ATTACK);
  	}
@@ -23257,10 +23647,10 @@ index 0000000..e0d9d5e
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..6fb4376
+index 0000000..2f44c32
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,5148 @@
+@@ -0,0 +1,5149 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -24751,7 +25141,8 @@ index 0000000..6fb4376
 +			else if (!Q_stricmp(w1, "kampfart"))
 +			{
 +				// v2.78: how the saber fight feels (page m_kampf). "kampfart schwung 0|1|2", "kampfart puffer 0|150|250", "kampfart entwaffnen 0|1"
-+				const char* c = !Q_stricmp(w2, "schwung") ? "g_MB2Schwung" : !Q_stricmp(w2, "puffer") ? "g_MB2Puffer" : !Q_stricmp(w2, "entwaffnen") ? "g_MB2DisarmLeicht" : nullptr;
++				const char* c = !Q_stricmp(w2, "schwung") ? "g_MB2Schwung" : !Q_stricmp(w2, "puffer") ? "g_MB2Puffer" : !Q_stricmp(w2, "entwaffnen") ? "g_MB2DisarmLeicht" :
++					!Q_stricmp(w2, "einschlag") ? "ow_einschlag" : nullptr; // v2.79 M58
 +				if (c)
 +				{
 +					gi.cvar_set(c, va("%d", atoi(w3)));
@@ -58293,10 +58684,10 @@ index 0000000..234f780
 +}
 diff --git a/code/game/g_openworld_lohn.inc b/code/game/g_openworld_lohn.inc
 new file mode 100644
-index 0000000..c3f9603
+index 0000000..9e17931
 --- /dev/null
 +++ b/code/game/g_openworld_lohn.inc
-@@ -0,0 +1,486 @@
+@@ -0,0 +1,489 @@
 +// ======================================================================
 +// v2.77 LOHN: rewards one can feel (Joel 29.12.: "nicht nur chips und kondensator, etwas das ich merke").
 +// Included by g_openworld_werkbank.inc behind OWWB_Schaden. Data: openworld/lohn.txt
@@ -58317,7 +58708,7 @@ index 0000000..c3f9603
 +namespace
 +{
 +	enum owlo_was_t { OWLO_FUNKE, OWLO_FLUSS, OWLO_HALTUNG, OWLO_WUT, OWLO_WELLE, OWLO_RETTUNG, OWLO_KNALL, OWLO_WUCHT, OWLO_KETTE, OWLO_SCHNELL, OWLO_HENKER, OWLO_AUFTAKT,
-+		OWLO_BEUTE, OWLO_MAGAZIN, OWLO_DORN, OWLO_ANZAHL };
++		OWLO_BEUTE, OWLO_MAGAZIN, OWLO_DORN, OWLO_LEISE, OWLO_GENAU, OWLO_ANZAHL };
 +	const struct { const char* wort; const char* name; const char* satz; bool jeder; } owlo_was[OWLO_ANZAHL] = { // jeder: the smaller number is the better one
 +		{ "funke", "Lebensfunke", "Jeder Sieg mit der Klinge heilt %d Leben.", false },
 +		{ "fluss", "Machtfluss", "Jeder Sieg gibt dir %d Macht zurueck.", false },
@@ -58333,8 +58724,10 @@ index 0000000..c3f9603
 +		{ "auftakt", "Erster Schlag", "Der erste Treffer auf einen gesunden Gegner macht %d Prozent mehr.", false },
 +		{ "beute", "Kopfjaeger", "Jeder Sieg bringt %d Credits.", false },
 +		{ "magazin", "Volles Magazin", "Jeder Sieg fuellt %d Schuss nach.", false },
-+		{ "dorn", "Dornen", "Wer dich mit der Klinge trifft, bekommt %d Prozent davon ab.", false } };
-+	constexpr int OWLO_STUECKE = 140, OWLO_LOEHNE = 160, OWLO_TOPF = 40;
++		{ "dorn", "Dornen", "Wer dich mit der Klinge trifft, bekommt %d Prozent davon ab.", false },
++		{ "leise", "Schalldaempfer", "Deine Schuesse hoert man %d Prozent weniger weit.", false },
++		{ "genau", "Ruhige Hand", "Deine Schuesse streuen %d Prozent weniger.", false } };
++	constexpr int OWLO_STUECKE = 220, OWLO_LOEHNE = 200, OWLO_TOPF = 60;
 +	struct owlo_stueck_t { signed char art, was[2]; short wert[2]; char key[24]; };
 +	struct owlo_lohn_t { char quest[24]; signed char art; char key[24]; };
 +	owlo_stueck_t owlo_st[OWLO_STUECKE];
@@ -58592,6 +58985,7 @@ index 0000000..c3f9603
 +	{
 +		return;
 +	}
++	OWRT_Fund(-1, "", "RUESTUNG GEFUNDEN"); // v2.79: and one part of an armour that suits him
 +	char name[64], satz[200], werte[100], alt[48];
 +	OWWB_Name(l->art, l->key, name, sizeof name);
 +	OWLO_Satz(l->art, l->key, satz, sizeof satz);
@@ -65312,7 +65706,7 @@ index 0000000..9e9e222
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..bb9ed58
+index 0000000..e46a71e
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
 @@ -0,0 +1,8827 @@
@@ -70854,9 +71248,9 @@ index 0000000..bb9ed58
 +		else if (!Q_stricmpn(p, "$kampfgefuehl", 13))
 +		{
 +			const int s = gi.cvar("g_MB2Schwung", "1", CVAR_ARCHIVE)->integer, u = gi.cvar("g_MB2Puffer", "250", CVAR_ARCHIVE)->integer;
-+			static char kampf[240];
-+			Com_sprintf(kampf, sizeof kampf, "Rueckprall und Schwung: %s. Frueher Klick wird gemerkt: %s. Entwaffnen: %s.", s <= 0 ? "aus" : s == 1 ? "normal" : "stark",
-+				u <= 0 ? "nein" : u < 200 ? "kurz" : "ja", gi.cvar("g_MB2DisarmLeicht", "1", CVAR_ARCHIVE)->integer ? "perfekter Block und Angriff antippen" : "dazu die Richtungstasten wie in Movie Battles");
++			static char kampf[300];
++			Com_sprintf(kampf, sizeof kampf, "Rueckprall und Schwung: %s. Frueher Klick wird gemerkt: %s. Entwaffnen: %s. Einschlaege: %s.", s <= 0 ? "aus" : s == 1 ? "normal" : "stark",
++				u <= 0 ? "nein" : u < 200 ? "kurz" : "ja", gi.cvar("g_MB2DisarmLeicht", "1", CVAR_ARCHIVE)->integer ? "perfekter Block und Angriff antippen" : "dazu die Richtungstasten wie in Movie Battles", gi.cvar("ow_einschlag", "1", CVAR_ARCHIVE)->integer ? "wuchtig" : "wie im Original");
 +			rep = kampf;
 +			skip = 13;
 +		}
@@ -81327,6 +81721,967 @@ index 0000000..023bbf6
 +		owrl_wort[OWRL_Rolle()], OWRL_Rang(), OWRL_Wert("pkt"), OWRL_Heute(), OWRL_Tagesplan());
 +	return true;
 +}
+diff --git a/code/game/g_openworld_ruestteile.inc b/code/game/g_openworld_ruestteile.inc
+new file mode 100644
+index 0000000..6df3dba
+--- /dev/null
++++ b/code/game/g_openworld_ruestteile.inc
+@@ -0,0 +1,955 @@
++// ======================================================================
++// v2.79 RUESTUNG IN KOERPERTEILEN (Joel, M80 and M81: "ein inquisitor helm geht auf den koerper von luke").
++// Included by g_openworld_werkbank.inc. Data: openworld/ruestungen.txt. Page 5 of the workbench.
++//
++// - A set is a model of the game taken apart: head, shoulders, torso, arms, legs, back. Every part is found, worn and saved for itself.
++// - A worn part is a model of its own (the donor, everything but this group of surfaces switched off) that moves with the player's
++//   bones. It exists only while the picture is drawn: hits, saved games and the weapon in his hand never see it.
++// - The player's own surfaces of this group are switched off for the picture and back on behind it, like the head in the first person.
++// - The groups come from the names of the surfaces, so every model that is installed can be a donor.
++// - A donor with another animation file gets a copy of its mesh that points to the file of the player (models/players/ow_rt).
++// Saved: wb_1_SET .. wb_6_SET like every piece of the crate, wm_XXXXX_1..6 = what this figure wears, rt_aus, rt_helm_aus = only the values.
++// ======================================================================
++
++#include <string>
++#include <vector>
++
++namespace
++{
++	constexpr int OWRT_SAETZE = 48, OWRT_TEILE = 6;
++	const char* const owrt_teilwort[OWRT_TEILE] = { "kopf", "schulter", "torso", "arme", "beine", "umhang" };
++	const char* const owrt_teilname[OWRT_TEILE] = { "Helm", "Schultern", "Brust", "Arme", "Beine", "Ruecken" };
++	const char* const owrt_familie[3] = { "jedi", "sith", "jagd" };
++	enum { OWRT_JETPACK = 1, OWRT_FLAMME = 2, OWRT_HAKEN = 4 };
++	struct owrt_bonus_t { short was[3], wert[3]; int zahl; }; // was: a value of the workbench, from 100 on an effect of lohn.txt
++	struct owrt_satz_t
++	{
++		char key[24], name[40], text[180], quelle[160], npc[160];
++		char modell[48], haut[32];
++		int familie, teile, extra; // teile: bits, what the data offers
++		int da;                    // -1 not looked at yet, else the bits the installed model really has
++		owrt_bonus_t drei, voll;
++	};
++	owrt_satz_t owrt_satz[OWRT_SAETZE];
++	int owrt_n = 0;
++
++	// ---- a mesh file: its surfaces, sorted by the part of the body ----
++	struct owrt_flaeche_t { char name[64]; int teil; bool aus; };
++	struct owrt_modell_t
++	{
++		char datei[MAX_QPATH], anim[MAX_QPATH];
++		int knochen, laenge;
++		std::vector<owrt_flaeche_t> f;
++	};
++	std::vector<owrt_modell_t*> owrt_modelle;
++
++	bool OWRT_Wort(const char* n, const char* const* w)
++	{
++		for (; *w; w++)
++		{
++			if (strstr(n, *w))
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
++	int OWRT_Gruppe(const char* n) // -1 = nothing of its own to say, the parent decides. -2 = no real surface
++	{
++		static const char* const umhang[] = { "cape", "cloak", "robe", "mantle", "poncho", "jetpack", "jet_pack", "backpack", "wings", nullptr };
++		static const char* const schulter[] = { "shoulder", "shoulda", "shldr", "pauldron", "spaulder", nullptr };
++		static const char* const kopf[] = { "helm", "hair", "horn", "eyes", "eye_", "face", "mouth", "teeth", "visor", "antenna", "goggle", "mask", "tongue", "lekku", "beard", "brow", "tentacle", nullptr };
++		static const char* const arme[] = { "gaunt", "glove", "elbow", "forearm", "wrist", "vambrace", "bracer", "finger", "hand", nullptr };
++		static const char* const beine[] = { "leg", "foot", "feet", "boot", "knee", "thigh", "holster", "belt", "skirt", "calf", "shin", "pouch", "kama", "tunic", nullptr };
++		static const char* const torso[] = { "torso", "chest", "armor", "armour", "neck", "collar", nullptr };
++		if (n[0] == '*' || strstr(n, "_cap_"))
++		{
++			return -2;
++		}
++		if (!strncmp(n, "head", 4) || strstr(n, "_head_"))
++		{
++			return 0;
++		}
++		if (OWRT_Wort(n, umhang) || (strstr(n, "hood") && strncmp(n, "hood_h", 6)))
++		{
++			return 5;
++		}
++		if (OWRT_Wort(n, schulter))
++		{
++			return 1;
++		}
++		if ((n[0] == 'l' || n[0] == 'r') && (!strncmp(n + 1, "_arm", 4) || !strncmp(n + 1, "_hand", 5)))
++		{
++			return 3;
++		}
++		if (!strncmp(n, "torso", 5))
++		{
++			return 2;
++		}
++		if (!strncmp(n, "hips", 4))
++		{
++			return 4;
++		}
++		return OWRT_Wort(n, kopf) ? 0 : OWRT_Wort(n, arme) ? 3 : OWRT_Wort(n, beine) ? 4 : OWRT_Wort(n, torso) ? 2 : -1;
++	}
++
++	const owrt_modell_t* OWRT_Modell(const char* pfad)
++	{
++		char datei[MAX_QPATH];
++		Q_strncpyz(datei, pfad, sizeof datei);
++		if (!strstr(datei, ".glm"))
++		{
++			Q_strcat(datei, sizeof datei, ".glm");
++		}
++		for (const owrt_modell_t* m : owrt_modelle)
++		{
++			if (!Q_stricmp(m->datei, datei))
++			{
++				return m->f.empty() ? nullptr : m;
++			}
++		}
++		owrt_modell_t* m = new owrt_modell_t;
++		owrt_modelle.push_back(m);
++		Q_strncpyz(m->datei, datei, sizeof m->datei);
++		m->anim[0] = 0;
++		m->knochen = m->laenge = 0;
++		byte* d = nullptr;
++		const int len = gi.FS_ReadFile(datei, reinterpret_cast<void**>(&d));
++		if (!d)
++		{
++			return nullptr;
++		}
++		const auto zahl = [&](const int o)
++		{
++			int v = 0;
++			if (o >= 0 && o + 4 <= len)
++			{
++				memcpy(&v, d + o, 4);
++			}
++			return v;
++		};
++		const int n = len > 164 && !memcmp(d, "2LGM", 4) ? zahl(152) : 0;
++		if (n > 0 && n < 1000)
++		{
++			std::vector<int> eltern;
++			Q_strncpyz(m->anim, reinterpret_cast<const char*>(d) + 72, sizeof m->anim);
++			m->knochen = zahl(140);
++			m->laenge = len;
++			for (int i = 0; i < n; i++)
++			{
++				const int o = 164 + zahl(164 + i * 4);
++				if (o < 164 || o + 140 > len)
++				{
++					m->f.clear();
++					break;
++				}
++				owrt_flaeche_t f;
++				Q_strncpyz(f.name, reinterpret_cast<const char*>(d) + o, sizeof f.name);
++				Q_strlwr(f.name);
++				f.aus = (zahl(o + 64) & 2) != 0;
++				f.teil = OWRT_Gruppe(f.name);
++				m->f.push_back(f);
++				eltern.push_back(zahl(o + 132));
++			}
++			for (size_t i = 0; i < m->f.size(); i++)
++			{
++				for (int e = eltern[i], halt = 0; m->f[i].teil == -1 && halt < 40; halt++)
++				{
++					if (e < 0 || e >= static_cast<int>(m->f.size()))
++					{
++						m->f[i].teil = 2; // the root is the chest
++						break;
++					}
++					m->f[i].teil = m->f[e].teil == -2 ? -1 : m->f[e].teil;
++					e = eltern[e];
++				}
++				m->f[i].teil = m->f[i].teil == -1 ? 2 : m->f[i].teil;
++			}
++		}
++		gi.FS_FreeFile(d);
++		return m->f.empty() ? nullptr : m;
++	}
++
++	// ---- the data ----
++	void OWRT_BonusLesen(const char* p, owrt_bonus_t& b)
++	{
++		b.zahl = 0;
++		char w[24];
++		int wert = 0;
++		for (int len = 0; b.zahl < 3 && sscanf(p, "%23s %d %n", w, &wert, &len) >= 2 && len > 0; p += len, len = 0)
++		{
++			int was = OWLO_Was(w);
++			was = was >= 0 ? was + 100 : -1;
++			for (int k = 0; k < WBB_ANZAHL; k++)
++			{
++				was = !Q_stricmp(w, owwb_bonus_wort[k]) ? k : was;
++			}
++			if (was >= 0)
++			{
++				b.was[b.zahl] = static_cast<short>(was);
++				b.wert[b.zahl++] = static_cast<short>(wert);
++			}
++		}
++	}
++
++	void OWRT_BonusText(const owrt_bonus_t& b, char* out, const int size)
++	{
++		out[0] = 0;
++		for (int i = 0; i < b.zahl; i++)
++		{
++			Q_strcat(out, size, out[0] ? " " : "");
++			Q_strcat(out, size, b.was[i] >= 100 ? va(owlo_was[b.was[i] - 100].satz, b.wert[i]) : va("%s.", va(owwb_bonus_text[b.was[i]], b.wert[i])));
++		}
++	}
++
++	// satz KEY | Name | jedi|sith|jagd | modell:haut, modell:haut | kopf torso ... | Werte je Teil | ab drei Teilen | vollstaendig | NPC NPC | Quelle | Satz [| jetpack flamme haken]
++	void OWRT_Lies()
++	{
++		owrt_n = 0;
++		char* buf = nullptr;
++		if (gi.FS_ReadFile("openworld/ruestungen.txt", reinterpret_cast<void**>(&buf)) <= 0 || !buf)
++		{
++			return;
++		}
++		for (const char* p = buf; *p;)
++		{
++			char z[1400];
++			int l = 0;
++			for (; *p && *p != '\n'; p++)
++			{
++				if (*p != '\r' && l < static_cast<int>(sizeof z) - 1)
++				{
++					z[l++] = *p;
++				}
++			}
++			z[l] = 0;
++			p += *p ? 1 : 0;
++			if (Q_stricmpn(z, "satz ", 5))
++			{
++				continue;
++			}
++			char* t[12] = { z + 5 };
++			int n = 1;
++			for (char* c = z + 5; *c; c++)
++			{
++				if (*c == '|' && n < 12)
++				{
++					*c = 0;
++					t[n++] = c + 1;
++				}
++			}
++			for (int i = 0; i < n; i++)
++			{
++				while (*t[i] == ' ')
++				{
++					t[i]++;
++				}
++				for (int e = static_cast<int>(strlen(t[i])) - 1; e >= 0 && t[i][e] == ' '; e--)
++				{
++					t[i][e] = 0;
++				}
++			}
++			if (n < 11 || owrt_n >= OWRT_SAETZE)
++			{
++				gi.Printf(S_COLOR_YELLOW "[Ruestung] Zeile nicht verstanden: %s\n", z + 5);
++				continue;
++			}
++			owrt_satz_t& s = owrt_satz[owrt_n];
++			memset(&s, 0, sizeof s);
++			Q_strncpyz(s.key, t[0], sizeof s.key);
++			Q_strncpyz(s.name, t[1], sizeof s.name);
++			for (int f = 0; f < 3; f++)
++			{
++				s.familie = !Q_stricmp(t[2], owrt_familie[f]) ? f : s.familie;
++			}
++			for (char* q = strtok(t[3], ", "); q && !s.modell[0]; q = strtok(nullptr, ", ")) // the first model that is installed
++			{
++				char* d = strchr(q, ':');
++				if (d)
++				{
++					*d = 0;
++				}
++				const char* haut = d ? d + 1 : "default";
++				for (char* c = d ? d + 1 : nullptr; c && *c; c++)
++				{
++					*c = *c == '+' ? '|' : *c; // the parts of the character menu: head_a1+torso_b1+lower_c1
++				}
++				if (OWWB_DateiDa(va("models/players/%s/model.glm", q)) && OWWB_HautDa(q, haut))
++				{
++					Q_strncpyz(s.modell, q, sizeof s.modell);
++					Q_strncpyz(s.haut, haut, sizeof s.haut);
++				}
++			}
++			for (int i = 0; i < OWRT_TEILE; i++)
++			{
++				s.teile |= OWWB_InListe(va(" %s ", t[4]), owrt_teilwort[i]) ? 1 << i : 0;
++			}
++			OWRT_BonusLesen(t[6], s.drei);
++			OWRT_BonusLesen(t[7], s.voll);
++			Com_sprintf(s.npc, sizeof s.npc, " %s ", t[8]);
++			Q_strncpyz(s.quelle, t[9], sizeof s.quelle);
++			Q_strncpyz(s.text, t[10], sizeof s.text);
++			s.extra = n < 12 ? 0 : (strstr(t[11], "jetpack") ? OWRT_JETPACK : 0) | (strstr(t[11], "flamme") ? OWRT_FLAMME : 0) | (strstr(t[11], "haken") ? OWRT_HAKEN : 0);
++			s.da = s.modell[0] ? -1 : 0;
++			owrt_bonus_t werte;
++			OWRT_BonusLesen(t[5], werte);
++			for (int i = 0; i < OWRT_TEILE; i++)
++			{
++				if (!(s.teile & 1 << i) || owwb_nt >= OWWB_TEILE)
++				{
++					continue;
++				}
++				owwb_teil_t& e = owwb_teil[owwb_nt++];
++				memset(&e, 0, sizeof e);
++				e.art = static_cast<signed char>(WB_RKOPF + i);
++				Q_strncpyz(e.key, s.key, sizeof e.key);
++				Com_sprintf(e.name, sizeof e.name, "%s: %s", s.name, i == 5 && s.extra & OWRT_JETPACK ? "Jetpack" : owrt_teilname[i]);
++				Q_strncpyz(e.text, s.text, sizeof e.text);
++				for (int k = 0; k < werte.zahl; k++)
++				{
++					e.b[werte.was[k] < 100 ? werte.was[k] : 0] += static_cast<signed char>(werte.was[k] < 100 ? werte.wert[k] : 0);
++				}
++			}
++			owrt_n++;
++		}
++		gi.FS_FreeFile(buf);
++	}
++
++	owrt_satz_t* OWRT_Satz(const char* key)
++	{
++		for (int i = 0; key[0] && i < owrt_n; i++)
++		{
++			if (!Q_stricmp(owrt_satz[i].key, key))
++			{
++				return &owrt_satz[i];
++			}
++		}
++		return nullptr;
++	}
++
++	const char* OWRT_Haut(const owrt_satz_t& s)
++	{
++		return strchr(s.haut, '|') ? va("models/players/%s/|%s", s.modell, s.haut) : va("models/players/%s/model_%s.skin", s.modell, s.haut);
++	}
++
++	void OWRT_HautAus(const owrt_satz_t& s, std::string& aus) // the surfaces this skin switches off: " name name "
++	{
++		aus = " ";
++		char t[48];
++		Q_strncpyz(t, s.haut, sizeof t);
++		const bool teile = strchr(t, '|') != nullptr;
++		for (char* p = t; p;)
++		{
++			char* e = strchr(p, '|');
++			if (e)
++			{
++				*e++ = 0;
++			}
++			char* buf = nullptr;
++			if (gi.FS_ReadFile(teile ? va("models/players/%s/%s.skin", s.modell, p) : va("models/players/%s/model_%s.skin", s.modell, p), reinterpret_cast<void**>(&buf)) > 0 && buf)
++			{
++				for (const char* z = buf; *z;)
++				{
++					char n[64], b[64];
++					n[0] = b[0] = 0;
++					if (sscanf(z, " %63[^, \t\r\n] , %63s", n, b) == 2 && !Q_stricmpn(b, "*off", 4))
++					{
++						aus += Q_strlwr(n);
++						aus += " ";
++					}
++					while (*z && *z != '\n')
++					{
++						z++;
++					}
++					z += *z ? 1 : 0;
++				}
++				gi.FS_FreeFile(buf);
++			}
++			p = e;
++		}
++	}
++
++	int OWRT_Da(owrt_satz_t& s) // bits: the parts that exist, once looked up
++	{
++		if (s.da < 0)
++		{
++			s.da = 0;
++			if (const owrt_modell_t* m = OWRT_Modell(va("models/players/%s/model.glm", s.modell)))
++			{
++				std::string aus;
++				OWRT_HautAus(s, aus);
++				for (const owrt_flaeche_t& f : m->f)
++				{
++					char n[64];
++					Q_strncpyz(n, f.name, sizeof n);
++					s.da |= f.teil >= 0 && !f.aus && aus.find(va(" %s ", Q_strlwr(n))) == std::string::npos ? 1 << f.teil : 0;
++				}
++				s.da &= s.teile;
++			}
++		}
++		return s.da;
++	}
++
++	bool OWRT_TeilDa(const int art, const char* key)
++	{
++		owrt_satz_t* s = OWRT_Satz(key);
++		return s && OWRT_Da(*s) & 1 << (art - WB_RKOPF);
++	}
++
++	bool OWRT_Art(const int art)
++	{
++		return art >= WB_RKOPF && art <= WB_RUMHANG;
++	}
++
++	// ---- what he wears now ----
++	char owrt_an[OWRT_TEILE][24];
++	bool owrt_zeigen = true, owrt_helm = true;
++
++	void OWRT_Tragen() // every 0.7 seconds and after each change
++	{
++		for (int i = 0; i < OWRT_TEILE; i++)
++		{
++			char k[48];
++			OWWB_Angelegt(WB_RKOPF + i, k, sizeof k);
++			Q_strncpyz(owrt_an[i], k, sizeof owrt_an[i]);
++		}
++		owrt_zeigen = !OWS_GetWert("rt_aus");
++		owrt_helm = !OWS_GetWert("rt_helm_aus");
++	}
++
++	int OWRT_Zahl(const owrt_satz_t& s, const bool besitz) // parts of this set he wears or has
++	{
++		int n = 0;
++		for (int i = 0; i < OWRT_TEILE; i++)
++		{
++			n += besitz ? OWS_GetWert(OWWB_WertName(WB_RKOPF + i, s.key)) > 0 : !Q_stricmp(owrt_an[i], s.key);
++		}
++		return n;
++	}
++
++	int OWRT_Voll(owrt_satz_t& s)
++	{
++		int n = 0;
++		for (int i = 0; i < OWRT_TEILE; i++)
++		{
++			n += OWRT_Da(s) >> i & 1;
++		}
++		return n;
++	}
++
++	void OWRT_Dazu(int sum[WBB_ANZAHL], int eigen[OWLO_ANZAHL])
++	{
++		OWRT_Tragen();
++		for (int i = 0; i < OWRT_TEILE; i++)
++		{
++			int b[WBB_ANZAHL];
++			OWWB_Werte(WB_RKOPF + i, owrt_an[i], b);
++			for (int k = 0; k < WBB_ANZAHL; k++)
++			{
++				sum[k] += b[k];
++			}
++		}
++		for (int i = 0; i < owrt_n; i++)
++		{
++			owrt_satz_t& s = owrt_satz[i];
++			const int an = OWRT_Zahl(s, false);
++			for (int g = 0; an >= 3 && g < (an >= OWRT_Voll(s) ? 2 : 1); g++)
++			{
++				const owrt_bonus_t& b = g ? s.voll : s.drei;
++				for (int k = 0; k < b.zahl; k++)
++				{
++					const int w = b.was[k] - 100;
++					if (w < 0)
++					{
++						sum[b.was[k]] += b.wert[k];
++					}
++					else
++					{
++						eigen[w] = !owlo_was[w].jeder ? eigen[w] + b.wert[k] : !eigen[w] || b.wert[k] < eigen[w] ? b.wert[k] : eigen[w];
++					}
++				}
++			}
++		}
++	}
++
++	// ---- the picture ----
++	struct owrt_bild_t
++	{
++		char key[24], spieler[MAX_QPATH];
++		CGhoul2Info_v g2;
++		int haut;
++		bool gut;
++	};
++	owrt_bild_t owrt_bild[OWRT_TEILE];
++	std::vector<short> owrt_versteckt;
++	const owrt_modell_t* owrt_versteckt_von = nullptr;
++
++	void OWRT_Leeren(owrt_bild_t& b)
++	{
++		if (b.key[0])
++		{
++			b.g2.clear();
++		}
++		b.key[0] = 0;
++		b.gut = false;
++	}
++
++	// the mesh of the donor for the player's animation file
++	const char* OWRT_Datei(const owrt_modell_t* m, const owrt_modell_t* pl, const char* name)
++	{
++		static char pfad[MAX_QPATH];
++		if (!Q_stricmp(m->anim, pl->anim))
++		{
++			return m->datei;
++		}
++		Com_sprintf(pfad, sizeof pfad, "models/players/ow_rt/%s_%08x.glm", name, OWWB_Hash(va("%s %d", pl->anim, m->laenge)));
++		if (OWWB_DateiDa(pfad))
++		{
++			return pfad;
++		}
++		byte* d = nullptr;
++		const int len = gi.FS_ReadFile(m->datei, reinterpret_cast<void**>(&d));
++		if (!d || len < 164)
++		{
++			return nullptr;
++		}
++		memset(d + 72, 0, 64);
++		Q_strncpyz(reinterpret_cast<char*>(d) + 72, pl->anim, 64);
++		fileHandle_t f = 0;
++		gi.FS_FOpenFile(pfad, &f, FS_WRITE);
++		if (f)
++		{
++			gi.FS_Write(d, len, f);
++			gi.FS_FCloseFile(f);
++		}
++		gi.FS_FreeFile(d);
++		return f ? pfad : nullptr;
++	}
++
++	void OWRT_Bauen(owrt_bild_t& b, const int teil, const char* key, const owrt_modell_t* pl)
++	{
++		OWRT_Leeren(b);
++		Q_strncpyz(b.key, key, sizeof b.key);
++		Q_strncpyz(b.spieler, pl->datei, sizeof b.spieler);
++		owrt_satz_t* s = OWRT_Satz(key);
++		const owrt_modell_t* m = s && OWRT_Da(*s) & 1 << teil ? OWRT_Modell(va("models/players/%s/model.glm", s->modell)) : nullptr;
++		const char* datei = m && m->knochen == pl->knochen ? OWRT_Datei(m, pl, s->modell) : nullptr;
++		if (!datei)
++		{
++			return;
++		}
++		if (gi.G2API_InitGhoul2Model(b.g2, datei, 0, NULL_HANDLE, NULL_HANDLE, 0, 0) < 0 || !b.g2.size())
++		{
++			return;
++		}
++		b.haut = gi.RE_RegisterSkin(OWRT_Haut(*s));
++		if (!b.haut)
++		{
++			return;
++		}
++		CGhoul2Info* g = &b.g2[0];
++		gi.G2API_SetSkin(g, 0, b.haut);
++		std::vector<char> aus(m->f.size(), 0); // what the skin has switched off
++		for (const surfaceInfo_t& i : g->mSlist)
++		{
++			if (i.surface >= 0 && i.surface < static_cast<int>(aus.size()) && i.offFlags & 2)
++			{
++				aus[i.surface] = 1;
++			}
++		}
++		for (size_t i = 0; i < m->f.size(); i++)
++		{
++			if (m->f[i].aus || aus[i] || m->f[i].name[0] == '*')
++			{
++				continue;
++			}
++			if (m->f[i].teil == teil)
++			{
++				b.gut = true;
++			}
++			else
++			{
++				gi.G2API_SetSurfaceOnOff(g, m->f[i].name, 2);
++			}
++		}
++	}
++
++	// the bones of the player for this part. The list grows only through the engine, its memory is not ours
++	bool OWRT_Knochen(CGhoul2Info* zu, const CGhoul2Info* von)
++	{
++		const size_t n = von->mBlist.size();
++		while (zu->mBlist.size() < n)
++		{
++			const size_t vorher = zu->mBlist.size();
++			for (boneInfo_t& b : zu->mBlist)
++			{
++				b.boneNumber = 0; // the root of every skeleton. The engine reads the name behind this number, so it has to exist
++			}
++			gi.G2API_GetBoneIndex(zu, "pelvis", qtrue); // another name than the root: a new place
++			if (zu->mBlist.size() <= vorher)
++			{
++				break;
++			}
++		}
++		if (zu->mBlist.size() < n)
++		{
++			return false;
++		}
++		for (size_t i = 0; i < zu->mBlist.size(); i++)
++		{
++			if (i < n)
++			{
++				zu->mBlist[i] = von->mBlist[i];
++			}
++			else
++			{
++				zu->mBlist[i].boneNumber = -1;
++				zu->mBlist[i].flags = 0;
++			}
++		}
++		zu->animModelIndexOffset = von->animModelIndexOffset;
++		return true;
++	}
++
++	const char* OWRT_Soll(const int teil) // what is to be seen in this slot: in the window the part he looks at
++	{
++		if (owwb_offen && owwb_seite == 5 && owwb_slot == WB_RKOPF + teil && owwb_wahl < owwb_no)
++		{
++			return owwb_opt[owwb_wahl].key;
++		}
++		return owrt_zeigen && (teil || owrt_helm) ? owrt_an[teil] : "";
++	}
++}
++
++// behind the picture: the player has his own body back (cg_ego.inc, OWE_BildEnde)
++void OWRT_Zurueck()
++{
++	const gentity_t* pl = &g_entities[0];
++	if (!owrt_versteckt.empty() && owrt_versteckt_von && pl->ghoul2.IsValid() && pl->playerModel >= 0 && pl->ghoul2.size() > pl->playerModel)
++	{
++		CGhoul2Info* g = const_cast<CGhoul2Info*>(&pl->ghoul2[pl->playerModel]);
++		if (OWRT_Modell(g->mFileName) == owrt_versteckt_von)
++		{
++			for (const short i : owrt_versteckt)
++			{
++				gi.G2API_SetSurfaceOnOff(g, owrt_versteckt_von->f[i].name, 0);
++			}
++		}
++	}
++	owrt_versteckt.clear();
++}
++
++// for each picture of the player. koerper: his body as it is drawn, kopf: false = first person, the helmet would be before the eyes
++void OWRT_Zeichnen(gentity_t* pl, const refEntity_t* koerper, const bool kopf)
++{
++	OWRT_Zurueck();
++	bool etwas = false;
++	for (int i = 0; i < OWRT_TEILE; i++)
++	{
++		etwas = etwas || OWRT_Soll(i)[0];
++	}
++	if (!etwas || !pl->client || !pl->ghoul2.IsValid() || pl->playerModel < 0 || pl->ghoul2.size() <= pl->playerModel || koerper->customShader ||
++		pl->client->ps.powerups[PW_CLOAKED] || pl->client->ps.powerups[PW_UNCLOAKING] || pl->client->ps.powerups[PW_DISRUPTION] || pl->client->ps.eFlags & EF_NODRAW)
++	{
++		return;
++	}
++	CGhoul2Info* g = &pl->ghoul2[pl->playerModel];
++	const owrt_modell_t* m = OWRT_Modell(g->mFileName);
++	if (!m)
++	{
++		return;
++	}
++	int weg = 0;
++	for (int i = 0; i < OWRT_TEILE; i++)
++	{
++		const char* k = OWRT_Soll(i);
++		owrt_bild_t& b = owrt_bild[i];
++		if (!k[0] || (!i && !kopf))
++		{
++			continue;
++		}
++		if (Q_stricmp(b.key, k) || Q_stricmp(b.spieler, m->datei))
++		{
++			OWRT_Bauen(b, i, k, m);
++		}
++		if (!b.gut || !OWRT_Knochen(&b.g2[0], g))
++		{
++			continue;
++		}
++		weg |= 1 << i;
++		refEntity_t r = *koerper;
++		r.ghoul2 = &b.g2;
++		r.customSkin = b.haut;
++		r.shaderRGBA[0] = r.shaderRGBA[1] = r.shaderRGBA[2] = 255;
++		cgi_R_AddRefEntityToScene(&r);
++	}
++	if (!weg)
++	{
++		return;
++	}
++	owrt_versteckt_von = m;
++	for (size_t i = 0; i < m->f.size(); i++)
++	{
++		if (m->f[i].teil >= 0 && weg & 1 << m->f[i].teil && !m->f[i].aus && !gi.G2API_GetSurfaceRenderStatus(g, m->f[i].name) && gi.G2API_SetSurfaceOnOff(g, m->f[i].name, 2))
++		{
++			owrt_versteckt.push_back(static_cast<short>(i));
++		}
++	}
++}
++
++void OWRT_Ende() // new map, end of the game
++{
++	OWRT_Zurueck();
++	for (owrt_bild_t& b : owrt_bild)
++	{
++		OWRT_Leeren(b);
++	}
++}
++
++// ---- jet pack, flame thrower and hook come with the parts that carry them
++bool OWRT_Kann(const gentity_t* self, const int was)
++{
++	if (!self || self->s.number || !self->client)
++	{
++		return false;
++	}
++	const owrt_satz_t* s = OWRT_Satz(owrt_an[was == OWRT_JETPACK ? 5 : 3]);
++	return s && s->extra & was;
++}
++
++void OWRT_Geraete(gentity_t* pl)
++{
++	static bool haken = false;
++	if (OWRT_Kann(pl, OWRT_HAKEN))
++	{
++		haken = haken || !pl->client->ps.inventory[INV_GRAPPLEHOOK];
++		pl->client->ps.inventory[INV_GRAPPLEHOOK] = 1;
++	}
++	else if (haken) // only the one that came with the part
++	{
++		haken = false;
++		pl->client->ps.inventory[INV_GRAPPLEHOOK] = 0;
++	}
++	// the flames of the jet pack: most bodies have no nozzles, so they come out behind the shoulder blades
++	extern qboolean JET_Flying(const gentity_t * self);
++	static int naechst = 0;
++	if (OWRT_Kann(pl, OWRT_JETPACK) && pl->genericBolt1 == -1 && JET_Flying(pl) && (level.time >= naechst || naechst > level.time + 500))
++	{
++		naechst = level.time + 50;
++		vec3_t w = { 0, pl->client->ps.legsYaw, 0 }, vor, seit, p;
++		AngleVectors(w, vor, seit, nullptr);
++		for (int i = -1; i < 2; i += 2)
++		{
++			VectorMA(pl->currentOrigin, -11.0f, vor, p);
++			VectorMA(p, 4.0f * i, seit, p);
++			VectorMA(p, 0.05f, pl->client->ps.velocity, p);
++			p[2] += 12;
++			const vec3_t ab = { 0, 0, -1 };
++			G_PlayEffect("boba/jet", p, ab);
++		}
++	}
++}
++
++// ---- where the parts come from ----
++namespace
++{
++	bool OWRT_NpcPasst(const char* liste, const char* npc) // one of the words is inside of the name: "boba" fits jb_boba and boba_fett_esb
++	{
++		char w[32];
++		for (int len = 0; sscanf(liste, "%31s%n", w, &len) == 1 && len > 0; liste += len, len = 0)
++		{
++			if (Q_stristr(npc, w))
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
++	int OWRT_Seite() // the family he hunts for himself: 0 jedi, 1 sith, 2 bounty hunter
++	{
++		const gentity_t* pl = &g_entities[0];
++		if (!pl->client || !pl->client->ps.weapons[WP_SABER])
++		{
++			return 2;
++		}
++		return gi.cvar("ow_moral", "0", CVAR_ARCHIVE)->integer < -20 ? 1 : 0;
++	}
++}
++
++// npc "" = any set of this family, else the sets of this figure. familie -1 = whatever fits him. true = he has a new part
++bool OWRT_Fund(const int familie, const char* npc, const char* woher)
++{
++	OWWB_Lies();
++	int wahl = -1, teil = 0, n = 0;
++	for (int runde = 0; runde < 2 && wahl < 0; runde++)
++	{
++		for (int i = 0; i < owrt_n; i++)
++		{
++			owrt_satz_t& s = owrt_satz[i];
++			if (npc[0] ? !OWRT_NpcPasst(s.npc, npc) : s.familie != (familie >= 0 ? familie : OWRT_Seite()))
++			{
++				continue;
++			}
++			const int hat = OWRT_Zahl(s, true);
++			if (!npc[0] && !runde && !hat) // first the sets he has begun
++			{
++				continue;
++			}
++			for (int k = 0; k < OWRT_TEILE; k++)
++			{
++				if (OWRT_Da(s) & 1 << k && !OWWB_Hat(WB_RKOPF + k, s.key) && !Q_irand(0, n++))
++				{
++					wahl = i;
++					teil = k;
++				}
++			}
++		}
++		if (npc[0] || (!runde && wahl >= 0 && Q_irand(0, 2) == 0)) // one in three opens a new set
++		{
++			if (npc[0])
++			{
++				break;
++			}
++			wahl = -1;
++			n = 0;
++		}
++	}
++	if (wahl < 0)
++	{
++		return false;
++	}
++	owrt_satz_t& s = owrt_satz[wahl];
++	OWWB_Gib(WB_RKOPF + teil, s.key);
++	char name[48], w[100];
++	OWWB_Name(WB_RKOPF + teil, s.key, name, sizeof name);
++	OWWB_WerteText(WB_RKOPF + teil, s.key, w, sizeof w);
++	const int hat = OWRT_Zahl(s, true), voll = OWRT_Voll(s);
++	OW_Holonetz(va("^2%s:^7 %s. %s. %d von %d Teilen. Anlegen: Charakterfenster, Reiter Ruestung.", woher, name, w, hat, voll));
++	if (hat >= voll)
++	{
++		char b[200];
++		OWRT_BonusText(s.voll, b, sizeof b);
++		OWTR_Gross(va("RUESTUNG VOLLSTAENDIG: %s", s.name), b[0] ? b : s.text, "Alle Teile liegen in deiner Kiste.");
++	}
++	return true;
++}
++
++// OWWB_Tot: what a figure wore. true = something has fallen
++bool OWRT_Beute(const char* npc, const bool bekannt, const int glueck)
++{
++	if (!npc || !npc[0])
++	{
++		return false;
++	}
++	return Q_irand(1, 100) <= (bekannt ? 100 : 10) + glueck / 2 && OWRT_Fund(-1, npc, "RUESTUNG");
++}
++
++// ---- page 5, left side ----
++namespace
++{
++	constexpr float WB_RHX = 34, WB_RHY = 326; // the two boxes
++
++	void OWRT_Seite5(const char* key)
++	{
++		owrt_satz_t* s = OWRT_Satz(key[0] ? key : owrt_an[owwb_slot - WB_RKOPF]);
++		int saetze = 0, teile = 0, alle = 0;
++		for (int i = 0; i < owrt_n; i++)
++		{
++			const int hat = OWRT_Zahl(owrt_satz[i], true), voll = OWRT_Voll(owrt_satz[i]);
++			saetze += voll && hat >= voll;
++			teile += hat;
++			alle += voll;
++		}
++		OWHUD_Text(34, 76, "RUESTUNG", owhud_gold, 0.7f);
++		OWWB_Passend(34, 94, va("%d von %d Teilen gefunden, %d Saetze vollstaendig", teile, alle, saetze), owhud_grau, 0.46f, 214);
++		char zeile[4][160];
++		float y = 114;
++		if (!s)
++		{
++			const int nl = OWHUD_Umbruch("Jedes Teil sitzt fuer sich. Ein Helm von hier, eine Brustplatte von dort. Ab drei Teilen eines Satzes kommt etwas dazu.", zeile, 4, 214, 0.48f);
++			for (int i = 0; i < nl; i++, y += 13)
++			{
++				OWHUD_Text(34, y, zeile[i], owhud_grau, 0.48f);
++			}
++		}
++		else
++		{
++			OWWB_Passend(34, y, s->name, owhud_weiss, 0.7f, 214);
++			y += 20;
++			for (int i = 0, k = 0; i < OWRT_TEILE; i++) // a box for each part: gold = worn, white = in the crate, dark = missing
++			{
++				if (OWRT_Da(*s) & 1 << i)
++				{
++					const bool an = !Q_stricmp(owrt_an[i], s->key), hat = OWWB_Hat(WB_RKOPF + i, s->key);
++					const float x = 34 + k++ * 36.0f;
++					CG_FillRect(x, y, 32, 6, an ? owhud_gold : hat ? owhud_weiss : owwb_stumm);
++					OWWB_Passend(x, y + 8, owrt_teilname[i], an ? owhud_gold : hat ? owhud_weiss : owwb_stumm, 0.38f, 32);
++				}
++			}
++			y += 26;
++			int nl = OWHUD_Umbruch(s->text, zeile, 4, 214, 0.46f);
++			for (int i = 0; i < nl; i++, y += 12.5f)
++			{
++				OWHUD_Text(34, y, zeile[i], owhud_grau, 0.46f);
++			}
++			const int an = OWRT_Zahl(*s, false), voll = OWRT_Voll(*s);
++			for (int g = 0; g < 2; g++)
++			{
++				char b[260];
++				OWRT_BonusText(g ? s->voll : s->drei, b, sizeof b);
++				const bool gilt = an >= (g ? Q_max(3, voll) : 3);
++				y += 4;
++				OWHUD_Text(34, y, g ? va("Vollstaendig (%d von %d)", an, voll) : va("Drei Teile (%d von 3)", Q_min(an, 3)), gilt ? owwb_gruen : owhud_gold, 0.48f);
++				y += 13;
++				nl = OWHUD_Umbruch(b, zeile, 2, 214, 0.46f);
++				for (int i = 0; i < nl; i++, y += 12.5f)
++				{
++					OWHUD_Text(34, y, zeile[i], gilt ? owwb_gruen : owhud_grau, 0.46f);
++				}
++			}
++			if (s->extra)
++			{
++				OWWB_Passend(34, y + 3, va("%s%s%s", s->extra & OWRT_JETPACK ? "Ruecken: Jetpack (in der Luft springen). " : "", s->extra & OWRT_FLAMME ? "Arme: Flammenwerfer. " : "",
++					s->extra & OWRT_HAKEN ? "Arme: Haken." : ""), owhud_weiss, 0.44f, 214);
++				y += 14;
++			}
++			if (OWRT_Zahl(*s, true) < voll)
++			{
++				nl = OWHUD_Umbruch(va("Fundort: %s", s->quelle), zeile, 2, 214, 0.44f);
++				for (int i = 0; i < nl; i++)
++				{
++					OWHUD_Text(34, y + 4 + i * 12, zeile[i], owwb_stumm, 0.44f);
++				}
++			}
++		}
++		OWWB_Haken(WB_RHX, WB_RHY, "Ruestung zeigen", owrt_zeigen);
++		OWWB_Haken(WB_RHX + 112, WB_RHY, "Helm zeigen", owrt_helm);
++		OWWB_Rahmen(258, 74, 92, 268, owwb_dunkel, owwb_stumm);
++		OWWB_MaleHeld(&g_entities[0], 259, 75, 90, 266);
++	}
++
++	void OWRT_Symbol(const int art, const char* key, const float x, const float y, const float w, const float h)
++	{
++		const owrt_satz_t* s = OWRT_Satz(key);
++		if (!s)
++		{
++			return;
++		}
++		static const vec4_t farbe[3] = { { 0.55f, 0.75f, 1.0f, 1 }, { 1.0f, 0.42f, 0.36f, 1 }, { 0.95f, 0.78f, 0.42f, 1 } };
++		OWHUD_Bild(va("gfx/ow/rt_%s", owrt_teilwort[art - WB_RKOPF]), x, y, w, h, farbe[s->familie]);
++	}
++
++	bool OWRT_HakenKlick()
++	{
++		const char* w = OWWB_Drauf(WB_RHX, WB_RHY - 2, 108, 14) ? "rt_aus" : OWWB_Drauf(WB_RHX + 112, WB_RHY - 2, 100, 14) ? "rt_helm_aus" : nullptr;
++		if (w)
++		{
++			OWS_PutWert(w, OWS_GetWert(w) ? 0 : 1);
++			OWRT_Tragen();
++			G_SoundOnEnt(&g_entities[0], CHAN_AUTO, "sound/interface/button1.wav");
++		}
++		return w != nullptr;
++	}
++}
 diff --git a/code/game/g_openworld_ruestung.inc b/code/game/g_openworld_ruestung.inc
 new file mode 100644
 index 0000000..3d433d1
@@ -88305,10 +89660,10 @@ index 0000000..41230f0
 +}
 diff --git a/code/game/g_openworld_schwert.inc b/code/game/g_openworld_schwert.inc
 new file mode 100644
-index 0000000..b69ff30
+index 0000000..77fb5d9
 --- /dev/null
 +++ b/code/game/g_openworld_schwert.inc
-@@ -0,0 +1,255 @@
+@@ -0,0 +1,314 @@
 +// v2.78 (Joel M45): "zwei stance system cool wo man eine zweite lichtschwert art mitnehmen kann ... nicht basic ... mit bedacht
 +// und echtem usecase". A second lightsaber on the way: another hilt, other blades, its own stance. "ow_zweitschwert merken"
 +// keeps the one in the hand as the second, "ow_zweitschwert" changes over. What it is good for: a staff or two blades against
@@ -88436,6 +89791,65 @@ index 0000000..b69ff30
 +		if (!an)
 +		{
 +			ps.SaberDeactivate();
++		}
++	}
++
++	// ---- v2.79 for the weapon rack
++	bool OWZS_Dabei(char n0[48], char n1[48], int farbe[2], int& stil)
++	{
++		owzs_t z;
++		n0[0] = n1[0] = 0;
++		if (!OWZS_Lies(z))
++		{
++			return false;
++		}
++		Q_strncpyz(n0, z.name[0], 48);
++		Q_strncpyz(n1, Q_stricmp(z.name[1], "none") ? z.name[1] : "", 48);
++		farbe[0] = z.farbe[0][0];
++		farbe[1] = z.farbe[1][0];
++		stil = z.stil;
++		return true;
++	}
++
++	void OWZS_Fuellen(owzs_t& z, const char* n0, const char* n1, const int farbe[2], const int stil)
++	{
++		memset(&z, 0, sizeof z);
++		Q_strncpyz(z.name[0], n0, sizeof z.name[0]);
++		Q_strncpyz(z.name[1], n1 && n1[0] ? n1 : "none", sizeof z.name[1]);
++		for (int s = 0; s < 2; s++)
++		{
++			for (int& f : z.farbe[s])
++			{
++				f = farbe[s];
++			}
++		}
++		z.stil = stil > SS_NONE && stil < SS_NUM_SABER_STYLES ? stil : n1 && n1[0] ? SS_DUAL : SS_MEDIUM;
++	}
++
++	void OWZS_Setz(const char* n0, const char* n1, const int farbe[2], const int stil)
++	{
++		owzs_t z;
++		OWZS_Fuellen(z, n0, n1, farbe, stil);
++		OWZS_Merke(z);
++	}
++
++	void OWZS_Weg()
++	{
++		gi.cvar(OWZS_Cvar(), "", CVAR_ARCHIVE);
++		gi.cvar_set(OWZS_Cvar(), "");
++	}
++
++	void OWZS_Hand(const char* n0, const char* n1, const int farbe[2], const int stil)
++	{
++		owzs_t z;
++		OWZS_Fuellen(z, n0, n1, farbe, stil);
++		gentity_t* pl = &g_entities[0];
++		pl->client->ps.weapons[WP_SABER] = 1;
++		OWZS_Nimm(pl, z, false);
++		if (pl->client->ps.weapon != WP_SABER)
++		{
++			G_SetWeapon(pl, WP_SABER);
++			pl->client->ps.SaberDeactivate();
 +		}
 +	}
 +
@@ -95612,10 +97026,10 @@ index 0000000..06d3256
 +}
 diff --git a/code/game/g_openworld_uebung.inc b/code/game/g_openworld_uebung.inc
 new file mode 100644
-index 0000000..75ea76d
+index 0000000..7f62f68
 --- /dev/null
 +++ b/code/game/g_openworld_uebung.inc
-@@ -0,0 +1,1119 @@
+@@ -0,0 +1,1124 @@
 +// ======================================================================
 +// v2.67 KLINGE UND ERBE, part 2. Included at the end of g_openworld.cpp. Data: openworld/uebung.txt
 +//
@@ -95637,6 +97051,7 @@ index 0000000..75ea76d
 +int OWWB_Check(const char* w, int npc);
 +void OWWB_Entschieden(int ent);
 +void OWWB_EchoJetzt();
++bool OWKY_Meditation(); // v2.79 g_openworld_waffen.inc
 +bool OWWB_ErstesSchwert(const char* liste, const char* farbe);
 +void OWTR_Gross(const char* titel, const char* text, const char* neu); // g_openworld_triumph.inc
 +bool OW_HoloObjekt(const char* dialog, const char* titel);
@@ -96182,6 +97597,10 @@ index 0000000..75ea76d
 +				OWS_AddDing("Kyberkristall", 1);
 +				OW_Holonetz(va("^5GABE:^7 %s", OWUE_Satz("gabe4")));
 +				OWTR_Gross("DER STEIN ANTWORTET", "Unter deinen Knien lag ein Kristall. Er war schon warm.", "Kyberkristall. Bau dir an einer Werkbank dein Schwert");
++			}
++			else if (OWKY_Meditation())
++			{
++				// v2.79: the crystal in his hilt has answered
 +			}
 +			else if (OWWB_Check("fuehlt", -1))
 +			{
@@ -97903,6 +99322,813 @@ index 0000000..c9a4d5e
 +		// a base gives the places of its patrols away. A crowded city gives up a few citizens, so the machine keeps up.
 +		return ow_list_max >= 40 || ziel * 2 > gesamt ? ziel / (ziel * 2 > gesamt ? 1 : 2) : 0;
 +	}
+diff --git a/code/game/g_openworld_waffen.inc b/code/game/g_openworld_waffen.inc
+new file mode 100644
+index 0000000..11c6ab8
+--- /dev/null
++++ b/code/game/g_openworld_waffen.inc
+@@ -0,0 +1,801 @@
++// ======================================================================
++// v2.79 WAFFEN: the rack for his weapons, weapons with a name, special crystals, parts one can see on the barrel.
++// Included by g_openworld_werkbank.inc behind g_openworld_ruestteile.inc. Data: openworld/werkbank.txt, openworld/lohn.txt
++//
++// - WAFFENFACH (Joel M41): six places at every workbench. What lies there is off his body; it belongs to the character (OWS values).
++//   sp_N_w = kind of the weapon, sp_N_a = ammo (only grenades and mines), sp_N_n_KEY = a weapon with a name,
++//   sp_N_g_HILT / sp_N_h_HILT = first and second hilt, value 1 + colour + 64 * stance.
++// - "benannt KEY WP_X npc npc | Name | schuss 6 | Satz": a weapon with a name. It is found once, with the figure who carries it, or
++//   without a figure among the finds. Value wb_w_KEY: 1 = his, 2 = in use, 9 = in the rack.
++// - CRYSTALS (wb_y_KEY): gereinigt, geblutet, gerissen, tempelwache, dunkelschwert. Each of them only once, with a deed behind it.
++// - AUFSAETZE (Joel M43): "sicht lauf KEY modell" shows models/ow/aufsatz/modell.md3 on the weapon in his hand.
++// ======================================================================
++
++namespace
++{
++	// ---- the second lightsaber, g_openworld_schwert.inc
++	bool OWZS_Dabei(char n0[48], char n1[48], int farbe[2], int& stil);
++	void OWZS_Setz(const char* n0, const char* n1, const int farbe[2], int stil);
++	void OWZS_Weg();
++	void OWZS_Hand(const char* n0, const char* n1, const int farbe[2], int stil);
++
++	// ---- weapons with a name ----
++	constexpr int OWWF_NAMEN = 32, OWWF_SICHT = 48;
++	struct owwf_benannt_t { char key[32], npc[80]; };
++	owwf_benannt_t owwf_b[OWWF_NAMEN];
++	int owwf_nb = 0;
++	struct owwf_sicht_t { int art; char key[32], modell[24]; };
++	owwf_sicht_t owwf_s[OWWF_SICHT];
++	int owwf_ns = 0;
++
++	void OWWF_ZeileBenannt(char** t, const int n)
++	{
++		char key[32] = { 0 }, wp[40] = { 0 };
++		int ab = 0;
++		sscanf(t[0], "%31s %39s %n", key, wp, &ab);
++		const int w = GetIDForString(WPTable, wp);
++		if (n < 4 || w <= WP_SABER || w >= WP_NUM_WEAPONS || owwb_nt >= OWWB_TEILE || owwf_nb >= OWWF_NAMEN)
++		{
++			gi.Printf(S_COLOR_YELLOW "[Werkbank] Waffe nicht verstanden: %s\n", t[0]);
++			return;
++		}
++		owwf_benannt_t& b = owwf_b[owwf_nb++];
++		Q_strncpyz(b.key, key, sizeof b.key);
++		Q_strncpyz(b.npc, ab ? t[0] + ab : "", sizeof b.npc);
++		char zeile[64];
++		Com_sprintf(zeile, sizeof zeile, "teil waffe %s", key);
++		const int vorher = owwb_nt;
++		char ganz[420];
++		Com_sprintf(ganz, sizeof ganz, "%s|%s|%s|%s", zeile, t[1], t[2], t[3]);
++		OWWB_Zeile(ganz);
++		if (owwb_nt > vorher)
++		{
++			owwb_teil[vorher].waffe = w;
++		}
++	}
++
++	void OWWF_ZeileSicht(const char* z) // "lauf KEY modell"
++	{
++		char a[16] = { 0 };
++		if (owwf_ns < OWWF_SICHT)
++		{
++			owwf_sicht_t& s = owwf_s[owwf_ns];
++			if (sscanf(z, "%15s %31s %23s", a, s.key, s.modell) == 3 && (s.art = OWWB_Art(a)) >= 0)
++			{
++				owwf_ns++;
++			}
++		}
++	}
++
++	int OWWF_Wp(const char* key)
++	{
++		if (key[0] >= '0' && key[0] <= '9')
++		{
++			const int w = atoi(key);
++			return w > 0 && w < WP_NUM_WEAPONS ? w : 0;
++		}
++		const int t = key[0] ? OWWB_Teil(WB_WAFFE, key) : -1;
++		return t >= 0 ? owwb_teil[t].waffe : 0;
++	}
++
++	const char* OWWF_Benannt(const int wp)
++	{
++		static char k[48];
++		OWWB_Angelegt(WB_WAFFE, k, sizeof k);
++		return k[0] && OWWF_Wp(k) == wp ? k : "";
++	}
++
++	const char* OWWF_Besitzer(const char* key) // who carries it, "" = nobody
++	{
++		for (int i = 0; i < owwf_nb; i++)
++		{
++			if (!Q_stricmp(owwf_b[i].key, key))
++			{
++				return owwf_b[i].npc;
++			}
++		}
++		return "";
++	}
++
++	void OWWF_GibBenannt(const char* key, const char* woher)
++	{
++		OWWB_Gib(WB_WAFFE, key);
++		char name[48], satz[200];
++		OWWB_Name(WB_WAFFE, key, name, sizeof name);
++		OWLO_Satz(WB_WAFFE, key, satz, sizeof satz);
++		OW_Holonetz(va("^3%s:^7 %s. %s Einsetzen: Werkbank, Reiter Blaster.", woher, name, satz));
++		OWTR_Gross(name, satz[0] ? satz : owwb_teil[OWWB_Teil(WB_WAFFE, key)].text, "Eine Waffe mit Namen. Es gibt sie nur einmal.");
++	}
++
++	// ---- the rack ----
++	struct owwf_fach_t
++	{
++		int wp, muni;       // a blaster
++		char name[32];      // it has a name
++		char griff[2][48];  // or a lightsaber
++		int farbe[2], stil;
++	};
++
++	void OWWF_Lies(const int fach, owwf_fach_t& f)
++	{
++		memset(&f, 0, sizeof f);
++		f.wp = OWS_GetWert(va("sp_%d_w", fach));
++		f.muni = OWS_GetWert(va("sp_%d_a", fach));
++		char vor[8];
++		Com_sprintf(vor, sizeof vor, "sp_%d_", fach);
++		const char* name;
++		int n;
++		for (int i = 0; OWS_WertNummer(i, name, n); i++)
++		{
++			if (n <= 0 || Q_stricmpn(name, vor, 5) || !name[5] || name[6] != '_')
++			{
++				continue;
++			}
++			if (name[5] == 'n')
++			{
++				Q_strncpyz(f.name, name + 7, sizeof f.name);
++			}
++			else if (name[5] == 'g' || name[5] == 'h')
++			{
++				const int s = name[5] == 'h' ? 1 : 0;
++				Q_strncpyz(f.griff[s], name + 7, sizeof f.griff[s]);
++				f.farbe[s] = (n - 1) % 64;
++				f.stil = s ? f.stil : (n - 1) / 64;
++			}
++		}
++	}
++
++	void OWWF_Leeren(const int fach)
++	{
++		owwf_fach_t f;
++		OWWF_Lies(fach, f);
++		OWS_PutWert(va("sp_%d_w", fach), 0);
++		OWS_PutWert(va("sp_%d_a", fach), 0);
++		if (f.name[0])
++		{
++			OWS_PutWert(va("sp_%d_n_%s", fach, f.name), 0);
++		}
++		for (int s = 0; s < 2; s++)
++		{
++			if (f.griff[s][0])
++			{
++				OWS_PutWert(va("sp_%d_%c_%s", fach, s ? 'h' : 'g', f.griff[s]), 0);
++			}
++		}
++	}
++
++	void OWWF_Schreib(const int fach, const owwf_fach_t& f)
++	{
++		OWWF_Leeren(fach);
++		OWS_PutWert(va("sp_%d_w", fach), f.wp);
++		OWS_PutWert(va("sp_%d_a", fach), f.muni);
++		if (f.name[0])
++		{
++			OWS_PutWert(va("sp_%d_n_%s", fach, f.name), 1);
++		}
++		for (int s = 0; s < 2; s++)
++		{
++			if (f.griff[s][0] && Q_stricmp(f.griff[s], "none"))
++			{
++				OWS_PutWert(va("sp_%d_%c_%s", fach, s ? 'h' : 'g', f.griff[s]), 1 + f.farbe[s] + (s ? 0 : 64 * f.stil));
++			}
++		}
++	}
++
++	bool OWWF_Wurf(const int w) // his weapon is its ammo
++	{
++		return w == WP_THERMAL || w == WP_TRIP_MINE || w == WP_DET_PACK;
++	}
++
++	void OWWF_Hand(owwf_fach_t& f) // the lightsaber in his hand
++	{
++		const playerState_t& ps = g_entities[0].client->ps;
++		memset(&f, 0, sizeof f);
++		if (!ps.weapons[WP_SABER] || !ps.saber[0].name || !ps.saber[0].name[0] || !Q_stricmp(ps.saber[0].name, "none"))
++		{
++			return;
++		}
++		Q_strncpyz(f.griff[0], ps.saber[0].name, sizeof f.griff[0]);
++		f.farbe[0] = ps.saber[0].blade[0].color;
++		f.stil = ps.saberAnimLevel;
++		if (ps.dualSabers && ps.saber[1].name)
++		{
++			Q_strncpyz(f.griff[1], ps.saber[1].name, sizeof f.griff[1]);
++			f.farbe[1] = ps.saber[1].blade[0].color;
++		}
++	}
++
++	void OWWF_Jetzt(const int art, char* out, const int size)
++	{
++		owwf_fach_t f;
++		OWWF_Lies(art - WB_FACH1 + 1, f);
++		Q_strncpyz(out, f.griff[0][0] ? va("s:%s", f.griff[0]) : f.name[0] ? f.name : f.wp > 0 ? va("%d", f.wp) : "", size);
++	}
++
++	const char* OWWF_Griffname(const char* key)
++	{
++		static char t[48];
++		const owwb_griff_t* g = OWWB_Griff(key);
++		Q_strncpyz(t, g ? g->name : key, sizeof t);
++		return t;
++	}
++
++	void OWWF_Name(const char* key, char* out, const int size)
++	{
++		char n0[48], n1[48];
++		int farbe[2], stil;
++		out[0] = 0;
++		if (!key[0])
++		{
++			Q_strncpyz(out, "leer", size);
++		}
++		else if (!Q_stricmp(key, "hand"))
++		{
++			owwf_fach_t f;
++			OWWF_Hand(f);
++			Q_strncpyz(out, f.griff[1][0] ? va("%s, Paar", OWWF_Griffname(f.griff[0])) : OWWF_Griffname(f.griff[0]), size);
++		}
++		else if (!Q_stricmp(key, "zweit"))
++		{
++			Q_strncpyz(out, OWZS_Dabei(n0, n1, farbe, stil) ? OWWF_Griffname(n0) : "", size);
++		}
++		else if (!Q_stricmpn(key, "s:", 2))
++		{
++			Q_strncpyz(out, OWWF_Griffname(key + 2), size);
++		}
++		else if (key[0] >= '0' && key[0] <= '9')
++		{
++			Q_strncpyz(out, OWWB_WaffenName(OWWF_Wp(key)), size);
++		}
++		else
++		{
++			const int t = OWWB_Teil(WB_WAFFE, key);
++			Q_strncpyz(out, t >= 0 ? owwb_teil[t].name : key, size);
++		}
++	}
++
++	bool OWWF_Voll()
++	{
++		char k[48];
++		OWWF_Jetzt(owwb_slot, k, sizeof k);
++		return k[0] != 0;
++	}
++
++	const char* OWWF_Text(const char* key)
++	{
++		if (OWWF_Voll())
++		{
++			return "Liegt hier, bis du es holst. Auch wenn du als jemand anderes unterwegs bist.";
++		}
++		return !Q_stricmp(key, "hand") ? "Hast du ein zweites am Guertel, nimmst du danach das in die Hand." : !Q_stricmp(key, "zweit") ? "Das zweite, das du am Guertel traegst." : "Legst du sie weg, traegst du sie nicht mehr bei dir.";
++	}
++
++	void OWWF_Liste(const int art)
++	{
++		char k[48];
++		OWWF_Jetzt(art, k, sizeof k);
++		if (k[0])
++		{
++			OWWB_Dazu(k, false);
++			return;
++		}
++		const playerState_t& ps = g_entities[0].client->ps;
++		owwf_fach_t f;
++		OWWF_Hand(f);
++		if (f.griff[0][0])
++		{
++			OWWB_Dazu("hand", false);
++			char n0[48], n1[48];
++			int farbe[2], stil;
++			if (OWZS_Dabei(n0, n1, farbe, stil))
++			{
++				OWWB_Dazu("zweit", false);
++			}
++		}
++		for (int w = WP_BLASTER_PISTOL; w < WP_NUM_WEAPONS; w++)
++		{
++			if (ps.weapons[w] && w != WP_MELEE && w != WP_ATST_MAIN && w != WP_ATST_SIDE && playerUsableWeapons[w] &&
++				(!OWWF_Wurf(w) || ps.ammo[weaponData[w].ammoIndex] > 0))
++			{
++				OWWB_Dazu(va("%d", w), false);
++			}
++		}
++		for (int i = 0; i < owwf_nb; i++)
++		{
++			const int n = OWS_GetWert(OWWB_WertName(WB_WAFFE, owwf_b[i].key));
++			if (n == 1 || n == 2)
++			{
++				OWWB_Dazu(owwf_b[i].key, false);
++			}
++		}
++	}
++
++	void OWWF_AndereWaffe(gentity_t* pl) // what he held lies in the rack now
++	{
++		const playerState_t& ps = pl->client->ps;
++		int w = ps.weapons[WP_SABER] ? WP_SABER : WP_MELEE;
++		for (int i = WP_BLASTER_PISTOL; w == WP_MELEE && i < WP_NUM_WEAPONS; i++)
++		{
++			if (ps.weapons[i] && i != WP_MELEE && !OWWF_Wurf(i) && playerUsableWeapons[i])
++			{
++				w = i;
++			}
++		}
++		pl->client->ps.weapons[WP_MELEE] = 1;
++		G_SetWeapon(pl, w);
++	}
++
++	void OWWF_Einsetzen(const int art, const char* key)
++	{
++		gentity_t* pl = &g_entities[0];
++		playerState_t& ps = pl->client->ps;
++		const int fach = art - WB_FACH1 + 1;
++		char name[64];
++		OWWF_Name(key, name, sizeof name);
++		owwf_fach_t f;
++		if (ps.saberInFlight || ps.saberLockTime > level.time)
++		{
++			OWWB_Melde("Erst muss das Schwert wieder in deiner Hand sein.");
++			return;
++		}
++		if (OWWF_Voll()) // take it out
++		{
++			OWWF_Lies(fach, f);
++			if (f.griff[0][0])
++			{
++				if (!OWWB_Griff(f.griff[0]))
++				{
++					OWWB_Melde("Dieser Griff ist gerade nicht installiert. Er bleibt sicher im Fach.");
++					return;
++				}
++				owwf_fach_t hand;
++				OWWF_Hand(hand);
++				char n0[48], n1[48];
++				int farbe[2], stil;
++				const bool zweit = OWZS_Dabei(n0, n1, farbe, stil);
++				OWWF_Leeren(fach);
++				if (hand.griff[0][0] && !zweit) // the one from his hand goes to the belt
++				{
++					OWZS_Setz(hand.griff[0], hand.griff[1], hand.farbe, hand.stil);
++				}
++				else if (hand.griff[0][0]) // hand and belt are full: they change places
++				{
++					OWWF_Schreib(fach, hand);
++				}
++				OWZS_Hand(f.griff[0], f.griff[1], f.farbe, f.stil);
++				OWWB_Melde(!hand.griff[0][0] ? va("%s ist wieder bei dir.", name) : zweit ? va("Getauscht: %s in die Hand, das andere ins Fach.", name) :
++					va("%s in der Hand. Das andere traegst du als zweites am Guertel.", name));
++			}
++			else if (f.name[0])
++			{
++				OWWF_Leeren(fach);
++				OWS_PutWert(OWWB_WertName(WB_WAFFE, f.name), 1);
++				OWWB_Melde(va("%s ist wieder bei dir. Einsetzen: Reiter Blaster.", name));
++			}
++			else
++			{
++				const int a = weaponData[f.wp].ammoIndex;
++				OWWF_Leeren(fach);
++				CG_RegisterWeapon(f.wp);
++				ps.weapons[f.wp] = 1;
++				if (f.muni > 0 && a > AMMO_NONE && a < AMMO_MAX)
++				{
++					ps.ammo[a] = Q_min(ps.ammo[a] + f.muni, Q_max(ammoData[a].max, f.muni));
++				}
++				if (!OWWF_Wurf(f.wp))
++				{
++					G_SetWeapon(pl, f.wp);
++				}
++				OWWB_Melde(va("%s ist wieder bei dir.", name));
++			}
++		}
++		else if (!Q_stricmp(key, "hand"))
++		{
++			OWWF_Hand(f);
++			if (!f.griff[0][0])
++			{
++				return;
++			}
++			if (!OWWB_Griff(f.griff[0]) || (f.griff[1][0] && !OWWB_Griff(f.griff[1]))) // what cannot be taken out again does not go in
++			{
++				OWWB_Melde("Dieses Schwert ist zu eigen fuer ein Fach. Behalt es bei dir.");
++				return;
++			}
++			OWWF_Schreib(fach, f);
++			char n0[48], n1[48];
++			int farbe[2], stil;
++			const bool zweit = OWZS_Dabei(n0, n1, farbe, stil);
++			if (zweit)
++			{
++				OWZS_Weg();
++				OWZS_Hand(n0, n1, farbe, stil);
++			}
++			else
++			{
++				ps.SaberDeactivate();
++				ps.weapons[WP_SABER] = 0;
++				OWWF_AndereWaffe(pl);
++			}
++			OWWB_Melde(zweit ? va("%s liegt im Fach. Dein zweites ist jetzt in der Hand.", name) : va("%s liegt im Fach.", name));
++		}
++		else if (!Q_stricmp(key, "zweit"))
++		{
++			memset(&f, 0, sizeof f);
++			if (!OWZS_Dabei(f.griff[0], f.griff[1], f.farbe, f.stil))
++			{
++				return;
++			}
++			OWWF_Schreib(fach, f);
++			OWZS_Weg();
++			OWWB_Melde(va("%s liegt im Fach.", name));
++		}
++		else
++		{
++			memset(&f, 0, sizeof f);
++			const int w = OWWF_Wp(key);
++			if (!w)
++			{
++				return;
++			}
++			if (key[0] >= '0' && key[0] <= '9')
++			{
++				f.wp = w;
++				const int a = weaponData[w].ammoIndex;
++				if (OWWF_Wurf(w) && a > AMMO_NONE && a < AMMO_MAX)
++				{
++					f.muni = ps.ammo[a];
++					ps.ammo[a] = 0;
++				}
++				ps.weapons[w] = 0;
++				if (OWWF_Benannt(w)[0]) // the one with the name was this kind: it stays his, in the crate
++				{
++					OWWB_Anlegen(WB_WAFFE, "");
++				}
++				if (ps.weapon == w)
++				{
++					OWWF_AndereWaffe(pl);
++				}
++			}
++			else
++			{
++				Q_strncpyz(f.name, key, sizeof f.name);
++				OWS_PutWert(OWWB_WertName(WB_WAFFE, key), 9);
++			}
++			OWWF_Schreib(fach, f);
++			OWWB_Melde(va("%s liegt im Fach.", name));
++		}
++		owwb_naechst = 0;
++		G_SoundOnEnt(pl, CHAN_AUTO, "sound/weapons/w_pkup.wav");
++	}
++
++	bool OWWF_GriffVon(const char* key, char* griff, int& farbe) // is this entry a lightsaber?
++	{
++		char n1[48];
++		int f[2] = { 0, 0 }, stil;
++		griff[0] = 0;
++		if (!Q_stricmp(key, "hand"))
++		{
++			owwf_fach_t h;
++			OWWF_Hand(h);
++			Q_strncpyz(griff, h.griff[0], 48);
++			farbe = h.farbe[0];
++		}
++		else if (!Q_stricmp(key, "zweit"))
++		{
++			OWZS_Dabei(griff, n1, f, stil);
++			farbe = f[0];
++		}
++		else if (!Q_stricmpn(key, "s:", 2))
++		{
++			Q_strncpyz(griff, key + 2, 48);
++			farbe = SABER_BLUE;
++			for (int i = 1; i <= 6; i++)
++			{
++				owwf_fach_t h;
++				OWWF_Lies(i, h);
++				farbe = !Q_stricmp(h.griff[0], griff) ? h.farbe[0] : farbe;
++			}
++		}
++		return griff[0] != 0;
++	}
++
++	void OWWF_Symbol(const char* key, const int platz, const float x, const float y, const float w, const float h)
++	{
++		char g[48];
++		int farbe = 0;
++		if (OWWF_GriffVon(key, g, farbe))
++		{
++			OWWB_MaleGriff(platz, g, x, y, w, h, 17.0f, false);
++			return;
++		}
++		const int wp = OWWF_Wp(key);
++		if (wp > 0)
++		{
++			CG_RegisterWeapon(wp);
++			if (cg_weapons[wp].weaponIcon)
++			{
++				const float bh = h * 0.82f, bw = OWHUD_Breit(bh);
++				CG_DrawPic(x + (w - bw) * 0.5f, y + (h - bh) * 0.5f, bw, bh, cg_weapons[wp].weaponIcon);
++			}
++		}
++	}
++
++	void OWWF_Seite6(const char* key) // the rack: a big picture of what he looks at
++	{
++		OWHUD_Text(34, 76, "WAFFENFACH", owhud_gold, 0.7f);
++		char zeile[4][160];
++		const int nl = OWHUD_Umbruch("Sechs Plaetze an jeder Werkbank. Was hier liegt, traegst du nicht bei dir. Es gehoert zu diesem Charakter und wartet, bis du es holst.", zeile, 4, 310, 0.48f);
++		for (int i = 0; i < nl; i++)
++		{
++			OWHUD_Text(34, 95.0f + i * 13, zeile[i], owhud_grau, 0.48f);
++		}
++		const float x = 34, y = 140, w = 316, h = 200;
++		const vec4_t hell = { 0.17f, 0.23f, 0.27f, 1.0f };
++		char g[48];
++		int farbe = 0;
++		const bool klinge = OWWF_GriffVon(key, g, farbe);
++		OWWB_Rahmen(x, y, w, h, klinge ? owwb_dunkel : hell, owwb_stumm);
++		const vec4_t gitter = { 0.1f, 0.19f, 0.22f, 0.6f };
++		for (int i = 1; i < 14; i++)
++		{
++			CG_FillRect(x + w * i / 14, y, 0.5f, h, gitter);
++			CG_FillRect(x, y + h * i / 14, w, 0.5f, gitter);
++		}
++		char n[64];
++		if (!key[0])
++		{
++			OWHUD_Text(x + 12, y + 92, "Du traegst nichts, was hier hineinpasst.", owhud_grau, 0.5f);
++			return;
++		}
++		OWWF_Name(key, n, sizeof n);
++		OWHUD_Text(x + 12, y + 10, n, owhud_weiss, 0.7f);
++		if (klinge)
++		{
++			const float t = OWWB_MaleGriff(0, g, x + 1, y + 50, w - 2, 110, 19.0f, true);
++			const int f = OWWB_FarbeVon(farbe);
++			if (t > 0)
++			{
++				OWWB_Klinge(x + w * t, y + 105, x + w - 1, owwb_farbe_rgb[f >= 0 ? f : 6], 3.2f);
++			}
++		}
++		else if (const int wp = OWWF_Wp(key))
++		{
++			OWWB_MaleWaffe(wp, x + 1, y + 40, w - 2, 130);
++		}
++	}
++
++	// ---- the special crystals ----
++	const struct { const char* key; int nr, farbe; } owky_t[] = { { "gereinigt", 6, SABER_WHITE }, { "geblutet", 0, SABER_RED }, { "gerissen", 0, SABER_UNSTABLE_RED },
++		{ "tempelwache", 2, SABER_YELLOW }, { "dunkelschwert", 6, SABER_BLACK } };
++
++	int OWKY_FarbeNr(const char* key)
++	{
++		for (const auto& k : owky_t)
++		{
++			if (!Q_stricmp(k.key, key))
++			{
++				return k.nr;
++			}
++		}
++		return -1;
++	}
++
++	int OWKY_Farbe(const char* key)
++	{
++		for (const auto& k : owky_t)
++		{
++			if (!Q_stricmp(k.key, key))
++			{
++				return k.farbe;
++			}
++		}
++		return SABER_BLUE;
++	}
++
++	void OWKY_Einsetzen(const char* key) // at once into the hilt in his hand
++	{
++		playerState_t& ps = g_entities[0].client->ps;
++		if (!ps.weapons[WP_SABER])
++		{
++			return;
++		}
++		OWWB_Anlegen(WB_KYBER, key);
++		for (int s = 0; s < (ps.dualSabers ? 2 : 1); s++)
++		{
++			for (auto& b : ps.saber[s].blade)
++			{
++				b.color = static_cast<saber_colors_t>(OWKY_Farbe(key));
++			}
++		}
++	}
++
++	void OWKY_Gib(const char* key, const char* was, const char* satz, const bool gleich)
++	{
++		OWWB_Gib(WB_KYBER, key);
++		if (gleich)
++		{
++			OWKY_Einsetzen(key);
++		}
++		char name[48], wirkt[200];
++		OWWB_Name(WB_KYBER, key, name, sizeof name);
++		OWLO_Satz(WB_KYBER, key, wirkt, sizeof wirkt);
++		OW_Holonetz(va("^5%s:^7 %s", was, satz));
++		OWTR_Gross(name, wirkt[0] ? wirkt : satz, gleich ? "Er sitzt schon in deinem Griff." : "Einsetzen: Werkbank, Kyberkristall.");
++		G_SoundOnEnt(&g_entities[0], CHAN_AUTO, "sound/weapons/force/heal.wav");
++	}
++
++	int OWKY_Moral()
++	{
++		return gi.cvar("ow_moral", "0", CVAR_ARCHIVE)->integer;
++	}
++
++	bool OWKY_Mandalore() // the clan is his and the old teaching stands behind him
++	{
++		return OWS_GetWert("ga_da") > 0 && OWS_GetWert("ga_haat") >= 60;
++	}
++
++	void OWKY_Frame() // the blade that was won before he led a clan
++	{
++		if (OWS_GetWert("ky_dunkel") == 1 && OWKY_Mandalore())
++		{
++			OWS_PutWert("ky_dunkel", 2);
++			if (OWWB_Griff("darksaber_tcw"))
++			{
++				OWWB_GibGriff("darksaber_tcw");
++			}
++			OWKY_Gib("dunkelschwert", "DUNKELSCHWERT", "Du hast es im Kampf gewonnen, und ein Clan steht hinter dir. Jetzt gehoert dir die Klinge. Wer sie will, muss dich besiegen.", false);
++		}
++	}
++}
++
++// meditation: the crystal in his hilt answers. true = this was it for today
++bool OWKY_Meditation()
++{
++	OWWB_Lies();
++	const gentity_t* pl = &g_entities[0];
++	if (!pl->client || !pl->client->ps.weapons[WP_SABER] || !pl->client->ps.saber[0].name)
++	{
++		return false;
++	}
++	const int c = pl->client->ps.saber[0].blade[0].color, moral = OWKY_Moral();
++	const bool rot = c == SABER_RED || c == SABER_UNSTABLE_RED;
++	if (rot && moral >= 20 && !OWWB_Hat(WB_KYBER, "gereinigt"))
++	{
++		if (!OWS_GetWert("ky_ruf_w"))
++		{
++			OWS_PutWert("ky_ruf_w", 1);
++			OW_Holonetz("^5DER ROTE KRISTALL:^7 Unter dem Rot ist noch etwas. Es hat Angst vor dir. Meditiere noch einmal mit dieser Klinge, wenn du es heilen willst.");
++			return true;
++		}
++		OWKY_Gib("gereinigt", "GEREINIGT", "Das Rot laeuft aus dem Kristall wie Tinte aus Wasser. Was bleibt, ist weiss und gehoert niemandem.", true);
++		return true;
++	}
++	if (!rot && c != SABER_BLACK && moral <= -40 && !OWWB_Hat(WB_KYBER, "geblutet"))
++	{
++		if (!OWS_GetWert("ky_ruf_r"))
++		{
++			OWS_PutWert("ky_ruf_r", 1);
++			OW_Holonetz("^1DER KRISTALL WEHRT SICH:^7 Er passt nicht mehr zu dem, was du getan hast. Meditiere noch einmal mit dieser Klinge, wenn du ihn bluten lassen willst.");
++			return true;
++		}
++		OWKY_Gib("geblutet", "GEBLUTET", "Er schreit, bis er nur noch deine Stimme kennt. Dann ist er still. Und rot.", true);
++		return true;
++	}
++	if (!rot && moral >= 40 && !Q_stricmpn(level.mapname, "duel_j", 6) && Q_stristr(level.mapname, "_jt_") && !OWWB_Hat(WB_KYBER, "tempelwache"))
++	{
++		OWKY_Gib("tempelwache", "TEMPELWACHE", "Zwischen den Steinen liegt ein gelber Kristall. Die Wache, die ihn trug, hat ihren Namen fuer dieses Amt abgelegt.", false);
++		return true;
++	}
++	return false;
++}
++
++// OWWB_Tot: somebody fell by his hand. The weapon with a name, the special crystals
++bool OWKY_Tot(const gentity_t* e, const bool bekannt)
++{
++	const char* npc = e->NPC_type;
++	if (!npc || !e->client)
++	{
++		return false;
++	}
++	for (int i = 0; i < owwf_nb; i++)
++	{
++		if (owwf_b[i].npc[0] && OWRT_NpcPasst(owwf_b[i].npc, npc) && !OWWB_Hat(WB_WAFFE, owwf_b[i].key))
++		{
++			OWWF_GibBenannt(owwf_b[i].key, "ERBEUTET");
++			return true;
++		}
++	}
++	const saberInfo_t& s = e->client->ps.saber[0];
++	if (!s.name || !s.name[0] || !e->client->ps.weapons[WP_SABER])
++	{
++		return false;
++	}
++	const int c = s.blade[0].color;
++	if ((c == SABER_BLACK || Q_stristr(s.name, "darksaber")) && !OWS_GetWert("ky_dunkel"))
++	{
++		OWS_PutWert("ky_dunkel", 1);
++		if (!OWKY_Mandalore())
++		{
++			OW_Holonetz("^3DUNKELSCHWERT:^7 Du hast den Traeger besiegt. Fuehren darf es nur, hinter wem ein Clan steht. Es wartet auf dich, bis die Alte Lehre auf Level 1313 dir folgt.");
++		}
++		return true;
++	}
++	if ((Q_stristr(npc, "templeguard") || Q_stristr(npc, "temple_guard") || Q_stristr(npc, "jtguard") || Q_stristr(npc, "grandinq") || Q_stristr(npc, "inquisitor_rebels")) && !OWWB_Hat(WB_KYBER, "tempelwache"))
++	{
++		OWKY_Gib("tempelwache", "TEMPELWACHE", "Im Griff steckt ein zweiter Kristall, gelb und stumpf. Einmal hat er ein Tor bewacht.", false);
++		return true;
++	}
++	if ((bekannt || Q_stristr(npc, "kylo")) && (c == SABER_RED || c == SABER_UNSTABLE_RED) && !OWWB_Hat(WB_KYBER, "gerissen") && (c == SABER_UNSTABLE_RED || Q_stristr(npc, "kylo") || Q_irand(1, 100) <= 30))
++	{
++		OWKY_Gib("gerissen", "GERISSENER KRISTALL", "Er ist beim Sturz gesprungen und brennt trotzdem weiter. Die Klinge flackert. Halte sie nicht zu nah ans Gesicht.", false);
++		return true;
++	}
++	return false;
++}
++
++// ---- what the pieces on the barrel do and how they look ---------------
++// bg: a dampened shot is not heard so far. 0..90
++int OWLO_Leise()
++{
++	const int w = g_entities[0].client ? g_entities[0].client->ps.weapon : 0;
++	return w > WP_SABER && w != WP_MELEE ? Q_min(owlo_jetzt[OWLO_LEISE], 90) : 0;
++}
++
++// g_weapon.cpp CreateMissile: the shot scatters less around the line of his sight
++void OWLO_Zielen(const gentity_t* owner, vec3_t dir)
++{
++	const int p = Q_min(owlo_jetzt[OWLO_GENAU], 90);
++	if (p <= 0 || !owner || owner->s.number || !owner->client || owner->client->ps.weapon <= WP_SABER || !owner->s.weapon || OWWF_Wurf(owner->client->ps.weapon))
++	{
++		return;
++	}
++	vec3_t v, d;
++	AngleVectors(owner->client->ps.viewangles, v, nullptr, nullptr);
++	VectorCopy(dir, d);
++	VectorNormalize(d);
++	if (DotProduct(v, d) < 0.94f)
++	{
++		return;
++	}
++	for (int i = 0; i < 3; i++)
++	{
++		dir[i] = d[i] * (100 - p) * 0.01f + v[i] * p * 0.01f;
++	}
++	VectorNormalize(dir);
++}
++
++// cg_aufsatz.inc: the model for barrel (0) or sight (1) of the weapon in his hand, "" = nothing to see
++const char* OWAU_Modell(const int platz)
++{
++	static char m[2][64];
++	static int naechst = 0;
++	const int w = g_entities[0].client ? g_entities[0].client->ps.weapon : 0;
++	if (w <= WP_SABER || w == WP_MELEE || w >= WP_NUM_WEAPONS || OWWF_Wurf(w) || w == WP_ROCKET_LAUNCHER || w == WP_CONCUSSION || w == WP_STUN_BATON || w == WP_DEMP2 ||
++		w == WP_TUSKEN_STAFF || w == WP_Z6_ROTARY_CANNON || w == WP_WRIST_BLASTER || (platz && w == WP_DISRUPTOR))
++	{
++		return "";
++	}
++	if (cg.time >= naechst || naechst > cg.time + 1000)
++	{
++		naechst = cg.time + 300;
++		for (int i = 0; i < 2; i++)
++		{
++			char k[48];
++			const int art = i ? WB_VISIER : WB_LAUF;
++			m[i][0] = 0;
++			OWWB_Angelegt(art, k, sizeof k);
++			if (owwb_offen && owwb_slot == art && owwb_wahl < owwb_no)
++			{
++				Q_strncpyz(k, owwb_opt[owwb_wahl].key, sizeof k);
++			}
++			for (int s = 0; k[0] && s < owwf_ns; s++)
++			{
++				if (owwf_s[s].art == art && !Q_stricmp(owwf_s[s].key, k))
++				{
++					Com_sprintf(m[i], sizeof m[i], "models/ow/aufsatz/%s.md3", owwf_s[s].modell);
++				}
++			}
++		}
++	}
++	return m[platz ? 1 : 0];
++}
 diff --git a/code/game/g_openworld_wege.inc b/code/game/g_openworld_wege.inc
 new file mode 100644
 index 0000000..ef415c1
@@ -101338,10 +103564,10 @@ index 0000000..4eee145
 +}
 diff --git a/code/game/g_openworld_werkbank.inc b/code/game/g_openworld_werkbank.inc
 new file mode 100644
-index 0000000..bf8beb1
+index 0000000..fc8aa08
 --- /dev/null
 +++ b/code/game/g_openworld_werkbank.inc
-@@ -0,0 +1,3593 @@
+@@ -0,0 +1,3784 @@
 +// ======================================================================
 +// v2.67 KLINGE UND ERBE, part 1: the workbench, the crate and the character window (Joel's model: SWTOR).
 +// Included by g_openworld_dialog.cpp behind the HUD. Data: openworld/werkbank.txt
@@ -101399,10 +103625,18 @@ index 0000000..bf8beb1
 +void OWGA_Geschmiedet(int wer, bool cortosis);
 +void OWTR_Gross(const char* titel, const char* text, const char* neu); // g_openworld_triumph.inc
 +
++void OWE_BildEnde(); // cg_ego.inc
++void OWRT_Zeichnen(gentity_t* pl, const refEntity_t* koerper, bool kopf); // v2.79 g_openworld_ruestteile.inc
++void OWRT_Ende();
++bool OWRT_Fund(int familie, const char* npc, const char* woher);
++bool OWKY_Tot(const gentity_t* e, bool bekannt); // v2.79 g_openworld_waffen.inc
++
 +enum owwb_art_t { WB_GRIFF, WB_KYBER, WB_KLANG, WB_LINSE, WB_WAFFE, WB_GAS, WB_LAUF, WB_VISIER, WB_OBEN, WB_BEINE, WB_GUERTEL, WB_RELIKT,
 +	WB_CWAFFE, WB_CPLATTEN, WB_CMODUL, WB_CANDENKEN, // v2.68: these four belong to the crew
 +	WB_KOSTUEM, WB_CKLEID,
-+	WB_MHELM, WB_MBRUST, WB_MARME, WB_MKLEID, WB_ARTEN }; // v2.74: armour of the clan // v2.70b: the clothes of the crew
++	WB_MHELM, WB_MBRUST, WB_MARME, WB_MKLEID,
++	WB_RKOPF, WB_RSCHULTER, WB_RTORSO, WB_RARME, WB_RBEINE, WB_RUMHANG, // v2.79: armour in parts of the body, for every figure
++	WB_FACH1, WB_FACH2, WB_FACH3, WB_FACH4, WB_FACH5, WB_FACH6, WB_ARTEN }; // v2.79: the weapon rack // v2.74: armour of the clan // v2.70b: the clothes of the crew
 +enum owwb_bonus_t { WBB_SCHADEN, WBB_SCHUSS, WBB_SCHUTZ, WBB_BLOCKEN, WBB_MACHT, WBB_HEILUNG, WBB_BEUTE, WBB_LEBEN, WBB_TEMPO, WBB_ABPRALL, WBB_LOESCHEN, WBB_ANZAHL };
 +
 +extern char SaberParms[];
@@ -101411,18 +103645,20 @@ index 0000000..bf8beb1
 +
 +namespace
 +{
-+	constexpr int OWWB_TEILE = 300, OWWB_GRIFFE = 128, OWWB_OPT = 128, OWWB_ECHOS = 64, OWWB_KACHELN = 4, OWWB_TOENE = 120;
-+	const char* owwb_kurz[WB_ARTEN] = { "g", "y", "k", "l", "w", "s", "r", "v", "t", "u", "e", "x", "c", "p", "m", "n", "o", "q", "mh", "mb", "ma", "mk" };
-+	const char* owwb_wort[WB_ARTEN] = { "griff", "kyber", "klang", "linse", "waffe", "gas", "lauf", "visier", "oben", "beine", "guertel", "relikt", "cwaffe", "platten", "modul", "andenken", "kostuem", "ckleid", "mhelm", "mbrust", "marme", "mkleid" };
-+	const char* owwb_titel[WB_ARTEN] = { "Griff", "Kyberkristall", "Klang", "Linse", "Waffe", "Gaskammer", "Lauf", "Visier", "Oberkoerper", "Beine", "Guertel", "Relikt", "Waffe", "Platten", "Modul", "Andenken", "Kostuem", "Kleidung", "Helm", "Brustplatte", "Armschienen", "Ruestung" };
++	constexpr int OWWB_TEILE = 760, OWWB_GRIFFE = 128, OWWB_OPT = 190, OWWB_ECHOS = 64, OWWB_KACHELN = 4, OWWB_TOENE = 120;
++	const char* owwb_kurz[WB_ARTEN] = { "g", "y", "k", "l", "w", "s", "r", "v", "t", "u", "e", "x", "c", "p", "m", "n", "o", "q", "mh", "mb", "ma", "mk", "1", "2", "3", "4", "5", "6", "f1", "f2", "f3", "f4", "f5", "f6" };
++	const char* owwb_wort[WB_ARTEN] = { "griff", "kyber", "klang", "linse", "waffe", "gas", "lauf", "visier", "oben", "beine", "guertel", "relikt", "cwaffe", "platten", "modul", "andenken", "kostuem", "ckleid", "mhelm", "mbrust", "marme", "mkleid", "rkopf", "rschulter", "rtorso", "rarme", "rbeine", "rumhang", "fach1", "fach2", "fach3", "fach4", "fach5", "fach6" };
++	const char* owwb_titel[WB_ARTEN] = { "Griff", "Kyberkristall", "Klang", "Linse", "Waffe", "Gaskammer", "Lauf", "Visier", "Oberkoerper", "Beine", "Guertel", "Relikt", "Waffe", "Platten", "Modul", "Andenken", "Kostuem", "Kleidung", "Helm", "Brustplatte", "Armschienen", "Ruestung", "Kopf", "Schultern", "Brust", "Arme", "Beine", "Ruecken", "Fach 1", "Fach 2", "Fach 3", "Fach 4", "Fach 5", "Fach 6" };
 +	const char* owwb_kiste[WB_ARTEN] = { "GRIFFE IN DEINER KISTE", "KRISTALLE IN DEINER KISTE", "ALLE SCHWERTKLAENGE", "LINSEN IN DEINER KISTE",
 +		"WAFFEN BEI DIR", "GASPATRONEN IN DEINER KISTE", "LAEUFE IN DEINER KISTE", "VISIERE IN DEINER KISTE",
 +		"GEFUNDENE KLEIDUNG", "GEFUNDENE KLEIDUNG", "GUERTEL IN DEINER KISTE", "RELIKTE IN DEINER KISTE",
-+		"WAFFEN FUER DIE CREW", "PLATTEN FUER DIE CREW", "MODULE FUER DIE CREW", "ANDENKEN FUER DIE CREW", "KOSTUEME UND UNIFORMEN", "KLEIDUNG UND RUESTUNGEN", "HELME AUS DER SCHMIEDE", "PLATTEN AUS DER SCHMIEDE", "SCHIENEN AUS DER SCHMIEDE", "RUESTUNGEN DES CLANS" };
-+	const char* owwb_art_wirkt[WB_ARTEN] = { "sichtbar", "Klingenfarbe", "hoerbar", "nur Wert", "", "Schussfarbe", "nur Wert", "nur Wert", "sichtbar", "sichtbar", "nur Wert", "nur Wert", "sichtbar", "nur Wert", "nur Wert", "nur Wert", "Aussehen, Tarnung", "sichtbar", "wirkt im Kampf", "wirkt im Kampf", "wirkt im Kampf", "sichtbar" };
-+	const char* owwb_bild[WB_ARTEN] = { "", "wb_kristall", "wb_klang", "wb_linse", "", "wb_gas", "wb_lauf", "wb_visier", "", "", "wb_guertel", "wb_relikt", "", "wb_platten", "wb_modul", "wb_andenken", "", "", "wb_platten", "wb_platten", "wb_platten", "" };
++		"WAFFEN FUER DIE CREW", "PLATTEN FUER DIE CREW", "MODULE FUER DIE CREW", "ANDENKEN FUER DIE CREW", "KOSTUEME UND UNIFORMEN", "KLEIDUNG UND RUESTUNGEN", "HELME AUS DER SCHMIEDE", "PLATTEN AUS DER SCHMIEDE", "SCHIENEN AUS DER SCHMIEDE", "RUESTUNGEN DES CLANS",
++		"HELME UND MASKEN", "SCHULTERN", "BRUSTPLATTEN UND ROBEN", "ARME UND HANDSCHUHE", "BEINE UND STIEFEL", "UMHAENGE UND JETPACKS",
++		"WAS DU TRAEGST", "WAS DU TRAEGST", "WAS DU TRAEGST", "WAS DU TRAEGST", "WAS DU TRAEGST", "WAS DU TRAEGST" };
++	const char* owwb_art_wirkt[WB_ARTEN] = { "sichtbar", "Klingenfarbe", "hoerbar", "nur Wert", "", "Schussfarbe", "nur Wert", "nur Wert", "sichtbar", "sichtbar", "nur Wert", "nur Wert", "sichtbar", "nur Wert", "nur Wert", "nur Wert", "Aussehen, Tarnung", "sichtbar", "wirkt im Kampf", "wirkt im Kampf", "wirkt im Kampf", "sichtbar", "sichtbar", "sichtbar", "sichtbar", "sichtbar", "sichtbar", "sichtbar", "", "", "", "", "", "" };
++	const char* owwb_bild[WB_ARTEN] = { "", "wb_kristall", "wb_klang", "wb_linse", "", "wb_gas", "wb_lauf", "wb_visier", "", "", "wb_guertel", "wb_relikt", "", "wb_platten", "wb_modul", "wb_andenken", "", "", "wb_platten", "wb_platten", "wb_platten", "", "", "", "", "", "", "", "", "", "", "", "", "" };
 +	const char* owwb_bonus_wort[WBB_ANZAHL] = { "schaden", "schuss", "schutz", "blocken", "macht", "heilung", "beute", "leben", "tempo", "abprall", "loeschen" };
-+	const char* owwb_bonus_text[WBB_ANZAHL] = { "Schwert +%d %%", "Blaster +%d %%", "Schutz +%d %%", "Blocken +%d %%", "Macht erholt sich +%d %%", "Heilt ausser Kampf (%d)", "Fundglueck +%d %%", "Leben +%d %%", "Tempo +%d %%", "Laesst %d %% abprallen", "Loescht Klingen, %d %%" };
++	const char* owwb_bonus_text[WBB_ANZAHL] = { "Schwert %+d %%", "Blaster %+d %%", "Schutz %+d %%", "Blocken %+d %%", "Macht erholt sich %+d %%", "Heilt ausser Kampf (%d)", "Fundglueck %+d %%", "Leben %+d %%", "Tempo %+d %%", "Laesst %d %% abprallen", "Loescht Klingen, %d %%" };
 +
 +	struct owwb_teil_t
 +	{
@@ -101430,6 +103666,7 @@ index 0000000..bf8beb1
 +		char key[32], name[48], text[180];
 +		signed char b[WBB_ANZAHL];
 +		short preis[3]; // v2.74 beskar, cortosis, credits
++		int waffe;      // v2.79 a weapon with a name: the kind it is (WP_)
 +	};
 +	struct owwb_griff_t // what the .sab file says, read once per hilt
 +	{
@@ -101504,14 +103741,51 @@ index 0000000..bf8beb1
 +		return art >= WB_CWAFFE && art <= WB_CANDENKEN;
 +	}
 +
++	// v2.79 g_openworld_ruestteile.inc, g_openworld_waffen.inc
++	void OWRT_Lies();
++	bool OWRT_Art(int art);
++	bool OWRT_TeilDa(int art, const char* key);
++	void OWRT_Seite5(const char* key);
++	void OWRT_Symbol(int art, const char* key, float x, float y, float w, float h);
++	bool OWRT_HakenKlick();
++	bool OWWB_IstFach(const int art)
++	{
++		return art >= WB_FACH1 && art <= WB_FACH6;
++	}
++	void OWWF_Jetzt(int art, char* out, int size);
++	void OWWF_Name(const char* key, char* out, int size);
++	void OWWF_Liste(int art);
++	void OWWF_Einsetzen(int art, const char* key);
++	void OWWF_Symbol(const char* key, int platz, float x, float y, float w, float h);
++	void OWWF_Seite6(const char* key);
++	const char* OWWF_Text(const char* key);
++	int OWWF_Wp(const char* key); // "7" or the key of a weapon with a name
++	const char* OWWF_Benannt(int wp); // the named one he carries as this kind, ""
++	void OWWF_ZeileBenannt(char** t, int n);
++	void OWWF_ZeileSicht(const char* z);
++	bool OWWF_Voll(); // something lies in the place he looks at
++	const char* OWWF_Besitzer(const char* key);
++	void OWKY_Frame();
++	int OWKY_FarbeNr(const char* key); // a special crystal: its colour, -1
++	int OWKY_Farbe(const char* key);   // the same as SABER_
++	void OWKY_Satz(const char* key, char* out, int size);
++
 +	int OWWB_Slots(const int seite) // v2.69: the character has five
 +	{
++		if (seite >= 5)
++		{
++			return 6;
++		}
 +		return seite == 2 || seite == 3 ? 5 : 4; // v2.70b: the crew too
 +	}
 +
 +	extern int owwb_mando;
 +	int OWWB_SlotArt(const int seite, const int i)
 +	{
++		if (seite >= 5)
++		{
++			return (seite == 5 ? WB_RKOPF : WB_FACH1) + i;
++		}
 +		if (seite == 4) // v2.74: his own suit is the costume, so it is one and the same thing on both pages
 +		{
 +			return i ? WB_MHELM + i - 1 : owwb_mando ? WB_MKLEID : WB_KOSTUEM;
@@ -101521,6 +103795,10 @@ index 0000000..bf8beb1
 +
 +	int OWWB_SlotNr()
 +	{
++		if (owwb_slot >= WB_RKOPF)
++		{
++			return owwb_slot - (owwb_slot >= WB_FACH1 ? WB_FACH1 : WB_RKOPF);
++		}
 +		if (owwb_slot >= WB_MHELM || owwb_seite == 4)
 +		{
 +			return owwb_slot >= WB_MHELM && owwb_slot <= WB_MARME ? owwb_slot - WB_MHELM + 1 : 0;
@@ -101628,6 +103906,17 @@ index 0000000..bf8beb1
 +			OWWB_FigurZeile(ganz);
 +			return;
 +		}
++		if (!Q_stricmp(a, "benannt") && n >= 4) // v2.79: benannt KEY WP_BLASTER | Name | schuss 6 | Satz
++		{
++			t[0] += ab;
++			OWWF_ZeileBenannt(t, n);
++			return;
++		}
++		if (!Q_stricmp(a, "sicht")) // v2.79: sicht lauf KEY modell
++		{
++			OWWF_ZeileSicht(t[0] + ab);
++			return;
++		}
 +		sscanf(t[0], "%15s %15s %31s", a, b, c);
 +		const int art = OWWB_Art(b);
 +		if (Q_stricmp(a, "teil") || art < 0 || n < 4 || owwb_nt >= OWWB_TEILE)
@@ -101697,6 +103986,7 @@ index 0000000..bf8beb1
 +			}
 +		}
 +		gi.FS_FreeFile(buf);
++		OWRT_Lies(); // v2.79
 +	}
 +
 +	// everything about a hilt; nullptr = the game does not know it
@@ -102033,6 +104323,10 @@ index 0000000..bf8beb1
 +
 +	int OWWB_FarbeNr(const char* wort)
 +	{
++		if (const int f = OWKY_FarbeNr(wort); f >= 0)
++		{
++			return f; // v2.79 a special crystal
++		}
 +		for (int i = 0; i < 7; i++)
 +		{
 +			if (!Q_stricmp(wort, owwb_farbe_wort[i]))
@@ -102087,11 +104381,15 @@ index 0000000..bf8beb1
 +		case WB_KYBER:
 +		{
 +			const int f = ps.weapons[WP_SABER] ? OWWB_FarbeVon(ps.saber[0].blade[0].color) : -1;
-+			Q_strncpyz(out, f >= 0 ? owwb_farbe_wort[f] : "", size);
++			OWWB_Angelegt(WB_KYBER, out, size); // v2.79: a special one, as long as the blade has its colour
++			if (!out[0] || f < 0 || OWKY_FarbeNr(out) < 0 || OWKY_Farbe(out) != ps.saber[0].blade[0].color)
++			{
++				Q_strncpyz(out, f >= 0 ? owwb_farbe_wort[f] : "", size);
++			}
 +			break;
 +		}
 +		case WB_WAFFE:
-+			Q_strncpyz(out, ps.weapon > WP_SABER && ps.weapon != WP_MELEE && ps.weapon < WP_NUM_WEAPONS ? va("%d", ps.weapon) : "", size);
++			Q_strncpyz(out, ps.weapon > WP_SABER && ps.weapon != WP_MELEE && ps.weapon < WP_NUM_WEAPONS ? OWWF_Benannt(ps.weapon)[0] ? OWWF_Benannt(ps.weapon) : va("%d", ps.weapon) : "", size);
 +			break;
 +		case WB_OBEN:
 +		case WB_BEINE:
@@ -102114,6 +104412,14 @@ index 0000000..bf8beb1
 +			break;
 +		case WB_CKLEID:
 +			Q_strncpyz(out, OWWB_Outfit(owwb_wer) ? OWWB_Outfit(owwb_wer)->key : "", size);
++			break;
++		case WB_FACH1:
++		case WB_FACH2:
++		case WB_FACH3:
++		case WB_FACH4:
++		case WB_FACH5:
++		case WB_FACH6:
++			OWWF_Jetzt(art, out, size);
 +			break;
 +		default:
 +			OWWB_Angelegt(art, out, size);
@@ -102142,6 +104448,11 @@ index 0000000..bf8beb1
 +		art = OWWB_Quelle(art, owwb_wer);
 +		const int t = OWWB_Teil(art, key);
 +		out[0] = 0;
++		if (OWWB_IstFach(art))
++		{
++			OWWF_Name(key, out, size);
++			return;
++		}
 +		if (art == WB_CKLEID || art == WB_MKLEID)
 +		{
 +			const owwb_outfit_t* k = !key[0] ? nullptr : art == WB_MKLEID ? OWWB_Suit(owwb_mando, key) : OWWB_OutfitVon(owwb_wer, key);
@@ -102256,6 +104567,14 @@ index 0000000..bf8beb1
 +			{
 +				continue; // only what people wear in these years, and only bodies that are installed
 +			}
++			if (OWRT_Art(art) && !OWRT_TeilDa(art, owwb_teil[i].key))
++			{
++				continue; // the model is not installed or has nothing for this part of the body
++			}
++			if ((art == WB_KYBER && OWKY_FarbeNr(owwb_teil[i].key) >= 0) || (art == WB_WAFFE && OWWF_Besitzer(owwb_teil[i].key)[0]))
++			{
++				continue; // v2.79: behind these there is a deed or somebody who carries it
++			}
 +			if (owwb_teil[i].art == art && !OWWB_Hat(art, owwb_teil[i].key) && !Q_irand(0, n++))
 +			{
 +				Q_strncpyz(k, owwb_teil[i].key, sizeof k);
@@ -102348,7 +104667,13 @@ index 0000000..bf8beb1
 +		owwb_no = 0;
 +		char j[48];
 +		OWWB_Jetzt(art, j, sizeof j);
-+		if (art == WB_KLANG || art == WB_GAS || (art >= WB_CWAFFE && art < WB_MHELM))
++		if (OWWB_IstFach(art)) // v2.79 the weapon rack
++		{
++			OWWF_Liste(art);
++			owwb_wahl = owwb_erste = 0;
++			return;
++		}
++		if (art == WB_KLANG || art == WB_GAS || OWRT_Art(art) || (art >= WB_CWAFFE && art < WB_MHELM))
 +		{
 +			OWWB_Dazu("", false); // as it left the factory
 +		}
@@ -102407,6 +104732,14 @@ index 0000000..bf8beb1
 +					OWWB_Dazu(va("%d", w), false);
 +				}
 +			}
++			for (int i = 0; i < owwb_nt; i++) // v2.79: weapons with a name
++			{
++				const int da = owwb_teil[i].art == WB_WAFFE ? OWS_GetWert(OWWB_WertName(WB_WAFFE, owwb_teil[i].key)) : 0;
++				if (da == 1 || da == 2) // 9 = it lies in the rack
++				{
++					OWWB_Dazu(owwb_teil[i].key, false);
++				}
++			}
 +		}
 +		else
 +		{
@@ -102442,6 +104775,10 @@ index 0000000..bf8beb1
 +				if (art == WB_KOSTUEM && (!OWWB_KostuemPasst(name + 5) || (owwb_seite == 4 && Q_stricmpn(name + 5, "mando", 5) && Q_stricmp(name + 5, "deathwatch"))))
 +				{
 +					continue;
++				}
++				if (OWRT_Art(art) && !OWRT_TeilDa(art, name + 5))
++				{
++					continue; // v2.79: the model is not installed any more
 +				}
 +				if (art == WB_GRIFF && !OWWB_Griff(name + 5))
 +				{
@@ -102525,6 +104862,10 @@ index 0000000..bf8beb1
 +			return OWWB_RuestPreis(o.teil);
 +		}
 +		const owwb_outfit_t* k = owwb_slot == WB_MKLEID ? OWWB_Suit(owwb_mando, o.key) : owwb_slot == WB_CKLEID && o.key[0] ? OWWB_OutfitVon(owwb_wer, o.key) : nullptr;
++		if (OWWB_IstFach(owwb_slot))
++		{
++			return OWWF_Text(o.key);
++		}
 +		return k ? k->text : o.teil >= 0 ? owwb_teil[o.teil].text : owwb_slot == WB_CKLEID ? "Was er immer traegt." : "";
 +	}
 +
@@ -102569,7 +104910,7 @@ index 0000000..bf8beb1
 +
 +	bool OWWB_DarfAendern() // hilt, crystal, lens, blaster parts need a bench; clothes, belt and relic do not
 +	{
-+		return owwb_bank || owwb_seite == 2 || owwb_seite == 4 || owwb_slot == WB_CKLEID || owwb_slot == WB_WAFFE || (owwb_seite == 3 && !Q_stricmp(level.mapname, "yt2000e"));
++		return owwb_bank || owwb_seite == 2 || owwb_seite == 5 || owwb_seite == 4 || owwb_slot == WB_CKLEID || owwb_slot == WB_WAFFE || (owwb_seite == 3 && !Q_stricmp(level.mapname, "yt2000e"));
 +	}
 +
 +	bool OWWB_AufWarten(const char* key) // is this the one in use?
@@ -102591,6 +104932,12 @@ index 0000000..bf8beb1
 +		if (!OWWB_DarfAendern())
 +		{
 +			OWWB_Melde("Dafuer brauchst du eine Werkbank: auf deinem Schiff, im Versteck oder beim Mechaniker.");
++			return;
++		}
++		if (OWWB_IstFach(art)) // v2.79
++		{
++			OWWF_Einsetzen(art, o.key);
++			OWWB_Liste();
 +			return;
 +		}
 +		if (OWWB_IstRuest(art) || art == WB_MKLEID) // v2.74
@@ -102714,19 +105061,34 @@ index 0000000..bf8beb1
 +				OWWB_Gib(WB_KYBER, alt);
 +			}
 +			OWWB_Gib(WB_KYBER, o.key);
++			OWWB_Anlegen(WB_KYBER, OWKY_FarbeNr(o.key) >= 0 ? o.key : ""); // v2.79
 +			const int f = OWWB_FarbeNr(o.key);
 +			for (int s = 0; f >= 0 && s < (ps.dualSabers ? 2 : 1); s++)
 +			{
 +				for (auto& b : ps.saber[s].blade)
 +				{
-+					b.color = TranslateSaberColor(owwb_farbe_eng[f]);
++					b.color = OWKY_FarbeNr(o.key) >= 0 ? static_cast<saber_colors_t>(OWKY_Farbe(o.key)) : TranslateSaberColor(owwb_farbe_eng[f]);
 +				}
 +			}
 +			break;
 +		}
 +		case WB_WAFFE:
-+			G_SetWeapon(pl, atoi(o.key));
++		{
++			const int wp = OWWF_Wp(o.key);
++			if (o.teil >= 0) // v2.79 a weapon with a name
++			{
++				ps.weapons[wp] = 1;
++				const int a = weaponData[wp].ammoIndex;
++				if (a > AMMO_NONE && a < AMMO_MAX && ps.ammo[a] < ammoData[a].max / 3)
++				{
++					ps.ammo[a] = ammoData[a].max / 3;
++				}
++				CG_RegisterWeapon(wp);
++			}
++			OWWB_Anlegen(WB_WAFFE, o.teil >= 0 ? o.key : "");
++			G_SetWeapon(pl, wp);
 +			break;
++		}
 +		case WB_OBEN:
 +		case WB_BEINE:
 +		{
@@ -102760,6 +105122,10 @@ index 0000000..bf8beb1
 +		{
 +			return owwb_wahl < owwb_no && !owwb_opt[owwb_wahl].plan && owwb_opt[owwb_wahl].teil >= 0 && owwb_teil[owwb_opt[owwb_wahl].teil].preis[2] &&
 +				!Q_stricmp(level.mapname, "ow_hideout") && !OWWB_AufWarten(owwb_opt[owwb_wahl].key);
++		}
++		if (OWWB_IstFach(owwb_slot) || (owwb_slot == WB_KYBER && owwb_wahl < owwb_no && OWKY_FarbeNr(owwb_opt[owwb_wahl].key) >= 0))
++		{
++			return false; // v2.79: there is only one of it
 +		}
 +		return owwb_slot != WB_MKLEID && owwb_wahl < owwb_no && !owwb_opt[owwb_wahl].plan && owwb_opt[owwb_wahl].key[0] && owwb_bank && owwb_slot != WB_WAFFE &&
 +			owwb_slot != WB_KLANG && owwb_slot != WB_CKLEID && !(owwb_slot == WB_CWAFFE && OWBG_FuehrtSaebel(owwb_wer)) && !OWWB_AufWarten(owwb_opt[owwb_wahl].key);
@@ -103023,6 +105389,11 @@ index 0000000..bf8beb1
 +		OWWB_Refdef(rd, x, y, w, h, (a_oben - a_unten) * 1.12f * sc, (a_unten + a_oben) * 0.5f * sc);
 +		cgi_R_ClearScene();
 +		cgi_R_AddRefEntityToScene(&r);
++		if (pl == &g_entities[0]) // v2.79 armour in parts
++		{
++			OWE_BildEnde();
++			OWRT_Zeichnen(pl, &r, true);
++		}
 +		OWWB_Licht(true);
 +		cgi_R_RenderScene(&rd);
 +	}
@@ -103190,6 +105561,11 @@ index 0000000..bf8beb1
 +	void OWWB_Symbol(int art, const char* key, const int platz, const float x, const float y, const float w, const float h)
 +	{
 +		art = OWWB_Quelle(art, owwb_wer);
++		if (OWWB_IstFach(art) && key[0])
++		{
++			OWWF_Symbol(key, platz, x, y, w, h);
++			return;
++		}
 +		if (!key[0] && art != WB_KLANG && art != WB_GAS)
 +		{
 +			OWHUD_Text(x + w * 0.5f - 3, y + h * 0.5f - 6, "-", owwb_stumm, 0.7f);
@@ -103204,7 +105580,7 @@ index 0000000..bf8beb1
 +		const float bx = x + (w - bw) * 0.5f, by = y + (h - bh) * 0.5f;
 +		if (art == WB_WAFFE || art == WB_CWAFFE)
 +		{
-+			const int wp = art == WB_WAFFE ? atoi(key) : GetIDForString(WPTable, key);
++			const int wp = art == WB_WAFFE ? OWWF_Wp(key) : GetIDForString(WPTable, key);
 +			if (wp <= 0 || wp >= WP_NUM_WEAPONS)
 +			{
 +				return;
@@ -103237,6 +105613,11 @@ index 0000000..bf8beb1
 +			OWHUD_Bild(va("gfx/ow/%s", bild[art - WB_MHELM]), bx, by, bw, bh, f);
 +			return;
 +		}
++		if (OWRT_Art(art))
++		{
++			OWRT_Symbol(art, key, bx, by, bw, bh);
++			return;
++		}
 +		if (art == WB_CKLEID || art == WB_MKLEID)
 +		{
 +			owwb_outfit_t* k = art == WB_MKLEID ? OWWB_Suit(owwb_mando, key) : OWWB_OutfitVon(owwb_wer, key);
@@ -103266,21 +105647,22 @@ index 0000000..bf8beb1
 +
 +	constexpr float WB_SX = 358, WB_SY = 78, WB_SW = 248, WB_SH = 60, WB_SD = 67; // slots on the right
 +	constexpr float WB_KX = 34, WB_KY = 374, WB_KW = 82, WB_KH = 58, WB_KD = 88;  // tiles at the bottom
-+	constexpr float WB_TX = 344, WB_TD = 51.5f, WB_TW = 49.5f;                   // tabs
++	constexpr float WB_TX = 226, WB_TD = 53.5f, WB_TW = 51.5f;                   // tabs
 +	float OWWB_SlotHoch()
 +	{
-+		return owwb_seite >= 2 ? 50.0f : WB_SH;
++		return owwb_seite >= 5 ? 41.5f : owwb_seite >= 2 ? 50.0f : WB_SH;
 +	}
 +
 +	float OWWB_SlotY(const int i)
 +	{
-+		return WB_SY + i * (owwb_seite >= 2 ? 53.5f : WB_SD);
++		return WB_SY + i * (owwb_seite >= 5 ? 44.5f : owwb_seite >= 2 ? 53.5f : WB_SD);
 +	}
 +
-+	const char* owwb_seiten[] = { "Lichtschwert", "Blaster", "Charakter", "Crew", "Mando" };
++	const char* owwb_seiten[] = { "Lichtschwert", "Blaster", "Charakter", "Crew", "Mando", "Ruestung", "Waffenfach" };
++	const int owwb_reiter[7] = { 0, 1, 5, 6, 2, 3, 4 }; // v2.79: the order of the tabs. The clan stays the last one, it is not always there
 +	int OWWB_Seiten() // the last page is there as soon as there is a clan
 +	{
-+		return OWGA_Da(0) ? 5 : 4;
++		return OWGA_Da(0) ? 7 : 6;
 +	}
 +
 +
@@ -103335,6 +105717,10 @@ index 0000000..bf8beb1
 +		else if (OWWB_HakenIla(x, y) && OWWB_Drauf(x, y - 2, 120, 14))
 +		{
 +			w = "korr_ila_aus";
++		}
++		if (!w && owwb_seite == 5)
++		{
++			return OWRT_HakenKlick();
 +		}
 +		if (w)
 +		{
@@ -103592,8 +105978,9 @@ index 0000000..bf8beb1
 +	for (int i = 0; i < OWWB_Seiten(); i++)
 +	{
 +		const float x = WB_TX + i * WB_TD;
-+		const bool an = i == owwb_seite;
-+		const char* titel = i ? owwb_seiten[i] : "Schwert";
++		const int tab = owwb_reiter[i];
++		const bool an = tab == owwb_seite;
++		const char* titel = tab ? tab == 6 ? "Waffen" : owwb_seiten[tab] : "Schwert";
 +		const float b = cgi_R_Font_StrLenPixels(titel, cgs.media.qhFontMedium, 0.46f);
 +		OWWB_Rahmen(x, 28, WB_TW, 22, an ? owwb_feld : owwb_bg, an ? owhud_gold : OWWB_Drauf(x, 28, WB_TW, 22) ? owhud_weiss : owwb_stumm);
 +		OWWB_Passend(b < WB_TW - 4 ? x + (WB_TW - b) * 0.5f : x + 2, 33, titel, an ? owhud_gold : owhud_grau, 0.46f, WB_TW - 4);
@@ -103647,7 +106034,7 @@ index 0000000..bf8beb1
 +		else
 +		{
 +			OWWB_Jetzt(WB_WAFFE, k, sizeof k);
-+			const int wp = atoi(owwb_slot == WB_WAFFE && o ? o->key : k);
++			const int wp = OWWF_Wp(owwb_slot == WB_WAFFE && o ? o->key : k);
 +			if (wp > 0 && wp < WP_NUM_WEAPONS)
 +			{
 +				OWWB_MaleWaffe(wp, x + 1, y + 60, w - 2, 130);
@@ -103680,6 +106067,14 @@ index 0000000..bf8beb1
 +	else if (owwb_seite == 4)
 +	{
 +		OWWB_MaleClan();
++	}
++	else if (owwb_seite == 5)
++	{
++		OWRT_Seite5(o ? o->key : "");
++	}
++	else if (owwb_seite == 6)
++	{
++		OWWF_Seite6(o ? o->key : "");
 +	}
 +	else
 +	{
@@ -103719,7 +106114,7 @@ index 0000000..bf8beb1
 +	}
 +	// ---- the slots ----
 +	const bool held = OWWB_EigenerHeld();
-+	const float sh = OWWB_SlotHoch(), sm = slots > 4 ? 19.0f : 22.0f, su = slots > 4 ? 33.0f : 38.0f;
++	const float sh = OWWB_SlotHoch(), sm = slots > 5 ? 16.0f : slots > 4 ? 19.0f : 22.0f, su = slots > 5 ? 28.0f : slots > 4 ? 33.0f : 38.0f;
 +	for (int i = 0; i < slots; i++)
 +	{
 +		const int art = OWWB_SlotArt(owwb_seite, i);
@@ -103802,7 +106197,7 @@ index 0000000..bf8beb1
 +		OWWB_Knopf(392, 374, 100, "Anhoeren", false, true);
 +	}
 +	OWWB_Knopf(392, 408, 100, owwb_seite == 4 ? "Einschmelzen" : "Zerlegen", false, OWWB_Zerlegbar());
-+	OWWB_Knopf(500, 408, 106, o && o->plan ? owwb_seite == 4 ? "Schmieden" : "Bauen" : "Einsetzen", true, o && OWWB_DarfAendern() && !OWWB_AufWarten(o->key));
++	OWWB_Knopf(500, 408, 106, o && o->plan ? owwb_seite == 4 ? "Schmieden" : "Bauen" : owwb_seite == 5 ? o && !o->key[0] ? "Ablegen" : "Anlegen" : owwb_seite == 6 ? OWWF_Voll() ? "Herausnehmen" : "Hineinlegen" : "Einsetzen", true, o && OWWB_DarfAendern() && !OWWB_AufWarten(o->key));
 +	if (level.time < owwb_meldung_bis)
 +	{
 +		OWWB_Passend(34, 441, owwb_meldung, owhud_gold, 0.55f, 572);
@@ -103937,7 +106332,7 @@ index 0000000..bf8beb1
 +	{
 +		if (OWWB_Drauf(WB_TX + i * WB_TD, 28, WB_TW, 22))
 +		{
-+			OWWB_Seite(i);
++			OWWB_Seite(owwb_reiter[i]);
 +			return true;
 +		}
 +	}
@@ -104076,6 +106471,8 @@ index 0000000..bf8beb1
 +}
 +
 +#include "g_openworld_lohn.inc" // v2.77 rewards one can feel
++#include "g_openworld_ruestteile.inc" // v2.79 armour in parts of the body
++#include "g_openworld_waffen.inc" // v2.79 weapon rack, weapons with a name, special crystals, parts on the barrel
 +
 +// G_Damage
 +int OWWB_Schaden(const gentity_t* targ, const gentity_t* attacker, const int damage, const int mod)
@@ -104214,7 +106611,7 @@ index 0000000..bf8beb1
 +		const bool eigen = OWWB_EigenerHeld();
 +		const int wer = static_cast<int>(OWWB_Hash(eigen ? va("%s/%s", g_char_model->string, g_char_skin_head->string) : pl->NPC_type ? pl->NPC_type : "player") & 0xfffff) | 1;
 +		const int vorher = OWS_GetWert("wm_jetzt");
-+		static const int arten[] = { WB_OBEN, WB_BEINE, WB_GUERTEL, WB_RELIKT, WB_KOSTUEM };
++		static const int arten[] = { WB_OBEN, WB_BEINE, WB_GUERTEL, WB_RELIKT, WB_KOSTUEM, WB_RKOPF, WB_RSCHULTER, WB_RTORSO, WB_RARME, WB_RBEINE, WB_RUMHANG };
 +		if (vorher != wer)
 +		{
 +			OWS_PutWert("wm_jetzt", wer);
@@ -104265,6 +106662,7 @@ index 0000000..bf8beb1
 +void OWWB_MapInit()
 +{
 +	OWWB_Zu();
++	OWRT_Ende(); // v2.79
 +	memset(owwb_entschieden, 0, sizeof owwb_entschieden);
 +	owwb_ng = 0; // sound numbers belong to the map
 +	owwb_naechst = owwb_takt = owwb_kampf = 0;
@@ -104310,13 +106708,16 @@ index 0000000..bf8beb1
 +				sum[i] += b[i];
 +			}
 +		}
++		OWRT_Dazu(sum, eigen); // v2.79 armour in parts and what a set gives
 +		memcpy(owlo_jetzt, eigen, sizeof owlo_jetzt);
 +		for (int i = 0; i < WBB_ANZAHL; i++)
 +		{
 +			sum[i] += OWWB_RuestSumme(0, i); // v2.74
-+			const int hoch = i >= WBB_ABPRALL ? 70 : 25;
-+			owwb_bonus[i] = sum[i] > hoch ? hoch : sum[i];
++			const int hoch = i >= WBB_ABPRALL ? 70 : i == WBB_SCHUTZ ? 40 : 25;
++			owwb_bonus[i] = sum[i] > hoch ? hoch : sum[i] < -25 ? -25 : sum[i];
 +		}
++		OWRT_Geraete(pl); // v2.79 hook
++		OWKY_Frame();
 +		OWWB_Angelegt(WB_KLANG, owwb_klang, sizeof owwb_klang);
 +		OWWB_Angelegt(WB_GAS, owwb_gas, sizeof owwb_gas);
 +	}
@@ -104522,6 +106923,20 @@ index 0000000..bf8beb1
 +			return true;
 +		}
 +	}
++	if (frei && Q_irand(1, 100) <= 22 && OWRT_Fund(-1, "", woher)) // v2.79: a part of an armour
++	{
++		return true;
++	}
++	if (frei && Q_irand(1, 100) <= (schwert ? 3 : 10)) // v2.79: a weapon with a name nobody carries any more
++	{
++		char w[48];
++		Q_strncpyz(w, OWWB_Zufall(WB_WAFFE), sizeof w);
++		if (w[0])
++		{
++			OWWF_GibBenannt(w, woher);
++			return true;
++		}
++	}
 +	for (int i = 0; i < (frei ? 5 : 1); i++)
 +	{
 +		const int a = frei ? schwert && Q_irand(0, 2) ? s[Q_irand(0, 8)] : b[Q_irand(0, 6)] : art;
@@ -104586,6 +107001,8 @@ index 0000000..bf8beb1
 +	}
 +	OWLO_Sieg(n);
 +	const int glueck = owwb_bonus[WBB_BEUTE];
++	OWRT_Beute(e->NPC_type, bekannt, glueck); // v2.79
++	OWKY_Tot(e, bekannt);
 +	const bool saebel = e->client->ps.saber[0].name && (e->client->ps.weapon == WP_SABER || e->client->ps.saber[0].blade[0].active);
 +	if (saebel && !owwb_entschieden[n] && (bekannt || Q_irand(1, 100) <= 30 + glueck) && OWWB_NimmSchwert(e, bekannt))
 +	{
@@ -104758,8 +107175,8 @@ index 0000000..bf8beb1
 +	{
 +		OWWB_Zu();
 +		owwb_seit = -1; // opens when the talk is closed
-+		owwb_seite = !Q_stricmp(w2, "ruestung") ? 4 : !Q_stricmp(w2, "crew") ? 3 : !Q_stricmp(w2, "charakter") ? 2 : !Q_stricmp(w2, "blaster") ? 1 : !Q_stricmp(w2, "schwert") ? 0 : -1;
-+		owwb_bank = Q_stricmp(w2, "charakter") != 0;
++		owwb_seite = !Q_stricmp(w2, "ruestung") ? 4 : !Q_stricmp(w2, "teile") ? 5 : !Q_stricmp(w2, "fach") ? 6 : !Q_stricmp(w2, "crew") ? 3 : !Q_stricmp(w2, "charakter") ? 2 : !Q_stricmp(w2, "blaster") ? 1 : !Q_stricmp(w2, "schwert") ? 0 : -1;
++		owwb_bank = Q_stricmp(w2, "charakter") != 0 && Q_stricmp(w2, "teile") != 0;
 +	}
 +}
 +
@@ -104782,7 +107199,7 @@ index 0000000..bf8beb1
 +	const char* a = gi.argc() > 1 ? gi.argv(1) : "auf";
 +	if (!Q_stricmp(a, "seite") && owwb_offen)
 +	{
-+		OWWB_Seite(atoi(gi.argv(2)) % OWWB_Seiten());
++		OWWB_Seite(atoi(gi.argv(2)) % 7);
 +	}
 +	else if (!Q_stricmp(a, "slot") && owwb_offen)
 +	{
@@ -106147,21 +108564,23 @@ index 85788a4..6a85b2b 100644
  			G_Damage(pilot, nullptr, nullptr, nullptr, pilot->s.origin, 10000, 0, MOD_SUICIDE);
  		}
 diff --git a/code/game/g_weapon.cpp b/code/game/g_weapon.cpp
-index 814bdfe..9587b76 100644
+index 814bdfe..90ce92e 100644
 --- a/code/game/g_weapon.cpp
 +++ b/code/game/g_weapon.cpp
-@@ -148,6 +148,10 @@ gentity_t* CreateMissile(vec3_t org, vec3_t dir, const float vel, const int life
+@@ -148,6 +148,12 @@ gentity_t* CreateMissile(vec3_t org, vec3_t dir, const float vel, const int life
  	const qboolean alt_fire)
  	//-----------------------------------------------------------------------------
  {
 +	{
 +		extern void OWE_Schuss(const gentity_t* owner, vec3_t dir);
 +		OWE_Schuss(owner, dir); // v2.65b a shot through the iron sight scatters less
++		extern void OWLO_Zielen(const gentity_t* owner, vec3_t dir);
++		OWLO_Zielen(owner, dir); // v2.79 long barrel, compensator, sight
 +	}
  	gentity_t* missile = G_Spawn();
  
  	missile->nextthink = level.time + life;
-@@ -158,6 +162,10 @@ gentity_t* CreateMissile(vec3_t org, vec3_t dir, const float vel, const int life
+@@ -158,6 +164,10 @@ gentity_t* CreateMissile(vec3_t org, vec3_t dir, const float vel, const int life
  	const Vehicle_t* p_veh = G_IsRidingVehicle(owner);
  
  	missile->alt_fire = alt_fire;
@@ -106172,18 +108591,23 @@ index 814bdfe..9587b76 100644
  
  	missile->s.pos.trType = TR_LINEAR;
  	missile->s.pos.trTime = level.time; // - 10;	// move a bit on the very first frame
-@@ -2259,7 +2267,8 @@ void FireWeapon(gentity_t* ent, const qboolean alt_fire)
+@@ -2259,7 +2269,13 @@ void FireWeapon(gentity_t* ent, const qboolean alt_fire)
  			ent->client->sess.missionStats.shotsFired++;
  		}
  	}
 -	if (ent->s.number == 0 && alert > 0)
++	extern int OWLO_Leise();
++	if (ent->s.number == 0)
++	{
++		alert *= (100 - OWLO_Leise()) * 0.01f; // v2.79 dampener
++	}
 +	extern bool OWSL_Schuss(gentity_t * pl, const vec3_t muendung); // open world v2.69: the crouched shot
 +	if (ent->s.number == 0 && alert > 0 && !OWSL_Schuss(ent, muzzle))
  	{
  		if (ent->client->ps.groundEntityNum == ENTITYNUM_WORLD
  			&& ent->s.weapon != WP_STUN_BATON
 diff --git a/code/game/wp_saber.cpp b/code/game/wp_saber.cpp
-index 8058d78..acf1674 100644
+index 8058d78..581b255 100644
 --- a/code/game/wp_saber.cpp
 +++ b/code/game/wp_saber.cpp
 @@ -295,6 +295,7 @@ extern int MB2_ParryMove(gentity_t* self, vec3_t hitloc, qboolean missile_block)
@@ -106382,6 +108806,17 @@ index 8058d78..acf1674 100644
  			}
  		}
  		if (!WP_ForcePowerAvailable(self, force_power, 0))
+@@ -46952,8 +47002,9 @@ void WP_ForcePowersUpdate(gentity_t* self, usercmd_t* ucmd)
+ 	}
+ 
+ 	// Boba/Jango flamethrower logic
++	extern bool OWRT_Kann(const gentity_t * self, int was); // v2.79: from the arms of an armour. Who has lightning keeps his lightning
+ 	if (!self->s.number &&
+-		(self->client->NPC_class == CLASS_BOBAFETT ||
++		(OWRT_Kann(self, 2) && !(self->client->ps.forcePowersKnown & 1 << FP_LIGHTNING) || self->client->NPC_class == CLASS_BOBAFETT ||
+ 			self->client->NPC_class == CLASS_MANDALORIAN ||
+ 			self->client->NPC_class == CLASS_JANGO ||
+ 			self->client->NPC_class == CLASS_JANGODUAL))
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
 index ee3e276..e50ebfa 100644
 --- a/code/game/wp_saber_mb2.cpp
