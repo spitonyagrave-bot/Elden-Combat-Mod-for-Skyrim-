@@ -16,13 +16,13 @@ with zipfile.ZipFile(pk,'w',zipfile.ZIP_DEFLATED) as z:
     for r in sorted(A): z.writestr(r,A[r])
 T=f'''OPEN WORLD: STIMMEN
 {stand}
-Voraussetzung: v2.74 ist installiert.
+Voraussetzung: v2.74b oder neuer ist installiert, am besten v2.78.
 
 SCHRITT 1: Spiel schliessen, "1 - ZUERST Sicherung machen.bat" doppelklicken, auf FERTIG warten.
-SCHRITT 2: {N} nach ...\\SW GAME\\...\\GameData\\MD kopieren. Gibt es sie schon, "Ersetzen" waehlen.
+SCHRITT 2: Nur diese eine Datei kopieren: {N} nach ...\\SW GAME\\...\\GameData\\MD kopieren. Gibt es sie schon, "Ersetzen" waehlen.
 FERTIG. Saetze ohne Aufnahme zeigt das Spiel weiter als Text.
 
-WIEDER WEG DAMIT: {N} aus dem Ordner loeschen. Sonst aendert dieses Paket nichts.
+WIEDER ZURUECK: {N} aus deinem Paket v2.78 wieder hineinkopieren. Sonst aendert dieses Paket nichts.
 "2 - NOTFALL Sicherung zurueckholen.bat" holt Einstellungen und Spielstand von der letzten Sicherung zurueck.
 '''
 O=os.path.basename(aus)[:-4]+'/'

@@ -45,3 +45,13 @@ Kein Ton im Spiel (Joel, 25.12.2026, 05:33): Die Engine lehnt jede mp3 ab, die n
 - Kommen Aufnahmen: schneiden.py mit bloecke3.csv (Runde 1: bloecke.csv, Runde 2: bloecke2.csv), einpacken.py mit der passenden zuordnung, dann paket.py mit dem jetzigen spieldateien/zzz_OpenWorld_Stimmen.pk3. Vertonte Sätze nie umschreiben.
 - Alien-Laute kommen aus sound/chars/ART/misc des Grundspiels (`OWST_Alien`). Schalter: ow_stimmen, ow_leiser, ow_tippen.
 - Falle: patchwindows.sh hat ohne gültigen Commit den Arbeitsordner überschrieben, jetzt bricht es ab.
+
+## Stimmen 4 (29.12.2026, Branch claude/project-thread-1ssm5o, baut auf v2.78)
+- 126 Aufnahmen vom 29.12., 903 Sätze, Paket `OpenWorld-Stimmen-4-Neue-Aufnahmen.zip` (nur die pk3, 1937 Dateien, keine DLL-Änderung). Trocken: stimmen/aufnahmen/Aufnahmen-trocken-29-12.zip.
+- Tabellen: bloecke.csv + bloecke3.csv und zuordnung.csv + zuordnung3.csv zusammenhängen, dann ein Lauf.
+- NEU: Texterkennung läuft lokal (pip sherpa-onnx, Modell sherpa-onnx-whisper-small oder -turbo aus den GitHub-Releases von k2-fsa/sherpa-onnx, Ordner `modell/`). `tools/hoeren.py` schreibt mit, `tools/vergleichen.py` vergleicht mit dem Solltext. Damit fallen falsche Texte, abgeschnittene Anfänge und Wiederholungen der KI auf. small reicht, Zweifelsfälle mit turbo. `tools/klangbild.py` malt die Schnittmarken.
+- `tools/flicken.py`: sechs INQUISITOR-1-Clips, in denen die KI Sätze doppelt sprach. Nach schneiden.py laufen lassen.
+- ZAMBA K01 und D01 haben keinen Vorlaut (`OHNE_VORLAUT`), NEBENROLLE hat einen.
+- Verwechslungen in den Dateien: „Purge 1 N01“ vom 29.12. ist PURGE-1_D01. GANOVE-2_N02 enthielt N01, NEBENROLLE_S01 enthielt K01, REBELL-1_S01 enthielt SCHUSS_D01: nicht eingebaut. BIB_K01 hat zwei fremde Sätze am Ende, weggelassen. BX_K01 = Fassung „B besser“.
+- PURGE-2 vom 29.12. ist praktisch dieselbe Stimme wie am 25.12., Angleichung an PURGE-1 bleibt.
+- Es fehlen 129 Sätze in 16 Dateien: stimmen/Einsprechen-Rest.zip.
