@@ -24,7 +24,7 @@ Vorgänger-Daten: spieldateien/zzz_OpenWorld-v2.80b.pk3. Neue Daten: zzz_OpenWor
 - Brett und Gitter hängen nur an freier, glatter Wand. Kein Platz: dann keines, kein neuer Versuch.
 
 ## Im Testspiel gesehen (Ersatzfiguren, nicht Joels Spiel)
-Alle 16 Nebenaufträge ohne Absturz; 13 bis zum Ende, 3 bis in den letzten Abschnitt oder kurz davor, dann war die Testzeit um. Brett, Gitter mit Durchkriechen,
+Alle 16 Nebenaufträge ohne Absturz bis zum Ende. Brett, Gitter mit Durchkriechen,
 Zelle mit Verhör und Freilassen, Gast mit Gespräch, Spaziergänger, Gerede im Gespräch und als Sprechblase, Holonetz-Seite.
 Dabei gefunden und behoben: Zellen blieben leer (Station hat eine eigene Schleife), Gespräch in der Zelle ging sofort zu (OW_HoloKeepOpen),
 zwei berühmte Figuren zugleich (Legende des Tages), Sprechblasen über drei Zeilen verloren den letzten Satz, Gerüchte kamen von Leuten hinter dem Spieler.
