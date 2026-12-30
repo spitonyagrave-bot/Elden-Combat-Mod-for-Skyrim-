@@ -1,6 +1,6 @@
 #!/bin/bash
-# v2.85: v2.82-Daten + wip/v288-ragdoll/daten -> /tmp/pk, /tmp/neu.pk3, /tmp/menue.pk3
-W=$(readlink -f $(dirname $0)/..); A=${A:-/mnt/project-files/spieldateien/zzz_OpenWorld-v2.82.pk3}; H=/tmp/a86_$(basename $A .pk3)
+# v2.85: v2.84-Daten + wip/v288-ragdoll/daten -> /tmp/pk, /tmp/neu.pk3, /tmp/menue.pk3
+W=$(readlink -f $(dirname $0)/..); A=${A:-/mnt/project-files/spieldateien/zzz_OpenWorld-v2.84.pk3}; H=/tmp/a88_$(basename $A .pk3)
 [ -d $H ] || { mkdir -p $H; (cd $H; unzip -q $A); }
 MA=${MA:-/tmp/menue-v2.82.pk3}; [ -f $MA ] || unzip -p /mnt/project-files/pakete/OpenWorld-v2.82-Neue-Machtkraefte.zip '*zzz_MB2_Menue.pk3' > $MA
 rm -rf /tmp/pk /tmp/paket82; cp -r $H /tmp/pk; mkdir -p /tmp/paket82/openworld

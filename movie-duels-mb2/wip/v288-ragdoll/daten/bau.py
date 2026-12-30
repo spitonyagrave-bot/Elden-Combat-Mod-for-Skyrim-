@@ -4,14 +4,14 @@ A,N,MA,MN=sys.argv[1:5]; L=lambda f:open(f,encoding='latin-1',newline='').read()
 def S(f,t): t.encode('ascii','strict') if 0 else None; open(f,'w',encoding='latin-1',newline='').write(t)
 def ers(t,a,b): assert t.count(a)==1,(a[:60],t.count(a)); return t.replace(a,b)
 t=L(f'{A}/dialoge_dienste.txt'); nl='\r\n' if '\r\n' in t else '\n'; H='einfuegen holo_droide start '
-t=ers(t,'antwort m_neu | [Neu in dieser Version] Sieben neue Machtkraefte','antwort m_neu85 | [Neu in dieser Version] Ragdolls: Koerper mit Gewicht')
+t=ers(t,'antwort pa_neu | [Neu in dieser Version] Parade wie in Movie Battles','antwort rg_neu | [Neu in dieser Version] Ragdolls: Koerper mit Gewicht')
 z=H+'antwort m_kampf | Einschlaege und Explosionen: wie im Original | kampfart einschlag 0'
 t=ers(t,z,nl.join([z,H+'antwort m_kampf | Ragdolls: an, Koerper mit Gewicht | kampfart ragdoll 1',H+'antwort m_kampf | Ragdolls: aus, wie im Original | kampfart ragdoll 0']))
 t=ers(t,'[Kampfgefuehl] Rueckprall, Entwaffnen, Einschlaege','[Kampfgefuehl] Rueckprall, Entwaffnen, Einschlaege, Ragdolls')
-t+=nl.join(['','# ================= v2.85 Ragdolls =================',H+'knoten m_neu85',
+t+=nl.join(['','# ================= v2.85 Ragdolls =================',H+'knoten rg_neu',
  H+'text Version 2.83b, Koerper mit Gewicht. Eins, stoss einen Gegner mit der Macht: er rudert in der Luft, faellt und steht wieder auf. Zwei, stoss ihn ueber eine Kante: er greift danach, oder nach dem Naechsten. Drei, triff jemanden mit dem Blaster: die Hand geht an die Wunde. Zum Probieren: Kampf-Werkstatt, Seite Koerper.',
  H+'antwort ende | [Kampf-Werkstatt] Seite Koerper: hinstellen, umstossen, hochheben | kampfwerkstatt',
- H+'antwort m_kampf | [Kampfgefuehl] Ragdolls an oder aus',H+'antwort m_neu | [Machtkraefte] Und aus Version 2.82: sieben Kraefte und ihre Lehrer',H+'antwort start | Zurueck.',''])
+ H+'antwort m_kampf | [Kampfgefuehl] Ragdolls an oder aus',H+'antwort pa_neu | [Version 2.84] Parade wie in Movie Battles',H+'antwort start | Zurueck.',''])
 S(f'{N}/dialoge_dienste.txt',t)
 t=L(f'{A}/netz.txt'); t,n=re.subn(r'(?m)^neu [^\r\n]*','neu 2.83b | ^3NEU IN 2.83b:^7 Koerper mit Gewicht. Stoss einen Gegner mit der Macht und sieh hin. Mehr im Holonetz: [Neu in dieser Version].',t); assert n==1; S(f'{N}/netz.txt',t)
 # Menue: freie Zeile 5 auf Seite 2 (Advanced), direkt ueber dem MB2-Block
