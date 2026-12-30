@@ -45,11 +45,11 @@ for l in lehrer:
     m.append(f"von {','.join('mk'+l['wort']+str(n) for n in (1,2,3))} | {l['von']}")
 # Holonetz: [Neu] und [Machtlehre]
 H='einfuegen holo_droide start '; h=['',H+'knoten m_neu',
- H+'text Neu: sieben Machtkraefte, die es vorher nicht gab. Eins, die Stimme in der Sith-Akademie von Korriban lehrt dich den Machtschrei. Zwei, auf Geonosis ruft Darth Sidious mit dir ein Gewitter. Drei, in der Kampf-Werkstatt probierst du alle sieben sofort aus.',
+ H+'text Version 2.82, sieben Machtkraefte, die es vorher nicht gab. Eins, die Stimme in der Sith-Akademie von Korriban lehrt dich den Machtschrei. Zwei, auf Geonosis ruft Darth Sidious mit dir ein Gewitter. Drei, in der Kampf-Werkstatt probierst du alle sieben sofort aus.',
  H+'antwort ende | [Hinfliegen] Korriban, Der erste Atem | braucht nicht wert mk_schrei 1; mission mkschrei1',
  H+'antwort ende | [Hinfliegen] Geonosis, Wetterleuchten | braucht nicht wert mk_sturm 1; mission mksturm1',
  H+'antwort ende | [Kampf-Werkstatt] Seite Machtkraft: alle sieben ausprobieren | kampfwerkstatt',
- H+'antwort m_lehre | [Machtlehre] Alle sieben Lehrer',H+'antwort start | Zurueck.',
+ H+'antwort m_lehre | [Machtlehre] Alle sieben Lehrer',H+'antwort gx_neu | [Lebendige Galaxis] Und aus Version 2.81: Gesichter, Auftragsbrett, Gitter',H+'antwort start | Zurueck.',
  H+'knoten m_lehre',H+'text Sieben Lehrer, sieben Kraefte, je drei Stufen. Jede Zeile bringt dich zur naechsten Lehrstunde. Gelernte Kraefte liegen im Rad deiner Machtkraefte.']
 for l in lehrer:
     for s in l['st']:
@@ -58,5 +58,7 @@ h.append(H+'antwort start | Zurueck.')
 open(f'{N}/quests_macht.txt','w').write('\n'.join(x for x in q if x is not None)+'\n')
 for n,t in(('druck.txt',d),('dialoge_dienste.txt',g),('wege.txt',m)): neu(n); S(n,'\n'.join(t)+'\n')
 S('dialoge_dienste.txt','\n'.join(h)+'\n')
-t=L(f'{N}/dialoge_dienste.txt'); a='einfuegen holo_droide start antwort m_optionen | [Optionen]'; assert t.count(a)==1
-t=t.replace(a,H+'antwort m_neu | [Neu] Neu in dieser Version: sieben Machtkraefte\n'+a); open(f'{N}/dialoge_dienste.txt','w',encoding='latin-1').write(t)
+t=L(f'{N}/dialoge_dienste.txt'); a='antwort gx_neu | [Neu in dieser Version] Was ist anders?'; assert t.count(a)==1
+t=t.replace(a,'antwort m_neu | [Neu in dieser Version] Sieben neue Machtkraefte'); open(f'{N}/dialoge_dienste.txt','w',encoding='latin-1').write(t)
+t=L(f'{A}/netz.txt'); assert len(re.findall(r'(?m)^neu ',t))==1
+t=re.sub(r'(?m)^neu .*$','neu 2.82 | ^3NEU IN 2.82:^7 Sieben Machtkraefte, die es vorher nicht gab. Korriban ruft nach dir. Mehr im Holonetz: [Neu in dieser Version].',t); open(f'{N}/netz.txt','w',encoding='latin-1').write(t)

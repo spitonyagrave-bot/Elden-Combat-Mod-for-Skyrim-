@@ -639,7 +639,7 @@ index 0000000..a37a8a5
 +	owauBlitz_t& operator=(const owauBlitz_t&) = delete;
 +};
 diff --git a/code/cgame/cg_draw.cpp b/code/cgame/cg_draw.cpp
-index 855d1a4..953a91a 100644
+index 855d1a4..d818a7f 100644
 --- a/code/cgame/cg_draw.cpp
 +++ b/code/cgame/cg_draw.cpp
 @@ -4543,6 +4543,11 @@ static bool draw_jetpack_fuel_rocket_trooper_player(const centity_t* cent)
@@ -836,8 +836,8 @@ index 855d1a4..953a91a 100644
 +			y -= 6.0f * scale; // where the bar would hang
 +		}
 +		y -= OVERHEAD_NAME_SPACING * scale + h; // the row of the name stays free
-+		char rows[3][64];
-+		const int nr = CG_SpeechRows(text, rows, 3, 30);
++		char rows[4][64]; // v2.82: four, a rumour kept losing its last words
++		const int nr = CG_SpeechRows(text, rows, 4, 30);
 +		const bool gedanke = OWSD_Gedanke(b); // v2.63 only the Force hears it
 +		const vec4_t hell = { gedanke ? 0.74f : 0.93f, gedanke ? 0.62f : 0.9f, gedanke ? 1.0f : 0.82f, (gedanke ? 0.88f : 0.95f) * alpha };
 +		const vec4_t dunkel = { 0.0f, 0.0f, 0.0f, 0.75f * alpha };
@@ -3960,10 +3960,10 @@ index f210c19..e293635 100644
  static qboolean G_IsBobaDeflect(const gentity_t* ent, const gentity_t* other)
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..ce9c23b
+index 0000000..88bfb18
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,13341 @@
+@@ -0,0 +1,13352 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -4067,6 +4067,8 @@ index 0000000..ce9c23b
 +void OWES_Reset();
 +void OWES_MapInit(); // v2.57 stille Szenen (g_openworld_ensemble.inc)
 +void OWES_Frame(gentity_t* player);
++const char* OWFU_LegendeKarte(); // v2.66
++bool OWGX_PromiHier(); // v2.82: a well-known guest is on this map today
 +bool OWES_Ist(int n);
 +namespace // v2.75
 +{
@@ -4210,6 +4212,11 @@ index 0000000..ce9c23b
 +bool OWDN_Konsole(const char* cmd);
 +void OWWE_MapInit(); // v2.70c g_openworld_wege.inc
 +void OWWE_Frame(const gentity_t* pl);
++void OWGX_Frame(gentity_t* pl); // v2.82 g_openworld_galaxisleben.inc
++void OWGX_MapInit();
++bool OWGX_Konsole(const char* cmd);
++bool OWGX_Eingabe(const usercmd_t* ucmd, bool gesperrt);
++void OWGX_SternAblage(const char* typ, const char* name, const char* tat);
 +void OWHW_MapInit(); // v2.77 g_openworld_heimweg.inc
 +void OWHW_Frame(gentity_t* pl);
 +bool OWWE_Konsole(const char* cmd);
@@ -9257,7 +9264,7 @@ index 0000000..ce9c23b
 +
 +	bool OW_RivalFree(const ow_rivale_t& r)
 +	{
-+		if (!(r.eras & OW_EraBit()) || OW_LegendUsed(r.type))
++		if (!(r.eras & OW_EraBit()) || OW_LegendUsed(r.type) || OWGX_PromiHier()) // v2.82: one famous face per visit
 +		{
 +			return false;
 +		}
@@ -11765,6 +11772,7 @@ index 0000000..ce9c23b
 +	OWGA_MapInit(); // v2.74
 +	OWTU_MapInit(); // v2.75t
 +	OWWE_MapInit(); // v2.70c
++	OWGX_MapInit(); // v2.82
 +	OWHW_MapInit(); // v2.77
 +	OWSN_MapInit();
 +	OWLA_MapInit(); // v2.65: shops, services, things
@@ -13705,6 +13713,7 @@ index 0000000..ce9c23b
 +			OWSch_Frame(&g_entities[0]);
 +			OWCR_Frame(&g_entities[0]);
 +			OWBG_Frame(&g_entities[0]);
++			OWGX_Frame(&g_entities[0]); // v2.82 the cells
 +		}
 +		else if (!OWMP_Aktiv()) // v2.51: on a trial map you are alone (no world scenes, apprentice, reactions)
 +		{
@@ -13730,6 +13739,7 @@ index 0000000..ce9c23b
 +			OWGA_Frame(&g_entities[0]); // v2.74
 +			OWTU_Frame(&g_entities[0]); // v2.75t
 +			OWWE_Frame(&g_entities[0]); // v2.70c
++			OWGX_Frame(&g_entities[0]); // v2.82
 +			OWHW_Frame(&g_entities[0]); // v2.77
 +			OWSN_Frame(&g_entities[0]);
 +			OWLA_Frame(&g_entities[0]); // v2.65 shops, services, things
@@ -14340,7 +14350,7 @@ index 0000000..ce9c23b
 +		OWDJ_Start(gi.argc() > 1 ? gi.argv(1) : "jarek");
 +		return true;
 +	}
-+	if (OWTU_Konsole(cmd) || OWPU_Konsole(cmd) || OWGA_Konsole(cmd) || OWRE_Konsole(cmd) || OWKU_Konsole(cmd) || OWZW_Konsole(cmd) || OWGE_Konsole(cmd) || OWBG_Konsole(cmd) || OWWB_Konsole(cmd) || OWUE_Konsole(cmd) || OWLA_Konsole(cmd) || OWRL_Konsole(cmd) || OWDN_Konsole(cmd) || OWWE_Konsole(cmd) || OWIM_Konsole(cmd) || OWER_Konsole(cmd) || OWFR_Konsole(cmd) || OWSL_Konsole(cmd) || OWSN_Konsole(cmd) || OWLE_Konsole(cmd) || OWCR_Konsole(cmd) || OWGR_Konsole(cmd)) // v2.61: ow_crew, ow_grab_test
++	if (OWGX_Konsole(cmd) || OWTU_Konsole(cmd) || OWPU_Konsole(cmd) || OWGA_Konsole(cmd) || OWRE_Konsole(cmd) || OWKU_Konsole(cmd) || OWZW_Konsole(cmd) || OWGE_Konsole(cmd) || OWBG_Konsole(cmd) || OWWB_Konsole(cmd) || OWUE_Konsole(cmd) || OWLA_Konsole(cmd) || OWRL_Konsole(cmd) || OWDN_Konsole(cmd) || OWWE_Konsole(cmd) || OWIM_Konsole(cmd) || OWER_Konsole(cmd) || OWFR_Konsole(cmd) || OWSL_Konsole(cmd) || OWSN_Konsole(cmd) || OWLE_Konsole(cmd) || OWCR_Konsole(cmd) || OWGR_Konsole(cmd)) // v2.61: ow_crew, ow_grab_test
 +	{
 +		return true;
 +	}
@@ -17304,6 +17314,7 @@ index 0000000..ce9c23b
 +#include "g_openworld_heimweg.inc" // v2.77 Nach der Mission: zurueck zum Schiff. An Bord: die Rampe
 +#include "g_openworld_wege.inc" // v2.70c Was kommt zuerst, was danach: Kampagnen, Nebenmissionen, Einstieg je Fraktion
 +#include "g_openworld_tueren.inc" // v2.75t Verbundene Orte: mehrere Karten, Tueren dazwischen
++#include "g_openworld_galaxisleben.inc" // v2.82 Lebendige Galaxis: Geruechtenetz, Auftragsbrett, Geheimgaenge, Zellen
 +#include "g_openworld_macht.inc" // neue Machtkraefte
 diff --git a/code/game/g_openworld_absturz.cpp b/code/game/g_openworld_absturz.cpp
 new file mode 100644
@@ -20773,10 +20784,10 @@ index 0000000..e791c66
 +}
 diff --git a/code/game/g_openworld_beute.inc b/code/game/g_openworld_beute.inc
 new file mode 100644
-index 0000000..a15ded5
+index 0000000..0545935
 --- /dev/null
 +++ b/code/game/g_openworld_beute.inc
-@@ -0,0 +1,1017 @@
+@@ -0,0 +1,1026 @@
 +// ======================================================================
 +// v2.66 (Joel, Whiteboard 3 Nr. 13.3 to 13.5): PRISONERS. Included at the end of g_openworld.cpp after g_openworld_reise.inc.
 +//
@@ -21429,6 +21440,11 @@ index 0000000..a15ded5
 +		const int s = OWS_GetWert("gef_seite");
 +		p = p * (s == OW_SEITE_REBELLEN || s == OW_SEITE_JEDI ? 18 : 13) / 10;
 +	}
++	else if (!Q_stricmp(wer, "stern")) // v2.82 (M62): the station without a name pays best, and asks least
++	{
++		const int s = OWS_GetWert("gef_seite");
++		p = p * (s == OW_SEITE_REBELLEN || s == OW_SEITE_JEDI ? 21 : 16) / 10;
++	}
 +	else if (!Q_stricmp(wer, "jabba"))
 +	{
 +		p = p * 12 / 10;
@@ -21631,7 +21647,11 @@ index 0000000..a15ded5
 +			const int p = OWBE_Preis(w3);
 +			OWBE_Auftrag(false);
 +			gi.cvar_set("ow_credits", va("%d", ow_credits_wert() + p));
-+			if (!Q_stricmp(w3, "imperium"))
++			if (!Q_stricmp(w3, "stern"))
++			{
++				OWGX_SternAblage(gi.cvar("ow_gef_typ", "", CVAR_ARCHIVE)->string, name.c_str(), gi.cvar("ow_gef_tat", "", CVAR_ARCHIVE)->string);
++			}
++			if (!Q_stricmp(w3, "imperium") || !Q_stricmp(w3, "stern"))
 +			{
 +				OWS_PutWert("gef_imp", OWS_GetWert("gef_imp") + 1);
 +			}
@@ -21721,7 +21741,7 @@ index 0000000..a15ded5
 +// $gef_name, $gef_tat, $gef_gilde, $gef_imp, $gef_zyg, $gef_jabba
 +const char* OWBE_Platzhalter(const char* p, int* len)
 +{
-+	struct { const char* w; const char* wer; } const preis[] = { { "$gef_gilde", "gilde" }, { "$gef_imp", "imperium" }, { "$gef_zyg", "zygerria" }, { "$gef_jabba", "jabba" } };
++	struct { const char* w; const char* wer; } const preis[] = { { "$gef_gilde", "gilde" }, { "$gef_imp", "imperium" }, { "$gef_zyg", "zygerria" }, { "$gef_jabba", "jabba" }, { "$gef_stern", "stern" } };
 +	if (!Q_stricmpn(p, "$gef_name", 9))
 +	{
 +		*len = 9;
@@ -23897,10 +23917,10 @@ index 0000000..e0d9d5e
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..686ebe5
+index 0000000..8103fc0
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,5206 @@
+@@ -0,0 +1,5218 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -23965,6 +23985,10 @@ index 0000000..686ebe5
 +extern void OWDN_Befehl(const char* w, const char* a, const char* b);
 +extern int OWWE_Check(const char* w, const char* a); // v2.70c g_openworld_wege.inc
 +extern void OWWE_Befehl(const char* w, const char* a);
++extern int OWGX_Check(const char* w, const char* a, int npc); // v2.82 g_openworld_galaxisleben.inc
++extern void OWGX_Befehl(const char* w, const char* a, int npc);
++extern const char* OWGX_DialogName(int ent);
++extern bool OWGX_Vorn();
 +extern int OWWE_Zustand(const char* wort);
 +extern const char* OWDN_DialogName(int ent);
 +extern int OWIM_Check(const char* w); // v2.69 g_openworld_imperium.inc
@@ -24192,9 +24216,9 @@ index 0000000..686ebe5
 +
 +namespace
 +{
-+	constexpr int OWD_MAX_DIALOGS = 2048; // v2.75 (was 1536) // v2.61 (was 512, 464 used) // v2.40: was 96, dialoge.txt has 109 (all after the 96th were lost)
-+	constexpr int OWD_MAX_NODES = 8192; // v2.75 (was 6144)
-+	constexpr int OWD_MAX_ANSWERS = 16384; // v2.75 (was 12288, 11327 used)
++	constexpr int OWD_MAX_DIALOGS = 3072; // v2.75 (was 1536) // v2.61 (was 512, 464 used) // v2.40: was 96, dialoge.txt has 109 (all after the 96th were lost)
++	constexpr int OWD_MAX_NODES = 12288; // v2.75 (was 6144)
++	constexpr int OWD_MAX_ANSWERS = 24576; // v2.75 (was 12288, 11327 used)
 +	constexpr int OWD_MAX_RAND = 6;
 +	constexpr int OWD_SHOW = 12; // answers on screen at most: ten in a talk, twelve in the two columns of the Holonetz (OWD_Zeigt)
 +
@@ -24219,7 +24243,7 @@ index 0000000..686ebe5
 +	owd_var_t owd_vars[OWD_MAX_VARS];
 +	int owd_num_vars = 0;
 +	// v2.28: "anrede NAME | text": the NPC talks differently to a clone, a Sith ... (replaces the node text)
-+	constexpr int OWD_MAX_ANR = 1024; // v2.75: 512 was full with all packs
++	constexpr int OWD_MAX_ANR = 1536; // v2.75: 512 was full with all packs
 +	struct owd_anr_t
 +	{
 +		int node;
@@ -24600,8 +24624,8 @@ index 0000000..686ebe5
 +		owd_loaded = true;
 +
 +		// the screens that get extra answers, read once
-+		static char ziel[64][2][64]; // v2.63: was 16
-+		bool ersatz[64] = {};
++		static char ziel[160][2][64]; // v2.82: was 64
++		bool ersatz[160] = {};
 +		int nz = 0;
 +		bool stumm = false; // the lines of a replaced screen
 +		OWD_Zusatz([&](char* line)
@@ -24618,7 +24642,7 @@ index 0000000..686ebe5
 +			{
 +				z++; // v2.59: every screen once (one entry per line filled the 16 places with the first screen)
 +			}
-+			if (z == nz && nz < 64)
++			if (z == nz && nz < 160)
 +			{
 +				Q_strncpyz(ziel[nz][0], w[0], sizeof ziel[0][0]);
 +				Q_strncpyz(ziel[nz][1], w[1], sizeof ziel[0][1]);
@@ -24983,6 +25007,10 @@ index 0000000..686ebe5
 +					{
 +						r = OWWE_Check(arg, neg ? w[4] : w[3]); // v2.70c
 +					}
++					else if (!Q_stricmp(what, "gx"))
++					{
++						r = OWGX_Check(arg, neg ? w[4] : w[3], owd_npc); // v2.82
++					}
 +					else if (!Q_stricmp(what, "imperium"))
 +					{
 +						r = OWIM_Check(arg);
@@ -25303,6 +25331,10 @@ index 0000000..686ebe5
 +			else if (!Q_stricmp(w1, "weg"))
 +			{
 +				OWWE_Befehl(w2, w3); // v2.70c
++			}
++			else if (!Q_stricmp(w1, "gx"))
++			{
++				OWGX_Befehl(w2, w3, npc_num); // v2.82
 +			}
 +			else if (!Q_stricmp(w1, "imperium"))
 +			{
@@ -29096,7 +29128,7 @@ index 0000000..686ebe5
 +		return da;
 +	}
 +	naechst = level.time + 150;
-+	da = OWDI_Vorn() || OWUE_Vorn() || OWL_ObjektVorn(pl) || OWLE_TischVorn(pl);
++	da = OWGX_Vorn() || OWDI_Vorn() || OWUE_Vorn() || OWL_ObjektVorn(pl) || OWLE_TischVorn(pl);
 +	const int n = da ? 0 : OWD_Vorn(pl);
 +	if (n > 0)
 +	{
@@ -33453,10 +33485,10 @@ index 0000000..dd918da
 +}
 diff --git a/code/game/g_openworld_ensemble.inc b/code/game/g_openworld_ensemble.inc
 new file mode 100644
-index 0000000..66d53f6
+index 0000000..a27ad76
 --- /dev/null
 +++ b/code/game/g_openworld_ensemble.inc
-@@ -0,0 +1,2690 @@
+@@ -0,0 +1,2756 @@
 +// v2.57 STILLE SZENEN ("Posen-Ensembles", whiteboard 3 groups 3, 4 and 7)
 +//
 +// Occupied instead of simulated: groups of one to four people who are already doing something when the player arrives.
@@ -33513,8 +33545,8 @@ index 0000000..66d53f6
 +	constexpr int OWES_FIG = 8;    // was 4 (Joel 4.18); v2.66b: a queue at a counter needs more ("es sind zu wenige")
 +	constexpr int OWES_DING = 3;
 +	constexpr int OWES_RUFE = 5;
-+	constexpr int OWES_MAXP = 400; // prefabs
-+	constexpr int OWES_MAXT = 128; // type groups (was 64)
++	constexpr int OWES_MAXP = 640; // prefabs
++	constexpr int OWES_MAXT = 192; // type groups (was 64)
 +	constexpr int OWES_MAXS = 192; // scenes on one map (was 32; v2.63 Joel: "ohne limits" for those he puts himself)
 +	constexpr int OWES_MAXS_AUTO = 40; // scenes the game chooses itself
 +	constexpr int OWES_NAH_MAX = 60;   // living people of scenes around the player, the last safety for the engine
@@ -33536,6 +33568,8 @@ index 0000000..66d53f6
 +		char seite[16], dialog[32], heisst[48];
 +		int amt;          // v2.58 culprit / victim
 +		char danach[32];
++		float weg[4][2];  // v2.82 "geht=x,y;x,y": walks to these places and back
++		int nweg;
 +	};
 +
 +	struct owes_dingdef_t
@@ -33568,6 +33602,8 @@ index 0000000..66d53f6
 +		char nahe[16];                   // v2.63
 +		float nahe_min, nahe_max;
 +		int schau;                       // v2.68: figure 1 and 2 fight each other: 1 once, the beaten one kneels, 2 practice, again and again
++		char person[16];                 // v2.82: somebody one meets again (g_openworld_galaxisleben.inc)
++		bool promi;
 +		bool einmal;                     // v2.62b: stands only once on a map, and where the player has put it (Jabba)
 +	};
 +
@@ -33601,10 +33637,13 @@ index 0000000..66d53f6
 +		int theke;                // v2.66b: number of the counter + 1, 0 = none
 +		int band_seit;            // v2.66b: a musician's place is taken by a passer-by since then, the band waits as a whole
 +		bool spiegel, schon;      // mirrored; stood here before (the next time somebody else does)
-+		bool gespielt, laeuft, entschieden, gesehen;
++		bool gespielt, laeuft, entschieden, gesehen, getroffen;
 +		int schau_wann;           // v2.68: time of the next fight in front of you, -1 = over
 +		int blick_seit;
 +		int ton_wann;
++		// v2.82 short walks
++		vec3_t weg[OWES_FIG][4];
++		int nweg[OWES_FIG], wegnr[OWES_FIG], wegwann[OWES_FIG], wegbis[OWES_FIG];
 +	};
 +
 +	owes_prefab_t owes_p[OWES_MAXP];
@@ -33632,7 +33671,7 @@ index 0000000..66d53f6
 +	short owes_nach[MAX_GENTITIES];          // scene index + 1 of somebody who left his scene (dialogue "danach")
 +	short owes_tat[MAX_GENTITIES];           // scene index + 1 of a culprit, alive or not
 +	int owes_heim[MAX_GENTITIES];            // walks back to his place until
-+	int owes_pool[3][48], owes_npool[3];     // 0 folge, 1 film, 2 leise
++	int owes_pool[4][96], owes_npool[4];     // 0 folge, 1 film, 2 leise, 3 gast (v2.82)
 +	int owes_leise_n = 0;
 +	int owes_film_slot = -1;
 +	int owes_film_ab = 0;                    // OWU_Gesamt() from which the next camera scene may come
@@ -34085,6 +34124,9 @@ index 0000000..66d53f6
 +		return sqrtf(ex * ex + ey * ey);
 +	}
 +
++	float owes_nah_r = 0; // v2.82: first look for a place this close to the arrival, 0 = anywhere
++	vec3_t owes_ankunft;
++
 +	bool OWES_Stoert(const vec3_t p); // too close to a route, a door, a fixed figure or the arrival
 +
 +	bool OWES_SucheOrt(const int pi, owes_szene_t& s)
@@ -34102,6 +34144,10 @@ index 0000000..66d53f6
 +		for (int k = 0; k < ow_num_spots && teuer < 700; k++)
 +		{
 +			const int sp = (start + k * schritt) % ow_num_spots;
++			if (owes_nah_r > 0 && Distance(owes_ankunft, ow_spots[sp]) > owes_nah_r)
++			{
++				continue;
++			}
 +			if (ow_spot_open[sp] < (p.art & OWES_WAND ? 3 : 6))
 +			{
 +				continue;
@@ -34344,7 +34390,8 @@ index 0000000..66d53f6
 +	{
 +		return k == 0 ? "openworld/ensembles.txt" : k == 1 ? "openworld/ensembles_welt.txt" : k == 2 ? "openworld/ensemble_eigene.txt" :
 +			k == 3 ? "openworld/ensembles_zivil.txt" : k == 4 ? "openworld/ensembles_laden.txt" // civilians pack, v2.65 shops
-+			: "openworld/ensembles_theken.txt"; // v2.66b counters
++			: k == 5 ? "openworld/ensembles_theken.txt" // v2.66b counters
++			: "openworld/ensembles_galaxis.txt"; // v2.82 people one meets again, scenes per faction
 +	}
 +
 +	void OWES_LadeDatei(const char* datei, const bool eigen)
@@ -34418,6 +34465,12 @@ index 0000000..66d53f6
 +				OWES_Wert(s, "heisst", f.heisst, sizeof f.heisst);
 +				OWES_Wert(s, "danach", f.danach, sizeof f.danach);
 +				OWES_Wert(s, "amt", v, sizeof v);
++				char wege[96];
++				OWES_Wert(s, "geht", wege, sizeof wege);
++				for (const char* c = wege; *c && f.nweg < 4; c = strchr(c, ';') ? strchr(c, ';') + 1 : "")
++				{
++					f.nweg += sscanf(c, "%f,%f", &f.weg[f.nweg][0], &f.weg[f.nweg][1]) == 2 ? 1 : 0;
++				}
 +				f.amt = !Q_stricmp(v, "taeter") ? OWES_TAETER : !Q_stricmp(v, "opfer") ? OWES_OPFER : 0;
 +				cur->nfig++;
 +			}
@@ -34489,6 +34542,11 @@ index 0000000..66d53f6
 +				Q_strncpyz(cur->tod, w[1], sizeof cur->tod);
 +				cur->tod_n = atoi(w[2]);
 +			}
++			else if (!Q_stricmp(w[0], "person") && cur && got >= 2) // v2.82: person NAME [beruehmt]
++			{
++				Q_strncpyz(cur->person, w[1], sizeof cur->person);
++				cur->promi = got > 2 && !Q_stricmp(w[2], "beruehmt");
++			}
 +			else if (!Q_stricmp(w[0], "dank") && cur)
 +			{
 +				Q_strncpyz(cur->dank, s + 5, sizeof cur->dank);
@@ -34504,7 +34562,7 @@ index 0000000..66d53f6
 +	void OWES_Lade()
 +	{
 +		owes_np = owes_nt = 0;
-+		for (int k = 0; k < 6; k++)
++		for (int k = 0; k < 7; k++)
 +		{
 +			OWES_LadeDatei(OWES_Datei(k), k == 2);
 +		}
@@ -34542,7 +34600,7 @@ index 0000000..66d53f6
 +			Q_strncpyz(owes_gruppe[owes_ngruppe++], "pyke", sizeof owes_gruppe[0]);
 +			return;
 +		}
-+		for (const int k : { 0, 1, 3 })
++		for (const int k : { 0, 1, 3, 6 })
 +		{
 +			OWES_Zeilen(OWES_Datei(k), [&](char* s)
 +			{
@@ -34834,6 +34892,13 @@ index 0000000..66d53f6
 +		return !p.zeit || p.zeit & (1 << OWU_Phase());
 +	}
 +
++	void OWES_Wege(owes_szene_t& s);         // v2.82 g_openworld_galaxisleben_szene.inc
++	bool OWES_Doppelt(const owes_szene_t& s);
++	void OWES_GastWahl();
++	bool OWES_PersonDa(const owes_szene_t& s);
++	void OWES_PersonGesehen(const owes_prefab_t& p);
++	bool OWES_Geht(owes_szene_t& s, int i, gentity_t* e, const gentity_t* player, bool gespraech);
++
 +	// one more scene on this map. -1 = no place or no people
 +	int OWES_Dazu(const int pi)
 +	{
@@ -34860,7 +34925,19 @@ index 0000000..66d53f6
 +			return -1;
 +		}
 +		const char* name = owes_p[pi].name;
-+		if (!OWES_SucheOrt(pi, *neu))
++		const owes_szene_t frisch = *neu;
++		bool platz = false;
++		if (owes_p[pi].person[0] || owes_p[pi].film[0]) // v2.82: what matters stands where he arrives, if there is room
++		{
++			owes_nah_r = 1900.0f;
++			platz = OWES_SucheOrt(pi, *neu);
++			owes_nah_r = 0;
++			if (!platz)
++			{
++				*neu = frisch;
++			}
++		}
++		if (!platz && !OWES_SucheOrt(pi, *neu))
 +		{
 +			OWES_Prot(va("%s: kein passender Platz gefunden", name));
 +			return -1;
@@ -34881,6 +34958,12 @@ index 0000000..66d53f6
 +				return -1; // a camera scene without one of its actors would show an empty place
 +			}
 +		}
++		if (OWES_Doppelt(*neu))
++		{
++			OWES_Prot(va("%s: diese bekannte Figur ist schon hier", name));
++			return -1;
++		}
++		OWES_Wege(*neu);
 +		OWES_Prot(va("%s steht bei %.0f %.0f %.0f Blick %.0f", name, neu->ort[0], neu->ort[1], neu->ort[2], neu->yaw));
 +		return owes_ns++;
 +	}
@@ -34902,7 +34985,7 @@ index 0000000..66d53f6
 +	{
 +		for (int runde = 0; runde < 2; runde++)
 +		{
-+			int kand[48], n = 0, offen = 0;
++			int kand[96], n = 0, offen = 0;
 +			for (int i = 0; i < owes_npool[1]; i++)
 +			{
 +				const owes_prefab_t& p = owes_p[owes_pool[1][i]];
@@ -34941,13 +35024,13 @@ index 0000000..66d53f6
 +
 +	void OWES_Welt()
 +	{
-+		owes_npool[0] = owes_npool[1] = owes_npool[2] = 0;
++		owes_npool[0] = owes_npool[1] = owes_npool[2] = owes_npool[3] = 0;
 +		owes_leise_n = 0;
-+		for (int k = 0; k < 2; k++)
++		for (const int k : { 0, 1, 6 })
 +		{
 +			OWES_Zeilen(OWES_Datei(k), [&](char* s)
 +			{
-+				const int art = !Q_stricmpn(s, "weltfolge ", 10) ? 0 : !Q_stricmpn(s, "weltfilm ", 9) ? 1 : !Q_stricmpn(s, "weltleise ", 10) ? 2 : -1;
++				const int art = !Q_stricmpn(s, "weltfolge ", 10) ? 0 : !Q_stricmpn(s, "weltfilm ", 9) ? 1 : !Q_stricmpn(s, "weltleise ", 10) ? 2 : !Q_stricmpn(s, "weltgast ", 9) ? 3 : -1;
 +				if (art < 0)
 +				{
 +					return;
@@ -34960,9 +35043,9 @@ index 0000000..66d53f6
 +				}
 +				if (art == 2 && (t = strtok(nullptr, " ")))
 +				{
-+					owes_leise_n = atoi(t);
++					owes_leise_n += atoi(t); // v2.82: a second file may add some
 +				}
-+				for (t = strtok(nullptr, " "); t && owes_npool[art] < 48; t = strtok(nullptr, " "))
++				for (t = strtok(nullptr, " "); t && owes_npool[art] < 96; t = strtok(nullptr, " "))
 +				{
 +					const int pi = OWES_Prefab(t);
 +					if (pi >= 0)
@@ -34972,6 +35055,7 @@ index 0000000..66d53f6
 +				}
 +			});
 +		}
++		OWES_GastWahl(); // v2.82: before all others
 +		int n = 0;
 +		for (int i = 0; i < owes_npool[0] && n < 2; i++)
 +		{
@@ -34983,7 +35067,7 @@ index 0000000..66d53f6
 +		{
 +			OWES_FilmWahl();
 +		}
-+		int rest[48], nr = owes_npool[2];
++		int rest[96], nr = owes_npool[2];
 +		for (int i = 0; i < nr; i++)
 +		{
 +			rest[i] = owes_pool[2][i];
@@ -34998,7 +35082,7 @@ index 0000000..66d53f6
 +
 +	void OWES_Plan()
 +	{
-+		for (const int datei : { 3, 4, 0, 1 }) // the few dance scenes choose first
++		for (const int datei : { 3, 4, 0, 1, 6 }) // the few dance scenes choose first
 +		OWES_Zeilen(OWES_Datei(datei), [&](char* s)
 +		{
 +			if (Q_stricmpn(s, "plan ", 5))
@@ -35535,6 +35619,10 @@ index 0000000..66d53f6
 +				}
 +				e->NPC->goalEntity = nullptr;
 +			}
++			if (s.nweg[i] && OWES_Geht(s, i, e, player, gespraech))
++			{
++				continue; // v2.82: on his way
++			}
 +			e->svFlags |= SVF_ICARUS_FREEZE;
 +			if (s.laeuft && OWZ_HaeltFigur(n))
 +			{
@@ -35718,6 +35806,7 @@ index 0000000..66d53f6
 +	return e->client && !e->client->ps.saber[0].model;
 +}
 +
++#include "g_openworld_galaxisleben_szene.inc" // v2.82 guests, short walks
 +#include "g_openworld_ensemble_welt.inc" // v2.58 camera scenes, consequences, practice, pose recorder
 +
 +bool OWES_Ist(const int n) // part of a silent scene: nobody else moves this figure
@@ -35776,7 +35865,7 @@ index 0000000..66d53f6
 +	memset(owes_nach, 0, sizeof owes_nach);
 +	memset(owes_tat, 0, sizeof owes_tat);
 +	memset(owes_heim, 0, sizeof owes_heim);
-+	owes_npool[0] = owes_npool[1] = owes_npool[2] = owes_ngruppe = 0;
++	owes_npool[0] = owes_npool[1] = owes_npool[2] = owes_npool[3] = owes_ngruppe = 0;
 +	owes_film_slot = -1;
 +	owes_film_ab = 0;
 +	owes_phase_alt = -1;
@@ -35882,6 +35971,11 @@ index 0000000..66d53f6
 +				OWES_Nachholen(s);
 +				OWES_Leben(s, player);
 +				OWES_Film(s, player, d, sieht);
++				if (owes_p[s.prefab].person[0] && !s.getroffen && sieht && d < 420.0f)
++				{
++					s.getroffen = true;
++					OWES_PersonGesehen(owes_p[s.prefab]);
++				}
 +				OWES_Schau(s, d, sieht);
 +			}
 +			continue;
@@ -35897,6 +35991,10 @@ index 0000000..66d53f6
 +					OW_Holonetz("^3SZENEN:^7 Hier stehen gerade so viele Leute, wie das Spiel sicher schafft. Die uebrigen Szenen erscheinen, sobald du weitergehst.");
 +				}
 +				continue;
++			}
++			if (owes_p[s.prefab].person[0] && !OWES_PersonDa(s))
++			{
++				continue; // v2.82: he is with you, or somewhere else on this map
 +			}
 +			OWES_Raeume(s); // v2.58: nobody of the last time is left
 +			OWTH_Wechsel(s);
@@ -43167,6 +43265,1109 @@ index 0000000..9595a05
 +	}
 +	return ganz > 0;
 +}
+diff --git a/code/game/g_openworld_galaxisleben.inc b/code/game/g_openworld_galaxisleben.inc
+new file mode 100644
+index 0000000..3ea2eed
+--- /dev/null
++++ b/code/game/g_openworld_galaxisleben.inc
+@@ -0,0 +1,823 @@
++// ======================================================================
++// v2.82 LEBENDIGE GALAXIS, part 2 (part 1: g_openworld_galaxisleben_szene.inc)
++//
++// openworld/netz.txt
++//   netz BEDINGUNG | GRUPPE,GRUPPE | Satz   what people say about you and about each other. BEDINGUNG as in a dialogue
++//                                           ("braucht wert bk_boba 2", "-" = always), GRUPPE as in the ensembles, "-" = anywhere.
++//                                           Only talk: it changes nothing (Joel, 30.12.: no reputation with consequences).
++//   neu VERSION | Text                      said once in the first minute after an update
++// Things: a notice board near the arrival (dialogue gx_brett), loose grilles in the walls (a way behind the scenes),
++// prisoners in the cells of the Black Star (gx_insasse).
++// Dialogue words: braucht gx gast NAME | insasse N | sternplatz | brett      gx insasse frei|verhoer
++// ======================================================================
++#include <set>
++
++bool OW_DialogStartMit(int ent, const char* name);
++bool OWD_Bedingung(const char* cmds);
++
++namespace
++{
++	struct owgx_netz_t { std::string wenn, gruppe, text; unsigned id; };
++	std::vector<owgx_netz_t> owgx_netz;
++	std::string owgx_neu_v, owgx_neu;
++
++	enum { OWGX_BRETT, OWGX_GITTER, OWGX_ZELLE };
++	struct owgx_ding_t
++	{
++		int art, ent, paar;  // paar: the other end, or the number of the cell
++		vec3_t ort, vor;
++		float yaw;
++	};
++	constexpr int OWGX_DINGE = 8;
++	owgx_ding_t owgx_d[OWGX_DINGE];
++	int owgx_nd = 0, owgx_vorn = -1, owgx_reist = -1, owgx_reist_um = 0;
++	int owgx_naechst = 0, owgx_satz_um = 0, owgx_hinweis = -1, owgx_hinweis_um = 0;
++	bool owgx_gesetzt = false, owgx_use_alt = true;
++	int owgx_frage_npc = -1, owgx_frage_um = 0;
++	char owgx_frage[200];
++	int owgx_zelle_jetzt = -1;
++
++	unsigned OWGX_Hash(const char* t)
++	{
++		unsigned h = 2166136261u;
++		for (; *t; t++)
++		{
++			h = (h ^ static_cast<unsigned char>(tolower(*t))) * 16777619u;
++		}
++		return h ^ h >> 15;
++	}
++
++	void OWGX_Lade()
++	{
++		owgx_netz.clear();
++		owgx_neu.clear();
++		OWES_Zeilen("openworld/netz.txt", [](char* z)
++		{
++			char* t[4] = {};
++			const bool neu = !Q_stricmpn(z, "neu ", 4);
++			if (!neu && Q_stricmpn(z, "netz ", 5))
++			{
++				return;
++			}
++			const int n = OWLA_Teile(z + (neu ? 4 : 5), t);
++			if (neu && n >= 2)
++			{
++				owgx_neu_v = t[0];
++				owgx_neu = t[1];
++			}
++			else if (!neu && n >= 3)
++			{
++				owgx_netz.push_back({ t[0][0] == '-' ? "" : t[0], t[1][0] == '-' ? "" : t[1], t[2], OWGX_Hash(t[2]) & 0xffffffu });
++			}
++		});
++	}
++
++	bool OWGX_Gruppe(const std::string& g)
++	{
++		if (g.empty())
++		{
++			return true;
++		}
++		char eins[32];
++		for (size_t a = 0; a < g.size();)
++		{
++			size_t b = g.find(',', a);
++			b = b == std::string::npos ? g.size() : b;
++			Q_strncpyz(eins, g.substr(a, b - a).c_str(), sizeof eins);
++			if (OWES_InGruppe(eins))
++			{
++				return true;
++			}
++			a = b + 1;
++		}
++		return false;
++	}
++
++	// a sentence that is true today and was not heard in the last three journeys. "" = nothing to tell
++	const char* OWGX_Satz()
++	{
++		const int jetzt = OWS_GetWert("reisen") + 1;
++		int k_bed = -1, k_all = -1, n_bed = 0, n_all = 0;
++		for (int i = 0; i < static_cast<int>(owgx_netz.size()); i++)
++		{
++			const owgx_netz_t& z = owgx_netz[i];
++			const int w = OWS_GetWert(va("nz_%x", z.id));
++			if ((w && jetzt - w < 3) || !OWGX_Gruppe(z.gruppe) || (!z.wenn.empty() && !OWD_Bedingung(z.wenn.c_str())))
++			{
++				continue;
++			}
++			if (z.wenn.empty())
++			{
++				k_all = Q_irand(1, ++n_all) == 1 ? i : k_all;
++			}
++			else
++			{
++				k_bed = Q_irand(1, ++n_bed) == 1 ? i : k_bed;
++			}
++		}
++		const int k = k_bed >= 0 && (k_all < 0 || Q_irand(0, 3)) ? k_bed : k_all; // what somebody did beats what somebody thinks
++		if (k < 0)
++		{
++			return "";
++		}
++		OWS_PutWert(va("nz_%x", owgx_netz[k].id), jetzt);
++		return owgx_netz[k].text.c_str();
++	}
++
++	bool OWGX_Redet(const int n) // an ordinary person who could say something
++	{
++		const gentity_t* e = &g_entities[n];
++		if (!e->inuse || !e->client || !e->NPC || e->health <= 0 || e->enemy || !OW_IsOurs(e) || ow_kadett[n] || ow_begl_slot[n] || ow_leaving[n] ||
++			OWES_Tot(n) || OWN_Wer(e->NPC_type) >= 0 || (e->NPC_type && (Q_stristr(e->NPC_type, "droid") || Q_stristr(e->NPC_type, "gonk") || Q_stristr(e->NPC_type, "mouse"))))
++		{
++			return false;
++		}
++		return !(owes_von[n] && owes_von[n] <= owes_ns && owes_p[owes_s[owes_von[n] - 1].prefab].person[0]);
++	}
++
++	void OWGX_NetzFrame(const gentity_t* pl)
++	{
++		if (level.time < owgx_satz_um)
++		{
++			return;
++		}
++		owgx_satz_um = level.time + 8000;
++		if (OWCR_Kampf(pl) || OW_DialogOffen() || OWZ_Laeuft() || OWL_Laeuft() || OWL_AutorHier() || OWMP_Aktiv() || OWX_Hier() || owgx_netz.empty())
++		{
++			return;
++		}
++		int wer = -1;
++		float best = 460.0f;
++		vec3_t vor, hin;
++		AngleVectors(pl->client->ps.viewangles, vor, nullptr, nullptr);
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			const float d = OWGX_Redet(i) ? Distance(g_entities[i].currentOrigin, pl->currentOrigin) : 9999.0f;
++			if (d >= best)
++			{
++				continue;
++			}
++			VectorSubtract(g_entities[i].currentOrigin, pl->currentOrigin, hin);
++			if (DotProduct(hin, vor) > 0.7f * d && OW_PlayerCanSee(pl, g_entities[i].currentOrigin)) // on the screen, or nobody reads it
++			{
++				best = d;
++				wer = i;
++			}
++		}
++		if (wer < 0)
++		{
++			return;
++		}
++		const char* satz = OWGX_Satz();
++		owgx_satz_um = level.time + (satz[0] ? Q_irand(90, 160) * 1000 : 120000);
++		if (satz[0])
++		{
++			OWSD_Sag(wer, satz, level.time, OWSD_Dauer(satz) + 1500);
++		}
++	}
++
++	// ------------------------------------------------------------------ things in the walls
++	// a flat piece of wall next to a spot, b wide and h high from the floor
++	bool OWGX_Wand(const vec3_t spot, const float b, const float h, vec3_t ort, float& yaw)
++	{
++		for (int d = 0; d < 8; d++)
++		{
++			if (!OWES_WandBei(spot, d, ort, yaw))
++			{
++				continue;
++			}
++			vec3_t boden;
++			const vec3_t ang = { 0, yaw, 0 };
++			vec3_t vor, rechts, q;
++			AngleVectors(ang, vor, rechts, nullptr);
++			VectorMA(ort, 30.0f, vor, q);
++			const char* g = "";
++			if (!OWES_Stand(q, spot[2], 30.0f, boden, g))
++			{
++				continue;
++			}
++			const float fuss = boden[2] + ow_mins[2];
++			bool gut = true;
++			for (int k = 0; k < 6 && gut; k++)
++			{
++				vec3_t von, bis;
++				VectorMA(ort, 26.0f, vor, von);
++				VectorMA(von, (k % 3 - 1) * b * 0.5f, rechts, von);
++				von[2] = fuss + (k < 3 ? 6.0f : h);
++				VectorMA(von, -40.0f, vor, bis);
++				trace_t tr;
++				gi.trace(&tr, von, nullptr, nullptr, bis, ENTITYNUM_NONE, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
++				gut = !tr.startsolid && tr.entityNum == ENTITYNUM_WORLD && fabs(tr.fraction * 40.0f - 26.0f) < 1.6f && !(tr.surfaceFlags & SURF_SKY);
++			}
++			if (!gut || OWES_Stoert(boden))
++			{
++				continue;
++			}
++			for (int o = 0; o < owes_ns && gut; o++)
++			{
++				for (int i = 0; i < owes_p[owes_s[o].prefab].nfig && gut; i++)
++				{
++					gut = !owes_s[o].fok[i] || Distance(owes_s[o].fpos[i], boden) > 90.0f;
++				}
++			}
++			for (int i = 0; i < owgx_nd && gut; i++)
++			{
++				gut = Distance(owgx_d[i].ort, boden) > 260.0f;
++			}
++			if (gut)
++			{
++				ort[2] = boden[2];
++				return true;
++			}
++		}
++		return false;
++	}
++
++	int OWGX_Neu(const int art, const char* modell, const vec3_t ort, const float yaw)
++	{
++		if (owgx_nd >= OWGX_DINGE)
++		{
++			return -1;
++		}
++		owgx_ding_t& o = owgx_d[owgx_nd];
++		memset(&o, 0, sizeof o);
++		vec3_t hin, vor;
++		const vec3_t ang = { 0, yaw, 0 };
++		AngleVectors(ang, vor, nullptr, nullptr);
++		VectorMA(ort, 4.0f, vor, hin);
++		o.ent = -1;
++		if (modell)
++		{
++			o.ent = OWDI_Setze(modell, hin, yaw, false, nullptr);
++			if (o.ent < 0)
++			{
++				return -1;
++			}
++			g_entities[o.ent].classname = G_NewString("owgx_ding");
++		}
++		o.art = art;
++		o.paar = -1;
++		o.yaw = yaw;
++		VectorMA(ort, 34.0f, vor, o.vor);
++		VectorCopy(hin, o.ort);
++		return owgx_nd++;
++	}
++
++	bool OWGX_KarteTaugt()
++	{
++		if (ow_num_spots < 60 || OWMP_Aktiv() || OWX_Hier() || OWL_AutorHier())
++		{
++			return false;
++		}
++		for (const char* g : { "schiff", "bruecke", "festung", "z_jabba", "pyke" })
++		{
++			if (OWES_InGruppe(g))
++			{
++				return false;
++			}
++		}
++		return owes_ngruppe > 0;
++	}
++
++	void OWGX_Setzen()
++	{
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++) // of a saved game
++		{
++			if (g_entities[i].inuse && g_entities[i].classname && !Q_stricmp(g_entities[i].classname, "owgx_ding"))
++			{
++				G_FreeEntity(&g_entities[i]);
++			}
++		}
++		if (!OWGX_KarteTaugt())
++		{
++			return;
++		}
++		vec3_t ort;
++		float yaw;
++		const unsigned h = OWGX_Hash(level.mapname);
++		// the board: the first wall that fits, the nearer the better, in three rings
++		for (int ring = 0; ring < 3; ring++)
++		{
++			bool da = false;
++			for (int k = 0, teuer = 0; k < ow_num_spots && teuer < 160 && !da; k++)
++			{
++				const float d = Distance(ow_spots[k], owes_ankunft);
++				if (d < 260.0f + ring * 500.0f || d > 760.0f + ring * 700.0f)
++				{
++					continue;
++				}
++				teuer++;
++				if (OWGX_Wand(ow_spots[k], 62.0f, 74.0f, ort, yaw))
++				{
++					OWGX_Neu(OWGX_BRETT, "ow/brett", ort, yaw);
++					da = true;
++				}
++			}
++			if (da)
++			{
++				break;
++			}
++		}
++		// the ways behind the walls: always the same places on a map
++		const int paare = ow_num_spots > 320 ? 2 : 1;
++		for (int p = 0; p < paare; p++)
++		{
++			int erstes = -1;
++			for (int k = 0, teuer = 0; k < ow_num_spots && teuer < 320; k++)
++			{
++				const int sp = static_cast<int>((h + p * 131u + static_cast<unsigned>(k) * 7u) % static_cast<unsigned>(ow_num_spots));
++				if (erstes >= 0 && Distance(ow_spots[sp], owgx_d[erstes].ort) < 1100.0f)
++				{
++					continue;
++				}
++				if (erstes < 0 && Distance(ow_spots[sp], owes_ankunft) > 2600.0f)
++				{
++					continue;
++				}
++				teuer++;
++				if (!OWGX_Wand(ow_spots[sp], 46.0f, 44.0f, ort, yaw))
++				{
++					continue;
++				}
++				const int neu = OWGX_Neu(OWGX_GITTER, "ow/gitter", ort, yaw);
++				if (neu < 0)
++				{
++					break;
++				}
++				if (erstes >= 0)
++				{
++					owgx_d[erstes].paar = neu;
++					owgx_d[neu].paar = erstes;
++					erstes = -1;
++					break;
++				}
++				erstes = neu;
++			}
++			if (erstes >= 0) // no other end far enough away: no passage at all
++			{
++				OWDI_Weg(owgx_d[erstes].ent);
++				owgx_nd = erstes;
++			}
++		}
++		OW_Debug("[Galaxis] %d Dinge an den Waenden", owgx_nd);
++	}
++
++	// ------------------------------------------------------------------ the cells of the Black Star
++	const char* OWGX_StVar(const int n)
++	{
++		return va("ow_st_g%d", n + 1);
++	}
++
++	// "typ|name|tat" of cell n
++	std::string OWGX_StTeil(const int n, const int teil)
++	{
++		std::string s = gi.cvar(OWGX_StVar(n), "", CVAR_ARCHIVE)->string;
++		for (int i = 0; i < teil; i++)
++		{
++			const size_t p = s.find('|');
++			s = p == std::string::npos ? "" : s.substr(p + 1);
++		}
++		return s.substr(0, s.find('|'));
++	}
++
++	void OWGX_ZellenSetzen()
++	{
++		static const float zelle[3][3] = { { 1, 0, 0 }, { 3, 1, 0 }, { 5, 0, 0 } }; // free cells next to those of the story
++		static const float x0[3] = { -232, -56, 120 };
++		if (owx.ns || owx.tr || owx.ossus || Q_stricmp(level.mapname, OWX_KARTE))
++		{
++			return;
++		}
++		for (int k = 0; k < 3; k++)
++		{
++			const std::string typ = OWGX_StTeil(k, 0), name = OWGX_StTeil(k, 1);
++			if (typ.empty() || owgx_nd >= OWGX_DINGE)
++			{
++				continue;
++			}
++			const float w = DEG2RAD(45.0f * zelle[k][0] - 90.0f), x = x0[static_cast<int>(zelle[k][1])] + 56.0f;
++			vec3_t in, vorn;
++			VectorSet(in, x * cos(w) - 1030.0f * sin(w), x * sin(w) + 1030.0f * cos(w), 24);
++			VectorSet(vorn, x * cos(w) - 930.0f * sin(w), x * sin(w) + 930.0f * cos(w), 24);
++			const float yaw = AngleNormalize360(45.0f * zelle[k][0] - 180.0f);
++			gentity_t* e = OWX_Spawn(va("%s|human_merc|Weequay|Rodian", typ.c_str()), in, yaw, va("owgx_g%d", k), name.c_str());
++			if (!e)
++			{
++				continue;
++			}
++			G_SetWeapon(e, WP_MELEE);
++			e->flags |= FL_UNDYING | FL_NOTARGET;
++			e->takedamage = qfalse;
++			const int nr = OWGX_Neu(OWGX_ZELLE, nullptr, in, yaw);
++			owgx_d[nr].ent = e->s.number;
++			owgx_d[nr].paar = k;
++			VectorCopy(vorn, owgx_d[nr].ort);
++		}
++	}
++
++	const char* OWGX_Name(const owgx_ding_t& o)
++	{
++		static char t[96];
++		if (o.art == OWGX_ZELLE)
++		{
++			Com_sprintf(t, sizeof t, "%s", OWGX_StTeil(o.paar, 1).c_str());
++			return t;
++		}
++		return o.art == OWGX_BRETT ? "Auftragsbrett" : "Lockeres Gitter";
++	}
++
++	void OWGX_Benutzen(gentity_t* pl)
++	{
++		const owgx_ding_t& o = owgx_d[owgx_vorn];
++		if (o.art == OWGX_ZELLE)
++		{
++			owgx_zelle_jetzt = o.paar;
++			OW_DialogStartMit(o.ent, "gx_insasse");
++			return;
++		}
++		if (o.art == OWGX_BRETT)
++		{
++			if (OWCR_Kampf(pl))
++			{
++				gi.SendServerCommand(0, "cp \"Nicht mitten im Kampf\"");
++				return;
++			}
++			OW_HoloObjekt("gx_brett", "Auftragsbrett");
++			return;
++		}
++		if (OWL_Laeuft() || OWL_AutorHier() || OWDR_An() || OW_DuellLaeuft() || OWDI_Traegt())
++		{
++			gi.SendServerCommand(0, "cp \"Erst den Auftrag zu Ende bringen\"");
++			return;
++		}
++		owgx_reist = o.paar;
++		owgx_reist_um = level.time + 420;
++		vec4_t klar = { 0, 0, 0, 0 }, dunkel = { 0, 0, 0, 1 };
++		CGCam_Fade(klar, dunkel, 350);
++		G_Sound(pl, G_SoundIndex("sound/movers/objects/objectHit.wav"));
++	}
++
++	void OWGX_ReiseFrame(gentity_t* pl)
++	{
++		if (owgx_reist < 0 || level.time < owgx_reist_um)
++		{
++			return;
++		}
++		const owgx_ding_t& z = owgx_d[owgx_reist];
++		owgx_reist = -1;
++		vec4_t klar = { 0, 0, 0, 0 }, dunkel = { 0, 0, 0, 1 };
++		CGCam_Fade(dunkel, klar, 600);
++		if (pl->health <= 0)
++		{
++			return;
++		}
++		vec3_t ort, ang = { 0, z.yaw, 0 };
++		VectorCopy(z.vor, ort);
++		ort[2] += 2.0f;
++		TeleportPlayer(pl, ort, ang);
++		const std::string key = va("gg_%x", OWGX_Hash(va("%s%d", level.mapname, &z - owgx_d < z.paar ? static_cast<int>(&z - owgx_d) : z.paar)) & 0xffffffu);
++		if (!OWS_GetWert(key.c_str()))
++		{
++			OWS_PutWert(key.c_str(), 1);
++			OWS_PutWert("gx_gaenge", OWS_GetWert("gx_gaenge") + 1);
++			gi.cvar_set("ow_credits", va("%d", ow_credits_wert() + 80));
++			OW_Holonetz(va("^3GEHEIMGANG:^7 Hinter der Wand lag ein Buendel mit 80 Credits. Diesen Weg kennst du jetzt. (%d gefunden)", OWS_GetWert("gx_gaenge")));
++		}
++	}
++
++	bool OWGX_Nah(const gentity_t* pl, const owgx_ding_t& o)
++	{
++		return OWDI_Nah(pl, o.ort, o.art == OWGX_ZELLE ? 96.0f : 78.0f);
++	}
++}
++
++bool OWGX_PromiHier()
++{
++	if (!Q_stricmp(OWFU_LegendeKarte(), level.mapname))
++	{
++		return true;
++	}
++	for (int i = 0; i < owes_ns; i++)
++	{
++		if (owes_p[owes_s[i].prefab].promi && owes_s[i].ort[2] > -90000.0f)
++		{
++			return true;
++		}
++	}
++	return false;
++}
++
++bool OWGX_Vorn()
++{
++	return owgx_vorn >= 0 && owgx_vorn < owgx_nd;
++}
++
++// every command of the player. true = Use belongs to the thing in front of him
++bool OWGX_Eingabe(const usercmd_t* ucmd, const bool gesperrt)
++{
++	gentity_t* pl = &g_entities[0];
++	const bool use = ucmd->buttons & BUTTON_USE && !gesperrt;
++	const bool neu = use && !owgx_use_alt;
++	owgx_use_alt = (ucmd->buttons & BUTTON_USE) != 0;
++	if (!OWGX_Vorn() || !pl->client || pl->health <= 0 || owgx_reist >= 0)
++	{
++		return false;
++	}
++	if (neu && !OW_DialogOffen() && !OWZ_Laeuft())
++	{
++		OWGX_Benutzen(pl);
++	}
++	return use;
++}
++
++void OWGX_MapInit()
++{
++	OWGX_Lade();
++	owgx_nd = 0;
++	owgx_vorn = owgx_reist = owgx_hinweis = owgx_frage_npc = owgx_zelle_jetzt = -1;
++	owgx_gesetzt = false;
++	owgx_use_alt = true;
++	owgx_naechst = owgx_hinweis_um = 0;
++	owgx_satz_um = level.time + 42000;
++	gi.cvar("ow_neu_gesehen", "", CVAR_ARCHIVE);
++	for (int k = 0; k < 3; k++)
++	{
++		gi.cvar(OWGX_StVar(k), "", CVAR_ARCHIVE);
++	}
++}
++
++void OWGX_Frame(gentity_t* pl)
++{
++	if (!pl || !pl->client)
++	{
++		return;
++	}
++	OWGX_ReiseFrame(pl);
++	if (level.time < owgx_naechst && owgx_naechst - level.time < 1000)
++	{
++		return;
++	}
++	owgx_naechst = level.time + 100;
++	if (!owgx_gesetzt)
++	{
++		if (level.time - ow_level_start < 2500 && level.time < ow_level_start + 60000)
++		{
++			return;
++		}
++		owgx_gesetzt = true;
++		if (OWX_Hier())
++		{
++			OWGX_ZellenSetzen();
++		}
++		else
++		{
++			OWGX_Setzen();
++		}
++	}
++	owgx_vorn = -1;
++	for (int k = 0; k < owgx_nd; k++)
++	{
++		const owgx_ding_t& o = owgx_d[k];
++		gentity_t* e = &g_entities[o.ent];
++		if (!e->inuse)
++		{
++			continue;
++		}
++		if (o.art != OWGX_ZELLE)
++		{
++			const float d = Distance(o.ort, pl->currentOrigin);
++			const float weit = o.art == OWGX_BRETT ? 900.0f : 300.0f;
++			const int hell = d < weit ? o.art == OWGX_BRETT ? 26 : 9 + static_cast<int>(3.0f * sin(level.time * 0.004f)) : 0;
++			e->s.constantLight = !hell ? 0 : o.art == OWGX_BRETT ? 80 | 170 << 8 | 230 << 16 | hell << 24 : 210 | 170 << 8 | 110 << 16 | hell << 24;
++		}
++		if (owgx_vorn < 0 && OWGX_Nah(pl, o) && (o.art != OWGX_ZELLE || !OWCR_Kampf(pl)))
++		{
++			owgx_vorn = k;
++		}
++	}
++	if (owgx_vorn != owgx_hinweis || level.time > owgx_hinweis_um)
++	{
++		owgx_hinweis = owgx_vorn;
++		owgx_hinweis_um = level.time + 20000;
++		if (owgx_vorn >= 0 && !OW_DialogOffen())
++		{
++			const owgx_ding_t& o = owgx_d[owgx_vorn];
++			gi.SendServerCommand(0, va("cp \"%s\n^3BENUTZEN:^7 %s\"", OWGX_Name(o), o.art == OWGX_BRETT ? "Auftraege ansehen"
++				: o.art == OWGX_ZELLE ? "durch das Feld sprechen" : "hindurchkriechen"));
++		}
++	}
++	OWGX_NetzFrame(pl);
++	if (!owgx_neu.empty() && level.time - ow_level_start > 26000 && !OW_DialogOffen() && !OWZ_Laeuft() && !OWCR_Kampf(pl) && !OWL_Laeuft() &&
++		Q_stricmp(gi.cvar("ow_neu_gesehen", "", CVAR_ARCHIVE)->string, owgx_neu_v.c_str()))
++	{
++		gi.cvar_set("ow_neu_gesehen", owgx_neu_v.c_str());
++		OW_Holonetz(owgx_neu.c_str());
++	}
++}
++
++// ------------------------------------------------------------------ called by the prisoners (g_openworld_beute.inc)
++// the one on board goes into a cell of the station. The oldest makes room
++void OWGX_SternAblage(const char* typ, const char* name, const char* tat)
++{
++	int frei = -1;
++	for (int k = 0; k < 3 && frei < 0; k++)
++	{
++		frei = OWGX_StTeil(k, 0).empty() ? k : -1;
++	}
++	if (frei < 0)
++	{
++		for (int k = 0; k < 2; k++)
++		{
++			const std::string s = gi.cvar(OWGX_StVar(k + 1), "", CVAR_ARCHIVE)->string;
++			gi.cvar_set(OWGX_StVar(k), s.c_str());
++		}
++		frei = 2;
++	}
++	gi.cvar_set(OWGX_StVar(frei), va("%s|%s|%s", typ, name, tat));
++	OWS_PutWert("stern_abgabe", OWS_GetWert("stern_abgabe") + 1);
++	if (OWX_Hier() && owgx_gesetzt)
++	{
++		for (int k = 0; k < owgx_nd; k++)
++		{
++			if (owgx_d[k].art == OWGX_ZELLE && g_entities[owgx_d[k].ent].inuse && g_entities[owgx_d[k].ent].client)
++			{
++				G_FreeEntity(&g_entities[owgx_d[k].ent]);
++			}
++		}
++		owgx_nd = 0;
++		owgx_vorn = -1;
++		OWGX_ZellenSetzen(); // he is led past you, so to speak
++	}
++}
++
++int OWGX_Check(const char* w, const char* a, const int)
++{
++	if (!Q_stricmp(w, "gast")) // is he on this map today?
++	{
++		for (int i = 0; i < owes_ns; i++)
++		{
++			if (owes_s[i].ort[2] > -90000.0f && !Q_stricmp(owes_p[owes_s[i].prefab].person, a))
++			{
++				return 1;
++			}
++		}
++		return 0;
++	}
++	if (!Q_stricmp(w, "insassen"))
++	{
++		return !OWGX_StTeil(0, 0).empty() ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "verhoert"))
++	{
++		return owgx_zelle_jetzt >= 0 && OWS_GetWert(va("st_v%d", owgx_zelle_jetzt)) == static_cast<int>(OWGX_Hash(OWGX_StTeil(owgx_zelle_jetzt, 1).c_str()) & 0xffffu) + 1 ? 1 : 0;
++	}
++	return 0;
++}
++
++void OWGX_Befehl(const char* w, const char* a, const int npc)
++{
++	if (Q_stricmp(w, "insasse") || owgx_zelle_jetzt < 0)
++	{
++		return;
++	}
++	const std::string name = OWGX_StTeil(owgx_zelle_jetzt, 1);
++	if (!Q_stricmp(a, "verhoer"))
++	{
++		OWS_PutWert(va("st_v%d", owgx_zelle_jetzt), static_cast<int>(OWGX_Hash(name.c_str()) & 0xffffu) + 1);
++	}
++	else if (!Q_stricmp(a, "frei"))
++	{
++		for (int k = owgx_zelle_jetzt; k < 3; k++) // the others move up
++		{
++			const std::string s = k < 2 ? gi.cvar(OWGX_StVar(k + 1), "", CVAR_ARCHIVE)->string : "";
++			gi.cvar_set(OWGX_StVar(k), s.c_str());
++		}
++		for (int k = 0; k < owgx_nd; k++)
++		{
++			owgx_ding_t& o = owgx_d[k];
++			if (o.art == OWGX_ZELLE && o.ent == npc)
++			{
++				VectorSet(o.ort, 0, 0, -99999.0f);
++				ow_leaving[npc] = 0;
++				OWX_Weg(o.ent);
++				o.ent = 0;
++			}
++			else if (o.art == OWGX_ZELLE && o.paar > owgx_zelle_jetzt)
++			{
++				o.paar--;
++			}
++		}
++		owgx_vorn = -1;
++		OWS_PutWert("stern_frei", OWS_GetWert("stern_frei") + 1);
++	}
++}
++
++// $netz (what they say around here), $gx_tat (what the prisoner is here for)
++const char* OWGX_Platzhalter(const char* p, int* len)
++{
++	if (!Q_stricmpn(p, "$netz", 5))
++	{
++		*len = 5;
++		const int n = OWD_Npc();
++		if (n != owgx_frage_npc || level.time - owgx_frage_um > 60000)
++		{
++			owgx_frage_npc = n;
++			owgx_frage_um = level.time;
++			const char* s = OWGX_Satz();
++			Q_strncpyz(owgx_frage, s[0] ? s : "Heute nichts, was du nicht schon weisst. Frag morgen wieder.", sizeof owgx_frage);
++		}
++		return owgx_frage;
++	}
++	if (!Q_stricmpn(p, "$gx_tat", 7))
++	{
++		*len = 7;
++		static char t[64];
++		Q_strncpyz(t, owgx_zelle_jetzt >= 0 ? OWGX_StTeil(owgx_zelle_jetzt, 2).c_str() : "", sizeof t);
++		return t;
++	}
++	return nullptr;
++}
++
++const char* OWGX_DialogName(const int ent)
++{
++	for (int k = 0; k < owgx_nd; k++)
++	{
++		if (owgx_d[k].art == OWGX_ZELLE && owgx_d[k].ent == ent && ent > 0)
++		{
++			owgx_zelle_jetzt = owgx_d[k].paar;
++			return "gx_insasse";
++		}
++	}
++	return nullptr;
++}
++
++// ow_galaxis [satz | geh N | ort | gast]: for tests
++bool OWGX_Konsole(const char* cmd)
++{
++	if (Q_stricmp(cmd, "ow_galaxis"))
++	{
++		return false;
++	}
++	gentity_t* pl = &g_entities[0];
++	const char* a = gi.argc() > 1 ? gi.argv(1) : "";
++	if (!Q_stricmp(a, "satz"))
++	{
++		owgx_satz_um = 0;
++	}
++	else if (!Q_stricmp(a, "geh") && gi.argc() > 2 && atoi(gi.argv(2)) < owgx_nd)
++	{
++		const owgx_ding_t& o = owgx_d[atoi(gi.argv(2))];
++		vec3_t ang = { 0, AngleNormalize360(o.yaw + 180.0f), 0 }, ort;
++		VectorCopy(o.vor, ort);
++		ort[2] += 2.0f;
++		TeleportPlayer(pl, ort, ang);
++	}
++	else if (!Q_stricmp(a, "stell") && gi.argc() > 2) // puts a scene on the map now
++	{
++		for (int i = 0; i < owes_np; i++)
++		{
++			if (!Q_stricmp(owes_p[i].name, gi.argv(2)))
++			{
++				gi.Printf("[Galaxis] %s: Szene %d\n", owes_p[i].name, OWES_Dazu(i));
++			}
++		}
++	}
++	else if (!Q_stricmp(a, "gast"))
++	{
++		for (int i = 0; i < owes_ns; i++)
++		{
++			const owes_prefab_t& p = owes_p[owes_s[i].prefab];
++			if (gi.argc() > 2 ? !Q_stricmp(p.name, gi.argv(2)) : p.person[0] != 0)
++			{
++				vec3_t ort, ang = { 0, AngleNormalize360(owes_s[i].yaw + 180.0f), 0 };
++				OWES_Lokal(owes_s[i].ort, owes_s[i].yaw, 150.0f, 0, ort);
++				ort[2] += 6.0f;
++				TeleportPlayer(pl, ort, ang);
++				gi.Printf("[Galaxis] hin zu %s\n", p.name);
++				break;
++			}
++		}
++	}
++	gi.Printf("[Galaxis] %d Saetze, %d Dinge, Ankunft %.0f %.0f %.0f\n", static_cast<int>(owgx_netz.size()), owgx_nd, owes_ankunft[0], owes_ankunft[1], owes_ankunft[2]);
++	for (int k = 0; k < owgx_nd; k++)
++	{
++		gi.Printf("[Galaxis] %d Art %d Ende %d bei %.0f %.0f %.0f, %.0f vom Start\n", k, owgx_d[k].art, owgx_d[k].paar, owgx_d[k].ort[0], owgx_d[k].ort[1], owgx_d[k].ort[2],
++			Distance(owgx_d[k].ort, owes_ankunft));
++	}
++	for (int i = 0; i < owes_ns; i++)
++	{
++		const owes_szene_t& s = owes_s[i];
++		const owes_prefab_t& p = owes_p[s.prefab];
++		if (p.person[0] || p.film[0] || !Q_stricmpn(p.name, "gx_", 3))
++		{
++			int wege = 0;
++			for (int f = 0; f < p.nfig; f++) wege += s.nweg[f];
++			gi.Printf("[Galaxis] Szene %s (%s) Stand %d, %.0f vom Start, %d Wegpunkte\n", p.name, p.person, s.stand, Distance(s.ort, owes_ankunft), wege);
++			for (int f = 0; f < p.nfig; f++)
++			{
++				gi.Printf("[Galaxis]   Figur %d: da %d, Wesen %d, Platz %.0f %.0f %.0f\n", f, s.fok[f], s.ent[f], s.fpos[f][0], s.fpos[f][1], s.fpos[f][2]);
++			}
++		}
++	}
++	return true;
++}
+diff --git a/code/game/g_openworld_galaxisleben_szene.inc b/code/game/g_openworld_galaxisleben_szene.inc
+new file mode 100644
+index 0000000..6b6ab13
+--- /dev/null
++++ b/code/game/g_openworld_galaxisleben_szene.inc
+@@ -0,0 +1,268 @@
++// ======================================================================
++// v2.82 LEBENDIGE GALAXIS, part 1: guests and short walks. Included by g_openworld_ensemble.inc.
++//
++// ensembles_galaxis.txt, additional words of a prefab:
++//   person NAME [beruehmt]        somebody one meets again. At most one such guest on a map and visit.
++//                                 Saved values: gx_r_NAME = journey of the last meeting + 1. A famous one makes the others wait.
++//   figur ... geht=x,y;x,y        walks to these places (up to four) and back, waits at each of them, stops when spoken to
++//   weltgast GRUPPE AERA PREFAB...  the guests of a group. "wenn KEY N" in the prefab = he knows you already: he comes first
++// ======================================================================
++
++namespace
++{
++	int OWN_Wer(const char* typ); // g_openworld_kontrollpunkt.inc
++
++	int OWES_TypWer(const int typ) // the known character behind a type, -1 = nobody special
++	{
++		return typ >= 0 && typ < ow_num_types ? OWN_Wer(ow_types[typ].name) : -1;
++	}
++
++	// is one of these people already part of another scene, a fixed figure of the map, or the player himself?
++	bool OWES_Doppelt(const owes_szene_t& s)
++	{
++		const owes_prefab_t& p = owes_p[s.prefab];
++		char ich[64] = { 0 };
++		gi.Cvar_VariableStringBuffer("ow_spieler", ich, sizeof ich);
++		for (int i = 0; i < p.nfig; i++)
++		{
++			const int wer = s.fok[i] ? OWES_TypWer(s.typ[i]) : -1;
++			if (wer < 0)
++			{
++				continue;
++			}
++			if (OWN_Wer(ich) == wer)
++			{
++				return true;
++			}
++			for (int o = 0; o < owes_ns; o++)
++			{
++				const owes_prefab_t& q = owes_p[owes_s[o].prefab];
++				for (int k = 0; k < q.nfig; k++)
++				{
++					if (&owes_s[o] != &s && owes_s[o].ort[2] > -90000.0f && owes_s[o].fok[k] && OWES_TypWer(owes_s[o].typ[k]) == wer &&
++						!(p.zeit && q.zeit && !(p.zeit & q.zeit)))
++					{
++						return true;
++					}
++				}
++			}
++			for (int f = 0; f < ow_num_fix && p.person[0]; f++) // his place on this map belongs to the map
++			{
++				char erster[64];
++				Q_strncpyz(erster, ow_fix[f].alts, sizeof erster);
++				if (char* bar = strchr(erster, '|'))
++				{
++					*bar = 0;
++				}
++				if (ow_fix[f].quest < 0 && OWN_Wer(erster) == wer)
++				{
++					return true;
++				}
++			}
++		}
++		return false;
++	}
++
++	bool OWES_PersonDa(const owes_szene_t& s) // just before the scene appears: may everybody come?
++	{
++		const owes_prefab_t& p = owes_p[s.prefab];
++		for (int i = 0; i < p.nfig; i++)
++		{
++			if (s.fok[i] && OWES_TypWer(s.typ[i]) >= 0 && !OWN_Erlaubt(ow_types[s.typ[i]].name, 1))
++			{
++				return false;
++			}
++		}
++		return true;
++	}
++
++	void OWES_PersonGesehen(const owes_prefab_t& p)
++	{
++		const int r = OWS_GetWert("reisen") + 1;
++		OWS_PutWert(va("gx_r_%s", p.person), r);
++		OWS_PutWert("gx_seit", r);
++		if (p.promi)
++		{
++			OWS_PutWert("gx_ruhm", r);
++		}
++	}
++
++	bool OWES_Pause(const char* key, const int reisen) // key holds a journey + 1: has it been long enough? The same visit counts as yes
++	{
++		const int w = OWS_GetWert(key), jetzt = OWS_GetWert("reisen") + 1;
++		return w <= 0 || w >= jetzt || jetzt - w >= reisen;
++	}
++
++	void OWES_Ankunft() // where the player comes in
++	{
++		VectorClear(owes_ankunft);
++		const gentity_t* pl = &g_entities[0];
++		if (pl->inuse && pl->client && VectorLengthSquared(pl->currentOrigin) > 1.0f)
++		{
++			VectorCopy(pl->currentOrigin, owes_ankunft);
++			return;
++		}
++		for (const char* c : { "info_player_start", "info_player_deathmatch" })
++		{
++			for (int i = 0; i < globals.num_entities; i++)
++			{
++				const gentity_t* e = &g_entities[i];
++				if (e->inuse && e->classname && !Q_stricmp(e->classname, c))
++				{
++					VectorCopy(e->currentOrigin, owes_ankunft);
++					return;
++				}
++			}
++		}
++	}
++
++	// one guest, chosen by the journey: loading a saved game changes nothing. No second try beyond the list.
++	void OWES_GastWahl()
++	{
++		OWES_Ankunft();
++		const int reisen = OWS_GetWert("reisen"), jetzt = reisen + 1;
++		unsigned h = 2166136261u;
++		for (const char* c = level.mapname; *c; c++)
++		{
++			h = (h ^ static_cast<unsigned char>(tolower(*c))) * 16777619u;
++		}
++		h = (h ^ static_cast<unsigned>(reisen * 7919 + OWES_Aera() * 31)) * 16777619u;
++		h ^= h >> 13;
++		const int seit = OWS_GetWert("gx_seit"); // 0 = never met anybody: the very first visit has one
++		if (seit > 0 && seit != jetzt && jetzt - seit < 3 && h % 100u >= 65u)
++		{
++			return;
++		}
++		const bool legende = !Q_stricmp(OWFU_LegendeKarte(), level.mapname); // a wanted legend of today stands here: no second famous face
++		int kand[96], n = 0;
++		for (int runde = 0; runde < 2; runde++) // those who know you first
++		{
++			n = 0;
++			for (int i = 0; i < owes_npool[3]; i++)
++			{
++				const owes_prefab_t& p = owes_p[owes_pool[3][i]];
++				if ((p.wenn[0] && p.wenn_n > 0) != (runde == 0) || !OWES_Darf(p) || !OWES_ZeitOk(p) || !OWES_Pause(va("gx_r_%s", p.person), 3) ||
++					(p.promi && (legende || !OWES_Pause("gx_ruhm", 2))))
++				{
++					continue;
++				}
++				kand[n++] = owes_pool[3][i];
++			}
++			for (int versuch = 0; versuch < 4 && n > 0; versuch++)
++			{
++				const int j = static_cast<int>((h >> 7) % static_cast<unsigned>(n));
++				if (OWES_Dazu(kand[j]) >= 0)
++				{
++					return;
++				}
++				kand[j] = kand[--n];
++			}
++		}
++	}
++
++	// ------------------------------------------------------------------ short walks
++	void OWES_Wege(owes_szene_t& s) // which of his places can he really reach?
++	{
++		const owes_prefab_t& p = owes_p[s.prefab];
++		for (int i = 0; i < p.nfig; i++)
++		{
++			s.nweg[i] = s.wegnr[i] = s.wegbis[i] = 0;
++			s.wegwann[i] = 0;
++			vec3_t von;
++			VectorCopy(s.fpos[i], von);
++			for (int k = 0; k < p.fig[i].nweg && s.fok[i]; k++)
++			{
++				vec3_t q, boden, a, b;
++				const char* g = "";
++				OWES_Lokal(s.ort, s.yaw, p.fig[i].weg[k][0], p.fig[i].weg[k][1], q);
++				if (!OWES_Stand(q, von[2], 40.0f, boden, g))
++				{
++					break;
++				}
++				const vec3_t mins = { -14, -14, -4 }, maxs = { 14, 14, 30 };
++				VectorCopy(von, a);
++				VectorCopy(boden, b);
++				trace_t tr;
++				gi.trace(&tr, a, mins, maxs, b, ENTITYNUM_NONE, MASK_NPCSOLID & ~CONTENTS_BODY, static_cast<EG2_Collision>(0), 0);
++				if (tr.startsolid || tr.fraction < 1.0f)
++				{
++					break;
++				}
++				bool loch = false; // floor all the way
++				for (int t = 1; t < 6 && !loch; t++)
++				{
++					vec3_t m, c;
++					for (int x = 0; x < 3; x++) m[x] = von[x] + (boden[x] - von[x]) * t / 6.0f;
++					loch = !OWES_Stand(m, m[2], 24.0f, c, g);
++				}
++				if (loch)
++				{
++					break;
++				}
++				VectorCopy(boden, s.weg[i][s.nweg[i]++]);
++				VectorCopy(boden, von);
++			}
++		}
++	}
++
++	void OWES_Anhalten(gentity_t* e)
++	{
++		if (e->NPC->tempGoal)
++		{
++			G_FreeEntity(e->NPC->tempGoal);
++			e->NPC->tempGoal = nullptr;
++		}
++		e->NPC->goalEntity = nullptr;
++	}
++
++	// true = he walks right now, his pose waits. wegnr: 0 at home, 1..n at a place, back the same way (saved as 0..2n-1)
++	bool OWES_Geht(owes_szene_t& s, const int i, gentity_t* e, const gentity_t* player, const bool gespraech)
++	{
++		const int runde = 2 * s.nweg[i];
++		const float d = Distance(player->currentOrigin, e->currentOrigin);
++		const bool still = s.laeuft || (gespraech && d < 190.0f) || d < 62.0f; // spoken to, or somebody stands in his way
++		if (s.wegbis[i])
++		{
++			const int nr = s.wegnr[i];
++			const float* ziel = nr == 0 ? s.fpos[i] : s.weg[i][nr <= s.nweg[i] ? nr - 1 : runde - nr - 1];
++			vec3_t diff;
++			VectorSubtract(ziel, e->currentOrigin, diff);
++			diff[2] = 0;
++			const bool da = VectorLength(diff) < 30.0f;
++			if (!da && !still && level.time < s.wegbis[i])
++			{
++				return true;
++			}
++			OWES_Anhalten(e);
++			s.wegbis[i] = 0;
++			s.wegwann[i] = level.time + (still && !da ? 2500 : Q_irand(3500, 8000));
++			if (!da)
++			{
++				s.wegnr[i] = (nr + runde - 1) % runde; // he takes up this stretch again
++			}
++			return false;
++		}
++		if (still || level.time < s.wegwann[i])
++		{
++			return false;
++		}
++		if (!s.wegwann[i])
++		{
++			s.wegwann[i] = level.time + Q_irand(1500, 5000);
++			return false;
++		}
++		s.wegnr[i] = (s.wegnr[i] + 1) % runde;
++		const int nr = s.wegnr[i];
++		vec3_t ziel;
++		VectorCopy(nr == 0 ? s.fpos[i] : s.weg[i][nr <= s.nweg[i] ? nr - 1 : runde - nr - 1], ziel);
++		s.wegbis[i] = level.time + 14000;
++		e->svFlags &= ~SVF_ICARUS_FREEZE;
++		e->client->ps.legsAnimTimer = e->client->ps.torsoAnimTimer = 0;
++		e->NPC->scriptFlags |= SCF_WALKING;
++		e->NPC->behaviorState = e->NPC->defaultBehavior = BS_DEFAULT;
++		NPC_SetMoveGoal(e, ziel, 24, qfalse);
++		e->NPC->goalEntity = e->NPC->tempGoal;
++		e->NPC->goalRadius = 24;
++		return true;
++	}
++}
 diff --git a/code/game/g_openworld_gang.inc b/code/game/g_openworld_gang.inc
 new file mode 100644
 index 0000000..fd50d4b
@@ -49055,10 +50256,10 @@ index 0000000..0d3bb3a
 +}
 diff --git a/code/game/g_openworld_holo.inc b/code/game/g_openworld_holo.inc
 new file mode 100644
-index 0000000..e1ae9dc
+index 0000000..90f4501
 --- /dev/null
 +++ b/code/game/g_openworld_holo.inc
-@@ -0,0 +1,818 @@
+@@ -0,0 +1,819 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: Prototyp Runde 10 (15.12.2026), included at the end of g_openworld_dialog.cpp
@@ -49482,9 +50683,10 @@ index 0000000..e1ae9dc
 +	return owd_active;
 +}
 +
++const char* OWGX_DialogName(int ent); // v2.82: the prisoners in the cells
 +bool OW_HoloKeepOpen(const int npc)
 +{
-+	if (npc >= 0 && (OWBE_DialogName(npc) || OWRB_DialogName(npc) || npc == OW_BesiegtEnt() || OWUE_DialogName(npc) || OWER_Figur(npc)))
++	if (npc >= 0 && (OWBE_DialogName(npc) || OWRB_DialogName(npc) || npc == OW_BesiegtEnt() || OWUE_DialogName(npc) || OWER_Figur(npc) || OWGX_DialogName(npc)))
 +	{
 +		return true; // v2.66: prisoner, officer on board, the two in the spaceport
 +	}
@@ -52621,10 +53823,10 @@ index 0000000..6c1e4a7
 +}
 diff --git a/code/game/g_openworld_kontrollpunkt.inc b/code/game/g_openworld_kontrollpunkt.inc
 new file mode 100644
-index 0000000..3415b69
+index 0000000..cd91f84
 --- /dev/null
 +++ b/code/game/g_openworld_kontrollpunkt.inc
-@@ -0,0 +1,857 @@
+@@ -0,0 +1,858 @@
 +// ======================================================================
 +// v2.59 (Joel 22.12.2026): KONTROLLPUNKTE + KRANKENSTATION + EINMAL-REGEL.
 +// Included at the end of g_openworld.cpp (same unit: level, fixed figures, scenes, prison).
@@ -53019,7 +54221,7 @@ index 0000000..3415b69
 +	const own_t own_liste[] = {
 +		{ "Darth Vader", "md_vader|md_ani_sith", 6 }, { "Anakin", "md_ani_", 1 },
 +		{ "Palpatine", "md_sidious|md_palpatine|md_ch_palp|md_emperor", 7 }, { "Dooku", "md_dooku", 1 }, { "Grievous", "md_grievous", 1 },
-+		{ "Ventress", "md_ventress|md_ven_bh", 3 }, { "Maul", "md_maul", 7 }, { "Savage", "md_savage", 1 },
++		{ "Ventress", "md_ventress|md_ven_bh", 3 }, { "Maul", "md_maul", 7 }, { "Savage", "md_savage|savage", 1 },
 +		{ "Obi-Wan", "md_obi_", 7 }, { "Yoda", "md_yoda", 7 }, { "Windu", "md_windu", 1 }, { "Mundi", "md_mundi", 1 },
 +		{ "Plo Koon", "md_plo_", 1 }, { "Shaak Ti", "md_shaak_ti", 1 }, { "Luminara", "md_luminara", 1 }, { "Barriss", "md_barriss", 7 },
 +		{ "Aayla", "md_aayla", 1 }, { "Depa", "md_depa", 1 }, { "Drallig", "md_drallig", 1 }, { "Vos", "md_vos|md_quinlan", 7 },
@@ -53027,7 +54229,7 @@ index 0000000..3415b69
 +		{ "Fox", "md_clo_fox", 3 }, { "Fives", "md_clo_fives", 1 }, { "Cad Bane", "md_cadbane", 7 }, { "Bossk", "md_bossk", 7 },
 +		{ "Embo", "md_embo", 7 }, { "Durge", "md_durge", 1 }, { "Greedo", "md_greedo", 7 }, { "Fennec", "md_fennec", 6 },
 +		{ "Krrsantan", "md_krrsantan", 7 }, { "Boba Fett", "boba_fett", 6 }, { "Hondo", "md_hondo", 7 }, { "Jabba", "jabba", 7 },
-+		{ "Bo-Katan", "bokatan", 7 }, { "Vizsla", "md_mando_vizsla", 1 }, { "Padme", "md_padme", 1 }, { "Bail Organa", "md_bail_organa", 7 },
++		{ "Bo-Katan", "bokatan", 7 }, { "Vizsla", "md_mando_vizsla", 1 }, { "Padme", "md_padme|padme", 1 }, { "Bail Organa", "md_bail_organa", 7 },
 +		{ "Luke", "md_luke", 4 }, { "Leia", "md_leia", 4 }, { "Han Solo", "md_han_", 6 }, { "Chewbacca", "md_chewie", 7 },
 +		{ "Lando", "md_lando", 6 }, { "Tarkin", "md_tarkin", 7 }, { "Krennic", "md_krennic", 7 }, { "Thrawn", "md_thrawn", 6 },
 +		{ "Mon Mothma", "md_mon_mothma", 7 }, { "Fuenfter Bruder", "md_5thbrother", 6 }, { "Zweite Schwester", "md_2ndsister", 6 },
@@ -53036,10 +54238,11 @@ index 0000000..3415b69
 +		{ "Hera", "md_hera", 6 }, { "Sabine", "md_sabine", 4 }, { "Jyn Erso", "md_jyn", 6 }, { "Cassian", "md_cassian", 6 },
 +		{ "Gunray", "md_gunray", 1 }, { "Wat Tambor", "md_wat_tambor", 1 }, { "Shu Mai", "md_shu_mai", 1 }, { "Nien Nunb", "md_nien", 4 },
 +		{ "Tyber Zann", "md_tyberzann", 4 }, { "Karrde", "md_karrde", 4 },
++		{ "Tera Sinube", "md_tera|tera_sin|md_sinube", 1 }, { "Bib Fortuna", "md_bib|bib", 7 }, // v2.82
 +	};
 +	constexpr int OWN_N = sizeof own_liste / sizeof own_liste[0];
 +
-+	int OWN_Wer(const char* typ)
++	int OWN_Wer(const char* typ) // v2.82: declared in g_openworld_galaxisleben_szene.inc as well
 +	{
 +		if (!typ || !typ[0])
 +		{
@@ -53994,7 +55197,7 @@ index 0000000..cbba794
 +}
 diff --git a/code/game/g_openworld_laden.inc b/code/game/g_openworld_laden.inc
 new file mode 100644
-index 0000000..b303fe6
+index 0000000..49e7d59
 --- /dev/null
 +++ b/code/game/g_openworld_laden.inc
 @@ -0,0 +1,1293 @@
@@ -55230,7 +56433,7 @@ index 0000000..b303fe6
 +	owla_taste = (ucmd->buttons & BUTTON_USE) && !gesperrt;
 +	const bool mein = OWUE_Taste(ucmd, gesperrt || OWDI_Traegt() || OWDI_Vorn()); // v2.67
 +	OWDI_Eingabe(ucmd, gesperrt);
-+	return mein || owla_klau_ent >= 0 || OWDI_Traegt();
++	return OWGX_Eingabe(ucmd, gesperrt || OWDI_Traegt() || OWDI_Vorn()) || mein || owla_klau_ent >= 0 || OWDI_Traegt(); // v2.82
 +}
 +
 +void OWLA_MapInit()
@@ -71160,10 +72363,10 @@ index 0000000..9e9e222
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..2f0d2f5
+index 0000000..2371c70
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,8841 @@
+@@ -0,0 +1,8848 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -71234,6 +72437,7 @@ index 0000000..2f0d2f5
 +const char* OWFU_Platzhalter(const char* p, int* l); // v2.66 g_openworld_funk.inc
 +const char* OWRB_Platzhalter(const char* p, int* l);
 +const char* OWBE_Platzhalter(const char* p, int* l);
++const char* OWGX_Platzhalter(const char* p, int* l); // v2.82
 +int OWFU_Wirkung(const char* was);
 +void OWBE_AuftragZiel(int nr, const char* fig, const char* name, const char* tat, int lohn);
 +void OWBE_AuftragWeg(int nr);
@@ -71587,7 +72791,7 @@ index 0000000..2f0d2f5
 +		char map[48];
 +	};
 +
-+	constexpr int OWQ_MAX = 384; // v2.46: + 110 cartel missions (was 192)
++	constexpr int OWQ_MAX = 448; // v2.46: + 110 cartel missions (was 192)
 +	constexpr int OWQ_GOALS = 12;
 +	constexpr int OWQ_FIGS = 16; // v2.42: was 8 (authored missions have more people)
 +
@@ -72480,6 +73684,7 @@ index 0000000..2f0d2f5
 +		OWQ_LoadFile("openworld/quests_spuren.txt"); // v2.63 was aus Begegnungen wird
 +		OWQ_LoadFile("openworld/quests_leben.txt"); // v2.64 Leben je Rolle
 +		OWQ_LoadFile("openworld/quests_fang.txt"); // v2.66 Der grosse Fang
++		OWQ_LoadFile("openworld/quests_galaxis.txt"); // v2.82 people one meets again
 +		OWQ_LoadFile("openworld/quests_wege.txt"); // v2.70c the way into each faction
 +		OWQ_LoadFile("openworld/quests_macht.txt"); // new force powers: 21 lessons
 +		OWQ_LoadFile("openworld/quests_abschnitte.txt"); // v2.59 sections for the quests of quests.txt
@@ -76894,6 +78099,11 @@ index 0000000..2f0d2f5
 +			else if (const char* r8 = OWBE_Platzhalter(p, &l))
 +			{
 +				rep = r8;
++				skip = l;
++			}
++			else if (const char* r9 = OWGX_Platzhalter(p, &l))
++			{
++				rep = r9;
 +				skip = l;
 +			}
 +			else if (const char* r2 = OW_SynPlatzhalter(p, &l))
@@ -97574,7 +98784,7 @@ index 0000000..6ab4a5b
 +}
 diff --git a/code/game/g_openworld_spielstaende.inc b/code/game/g_openworld_spielstaende.inc
 new file mode 100644
-index 0000000..99ea169
+index 0000000..ec45d9b
 --- /dev/null
 +++ b/code/game/g_openworld_spielstaende.inc
 @@ -0,0 +1,792 @@
@@ -97619,7 +98829,7 @@ index 0000000..99ea169
 +		{ "ow_gef", "0", true }, { "ow_gef_typ", "", true }, { "ow_gef_von", "", true }, { "ow_gef_tat", "", true }, { "ow_gef_name", "", true },
 +		{ "ow_klinik", "0", true }, { "ow_klinik_von", "", true }, { "ow_letzte_mission", "", true }, { "ow_rueckblende", "", true },
 +		{ "ow_senator", "", true }, { "ow_moff", "0", true }, { "ow_ns_art", "1", true }, { "ow_o66_trupp", "", true }, { "ow_ossus_erinnern", "0", true },
-+		{ "ow_stern_erinnern", "0", true }, { "ow_stern_von", "", true }, { "ow_theken_alt", "", true }, { "ow_sk_uw", "0", true }, { "ow_syndikate_alle", "0", true },
++		{ "ow_stern_erinnern", "0", true }, { "ow_st_g1", "", true }, { "ow_st_g2", "", true }, { "ow_st_g3", "", true }, { "ow_stern_von", "", true }, { "ow_theken_alt", "", true }, { "ow_sk_uw", "0", true }, { "ow_syndikate_alle", "0", true },
 +		{ "ow_festung_rueck", "1", true },
 +	};
 +
@@ -98601,10 +99811,10 @@ index 0000000..fa038f6
 +}
 diff --git a/code/game/g_openworld_stimme.inc b/code/game/g_openworld_stimme.inc
 new file mode 100644
-index 0000000..abde27e
+index 0000000..dff6331
 --- /dev/null
 +++ b/code/game/g_openworld_stimme.inc
-@@ -0,0 +1,780 @@
+@@ -0,0 +1,781 @@
 +// ======================================================================
 +// v2.74b VOICES (Joel 25.12.: "Ila hat einen Gedanken von einem Mann", "der Purge Trooper teilt sich Gedanken mit einem anderen")
 +//
@@ -99256,10 +100466,11 @@ index 0000000..abde27e
 +	}
 +}
 +
++const char* OWGX_DialogName(int ent); // v2.82: a prisoner in his cell does not greet like a colleague
 +// somebody takes up a conversation with you: his first word. false = none
 +bool OWST_Gruss(const int n, char* out, const int size)
 +{
-+	if (!OWKW_Kann(n) || OWST_AlienVon(n)[0] || (owkw_wann[n] > level.time && owkw_wann[n] < level.time + 60000))
++	if (!OWKW_Kann(n) || OWGX_DialogName(n) || OWST_AlienVon(n)[0] || (owkw_wann[n] > level.time && owkw_wann[n] < level.time + 60000))
 +	{
 +		return false;
 +	}
