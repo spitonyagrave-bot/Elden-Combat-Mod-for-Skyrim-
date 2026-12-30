@@ -3421,10 +3421,78 @@ index f46fd4d..583471f 100644
  				if (ps->leanofs > 0)
  				{
 diff --git a/code/game/bg_panimate.cpp b/code/game/bg_panimate.cpp
-index a85e608..9e615d4 100644
+index a85e608..eb83053 100644
 --- a/code/game/bg_panimate.cpp
 +++ b/code/game/bg_panimate.cpp
-@@ -10252,6 +10252,27 @@ void PM_TorsoAnimation()
+@@ -6383,6 +6383,12 @@ extern qboolean PM_InSaberAnim(int anim);
+ extern float MB2_SwingSpeedFactor(const gentity_t* gent, int saber_anim_level, int anim);
+ extern int MB2_BackwardBlend(const gentity_t* gent, int blend_time);
+ extern int MB2_SaberBlend(const gentity_t* gent, int anim, int blend_time);
++extern int mb2_fest_ms;
++
++// v2.83: a new blend takes only the current picture of the running animation as its start (G2_Set_Bone_Anim_Index), a blend that
++// was still on its way is thrown away: the blade jumps to where it wanted to go. If it had not even gone half way, the picture
++// it came from is the nearer one. g_MB2Blendsprung 0 = as before.
++static struct { int von, start, dauer, gla; } mb2_letzter_blend[MAX_GENTITIES];
+ extern qboolean MB2_OwnsSwingSpeed(const gentity_t* gent, int anim);
+ extern void MB2_SetPlayedAnim(int anim);
+ extern int MB2_SinglePoseMs(const gentity_t* gent, int anim, int dur_ms);
+@@ -6879,7 +6885,7 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+ 	int anim_end = cur_anim.firstFrame + animations[anim].numFrames;
+ 
+ 	blend_time = MB2_SaberBlend(gent, anim, blend_time); // v45: menu "MB2 Combo Smoothing" (100/200/300 ms)
+-	if (mb2_pose_ms > blend_time)
++	if (mb2_pose_ms > blend_time && !mb2_fest_ms)
+ 	{
+ 		blend_time = mb2_pose_ms; // v48: travel into the 1-frame rebound pose over MB2's rebound time
+ 	}
+@@ -6907,7 +6913,7 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+ 		const int temp = anim_end;
+ 		anim_end = anim_start;
+ 		anim_start = temp;
+-		blend_time = MB2_BackwardBlend(gent, blend_time); // v44: MB2/MP blends backwards anims too (0 = MD)
++		blend_time = mb2_fest_ms ? mb2_fest_ms : MB2_BackwardBlend(gent, blend_time); // v44: MB2/MP blends backwards anims too (0 = MD)
+ 	}
+ 
+ 	// If The Animation Is Walking Or Running, Attempt To Scale The Playback Speed To Match
+@@ -7128,6 +7134,36 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+ 			animSpeed *= gent->client->ps.forceUpperAnimSpeed;
+ 		}
+ 
++		const int nr = gent->s.number;
++		if (gent->client->ps.weapon == WP_SABER && nr >= 0 && nr < MAX_GENTITIES && !(tors_on_anim_now && !anim_restart))
++		{
++			static cvar_t* sprung = nullptr;
++			if (!sprung)
++			{
++				sprung = gi.cvar("g_MB2Blendsprung", "1", CVAR_ARCHIVE);
++			}
++			auto& b = mb2_letzter_blend[nr];
++			const int seit = actual_time - b.start;
++			int von = tors_animating ? static_cast<int>(tors_current) : -1;
++			if (seit == 0 && b.dauer > 0 && b.gla == cur_anim.glaIndex)
++			{
++				von = b.von; // twice in one picture: Ghoul2 keeps the start
++			}
++			else if (sprung->integer && blend_time > 0 && von >= 0 && b.gla == cur_anim.glaIndex && seit > 0 && seit * 2 < b.dauer)
++			{
++				von = b.von;
++				gi.G2API_SetBoneAnimIndex(&gent->ghoul2[gent->playerModel], tors_bone, von, von + 1, BONE_ANIM_OVERRIDE_FREEZE, 1.0f, actual_time, -1.0f, -1);
++				if (gent->motionBone != -1)
++				{
++					gi.G2API_SetBoneAnimIndex(&gent->ghoul2[gent->playerModel], gent->motionBone, von, von + 1, BONE_ANIM_OVERRIDE_FREEZE, 1.0f, actual_time, -1.0f, -1);
++				}
++			}
++			b.von = von;
++			b.start = actual_time;
++			b.dauer = von >= 0 && anim_flags & BONE_ANIM_BLEND ? blend_time : 0;
++			b.gla = cur_anim.glaIndex;
++		}
++
+ 		gi.G2API_SetAnimIndex(&gent->ghoul2[gent->playerModel], cur_anim.glaIndex);
+ 		gi.G2API_SetBoneAnimIndex(&gent->ghoul2[gent->playerModel], tors_bone,
+ 			anim_start,
+@@ -10252,6 +10288,27 @@ void PM_TorsoAnimation()
  		return;
  	}
  
@@ -115539,10 +115607,10 @@ index 0000000..fc8aa08
 +}
 diff --git a/code/game/g_openworld_werkstatt.inc b/code/game/g_openworld_werkstatt.inc
 new file mode 100644
-index 0000000..0cad70a
+index 0000000..f0b5ddf
 --- /dev/null
 +++ b/code/game/g_openworld_werkstatt.inc
-@@ -0,0 +1,864 @@
+@@ -0,0 +1,870 @@
 +// g_openworld_werkstatt.inc : v2.80b KAMPF-WERKSTATT (Joel 30.12.: "ein Dev-Menue, damit ich einzelne Sachen anschauen und im Spiel
 +// feintunen kann"). Every number behind block, rebound and swing (mb2_werte.h) has a slider that works at once. The game goes on
 +// while the window is open, he sees himself from outside. Buttons show a hit without an enemy, slow motion and the camera help to look
@@ -115564,17 +115632,20 @@ index 0000000..0cad70a
 +	{
 +		const char* name;
 +		const char* text;
-+		struct { int i; float w; } anders[12];
++		struct { int i; float w; } anders[16];
 +		int n;
 +	};
-+	const kw_satz_t kw_satz[4] = {
-+		{ "Standard", "Neu: ein Viertel der Wucht kommt sofort, die Klinge geht in 240 ms zurueck.", {}, 0 },
-+		{ "Wie bisher", "Genau wie in v2.78 bis v2.80.", {}, -1 },
++	constexpr int KW_SAETZE = 5; // the sixth button is slot 3, what he had before v2.83
++	const kw_satz_t kw_satz[KW_SAETZE] = {
++		{ "Movie Battles", "Neu: du stehst ruhig, die Klinge steht, die andere schwingt sauber zurueck.", {}, 0 },
++		{ "Mit Rueckprall", "Wie in v2.80b bis v2.82: der Koerper federt bei jedem Treffer.", {}, -2 },
++		{ "Ganz alt", "Genau wie in v2.78 bis v2.80.", {}, -1 },
 +		{ "Knackig", "Klinge schnell in der Parade, harter Ruck, kurzes Nachschwingen.",
-+			{ { MW_HIN, 50 }, { MW_SOFORT, 50 }, { MW_TEMPO, 25 }, { MW_DAEMPFUNG, 50 }, { MW_HALTEN, 160 }, { MW_HEIM, 180 }, { MW_BLEND, 80 } }, 7 },
++			{ { MW_HIN, 50 }, { MW_SOFORT, 50 }, { MW_TEMPO, 25 }, { MW_DAEMPFUNG, 50 }, { MW_HALTEN, 160 }, { MW_HEIM, 180 }, { MW_BLEND, 80 },
++				{ MW_BLOCK, 13 }, { MW_BLOCKPERFEKT, 8 }, { MW_ANPRALL, 13 }, { MW_ANPERFEKT, 19 }, { MW_OFFEN, 120 } }, 12 },
 +		{ "Wuchtig", "Grosser Ausschlag, beide rutschen, der Angreifer braucht laenger.",
 +			{ { MW_BLOCK, 18 }, { MW_BLOCKPERFEKT, 11 }, { MW_ANPRALL, 20 }, { MW_ANPERFEKT, 28 }, { MW_SOFORT, 35 }, { MW_TEMPO, 15 }, { MW_DAUER, 125 }, { MW_SCHUB, 90 },
-+				{ MW_MITGEHEN, 150 }, { MW_OFFEN, 200 } }, 10 },
++				{ MW_MITGEHEN, 150 }, { MW_OFFEN, 200 }, { MW_HIN, 100 }, { MW_HALTEN, 200 }, { MW_HEIM, 240 }, { MW_DAEMPFUNG, 35 } }, 14 },
 +	};
 +
 +	struct
@@ -115654,7 +115725,7 @@ index 0000000..0cad70a
 +		KW_Merke();
 +		for (int i = 0; i < MW_ANZAHL; i++)
 +		{
-+			MB2_WertSetzen(i, kw_satz[n].n < 0 ? mb2_werte[i].v278 : mb2_werte[i].standard);
++			MB2_WertSetzen(i, kw_satz[n].n == -1 ? mb2_werte[i].v278 : kw_satz[n].n == -2 ? mb2_werte[i].v280 : mb2_werte[i].standard);
 +		}
 +		for (int k = 0; k < kw_satz[n].n; k++)
 +		{
@@ -115686,7 +115757,7 @@ index 0000000..0cad70a
 +		const char* p = KW_Platz(n)->string;
 +		if (!p[0])
 +		{
-+			KW_Sag(va("Platz %d ist leer. Zuerst Merken.", n));
++			KW_Sag(n == 3 ? "Von frueher ist nichts gespeichert." : va("Platz %d ist leer. Zuerst Merken.", n));
 +			return;
 +		}
 +		KW_Merke();
@@ -115700,7 +115771,7 @@ index 0000000..0cad70a
 +			p += *p ? 1 : 0;
 +		}
 +		MB2_VergleichSetzen(false);
-+		KW_Sag(va("Platz %d geladen.", n));
++		KW_Sag(n == 3 ? "Deine Einstellungen von vor v2.83." : va("Platz %d geladen.", n));
 +	}
 +
 +	bool KW_Schwert(gentity_t* pl) // the saber belongs in the hand
@@ -115796,6 +115867,7 @@ index 0000000..0cad70a
 +		{
 +			NK_Zu();
 +		}
++		MB2_WerteUmstellen();
 +		kw.offen = kw.frisch = true;
 +		kw.klein = kw.los = false;
 +		kw.greif = -1;
@@ -116155,14 +116227,16 @@ index 0000000..0cad70a
 +			}
 +		}
 +		// ---- below: sets
-+		float uy = y + h - 158;
++		float uy = y + h - 190;
 +		NK_Voll(ix, uy - 8, w - 48, 1, nk_duenn);
 +		NK_Text("ALLES AUF EINMAL", ix, uy + 10, 12.5f, nk_gold, OWT_TITEL);
-+		for (int i = 0; i < 4; i++)
++		for (int i = 0; i <= KW_SAETZE; i++)
 +		{
-+			KW_Knopf(kw_satz[i].name, ix + static_cast<float>(i) * 107, uy + 18, 101, 28, KWT_SATZ, i, false, 14);
++			const bool davor = i == KW_SAETZE;
++			KW_Knopf(davor ? "Meine davor" : kw_satz[i].name, ix + static_cast<float>(i % 3) * 142.5f, uy + 18 + static_cast<float>(i / 3) * 32, 137, 28,
++				davor ? KWT_LADEN : KWT_SATZ, davor ? 3 : i, false, 14);
 +		}
-+		uy += 52;
++		uy += 84;
 +		KW_Knopf(MB2_VergleichAn() ? "Du siehst: STANDARD (Klick: deine)" : "Du siehst: DEINE (Klick: Standard)", ix, uy, 208, 28, KWT_VERGLEICH, 0, MB2_VergleichAn(), 13);
 +		KW_Knopf("Einen Schritt zurueck", ix + 214, uy, 208, 28, KWT_ZURUECK, 0, false, 13);
 +		uy += 34;
@@ -117663,10 +117737,10 @@ index 814bdfe..90ce92e 100644
  			&& ent->s.weapon != WP_STUN_BATON
 diff --git a/code/game/mb2_werte.h b/code/game/mb2_werte.h
 new file mode 100644
-index 0000000..ccae51b
+index 0000000..6613935
 --- /dev/null
 +++ b/code/game/mb2_werte.h
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,51 @@
 +// mb2_werte.h : v2.80b (Joel 30.12.: "ein Dev-Menue, damit ich einzelne Sachen anschauen und im Spiel feintunen kann"). The numbers behind
 +// block, rebound and swing in one table (wp_saber_mb2.cpp). The Kampf-Werkstatt (g_openworld_werkstatt.inc) shows and changes them.
 +#pragma once
@@ -117677,6 +117751,7 @@ index 0000000..ccae51b
 +	MW_ANPRALL, MW_ANPERFEKT, MW_DAUER, MW_OFFEN, // rebound (the one who is blocked)
 +	MW_GESAMT, MW_SOFORT, MW_TEMPO, MW_DAEMPFUNG, MW_HUEFTE, MW_HAND, // the spring in the body
 +	MW_MITGEHEN, MW_HIEBTEMPO, MW_BLEND, MW_PUFFER, // swings
++	MW_RUECKWEG, // v2.83: rebound, at the end because the saved slots go by the order
 +	MW_ANZAHL
 +};
 +
@@ -117690,6 +117765,7 @@ index 0000000..ccae51b
 +	float min, max, schritt;
 +	float v278; // as it was before
 +	float standard;
++	float v280; // the standard of v2.80b to v2.82, with the spring
 +	float teiler; // the cvar holds value / teiler
 +};
 +
@@ -117697,6 +117773,7 @@ index 0000000..ccae51b
 +float MB2_Wert(int i); // what the fight uses now (standard while the comparison is on)
 +float MB2_WertMein(int i); // what is set
 +void MB2_WertSetzen(int i, float wert);
++void MB2_WerteUmstellen(); // v2.83: once, the new standard; what was set goes to slot 3
 +void MB2_VergleichSetzen(bool an);
 +bool MB2_VergleichAn();
 +void MB2_FederKurve(bool standard, bool blocker, bool perfekt, float* grad, int anzahl, float sekunden);
@@ -118034,7 +118111,7 @@ index 8058d78..581b255 100644
  			self->client->NPC_class == CLASS_JANGO ||
  			self->client->NPC_class == CLASS_JANGODUAL))
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
-index ee3e276..361fd05 100644
+index ee3e276..792c7e9 100644
 --- a/code/game/wp_saber_mb2.cpp
 +++ b/code/game/wp_saber_mb2.cpp
 @@ -31,6 +31,7 @@ Active when g_MB2Combat is 1 and the Advanced MD combat mode
@@ -118053,34 +118130,36 @@ index ee3e276..361fd05 100644
  
  
  // v21: MB2 tempo. Source: MB2 R20.1 forum post (hera, 2025-03-12, "take with a
-@@ -1257,6 +1257,80 @@ qboolean MB2_OwnsSwingSpeed(const gentity_t* gent, const int anim)
+@@ -1257,6 +1257,119 @@ qboolean MB2_OwnsSwingSpeed(const gentity_t* gent, const int anim)
  	return MB2_SaberAnimPhase(anim, &level) ? qtrue : qfalse;
  }
  
 +// ===========================================================================
 +// v2.80b: the numbers of block, rebound and swing in one table, see mb2_werte.h
 +// ===========================================================================
++// v2.83 (Joel 30.12., video of Movie Battles II, 60 pictures a second): the last but one number is v2.80b
 +const mb2_wert_t mb2_werte[MW_ANZAHL] = {
-+	{ "g_MB2W_Block", 0, "Ausschlag beim Block", "So weit wirft es dich zurueck, wenn du blockst.", "Grad", 0, 40, 1, 13, 13, 1 },
-+	{ "g_MB2W_BlockPerfekt", 0, "Ausschlag beim perfekten Block", "Kleiner heisst: du stehst wie ein Fels.", "Grad", 0, 40, 1, 8, 8, 1 },
-+	{ "g_MB2W_Hin", 0, "Klinge in die Parade", "Wie lange die Klinge bis zur Parade braucht. Kurz ist knackig, lang ist weich.", "ms", 10, 250, 10, 100, 100, 1 },
-+	{ "g_MB2ParryMs", 0, "Parade halten", "So lange bleibt die Klinge stehen, bevor sie zurueckgeht.", "ms", 50, 600, 10, 200, 200, 1 },
-+	{ "g_MB2W_Heim", 0, "Klinge zurueck in die Ruhe", "Der Weg aus der Parade zurueck. Lang ist weich.", "ms", 50, 600, 10, 100, 240, 1 },
-+	{ "g_MB2W_Schub", 0, "Rueckstoss der Fuesse", "Beide rutschen beim Treffer auseinander. 0 ist aus.", "", 0, 250, 10, 0, 0, 1 },
-+	{ "g_MB2W_Angriff", 1, "Ausschlag, wenn dein Hieb geblockt wird", "So weit wirft es den Angreifer zurueck.", "Grad", 0, 40, 1, 13, 13, 1 },
-+	{ "g_MB2W_AngriffPerfekt", 1, "Ausschlag bei perfektem Block", "Wenn der andere perfekt blockt.", "Grad", 0, 40, 1, 19, 19, 1 },
-+	{ "g_MB2W_Dauer", 1, "Dauer des Rueckpralls", "100 ist wie in Movie Battles (240 ms). Mehr ist traeger.", "%", 40, 250, 5, 100, 100, 1 },
-+	{ "g_MB2W_Offen", 1, "Offen nach perfektem Block", "So viel laenger ist der Angreifer danach wehrlos.", "ms", 0, 600, 20, 120, 120, 1 },
-+	{ "g_MB2W_Gesamt", 2, "Rueckprall insgesamt", "Der Hauptregler fuer alles, was federt. 0 ist aus.", "%", 0, 300, 10, 100, 100, 1 },
-+	{ "g_MB2W_Sofort", 2, "Wucht im ersten Bild", "Dieser Teil des Ausschlags ist sofort da, der Rest schwingt nach.", "%", 0, 100, 5, 0, 25, 1 },
-+	{ "g_MB2W_Tempo", 2, "Tempo der Feder", "Hoch schnappt schnell zurueck, tief schwingt schwer.", "", 6, 40, 1, 19, 19, 1 },
-+	{ "g_MB2W_Daempfung", 2, "Daempfung", "Tief wackelt lange nach, hoch steht sofort still.", "%", 5, 95, 5, 35, 35, 1 },
-+	{ "g_MB2W_Huefte", 2, "Anteil der Huefte", "0 bewegt nur die Brust und die Arme, 100 nur die Huefte.", "%", 0, 100, 5, 40, 40, 1 },
-+	{ "g_MB2W_Hand", 2, "Klinge im Handgelenk (Versuch)", "Das Schwert federt zusaetzlich in der Hand. Minus dreht die Richtung um.", "%", -200, 200, 10, 0, 0, 1 },
-+	{ "g_MB2W_Mitgehen", 3, "Koerper geht mit dem Hieb", "Wie stark sich der Koerper in jeden Schlag legt.", "%", 0, 300, 10, 100, 100, 1 },
-+	{ "g_MB2SwingSpeed", 3, "Tempo der Hiebe", "100 ist wie in Movie Battles.", "%", 50, 200, 5, 100, 100, 100 },
-+	{ "g_MB2AnimBlend", 3, "Uebergang von Hieb zu Hieb", "Lang ist fliessend, kurz ist hart.", "ms", 0, 300, 10, 100, 100, 1 },
-+	{ "g_MB2Puffer", 3, "Frueher Klick zaehlt", "So lange merkt sich das Spiel einen zu fruehen Angriff.", "ms", 0, 500, 25, 250, 250, 1 },
++	{ "g_MB2W_Block", 0, "Ausschlag beim Block", "So weit wirft es dich zurueck, wenn du blockst.", "Grad", 0, 40, 1, 13, 0, 13, 1 },
++	{ "g_MB2W_BlockPerfekt", 0, "Ausschlag beim perfekten Block", "0 heisst: du stehst wie ein Fels, wie in Movie Battles.", "Grad", 0, 40, 1, 8, 0, 8, 1 },
++	{ "g_MB2W_Hin", 0, "Klinge in die Parade", "Wie lange die Klinge bis zur Parade braucht. Kurz ist knackig, lang ist weich.", "ms", 10, 250, 10, 100, 50, 100, 1 },
++	{ "g_MB2ParryMs", 0, "Parade halten", "So lange bleibt die Klinge stehen, bevor sie zurueckgeht.", "ms", 50, 600, 10, 200, 180, 200, 1 },
++	{ "g_MB2W_Heim", 0, "Klinge zurueck in die Ruhe", "Der Weg aus der Parade zurueck. Lang ist weich.", "ms", 50, 600, 10, 100, 100, 240, 1 },
++	{ "g_MB2W_Schub", 0, "Rueckstoss der Fuesse", "Beide rutschen beim Treffer auseinander. 0 ist aus.", "", 0, 250, 10, 0, 0, 0, 1 },
++	{ "g_MB2W_Angriff", 1, "Ausschlag, wenn dein Hieb geblockt wird", "So weit wirft es den Angreifer zurueck.", "Grad", 0, 40, 1, 13, 0, 13, 1 },
++	{ "g_MB2W_AngriffPerfekt", 1, "Ausschlag bei perfektem Block", "Wenn der andere perfekt blockt.", "Grad", 0, 40, 1, 19, 0, 19, 1 },
++	{ "g_MB2W_Dauer", 1, "Dauer des Rueckpralls", "100 ist wie in Movie Battles (240 ms). Mehr ist traeger.", "%", 40, 250, 5, 100, 100, 100, 1 },
++	{ "g_MB2W_Offen", 1, "Offen nach perfektem Block", "So viel laenger ist der Angreifer danach wehrlos.", "ms", 0, 600, 20, 120, 0, 120, 1 },
++	{ "g_MB2W_Gesamt", 2, "Rueckprall insgesamt", "Der Hauptregler fuer alles, was federt. 0 ist aus.", "%", 0, 300, 10, 100, 100, 100, 1 },
++	{ "g_MB2W_Sofort", 2, "Wucht im ersten Bild", "Dieser Teil des Ausschlags ist sofort da, der Rest schwingt nach.", "%", 0, 100, 5, 0, 25, 25, 1 },
++	{ "g_MB2W_Tempo", 2, "Tempo der Feder", "Hoch schnappt schnell zurueck, tief schwingt schwer.", "", 6, 40, 1, 19, 19, 19, 1 },
++	{ "g_MB2W_Daempfung", 2, "Daempfung", "Tief wackelt lange nach, hoch steht sofort still.", "%", 5, 95, 5, 35, 85, 35, 1 },
++	{ "g_MB2W_Huefte", 2, "Anteil der Huefte", "0 bewegt nur die Brust und die Arme, 100 nur die Huefte.", "%", 0, 100, 5, 40, 40, 40, 1 },
++	{ "g_MB2W_Hand", 2, "Klinge im Handgelenk (Versuch)", "Das Schwert federt zusaetzlich in der Hand. Minus dreht die Richtung um.", "%", -200, 200, 10, 0, 0, 0, 1 },
++	{ "g_MB2W_Mitgehen", 3, "Koerper geht mit dem Hieb", "Wie stark sich der Koerper in jeden Schlag legt.", "%", 0, 300, 10, 100, 100, 100, 1 },
++	{ "g_MB2SwingSpeed", 3, "Tempo der Hiebe", "100 ist wie in Movie Battles.", "%", 50, 200, 5, 100, 100, 100, 100 },
++	{ "g_MB2AnimBlend", 3, "Uebergang von Hieb zu Hieb", "Lang ist fliessend, kurz ist hart.", "ms", 0, 300, 10, 100, 100, 100, 1 },
++	{ "g_MB2Puffer", 3, "Frueher Klick zaehlt", "So lange merkt sich das Spiel einen zu fruehen Angriff.", "ms", 0, 500, 25, 250, 250, 250, 1 },
++	{ "g_MB2W_Rueckweg", 1, "Klinge schwingt zurueck", "Wie lange die geblockte Klinge zurueckschwingt, bevor sie stillsteht.", "ms", 50, 400, 10, 170, 120, 170, 1 },
 +};
 +static cvar_t* mb2_wert_cvar[MW_ANZAHL];
 +static bool mb2_vergleich = false;
@@ -118111,6 +118190,7 @@ index ee3e276..361fd05 100644
 +
 +float MB2_Wert(const int i)
 +{
++	MB2_WerteUmstellen();
 +	return mb2_vergleich ? mb2_werte[i].standard : MB2_WertMein(i);
 +}
 +
@@ -118126,6 +118206,42 @@ index ee3e276..361fd05 100644
 +	mb2_vergleich = an;
 +}
 +
++// v2.83: his config still holds the numbers of v2.80b, so a new standard alone would never reach him. Once: what is set goes to
++// slot 3 (Kampf-Werkstatt, "Meine davor"), then the numbers that got a new standard change over. The rest stays as he has it.
++void MB2_WerteUmstellen()
++{
++	static bool fertig = false;
++	if (fertig)
++	{
++		return;
++	}
++	fertig = true;
++	if (gi.cvar("g_MB2W_Stand", "0", CVAR_ARCHIVE)->integer >= 283)
++	{
++		return;
++	}
++	char z[512] = "";
++	for (int i = 0; i < MW_RUECKWEG; i++)
++	{
++		if (!mb2_wert_cvar[i] && i != MW_GESAMT)
++		{
++			gi.cvar(mb2_werte[i].cvar, va("%g", mb2_werte[i].v280 / mb2_werte[i].teiler), CVAR_ARCHIVE); // never set: it was the standard of then
++		}
++		Q_strcat(z, sizeof z, va("%g ", MB2_WertMein(i)));
++	}
++	Q_strcat(z, sizeof z, "170 ");
++	gi.cvar("ow_werkstatt_platz3", "", CVAR_ARCHIVE);
++	gi.cvar_set("ow_werkstatt_platz3", z);
++	for (int i = 0; i < MW_ANZAHL; i++)
++	{
++		if (mb2_werte[i].standard != mb2_werte[i].v280)
++		{
++			MB2_WertSetzen(i, mb2_werte[i].standard);
++		}
++	}
++	gi.cvar_set("g_MB2W_Stand", "283");
++}
++
 +bool MB2_VergleichAn()
 +{
 +	return mb2_vergleich;
@@ -118134,7 +118250,7 @@ index ee3e276..361fd05 100644
  float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, const int anim)
  {
  	(void)saber_anim_level;
-@@ -1264,10 +1338,7 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
+@@ -1264,10 +1377,7 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
  	{
  		return 1.0f;
  	}
@@ -118146,7 +118262,7 @@ index ee3e276..361fd05 100644
  	int level = 0;
  	const int phase = MB2_SaberAnimPhase(anim, &level);
  	if (MB2_ExactOn())
-@@ -1279,7 +1350,11 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
+@@ -1279,7 +1389,11 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
  			float fx = static_cast<float>(len) / static_cast<float>(want);
  			if (phase >= 1 && phase <= 4)
  			{
@@ -118159,7 +118275,7 @@ index ee3e276..361fd05 100644
  			}
  			return fx;
  		}
-@@ -1315,7 +1390,11 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
+@@ -1315,7 +1429,11 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
  		float f2 = len > 0 && want > 0 ? static_cast<float>(len) / static_cast<float>(want) : 1.0f;
  		if (phase != 5)
  		{
@@ -118172,7 +118288,7 @@ index ee3e276..361fd05 100644
  		}
  		return f2;
  	}
-@@ -1336,11 +1415,11 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
+@@ -1336,11 +1454,11 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
  		{
  			bounce_speed = gi.cvar("g_MB2BounceSpeed", "2.5", CVAR_ARCHIVE);
  		}
@@ -118186,7 +118302,7 @@ index ee3e276..361fd05 100644
  	return f;
  }
  
-@@ -1548,8 +1627,13 @@ static int MB2_PBArcIndex(const gentity_t* viewer, const gentity_t* other)
+@@ -1548,8 +1666,13 @@ static int MB2_PBArcIndex(const gentity_t* viewer, const gentity_t* other)
  	return 0;
  }
  
@@ -118200,7 +118316,7 @@ index ee3e276..361fd05 100644
  	const int wt_before = blocker->client->ps.weaponTime;
  	WP_SaberMBlock(blocker, attacker, saber_num, blade_num, hit_loc);
  	// v35: Movie Duels' perfect-block parry (WP_SaberMBlockDirection) locks the blocker for a random
-@@ -1581,6 +1665,7 @@ static void MB2_PerfectBlockEffects(gentity_t* blocker, gentity_t* attacker, vec
+@@ -1581,6 +1704,7 @@ static void MB2_PerfectBlockEffects(gentity_t* blocker, gentity_t* attacker, vec
  		CGCam_BlockShakeSP(0.35f, 80);
  		mb2_hud_perfect_time = level.time;
  	}
@@ -118208,7 +118324,7 @@ index ee3e276..361fd05 100644
  	G_Sound(blocker, G_SoundIndex(va("sound/weapons/saber/saber_perfectblock%d.mp3", Q_irand(1, 3))));
  	MB2_MarkBlocked(blocker, attacker, saber_num, blade_num);
  }
-@@ -1589,7 +1674,7 @@ static void MB2_PerfectBlockEffects(gentity_t* blocker, gentity_t* attacker, vec
+@@ -1589,7 +1713,7 @@ static void MB2_PerfectBlockEffects(gentity_t* blocker, gentity_t* attacker, vec
  // guard is broken and the swing goes through to the body (MB2).
  static qboolean MB2_NormalBlock(gentity_t* blocker, gentity_t* attacker, vec3_t hit_loc, const int saber_num, const int blade_num, const float cost_mult = 1.0f)
  {
@@ -118217,7 +118333,7 @@ index ee3e276..361fd05 100644
  	if (cost < 1)
  	{
  		cost = 1;
-@@ -1604,6 +1689,7 @@ static qboolean MB2_NormalBlock(gentity_t* blocker, gentity_t* attacker, vec3_t
+@@ -1604,6 +1728,7 @@ static qboolean MB2_NormalBlock(gentity_t* blocker, gentity_t* attacker, vec3_t
  	}
  
  	PM_AddBlockFatigue(&blocker->client->ps, cost);
@@ -118225,7 +118341,7 @@ index ee3e276..361fd05 100644
  	if (blocker->client->ps.blockPoints <= BLOCK_POINTS_MAX / 2)
  	{
  		WP_SaberFatiguedParry(blocker, attacker, saber_num, blade_num, hit_loc);
-@@ -1612,6 +1698,7 @@ static qboolean MB2_NormalBlock(gentity_t* blocker, gentity_t* attacker, vec3_t
+@@ -1612,6 +1737,7 @@ static qboolean MB2_NormalBlock(gentity_t* blocker, gentity_t* attacker, vec3_t
  	{
  		WP_SaberParry(blocker, attacker, saber_num, blade_num);
  	}
@@ -118233,7 +118349,7 @@ index ee3e276..361fd05 100644
  	if (MB2_IsPlayer(blocker))
  	{
  		CGCam_BlockShakeSP(0.45f, 100);
-@@ -1787,8 +1874,17 @@ qboolean MB2_ResolveBlock(gentity_t* blocker, gentity_t* attacker, const int sab
+@@ -1787,8 +1913,17 @@ qboolean MB2_ResolveBlock(gentity_t* blocker, gentity_t* attacker, const int sab
  			const mb2Zone_t keys = MB2_KeyZone(blocker);
  			const qboolean keys_ok = keys.col == -incoming.col && keys.row == -incoming.row ? qtrue : qfalse;
  
@@ -118252,7 +118368,7 @@ index ee3e276..361fd05 100644
  				mb2_mblock_ready[blocker->s.number] = level.time + 200; // MB2 R20+: 200 ms
  				MB2_PerfectBlockEffects(blocker, attacker, hit_loc, saber_num, blade_num);
  				if (!MB2_SwingBlocking(attacker)) // v31: MB2 swing block = no disarm during your swing
-@@ -3382,17 +3478,13 @@ qboolean MB2_KickCancel(const playerState_t* ps)
+@@ -3382,17 +3517,13 @@ qboolean MB2_KickCancel(const playerState_t* ps)
  // g_MB2AnimBlend = blend ms for backwards anims of saber users, 0 = MD.
  int MB2_BackwardBlend(const gentity_t* gent, const int blend_time)
  {
@@ -118273,21 +118389,28 @@ index ee3e276..361fd05 100644
  }
  
  // v45 (Joel): menu row "MB2 Combo Smoothing" 100/200/300 ms. Every saber anim
-@@ -3400,6 +3492,8 @@ int MB2_BackwardBlend(const gentity_t* gent, const int blend_time)
+@@ -3400,14 +3531,44 @@ int MB2_BackwardBlend(const gentity_t* gent, const int blend_time)
  // keep a longer Movie Duels blend; backwards anims use exactly this value, see
  // MB2_BackwardBlend). Special moves with very long blends are left alone.
  extern qboolean PM_InSaberAnim(int anim_in);
 +static int mb2_parry_seit[MAX_GENTITIES]; // v2.78: level.time of the last parry move
 +static bool mb2_parry_neu[MAX_GENTITIES], mb2_parry_heim[MAX_GENTITIES]; // v2.80b: the blade has to go there, the way back is open
++int mb2_fest_ms; // v2.83: this blend is meant exactly like that, also for animations that run backwards
  int MB2_SaberBlend(const gentity_t* gent, const int anim, const int blend_time)
  {
++	mb2_fest_ms = 0;
  	if (blend_time <= 0 || blend_time >= 1000 || !MB2_Active() || !gent || !gent->client
-@@ -3407,7 +3501,28 @@ int MB2_SaberBlend(const gentity_t* gent, const int anim, const int blend_time)
+ 		|| gent->client->ps.weapon != WP_SABER || !PM_InSaberAnim(anim))
  	{
  		return blend_time;
  	}
 -	const int want = MB2_BackwardBlend(gent, blend_time);
 +	int want = MB2_BackwardBlend(gent, blend_time);
++	int rueck = 0;
++	if (want > 0 && MB2_SaberAnimPhase(PM_StyleSaberAnimToBase(anim), &rueck) == 5)
++	{
++		return mb2_fest_ms = static_cast<int>(MB2_Wert(MW_RUECKWEG)); // v2.83: one clean way back, then the blade rests
++	}
 +	// v2.78, v2.80b: into the parry, and out of it back into the guard (240 ms, the time of a MB2 rebound). The move of the
 +	// player state is still the one before when the animation is set, so v2.78 never met its own case here.
 +	const int nr = gent->s.number, seit = level.time - mb2_parry_seit[nr];
@@ -118299,20 +118422,20 @@ index ee3e276..361fd05 100644
 +			mb2_parry_neu[nr] = false;
 +			mb2_parry_heim[nr] = true;
 +			const int hin = static_cast<int>(MB2_Wert(MW_HIN));
-+			return hin < 100 ? hin : hin > want ? hin : want;
++			return mb2_fest_ms = hin;
 +		}
 +		const int phase = MB2_SaberAnimPhase(PM_StyleSaberAnimToBase(anim), &stufe);
 +		if (mb2_parry_heim[nr] && seit < 1500 && (!phase || phase == 4)) // the guard, or the return into it
 +		{
 +			mb2_parry_heim[nr] = false;
-+			return static_cast<int>(MB2_Wert(MW_HEIM));
++			return mb2_fest_ms = static_cast<int>(MB2_Wert(MW_HEIM));
 +		}
 +		mb2_parry_heim[nr] = false; // a counter swing: the blend of the swings
 +	}
  	return want > blend_time ? want : blend_time;
  }
  
-@@ -3427,14 +3542,14 @@ extern qboolean PM_SaberInKnockaway(int move);
+@@ -3427,14 +3588,14 @@ extern qboolean PM_SaberInKnockaway(int move);
  extern qboolean PM_SaberInBrokenParry(int move);
  extern qboolean PM_InRoll(const playerState_t* ps);
  static cvar_t* mb2_parry_flow;
@@ -118329,7 +118452,7 @@ index ee3e276..361fd05 100644
  	}
  	return mb2_parry_flow->integer && MB2_Active() ? qtrue : qfalse;
  }
-@@ -3452,8 +3567,10 @@ int MB2_ParryMove(gentity_t* self, vec3_t hitloc, const qboolean missile_block)
+@@ -3452,8 +3613,13 @@ int MB2_ParryMove(gentity_t* self, vec3_t hitloc, const qboolean missile_block)
  	{
  		return -1;
  	}
@@ -118337,12 +118460,38 @@ index ee3e276..361fd05 100644
 -		|| PM_SaberInBrokenParry(ps->saberMove) || PM_SaberInKnockaway(ps->saberMove)
 +	// v2.78 (Joel M28: "wenn geblockt oder geparried wird das zeug nicht registriert"): somebody who comes out of his own
 +	// swing (return) or out of a rebound had no parry at all, the hit was blocked without any movement
-+	if (PM_SaberInAttack(ps->saberMove) || PM_SaberInStart(ps->saberMove) || PM_SaberInTransition(ps->saberMove)
++	// v2.83: a blow stopped in the middle of an own blow (swing block), or while winding up, ran into Movie Duels' poses: one picture,
++	// then frozen for 300 to 900 ms. Two blows that meet both go back; out of the wind-up it is a parry like any other.
++	const bool eigener_hieb = ps->saberMove >= LS_A_TL2BR && ps->saberMove <= LS_A_T2B;
++	if (PM_SaberInAttack(ps->saberMove) && !eigener_hieb
 +		|| PM_SaberInBrokenParry(ps->saberMove)
  		|| PM_InRoll(ps) || PM_InKnockDown(ps)
  		|| BG_InKnockDown(ps->legsAnim) || BG_InKnockDown(ps->torsoAnim)
  		|| PM_SaberInMassiveBounce(ps->torsoAnim) || PM_SaberInBashedAnim(ps->torsoAnim))
-@@ -3482,6 +3599,8 @@ int MB2_ParryMove(gentity_t* self, vec3_t hitloc, const qboolean missile_block)
+@@ -3464,6 +3630,22 @@ int MB2_ParryMove(gentity_t* self, vec3_t hitloc, const qboolean missile_block)
+ 	{
+ 		return -1; // block behind the back: keep Movie Duels
+ 	}
++	if (eigener_hieb)
++	{
++		if (ps->saberBlocked == BLOCKED_NONE)
++		{
++			ps->saberBlocked = BLOCKED_ATK_BOUNCE;
++			ps->saberBounceMove = LS_NONE;
++			ps->userInt3 &= ~(1 << FLAG_SLOWBOUNCE);
++		}
++		return 1;
++	}
++	const int vorhin = level.time - mb2_parry_seit[self->s.number];
++	if (mb2_parry_seit[self->s.number] && vorhin >= 0 && vorhin < 120
++		&& (PM_SaberInParry(ps->saberMove) || ps->saberBlocked >= BLOCKED_UPPER_RIGHT && ps->saberBlocked <= BLOCKED_TOP))
++	{
++		return 1; // the same blow touches again: the blade stands, it does not start a second time
++	}
+ 	vec3_t diff, fwdangles = { 0, 0, 0 }, right;
+ 	VectorSubtract(hitloc, self->client->renderInfo.eyePoint, diff);
+ 	diff[2] = 0;
+@@ -3482,6 +3664,8 @@ int MB2_ParryMove(gentity_t* self, vec3_t hitloc, const qboolean missile_block)
  	{
  		blocked = rightdot >= 0.0f ? BLOCKED_LOWER_RIGHT : BLOCKED_LOWER_LEFT;
  	}
@@ -118351,7 +118500,7 @@ index ee3e276..361fd05 100644
  	ps->saberBlocked = blocked;
  	ps->saberBounceMove = LS_NONE;
  	ps->weaponTime = 0; // the parry move starts on the next move update
-@@ -3498,8 +3617,22 @@ void MB2_AfterBlock(playerState_t* ps, const int blocked_before)
+@@ -3498,8 +3682,22 @@ void MB2_AfterBlock(playerState_t* ps, const int blocked_before)
  	if (blocked_before >= BLOCKED_UPPER_RIGHT && blocked_before <= BLOCKED_TOP && PM_SaberInParry(ps->saberMove)
  		&& ps->saberMove != LS_PARRY_B)
  	{
@@ -118375,12 +118524,17 @@ index ee3e276..361fd05 100644
  	}
  }
  
-@@ -3900,5 +4033,384 @@ int MB2_SinglePoseMs(const gentity_t* gent, const int anim, const int dur_ms)
+@@ -3899,6 +4097,388 @@ int MB2_SinglePoseMs(const gentity_t* gent, const int anim, const int dur_ms)
+ 	{
  		return 0;
  	}
- 	const int want = MB2_ExactMs(base);
+-	const int want = MB2_ExactMs(base);
 -	return want > 0 ? want : 0;
-+	int stufe = 0;
++	int want = MB2_ExactMs(base), stufe = 0;
++	if (want > 0 && want < 240 && MB2_SaberAnimPhase(base, &stufe) == 5)
++	{
++		want = 240; // v2.83: in the reference video the next move begins 240 to 265 ms after the contact, the blade rests before
++	}
 +	return want > 0 ? MB2_SaberAnimPhase(base, &stufe) == 5 ? static_cast<int>(want * MB2_Wert(MW_DAUER) * 0.01f) : want : 0;
 +}
 +
@@ -118423,9 +118577,9 @@ index ee3e276..361fd05 100644
 +{
 +	const float staerke = MB2_SchwungStaerke(), sofort = MB2_Wert(MW_SOFORT) * 0.01f;
 +	const int n = ent->s.number;
-+	if (staerke <= 0.0f || n < 0 || n >= MAX_GENTITIES)
++	if (staerke <= 0.0f || n < 0 || n >= MAX_GENTITIES || neigung == 0.0f && gier == 0.0f && roll == 0.0f)
 +	{
-+		return;
++		return; // v2.83: nothing to push, then a running lean just fades
 +	}
 +	const float k = MB2_FederStart(MB2_Wert(MW_TEMPO), MB2_Wert(MW_DAEMPFUNG) * 0.01f) * (1.0f - sofort);
 +	const vec3_t weg = { neigung * staerke, gier * staerke, roll * staerke };
