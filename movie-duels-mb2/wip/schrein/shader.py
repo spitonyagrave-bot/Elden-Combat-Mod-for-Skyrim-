@@ -44,12 +44,16 @@ def bauen(base):
         if n in LICHT: z += [f'q3map_lightimage {P}{n}_g.jpg', f'q3map_surfacelight {LICHT[n]}']
         z.append('q3map_nonplanar') if n.startswith('fels') else None
         sh(n, *[x for x in z if x], *S)
+    # the same walls with the writing asleep, and the writing alone (switched on when the thing above wakes)
+    for n in ('w_sith', 'w_stufe'):
+        sh(n + '_tot', LM, st(f'map {P}{n}', 'blendFunc GL_DST_COLOR GL_ZERO', 'rgbGen identity'), st(f'map {P}x_spiegel', 'tcGen environment', 'blendFunc GL_DST_COLOR GL_ONE', 'rgbGen const ( .24 .24 .24 )'), bild=n)
+        sh(n + '_wach', 'surfaceparm trans', 'surfaceparm nonopaque', 'surfaceparm nonsolid', 'surfaceparm nomarks', 'surfaceparm nolightmap', 'polygonOffset', st(f'map {P}{n}_g', 'blendFunc GL_ONE GL_ONE', 'rgbGen wave sin .82 .18 0 .21', 'glow'), bild=n)
     # screens: own light, a slow line runs down
     for n in sorted(T):
         if n[:2] == 's_' and not n.endswith('_g') and n not in ('s_glas', 's_kern'):
             sh(n, 'surfaceparm nomarks', 'surfaceparm nolightmap', st(f'map {P}{n}_g', 'rgbGen wave noise 0.93 0.09 0 6', 'glow'), st(f'map {P}x_dunst', 'blendFunc GL_DST_COLOR GL_ONE', 'rgbGen const ( .8 .8 .8 )', 'tcMod scale 1 .4', 'tcMod scroll 0 -.35'))
     durch = ['surfaceparm trans', 'surfaceparm nonopaque', 'surfaceparm nonsolid', 'surfaceparm nomarks', 'surfaceparm nolightmap', 'cull none']
-    for f, c in (('rot', '.36 .035 .02'), ('blau', '.06 .15 .33'), ('gold', '.42 .22 .06')):
+    for f, c in (('rot', '.36 .035 .02'), ('blau', '.028 .075 .17'), ('gold', '.42 .22 .06')):
         sh('x_feld_' + f, *durch, 'surfaceparm forcefield', st(f'map {P}x_feld', 'blendFunc GL_ONE GL_ONE', f'rgbGen const ( {c} )', 'tcMod scroll 0 .07'), st(f'map {P}x_dunst', 'blendFunc GL_ONE GL_ONE', f'rgbGen const ( {c} )', 'tcMod scroll .11 -.17', 'tcMod turb 0 .1 0 .3'), bild='x_feld')
     for n, c in (('x_strahl', '.55 .55 .6'), ('x_strahl_warm', '1 1 1')):
         sh(n, *durch, 'q3map_notjunc', st(f'clampmap {P}{n}', 'blendFunc GL_ONE GL_ONE', f'rgbGen const ( {c} )'))

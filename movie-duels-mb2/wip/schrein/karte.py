@@ -11,9 +11,12 @@ import shader
 
 BASE = sys.argv[1]; NAME = 'ow_schrein'
 for f in glob.glob(f'{BASE}/textures/ow_sr/*.tga'): bau.PX[os.path.basename(f)[:-4]] = Image.open(f).size
-bau.GR.update({'w_tempel': (360, 360), 'w_regalblau': (300, 300), 'f_tempel': (320, 320), 'c_tempel': (256, 256), 'w_alt': (320, 320), 'fels_licht': (512, 512), 'fels_rot': (512, 512), 'fels': (512, 512),
+for n9 in ('w_sith', 'w_stufe'): bau.PX[n9 + '_tot'] = bau.PX[n9 + '_wach'] = bau.PX[n9]
+bau.GR.update({'w_sith_tot': (416, 416), 'w_stufe_tot': (512, 256), 'w_sith_wach': (416, 416), 'w_stufe_wach': (512, 256), 'w_tempel': (360, 360), 'w_regalblau': (300, 300), 'f_tempel': (320, 320), 'c_tempel': (256, 256), 'w_alt': (320, 320), 'fels_licht': (512, 512), 'fels_rot': (512, 512), 'fels': (512, 512),
                'w_sith': (416, 416), 'w_grab': (320, 320), 'w_stufe': (512, 256), 'f_sith': (384, 384), 'f_kreis': (900, 900), 'm_glyph': (256, 32), 'm_glyph_tot': (256, 32), 'm_nacht': (192, 192), 'm_marmor': (192, 192), 'm_alt': (192, 192), 'm_erde': (192, 192)})
 b = Bau(); R = random.Random(23); START = None
+HELL = {'r02': 2.3, 'r03': 2.3, 'r04': 1.7, 'r05': 1.35, 'r06': 1.6, 'r07': 1.7, 'r08': 3.0}; RAUM = ''
+b.licht = lambda p, staerke, *a, _alt=b.licht, **q: _alt(p, staerke * HELL.get(RAUM, 1), *a, **q)     # one number per room
 # light styles, switched by the game code (g_openworld_schrein.inc): 32 the great holocron awake, 33 the quiet light of the shrine (goes out when it breathes), 34 lamps of the dig,
 # 35 the crystal in the rock, 36..39 the four niches, 40 the way out, 41 the false window, 42 the archive
 S_KERN, S_RUHE, S_GRAB, S_KRIST, S_NISCHE, S_AUS, S_FENSTER, S_ARCH = 32, 33, 34, 35, (36, 37, 38, 39), 40, 41, 42
@@ -93,7 +96,7 @@ da = set()
 for f in sorted(glob.glob(f'{HIER}/raeume/r*.py')):
     n = os.path.basename(f)[:3]
     if NUR and n not in NUR: continue
-    da.add(n); exec(compile(open(f).read(), f, 'exec'))
+    da.add(n); RAUM = n; exec(compile(open(f).read(), f, 'exec'))
 for (a, c), box in STOPFEN:
     if (a in da) != (c in da): b.box(*box, 'x_caulk', detail=False)
 if START: b.punkt('info_player_start', START, angle=90)

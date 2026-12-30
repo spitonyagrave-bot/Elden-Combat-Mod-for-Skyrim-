@@ -11,15 +11,20 @@ NISCHE = [0, 2, 6, 8]; NW = [0, 45, 135, 180]
 for i in range(16):
     with seite16(i):
         q = (RK + 24) * math.tan(math.pi / 16); x = RK * math.tan(math.pi / 16); loch = [(-80, U2, 80, U2 + 190)] if i == 4 else [(-80, ZB, 80, ZB + 190)] if i == 12 else [(-72, U2 + 24, 72, U2 + 190)] if i in NISCHE else []
-        b.wand('y', RK, RK + 24, -q, q, U2, U2 + 416, 'x_caulk', loch, s='w_sith', n='x_caulk', w='m_nacht', e='m_nacht', u='m_nacht', o='m_nacht'); b.wand('y', RK, RK + 24, -q, q, U2 + 416, ZD, 'x_caulk', [], s='w_stufe' if i % 2 == 0 else 'w_grab', n='x_caulk')
-        b.kasten('m_nacht', -x, RK - 26, U2 + 404, x, RK + 2, U2 + 432, 6, gr=(192, 192)); b.quad('m_glyph', (-x, RK - 26.6, U2 + 408), (x, RK - 26.6, U2 + 408), (x, RK - 26.6, U2 + 428), (-x, RK - 26.6, U2 + 428), (0, 0, 2, 1), fein=80)
+        b.wand('y', RK, RK + 24, -q, q, U2, U2 + 416, 'x_caulk', loch, s='w_sith_tot', n='x_caulk', w='m_nacht', e='m_nacht', u='m_nacht', o='m_nacht'); b.wand('y', RK, RK + 24, -q, q, U2 + 416, ZD, 'x_caulk', [], s='w_stufe_tot' if i % 2 == 0 else 'w_grab', n='x_caulk')
+        b.kasten('m_nacht', -x, RK - 26, U2 + 404, x, RK + 2, U2 + 432, 6, gr=(192, 192)); b.quad('m_glyph_tot', (-x, RK - 26.6, U2 + 408), (x, RK - 26.6, U2 + 408), (x, RK - 26.6, U2 + 428), (-x, RK - 26.6, U2 + 428), (0, 0, 2, 1), fein=80)
+        with gruppe('x_schrift@x_schrift'):    # the walls begin to speak: asleep until the crystal lies on the altar
+            y9 = RK - 1.2; w9 = x - 24; v9 = lambda a, c, z0, z1, z9: (a / 416 , (z9 - z1) / 416, c / 416, (z9 - z0) / 416)
+            for a, c in ([(-w9, w9)] if not loch else [(-w9, -86), (86, w9)]): b.quad('w_sith_wach', (a, y9, U2 + 30), (c, y9, U2 + 30), (c, y9, U2 + 400), (a, y9, U2 + 400), ((a + q) / 416, 16 / 416, (c + q) / 416, 386 / 416), fein=999)
+            if i % 2 == 0: b.quad('w_stufe_wach', (-w9, y9, U2 + 434), (w9, y9, U2 + 434), (w9, y9, ZD - 4), (-w9, y9, ZD - 4), ((-w9 + q) / 512, 4 / 256, (w9 + q) / 512, (ZD - U2 - 434) / 256), fein=999)
         # pylons, leaning in like ribs: from the floor to the ceiling
         for a, c, za, zc in ((RK - 74, RK - 60, U2, U2 + 420), (RK - 60, RK - 150, U2 + 420, U2 + 900), (RK - 150, RK - 330, U2 + 900, ZD)):
             hb = 24; P = [((x - hb, a, za), (x + hb, a, za), (x + hb, c, zc), (x - hb, c, zc))]; b.quad('m_nacht', *P[0], gr=(192, 192), fein=140)
             for s in (-1, 1): e = ((x + s * hb, a, za), (x + s * hb, a + 90, za), (x + s * hb, c + 90, zc), (x + s * hb, c, zc)); b.quad('m_nacht', *(e if s > 0 else e[::-1]), gr=(192, 192), fein=140)
-            b.quad('l_rot' if za == U2 + 900 else 'm_glyph_tot', (x - 5, a - .8, za + 40), (x + 5, a - .8, za + 40), (x + 5, c - .8, zc - 30), (x - 5, c - .8, zc - 30), fein=200) if za != U2 else None
+            b.quad('m_glyph_tot', (x - 5, a - .8, za + 40), (x + 5, a - .8, za + 40), (x + 5, c - .8, zc - 30), (x - 5, c - .8, zc - 30), fein=200) if za != U2 else None
         b.box(x - 24, RK - 72, U2, x + 24, RK, U2 + 420, 'x_clip')
         b.kasten('m_nacht', x - 36, RK - 90, U2, x + 36, RK - 4, U2 + 30, 6, gr=(192, 192)); b.box(x - 34, RK - 88, U2, x + 34, RK, U2 + 30, 'x_clip')
+funk('x_schrift', False, (0, 0, U2 + 300))
 # ---- four niches of the Jedi: bronze and blue inside the black
 for k, i in enumerate(NISCHE):
     with seite16(i):
@@ -44,7 +49,7 @@ def stufe(a0, a1, ri, z0, z1, o, innen='m_nacht', cl=False):
     A, B = drall(a0, 1), drall(a1, 1); r0, r1 = wand_r(a0 + 1e-4) + 2, wand_r(a1 - 1e-4) + 2
     b.prisma([(A[0] * ri, A[1] * ri), (A[0] * r0, A[1] * r0), (B[0] * r1, B[1] * r1), (B[0] * ri, B[1] * ri)], z0, z1, 'x_clip' if cl else ['m_nacht', 'x_caulk', 'm_nacht', innen], o='x_clip' if cl else o, u='x_clip' if cl else 'm_nacht')
 RI = 806
-for a in (258.75, 270): stufe(a, a + 11.25, RI - 34, U2, ZB, 'f_sith', ('w_stufe', 160, 320))
+for a in (258.75, 270): stufe(a, a + 11.25, RI - 34, U2, ZB, 'f_sith', ('w_stufe_tot', 160, 320))
 for s in (-1, 1):
     for i in range(20):
         a = 270 + s * (11.25 + 2.25 * i); c = a + s * 2.25; z = ZB - 16 * (i + 1); stufe(min(a, c), max(a, c), RI, U2, z, 'f_sith') if z > U2 else None
@@ -118,10 +123,11 @@ with gruppe('x_kern@x_kern'):     # what one sees in the gap when it opens: a co
 b.gruppe = 'pyramide'
 for j in range(4):     # chains from the pylons
     for s in (-1, 1): w = 45 + 90 * j + 9 * s; p, q = drall(w, 720, ZD - 40), drall(45 + 90 * j + 2 * s, 560, ZD - 230); b.rohr('m_rost', [p, tuple((np.array(p) + q) / 2 - (0, 0, 60)), q], 9, 6, (48, 48))
-# ---- light
-for w in range(0, 360, 45): x, y, _ = drall(w + 22, 620); b.licht((x, y, U2 + 250), 210, (.72, .66, .86), S_RUHE); b.licht((x, y, U2 + 130), 60, (1, .5, .4))
-for w in range(0, 360, 60): x, y, _ = drall(w + 10, 560); b.licht((x, y, ZD - 420), 170, (.6, .5, .8), S_RUHE)
-for w in range(0, 360, 90): x, y, _ = drall(w, 500); b.licht((x, y, -800), 420, ROT, S_KERN); x, y, _ = drall(w + 45, 330); b.licht((x, y, -1180), 330, (1, .22, .08), S_KERN)
-b.licht((0, 0, ZA + 150), 210, (1, .3, .16)); b.licht((0, 0, Z1 - 30), 420, (1, .24, .09), S_KERN)
-b.licht((0, -RK + 80, ZB + 150), 110, ROT); b.licht((0, RK - 90, U2 + 130), 160, STAUB, S_AUS)
+# ---- light: cold and even from high up, so that every relic has an edge; one pool of warm light per aisle; the red belongs to the thing above
+for w in range(0, 360, 45): x, y, _ = drall(w + 22, 640); b.licht((x, y, U2 + 330), 520, (.66, .70, 1), S_RUHE); x, y, _ = drall(w, 330); b.licht((x, y, U2 + 260), 300, (.80, .76, 1), S_RUHE)
+for w in range(0, 360, 60): x, y, _ = drall(w + 10, 700); b.licht((x, y, ZD - 380), 620, (.50, .54, .95), S_RUHE)
+for w in range(0, 360, 90): x, y, _ = drall(w + 45, 520); b.licht((x, y, -1010), 330, (1, .60, .36)); x, y, _ = drall(w, 560); b.licht((x, y, -820), 420, (1, .5, .28))     # the great one always has a little light of its own
+for w in range(0, 360, 90): x, y, _ = drall(w, 560); b.licht((x, y, -760), 900, ROT, S_KERN); x, y, _ = drall(w + 45, 360); b.licht((x, y, -1200), 700, (1, .24, .09), S_KERN)
+b.licht((0, 0, ZA + 150), 260, (1, .46, .26)); b.licht((0, 0, Z1 - 30), 800, (1, .26, .1), S_KERN)
+b.licht((0, -RK + 80, ZB + 150), 130, (1, .5, .4)); b.licht((0, RK - 90, U2 + 130), 160, STAUB)
 b.M.pop()

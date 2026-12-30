@@ -24,9 +24,9 @@ for k in range(8):
     for i in range(N):
         t0, t1 = L * i / N, L * (i + 1) / N; z = z0 - H * (i + 1) / N; m = stoff(z)
         q = [(TX + TB + t0, TY, TX + TB + t1, TY + TB), (X9 - TB, TY + TB + t0, X9, TY + TB + t1), (X9 - TB - t1, Y9 - TB, X9 - TB - t0, Y9), (TX, Y9 - TB - t1, TX + TB, Y9 - TB - t0)][k % 4]
-        b.box(q[0], q[1], max(U1, z - 30), q[2], q[3], z, m[4], o=m[3])
+        z > U1 and b.box(q[0], q[1], max(U1, z - 30), q[2], q[3], z, m[4], o=m[3])
     mx, my = [(TX + TW / 2, TY + 30), (X9 - 30, TY + TW / 2), (TX + TW / 2, Y9 - 30), (TX + 30, TY + TW / 2)][k % 4]; f = [KALT, KALT, STAUB, WARM, GLUT, GLUT, ROT][k]
-    b.licht((mx, my, z0 + 50), [170, 150, 150, 130, 130, 120, 120][k], f); cx, cy = [(TX + TW / 2, TY + TB - 26), (X9 - TB + 26, TY + TW / 2), (TX + TW / 2, Y9 - TB + 26), (TX + TB - 26, TY + TW / 2)][k % 4]; b.licht((cx, cy, z0 + 20), 95, (.66, .8, 1))
+    b.licht((mx, my, z0 + 50), [170, 150, 150, 130, 130, 120, 120][k], f); cx, cy = [(TX + TW / 2, TY + TB - 26), (X9 - TB + 26, TY + TW / 2), (TX + TW / 2, Y9 - TB + 26), (TX + TB - 26, TY + TW / 2)][k % 4]; b.licht((cx, cy, z0 + 20), 130, (.7, .82, 1)); ex9, ey9 = ECK[(k + 1) % 4]; b.licht((ex9 + 72, ey9 + 72, z0 - H + 110), 90, f)
     lx, ly = [(TX + TW / 2, TY + 8), (X9 - 8, TY + TW / 2), (TX + TW / 2, Y9 - 8), (TX + 8, TY + TW / 2)][k % 4]
     if k < 2: b.kasten('m_bronze', lx - 9, ly - 9, z0 + 18, lx + 9, ly + 9, z0 + 24, 1); b.kasten('l_blau', lx - 4, ly - 4, z0 + 24, lx + 4, ly + 4, z0 + 44, 1); schein(lx, ly, z0 + 34, 30, 'blau')
     elif k < 6: b.kasten('m_rost', lx - 12, ly - 12, z0 + 6, lx + 12, ly + 12, z0 + 10, 1); rl.kerzen(b, lx, ly, z0 + 10, 4, 7, k, 0)

@@ -12,14 +12,14 @@ for x, y, r, k in ((610, 420, 62, 1), (760, 742, 74, 2), (900, 380, 58, 3)): fel
 for k, (y, z, r) in enumerate(((570, 10, 88), (505, 60, 70), (640, 80, 74), (570, 170, 78), (500, 200, 60), (650, 210, 56))): felsen(1108, y, U1 + z, r, 130 + k, 'fels_licht', 1.1, True, 12)
 with gruppe('x_fundkristall@x_fundkristall'):
     funk('x_fundkristall', True, (1010, 570, U1 + 70))
-    with b.an(1014, 570, U1 + 52, 0, -34): b.dreh('m_kyberblau', [(0, 0), (4.6, 5), (4.2, 20), (0, 28)], 6, (32, 32), False)
-    schein(1014, 570, U1 + 66, 46, 'blau')
+    with b.an(1014, 570, U1 + 52, 0, -34): b.dreh('m_kyberblau', [(0, 0), (6.6, 8), (6, 28), (0, 40)], 6, (32, 32), False)
+    schein(1010, 570, U1 + 70, 78, 'blau')
 b.licht((980, 570, U1 + 90), 170, (.5, .76, 1), S_KRIST); b.licht((1020, 570, U1 + 190), 90, (.6, .8, 1))
 for k in range(9): rl.kristalle(b, 1040 + R.uniform(-14, 18), 570 + R.uniform(-110, 110), U1 + R.uniform(0, 14), 3, .4, k, 'm_kyberblau')
 # the machine: tracks, a boom, a drill head. Still warm
 with b.an(860, 590, U1, -96):
     for s in (-1, 1): b.kasten('m_schwarz', s * 38 - 13, -66, 0, s * 38 + 13, 66, 26, 8, gr=(64, 64)); [b.dreh('m_rost', [(1, 1)], 3) if False else b.rohr('m_rost', [(s * 52, -48 + 32 * j, 12), (s * 54, -48 + 32 * j, 12)], 10, 10, (32, 32), True) for j in range(4)]
-    b.kasten('p_konsole' if False else 'm_stahl', -34, -50, 20, 34, 58, 62, 7); b.kasten('m_warn', -34.6, -30, 30, 34.6, 40, 38); b.kasten('m_rost', -22, 20, 60, 22, 54, 92, 5); b.kasten('l_rot', -12, 18.8, 72, 12, 20, 80); b.rohr('m_stahl', [(0, -30, 62), (0, -70, 84), (0, -118, 66)], [10, 9, 8], 10); b.rohr('m_kabel', [(12, 30, 90), (20, -20, 104), (8, -80, 92), (6, -112, 72)], 3, 7)
+    b.kasten('m_rost', -34, -50, 20, 34, 58, 62, 7); b.kasten('m_warn', -34.6, -30, 30, 34.6, 40, 38); b.kasten('m_dunkel', -22, 20, 60, 22, 54, 92, 5); b.kasten('l_rot', -12, 18.8, 72, 12, 20, 80); b.rohr('m_stahl', [(0, -30, 62), (0, -70, 84), (0, -118, 66)], [10, 9, 8], 10); b.rohr('m_kabel', [(12, 30, 90), (20, -20, 104), (8, -80, 92), (6, -112, 72)], 3, 7)
     with b.an(0, -118, 66, 0, 0, 78): b.dreh('m_rost', [(17, 0), (18, 8), (13, 22), (7, 36), (0, 46)], 12, (48, 48)); [b.rohr('m_stahl', [(18 * math.cos(a + t), 18 * math.sin(a + t), 6) if t == 0 else ((18 - 11 * t) * math.cos(a + t * 2), (18 - 11 * t) * math.sin(a + t * 2), 6 + 32 * t) for t in (0, .33, .66, 1)], 2, 5) for a in (0, 2.1, 4.2)]
     clip(b, -52, -66, 0, 52, 66, 70); clip(b, -12, -160, 30, 12, -60, 92)
 b.licht((840, 470, U1 + 110), 80, (1, .4, .2))
