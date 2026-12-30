@@ -2012,7 +2012,7 @@ index cab29b9..f771ce5 100644
  
  	if (!cg.snap || in_camera)
 diff --git a/code/cgame/cg_players.cpp b/code/cgame/cg_players.cpp
-index 8bab9fb..cd393a0 100644
+index 8bab9fb..5cfcf4b 100644
 --- a/code/cgame/cg_players.cpp
 +++ b/code/cgame/cg_players.cpp
 @@ -37,6 +37,44 @@ constexpr auto LOOK_SWING_SCALE = 0.5f;
@@ -2060,7 +2060,7 @@ index 8bab9fb..cd393a0 100644
  #include <cmath>
  #include <qcommon/q_platform.h>
  #include <qcommon/q_shared.h>
-@@ -2574,6 +2612,14 @@ static void CG_G2ClientSpineAngles(centity_t* cent, vec3_t view_angles, const ve
+@@ -2574,6 +2612,15 @@ static void CG_G2ClientSpineAngles(centity_t* cent, vec3_t view_angles, const ve
  	}
  	else
  	{
@@ -2069,13 +2069,14 @@ index 8bab9fb..cd393a0 100644
 +			vec3_t schwung;
 +			if (MB2_Schwung(cent->currentState.number, schwung))
 +			{
-+				VectorMA(ul_angles, 0.4f, schwung, ul_angles); // v2.78, the rest goes into the chest
++				extern float MB2_HueftAnteil();
++				VectorMA(ul_angles, MB2_HueftAnteil(), schwung, ul_angles); // v2.78, the rest goes into the chest
 +			}
 +		}
  		BG_G2SetBoneAngles(cent, cent->gent->upperLumbarBone, ul_angles, BONE_ANGLES_POSTMULT, POSITIVE_X, NEGATIVE_Y,
  			NEGATIVE_Z, cgs.model_draw);
  		BG_G2SetBoneAngles(cent, cent->gent->lowerLumbarBone, ll_angles, BONE_ANGLES_POSTMULT, POSITIVE_X, NEGATIVE_Y,
-@@ -2748,6 +2794,17 @@ static void CG_G2ClientNeckAngles(const centity_t* cent, const vec3_t look_angle
+@@ -2748,6 +2795,35 @@ static void CG_G2ClientNeckAngles(const centity_t* cent, const vec3_t look_angle
  			thoracic_angles[PITCH] = 0;
  		}
  	}
@@ -2083,17 +2084,35 @@ index 8bab9fb..cd393a0 100644
 +		extern void OWF_Kopf(int nummer, vec3_t kopf, vec3_t hals);
 +		OWF_Kopf(cent->currentState.number, head_angles, neck_angles); // v2.65b Force Crush
 +		extern qboolean MB2_Schwung(int nummer, vec3_t out);
++		extern float MB2_HueftAnteil();
++		extern float MB2_HandAnteil();
 +		vec3_t schwung;
-+		if (MB2_Schwung(cent->currentState.number, schwung)) // v2.78: chest and arms swing with the blade, the look stays
++		const qboolean schwingt = MB2_Schwung(cent->currentState.number, schwung);
++		if (schwingt) // v2.78: chest and arms swing with the blade, the look stays
 +		{
-+			VectorMA(thoracic_angles, 0.6f, schwung, thoracic_angles);
++			VectorMA(thoracic_angles, 1.0f - MB2_HueftAnteil(), schwung, thoracic_angles);
 +			VectorMA(neck_angles, -0.5f, schwung, neck_angles);
++		}
++		static bool hand_war[MAX_GENTITIES];
++		const int hn = cent->currentState.number;
++		const float hand = MB2_HandAnteil();
++		if (hn >= 0 && hn < MAX_GENTITIES && cent->gent->ghoul2.size() && cent->gent->playerModel >= 0 && ((schwingt && hand != 0.0f) || hand_war[hn]))
++		{
++			// v2.81 (workshop, off by default): the saber itself swings in the hand as well
++			vec3_t w = { 0, 0, 0 };
++			hand_war[hn] = schwingt && hand != 0.0f;
++			if (hand_war[hn])
++			{
++				VectorScale(schwung, hand, w);
++			}
++			gi.G2API_SetBoneAngles(&cent->gent->ghoul2[cent->gent->playerModel], "rhand", w, BONE_ANGLES_POSTMULT, POSITIVE_X, NEGATIVE_Y, NEGATIVE_Z,
++				cgs.model_draw, 0, 0);
 +		}
 +	}
  	if (G_ClassHasBadBones(cent->gent->client->NPC_class))
  	{
  		Eorientations o_up, o_rt, o_fwd;
-@@ -2865,8 +2922,132 @@ Handles seperate torso motion
+@@ -2865,8 +2941,132 @@ Handles seperate torso motion
  extern int PM_TurnAnimForLegsAnim(const gentity_t* gent, int anim);
  extern float pm_get_time_scale_mod(const gentity_t* gent);
  
@@ -2226,7 +2245,7 @@ index 8bab9fb..cd393a0 100644
  	vec3_t thoracic_angles = { 0, 0, 0 };
  	vec3_t look_angles, view_angles;
  	float look_angle_speed = LOOK_TALKING_SPEED; //shut up the compiler
-@@ -5859,6 +6040,15 @@ void CG_AddRefEntityWithPowerups(refEntity_t* ent, int powerups, centity_t* cent
+@@ -5859,6 +6059,15 @@ void CG_AddRefEntityWithPowerups(refEntity_t* ent, int powerups, centity_t* cent
  		cgi_R_AddRefEntityToScene(ent);
  		return;
  	}
@@ -2242,7 +2261,7 @@ index 8bab9fb..cd393a0 100644
  	if (gent->client->ps.powerups[PW_DISRUPTION] < cg.time)
  	{
  		//disruptor
-@@ -13910,6 +14100,9 @@ void CG_CheckSaberInWater(const centity_t* cent,
+@@ -13910,6 +14119,9 @@ void CG_CheckSaberInWater(const centity_t* cent,
  	client->ps.saberEventFlags &= ~SEF_INWATER;
  }
  
@@ -2252,7 +2271,7 @@ index 8bab9fb..cd393a0 100644
  static void CG_AddSaberBladeGo(centity_t* cent, centity_t* scent, const int renderfx, const int modelIndex,
  	vec3_t origin, vec3_t angles, const int saberNum, const int bladeNum)
  {
-@@ -14545,6 +14738,18 @@ static void CG_AddSaberBladeGo(centity_t* cent, centity_t* scent, const int rend
+@@ -14545,6 +14757,18 @@ static void CG_AddSaberBladeGo(centity_t* cent, centity_t* scent, const int rend
  		no_dlight = qtrue;
  	}
  
@@ -2271,7 +2290,7 @@ index 8bab9fb..cd393a0 100644
  	if (cg_SFXSabers.integer == 0 || cg_SFXSabers.integer == 9 || cg_SFXSabers.integer == 10 || cg_SFXSabers.integer == 11)
  	{
  		if (!WP_SaberBladeUseSecondBladeStyle(&client->ps.saber[saberNum], bladeNum) &&
-@@ -14621,7 +14826,7 @@ static void CG_AddSaberBladeGo(centity_t* cent, centity_t* scent, const int rend
+@@ -14621,7 +14845,7 @@ static void CG_AddSaberBladeGo(centity_t* cent, centity_t* scent, const int rend
  
  					const float diff = cg.time - saber_trail->lastTime;
  					// I'm not sure that clipping this is really the best idea
@@ -2280,7 +2299,7 @@ index 8bab9fb..cd393a0 100644
  					{
  						// build a quad
  						auto fx = new CTrail;
-@@ -15132,7 +15337,12 @@ static void CG_AddSaberBladeGo(centity_t* cent, centity_t* scent, const int rend
+@@ -15132,7 +15356,12 @@ static void CG_AddSaberBladeGo(centity_t* cent, centity_t* scent, const int rend
  			}
  		}
  
@@ -2294,7 +2313,7 @@ index 8bab9fb..cd393a0 100644
  		{
  			saber_trail->inAction = cg.time;
  
-@@ -15329,7 +15539,8 @@ float CG_GetSelfTorsoAnimPoint()
+@@ -15329,7 +15558,8 @@ float CG_GetSelfTorsoAnimPoint()
   ===============
   */
  
@@ -2304,7 +2323,7 @@ index 8bab9fb..cd393a0 100644
  {
  	const float leg_anim_point = CG_GetSelfLegAnimPoint();
  	const float torso_anim_point = CG_GetSelfTorsoAnimPoint();
-@@ -15723,8 +15934,13 @@ static void SmoothTrueView(vec3_t eye_angles)
+@@ -15723,8 +15953,13 @@ static void SmoothTrueView(vec3_t eye_angles)
  			}
  		}
  	}
@@ -2318,7 +2337,7 @@ index 8bab9fb..cd393a0 100644
  /*
  ===============
  CG_Player
-@@ -15826,6 +16042,7 @@ static void CG_Z6SpinBarrel(centity_t* cent)
+@@ -15826,6 +16061,7 @@ static void CG_Z6SpinBarrel(centity_t* cent)
  
  void CG_Player(centity_t* cent)
  {
@@ -2326,7 +2345,7 @@ index 8bab9fb..cd393a0 100644
  	clientInfo_t* ci = nullptr;
  	qboolean shadow, static_scale = qfalse;
  	float shadow_plane = 0.0f;
-@@ -15835,6 +16052,17 @@ void CG_Player(centity_t* cent)
+@@ -15835,6 +16071,17 @@ void CG_Player(centity_t* cent)
  	{
  		return;
  	}
@@ -2344,7 +2363,7 @@ index 8bab9fb..cd393a0 100644
  
  	//make sure this thing has a gent and client
  	if (!cent->gent)
-@@ -15858,7 +16086,8 @@ void CG_Player(centity_t* cent)
+@@ -15858,7 +16105,8 @@ void CG_Player(centity_t* cent)
  	//Get the player's light level for stealth calculations
  	CG_GetPlayerLightLevel(cent);
  
@@ -2354,7 +2373,7 @@ index 8bab9fb..cd393a0 100644
  	{
  		return;
  	}
-@@ -16283,7 +16512,15 @@ void CG_Player(centity_t* cent)
+@@ -16283,7 +16531,15 @@ void CG_Player(centity_t* cent)
  			}
  		}
  
@@ -2371,7 +2390,7 @@ index 8bab9fb..cd393a0 100644
  		VectorCopy(tempAngles, cent->renderAngles);
  
  		//Initialize all these to *some* valid data
-@@ -16364,7 +16601,7 @@ void CG_Player(centity_t* cent)
+@@ -16364,7 +16620,7 @@ void CG_Player(centity_t* cent)
  			// this model's eye position from trueview.cfg (looked up again when the model changes)
  			CG_TrueViewCheckModel(cent->gent && cent->gent->client ? cent->gent->client->renderInfo.legsModelName : "");
  
@@ -2380,7 +2399,7 @@ index 8bab9fb..cd393a0 100644
  				(cg_trueguns.integer || cent->currentState.weapon == WP_SABER || cent->currentState.weapon == WP_MELEE) &&
  				!cg.zoomMode)
  			{
-@@ -16989,6 +17226,16 @@ void CG_Player(centity_t* cent)
+@@ -16989,6 +17245,16 @@ void CG_Player(centity_t* cent)
  					AngleVectors(cent->gent->client->renderInfo.eyeAngles, cent->gent->client->renderInfo.muzzleDir,
  						nullptr, nullptr);
  				}
@@ -2397,7 +2416,7 @@ index 8bab9fb..cd393a0 100644
  				cent->gent->client->renderInfo.mPCalcTime = cg.time;
  			}
  
-@@ -17015,6 +17262,8 @@ void CG_Player(centity_t* cent)
+@@ -17015,6 +17281,8 @@ void CG_Player(centity_t* cent)
  			{
  				const char* effect = nullptr;
  
@@ -2406,7 +2425,7 @@ index 8bab9fb..cd393a0 100644
  				cent->muzzleFlashTime = 0;
  
  				// Try and get a default muzzle so we have one to fall back on
-@@ -17260,7 +17509,9 @@ void CG_Player(centity_t* cent)
+@@ -17260,7 +17528,9 @@ void CG_Player(centity_t* cent)
  				CG_ForceElectrocution(cent, ent.origin, tempAngles, cgs.media.drainShader, qtrue);
  			}
  
@@ -2417,7 +2436,7 @@ index 8bab9fb..cd393a0 100644
  			{
  				//doing the electrocuting
  				//FIXME: if the target is absorbing or blocking lightning w/saber, draw a beam from my hand to his (hand?chest?saber?)
-@@ -18030,6 +18281,14 @@ void CG_Player(centity_t* cent)
+@@ -18030,6 +18300,14 @@ void CG_Player(centity_t* cent)
  
  			val += Q_flrand(0.0f, 1.0f) * 0.5f;
  
@@ -2756,19 +2775,20 @@ index b97e742..9f08d2b 100644
  
  void cgi_S_StartBackgroundTrack(const char* intro, const char* loop, const qboolean bForceStart)
 diff --git a/code/cgame/cg_view.cpp b/code/cgame/cg_view.cpp
-index f44cd4e..1b9d392 100644
+index f44cd4e..11b75ea 100644
 --- a/code/cgame/cg_view.cpp
 +++ b/code/cgame/cg_view.cpp
-@@ -53,6 +53,8 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
+@@ -53,6 +53,9 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
  #include <qcommon/q_shared.h>
  #include <bg_public.h>
  
 +bool OWNK_Offen(); // OpenWorld: is the star map open?
++bool OWKW_Offen(); // v2.81: the workshop, with its slow motion
 +
  #define MASK_CAMERACLIP (MASK_SOLID)
  constexpr auto CAMERA_SIZE = 4;
  
-@@ -1674,13 +1676,16 @@ static void CG_OffsetFirstPersonView(const qboolean first_person_saber)
+@@ -1674,13 +1677,16 @@ static void CG_OffsetFirstPersonView(const qboolean first_person_saber)
  	CG_StepOffset();
  
  	// Lean offset.
@@ -2788,7 +2808,7 @@ index f44cd4e..1b9d392 100644
  	}
  
  	// Neck pivot (disabled).
-@@ -1900,6 +1905,10 @@ static qboolean CG_CalcFov()
+@@ -1900,6 +1906,10 @@ static qboolean CG_CalcFov()
  		{
  			fov_x = cg_fov.value;
  		}
@@ -2799,16 +2819,16 @@ index f44cd4e..1b9d392 100644
  		if (fov_x < 1)
  		{
  			fov_x = 1;
-@@ -2914,7 +2923,7 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
+@@ -2914,7 +2924,7 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
  
  	// Base mouse speed scaling: FOV‑based, optionally slowed by matrix mode.
  	float speed = cg.refdef.fov_y / 75.0f *
 -		(matrix_mode == qtrue ? 1.0f : cg_timescale.value);
-+		(matrix_mode == qtrue || OWNK_Offen() ? 1.0f : cg_timescale.value); // OpenWorld v2.70: the star map stops the time, not the pointer
++		(matrix_mode == qtrue || OWNK_Offen() || OWKW_Offen() ? 1.0f : cg_timescale.value); // OpenWorld v2.70: the star map stops the time, not the pointer
  
  	// Track transitions into force speed to trigger a camera smoothing effect.
  	static qboolean was_force_speed = qfalse;
-@@ -3175,6 +3184,14 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
+@@ -3175,6 +3185,14 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
  	}
  
  	cg.renderingThirdPerson = (third_person == qtrue) ? qtrue : qfalse;
@@ -2823,7 +2843,7 @@ index f44cd4e..1b9d392 100644
  
  	// -------------------------------------------------------------------------
  	// Camera / view calculation.
-@@ -3184,6 +3201,11 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
+@@ -3184,6 +3202,11 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
  	{
  		// The scripted camera takes over the view.
  		CGCam_RenderScene();
@@ -2835,7 +2855,7 @@ index f44cd4e..1b9d392 100644
  	}
  	else
  	{
-@@ -3192,6 +3214,25 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
+@@ -3192,6 +3215,25 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
  
  		// Build cg.refdef (view origin, angles, FOV, etc.).
  		inwater = CG_CalcViewValues();
@@ -2861,7 +2881,7 @@ index f44cd4e..1b9d392 100644
  	}
  
  	// Zoom‑based fog handling.
-@@ -3295,6 +3336,10 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
+@@ -3295,6 +3337,10 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
  	if (cg.hyperspace == qfalse)
  	{
  		CG_AddLocalEntities();
@@ -2872,7 +2892,7 @@ index f44cd4e..1b9d392 100644
  	}
  
  	// Copy areamask from snapshot into refdef.
-@@ -3331,6 +3376,10 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
+@@ -3331,6 +3377,10 @@ void CG_DrawActiveFrame(const int server_time, const stereoFrame_t stereo_view)
  		// Actually issue the rendering calls.
  		CG_DrawActive(stereo_view);
  	}
@@ -3752,10 +3772,10 @@ index f210c19..e293635 100644
  static qboolean G_IsBobaDeflect(const gentity_t* ent, const gentity_t* other)
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..5b9b6bf
+index 0000000..f6efa1d
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,13307 @@
+@@ -0,0 +1,13331 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -3887,6 +3907,10 @@ index 0000000..5b9b6bf
 +bool OWGR_Konsole(const char* cmd);
 +void OWSch_MapInit();
 +void OWMP_MapInit(); // v2.51 Macht-Pruefungen (g_openworld_pruefung.inc)
++int OWMP_GeistFarbe(int ent);
++bool OWVG_Los(int n); // v2.81 g_openworld_vergehen.inc
++void OWVG_Frame();
++void OWVG_MapInit();
 +void OWMP_Frame(gentity_t* player);
 +bool OWMP_Aktiv();
 +bool OWMP_Konsole(const char* cmd);
@@ -8519,6 +8543,12 @@ index 0000000..5b9b6bf
 +				}
 +				if (!wanted && ow_leaving[f.ent] == 0)
 +				{
++					if (ow_talk_until[f.ent] < level.time && OWVG_Los(f.ent)) // v2.81
++					{
++						ow_fix_of[f.ent] = -1;
++						f.ent = -1;
++						continue;
++					}
 +					if (!OW_PlayerCanSee(player, e->currentOrigin))
 +					{
 +						G_FreeEntity(e);
@@ -11528,6 +11558,7 @@ index 0000000..5b9b6bf
 +	OWQ_Init(); // saved progress + quests.txt; the quest figures of this map become fixed NPCs
 +	OWG_MapInit(); // v2.46: the holding block (only on its map, only while in custody)
 +	OWSch_MapInit(); // v2.47: the apprentice comes along if she was with you
++	OWVG_MapInit(); // v2.81
 +	OWMP_MapInit(); // v2.51: a trial map (alone)
 +	OWGR_MapInit(); // v2.61: a tomb (alone)
 +	OWCR_MapInit(); // v2.61: the crew
@@ -13472,6 +13503,7 @@ index 0000000..5b9b6bf
 +		OWX_Frame(&g_entities[0]); // Projekt Schwarzer Stern
 +		OWMP_Frame(&g_entities[0]); // v2.51 Macht-Pruefungen + abilities (self-throttled)
 +		OWGR_Frame(&g_entities[0]); // v2.61 tombs: echoes, riddle, duel with the spirit, holocron (self-throttled)
++		OWVG_Frame(); // v2.81 spirits fade
 +		OWR_Frame(&g_entities[0]); // v2.52 Welt-Regisseur: Vorrang, Ruhefenster, Haken, Folgezeile (self-throttled)
 +		OWSK_Frame(); // v2.54 Sternkarte v29: hooks, marks, wanted line for the galaxy map (self-throttled)
 +		if (OWX_Hier())
@@ -14423,6 +14455,12 @@ index 0000000..5b9b6bf
 +		OWNK_Konsole(gi.argc() > 1 ? gi.argv(1) : ""); // new star map (g_openworld_galaxis.inc)
 +		return true;
 +	}
++	if (!Q_stricmp(cmd, "ow_werkstatt")) // v2.81
++	{
++		extern void OWKW_Konsole();
++		OWKW_Konsole();
++		return true;
++	}
 +	if (!Q_stricmp(cmd, "ow_buch"))
 +	{
 +		extern void OWAB_Konsole(const char* wort);
@@ -15172,6 +15210,7 @@ index 0000000..5b9b6bf
 +	{
 +		return;
 +	}
++	const bool geist = OWVG_Los(entnum); // v2.81: a spirit does not walk, it fades
 +	if (ow_fix_of[entnum] >= 0)
 +	{
 +		ow_fix_t& f = ow_fix[ow_fix_of[entnum]];
@@ -15193,6 +15232,10 @@ index 0000000..5b9b6bf
 +	else if (ow_type_of[entnum] >= 0 && ow_types[ow_type_of[entnum]].unique)
 +	{
 +		ow_types[ow_type_of[entnum]].unique_dead = true; // back after the next map load
++	}
++	if (geist)
++	{
++		return;
 +	}
 +	ow_leaving[entnum] = level.time + 3000;
 +	ow_next_roam[entnum] = 0x7fffffff;
@@ -17049,6 +17092,7 @@ index 0000000..5b9b6bf
 +#include "g_openworld_schleichen.inc" // v2.69 Schleichen, das gemeinsame Wachen-Gehirn
 +#include "g_openworld_dienst.inc" // v2.69 Laufbahn, Sitze, Trupp, Verhoer, Kontakte, [Dienst]
 +#include "g_openworld_imperium.inc" // v2.69 Leben als Imperialer
++#include "g_openworld_vergehen.inc" // v2.81 Geister vergehen, statt wegzulaufen
 +#include "g_openworld_senat.inc" // v2.69 Die Senatsbuehne
 +#include "g_openworld_gesicht.inc" // Addon Gesichter der Macht
 +#include "g_openworld_erholung.inc" // v2.70 Besiegte Leute des eigenen Sitzes kommen zurueck
@@ -17286,10 +17330,10 @@ index 0000000..c07210d
 +void OWLO_QuestFertig(const char* quest, int ende);
 diff --git a/code/game/g_openworld_auftrag.inc b/code/game/g_openworld_auftrag.inc
 new file mode 100644
-index 0000000..6916403
+index 0000000..dfc783d
 --- /dev/null
 +++ b/code/game/g_openworld_auftrag.inc
-@@ -0,0 +1,519 @@
+@@ -0,0 +1,520 @@
 +// ======================================================================
 +// v2.77 AUFTRAGSBUCH and OPTIONEN: two pages of the star map (Joel 29.12.: "ich ueberblicke nicht mehr was kampagne ist",
 +// "bei jedem missions klick eine infobox: wo, was braucht es, belohnung, zu welcher geschichte").
@@ -17782,7 +17826,8 @@ index 0000000..6916403
 +		{ "", "Kampfgefuehl", "Rueckprall, Schwung, Entwaffnen.", NKT_KNOTEN, "m_kampf" },
 +		{ "", "Reisen", "Flug mit Ereignissen, ja oder nein.", NKT_KNOTEN, "m_flug" },
 +		{ "", "Meldungen", "Alles, was links am Rand stand. Dazu Ruf und Gegenstaende.", NKT_BEFEHL, "ow_tagebuch 4" },
-+		{ "TECHNIK", "Listen", "Alle Missionen und Orte als Liste.", NKT_BEFEHL, "uimenu sternkarte1" },
++		{ "TECHNIK", "Kampf-Werkstatt", "Rueckprall und Parade live einstellen und anschauen.", NKT_BEFEHL, "ow_werkstatt" },
++		{ "", "Listen", "Alle Missionen und Orte als Liste.", NKT_BEFEHL, "uimenu sternkarte1" },
 +		{ "", "Werkzeuge", "Figuren, Orte und Hilfen.", NKT_BEFEHL, "uimenu sternkarte9" },
 +		{ "", "Bericht", "Schreibt auf, was gerade los ist.", NKT_BEFEHL, "ow_bericht" },
 +		{ "", "Farben", "Was die Farben der Auftraege heissen.", NKT_KNOTEN, "farben" } };
@@ -23654,10 +23699,10 @@ index 0000000..e0d9d5e
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..a0be365
+index 0000000..c377b8a
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,5180 @@
+@@ -0,0 +1,5198 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -23936,6 +23981,12 @@ index 0000000..a0be365
 +bool OWNK_Marker(bool& here, const char*& text);
 +bool OWNK_Zahl(int n);
 +bool OWNK_Rad(int richtung);
++bool OWKW_Offen(); // v2.81 g_openworld_werkstatt.inc
++bool OWKW_Rad(int richtung);
++bool OWKW_Eingabe(gentity_t* pl, usercmd_t* ucmd, int neu);
++bool OWKW_Zeichnen();
++bool OWKW_Zurueck();
++void OWKW_Neustart();
 +bool OWES_Tot(int n); // v2.62b g_openworld_ensemble.inc
 +bool OWL_ObjektVorn(const gentity_t* player); // v2.62b g_openworld_level.inc
 +int OWL_FigurVorn(const gentity_t* player, const float* fwd, int getroffen); // v2.62b g_openworld_level.inc
@@ -25156,8 +25207,18 @@ index 0000000..a0be365
 +					!Q_stricmp(w2, "einschlag") ? "ow_einschlag" : !Q_stricmp(w2, "holostimme") ? "ow_holo_stimme" : nullptr; // v2.79 M58, v2.79b
 +				if (c)
 +				{
++					gi.cvar(c, "", CVAR_ARCHIVE);
 +					gi.cvar_set(c, va("%d", atoi(w3)));
++					if (!Q_stricmp(w2, "schwung"))
++					{
++						gi.cvar("g_MB2W_Gesamt", "100", CVAR_ARCHIVE);
++						gi.cvar_set("g_MB2W_Gesamt", atoi(w3) <= 0 ? "0" : atoi(w3) == 1 ? "100" : "170"); // v2.81: this is what counts now
++					}
 +				}
++			}
++			else if (!Q_stricmp(w1, "kampfwerkstatt"))
++			{
++				gi.SendConsoleCommand("ow_werkstatt\n"); // v2.81, when this page is closed
 +			}
 +			else if (!Q_stricmp(w1, "zweitschwert"))
 +			{
@@ -27538,7 +27599,7 @@ index 0000000..a0be365
 +	}
 +	const int buttons = ucmd->buttons;
 +	const int pressed = buttons & ~owd_prev_buttons;
-+	if (OWNK_Eingabe(ent, ucmd, pressed)) // the star map is open
++	if (OWKW_Eingabe(ent, ucmd, pressed) || OWNK_Eingabe(ent, ucmd, pressed)) // the star map is open
 +	{
 +		owd_prev_buttons = buttons;
 +		owd_eat_buttons = true;
@@ -28053,7 +28114,7 @@ index 0000000..a0be365
 +void OW_DrawSzene();
 +void OW_DrawDialog()
 +{
-+	if (OWNK_Zeichnen()) // the star map covers everything
++	if (OWKW_Zeichnen() || OWNK_Zeichnen()) // the star map covers everything
 +	{
 +		return;
 +	}
@@ -28507,7 +28568,7 @@ index 0000000..a0be365
 +// v2.64c, cgame: the mouse wheel (weapnext, weapprev) and the number keys (weapon N) belong to an open box. true = taken
 +bool OW_DialogRad(const int richtung)
 +{
-+	if (OWNK_Rad(richtung))
++	if (OWKW_Rad(richtung) || OWNK_Rad(richtung))
 +	{
 +		return true;
 +	}
@@ -28542,6 +28603,7 @@ index 0000000..a0be365
 +
 +#include "g_openworld_holo.inc"
 +#include "g_openworld_galaxis.inc" // neue Sternkarte
++#include "g_openworld_werkstatt.inc" // v2.81 Kampf-Werkstatt
 +
 +// v2.41 (Expertenrunde 11): a pulsing gold light at the goal of this map, so the eye finds it in the open world
 +// (not for bounty targets: those are hunted with the tracker). Called while the 3D scene is built (cg_view.cpp).
@@ -28551,6 +28613,7 @@ index 0000000..a0be365
 +void OW_ZielLeuchtfeuer()
 +{
 +	OWHY_Szene();
++	OWXH_Welt(); // v2.81
 +	OWTU_Licht(); // v2.75t
 +	{
 +		// v2.52 (Welt-Regisseur): a soft blue-white light where the people of a world scene stand ready, so the eye finds
@@ -40893,10 +40956,10 @@ index 0000000..e79a74a
 +int OWQ_SternkartenZiele(nk_ziel_t* out, int max);
 diff --git a/code/game/g_openworld_galaxis.inc b/code/game/g_openworld_galaxis.inc
 new file mode 100644
-index 0000000..d775824
+index 0000000..cd36048
 --- /dev/null
 +++ b/code/game/g_openworld_galaxis.inc
-@@ -0,0 +1,1718 @@
+@@ -0,0 +1,1726 @@
 +// ======================================================================
 +// Neue Sternkarte (Joel 23.12.2026: "gestreched", "die fonts wie die dialog box. die boxen wie die dialog box",
 +// "Quest objective zu sehen", "uebersichtlicher und mit nummern", "routings von funktionen").
@@ -42287,6 +42350,10 @@ index 0000000..d775824
 +
 +void OWAB_Konsole(const char* wort) // console "ow_buch [WORT]", key J: the same key closes it again
 +{
++	if (!wort[0] && OWKW_Zurueck())
++	{
++		return;
++	}
 +	if (nk_offen && nk_seite == NKS_AUFTRAG && !wort[0])
 +	{
 +		NK_Zu();
@@ -42358,6 +42425,10 @@ index 0000000..d775824
 +	cgi_UI_SetActive_Menu(nullptr); // the little menu that called us still holds the mouse
 +	if (!was[0])
 +	{
++		if (OWKW_Zurueck())
++		{
++			return;
++		}
 +		if (nk_offen)
 +		{
 +			NK_Zu();
@@ -48750,10 +48821,10 @@ index 0000000..0d3bb3a
 +}
 diff --git a/code/game/g_openworld_holo.inc b/code/game/g_openworld_holo.inc
 new file mode 100644
-index 0000000..3a7646f
+index 0000000..0e6ef2e
 --- /dev/null
 +++ b/code/game/g_openworld_holo.inc
-@@ -0,0 +1,801 @@
+@@ -0,0 +1,818 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: Prototyp Runde 10 (15.12.2026), included at the end of g_openworld_dialog.cpp
@@ -49238,6 +49309,22 @@ index 0000000..3a7646f
 +	}
 +	const int n = gent->s.number;
 +	{
++		// v2.81: a spirit that has to go fades in its own light
++		extern int OWVG_Farbe(int n, float* rest);
++		float rest = 0;
++		if (const int weg = OWVG_Farbe(n, &rest))
++		{
++			ent->customShader = cgi_R_RegisterShader("gfx/ow/geist_weg");
++			const float hell = 255.0f * rest;
++			ent->shaderRGBA[0] = static_cast<byte>(hell);
++			ent->shaderRGBA[1] = ent->shaderRGBA[2] = static_cast<byte>(weg == 2 ? hell * 0.14f : hell);
++			ent->shaderRGBA[3] = 255;
++			ent->renderfx |= RF_NOSHADOW | RF_RGB_TINT;
++			cgi_R_AddRefEntityToScene(ent);
++			return true;
++		}
++	}
++	{
 +		// v2.51 Macht-Pruefungen: spirits, echoes and the gatekeeper are holograms (blue light side, red dark side)
 +		extern int OWMP_GeistFarbe(int ent);
 +		extern int OWVS_Farbe(int n);
@@ -49447,6 +49534,7 @@ index 0000000..3a7646f
 +{
 +	extern void OWNK_Neustart();
 +	OWNK_Neustart(); // the star map is closed on a new map
++	OWKW_Neustart();
 +	ow_holo_ent = -1;
 +	ow_erg_state = 0;
 +	ow_erg_ent = -1;
@@ -65694,10 +65782,10 @@ index 0000000..f3f424a
 +}
 diff --git a/code/game/g_openworld_pruefung.inc b/code/game/g_openworld_pruefung.inc
 new file mode 100644
-index 0000000..b6f7a4b
+index 0000000..a750e94
 --- /dev/null
 +++ b/code/game/g_openworld_pruefung.inc
-@@ -0,0 +1,2043 @@
+@@ -0,0 +1,2047 @@
 +// ======================================================================
 +// v2.51 (Joel 17.12.2026): MACHT-PRUEFUNGEN (Expertenrunde 16).
 +// Included at the end of g_openworld.cpp (same unit: spawner helpers, werte, holonet notices).
@@ -66983,6 +67071,10 @@ index 0000000..b6f7a4b
 +	{
 +		return 1;
 +	}
++	if (ent >= MAX_CLIENTS && ent < MAX_GENTITIES && ow_fix_of[ent] >= 0 && !Q_stricmp(ow_fix[ow_fix_of[ent]].name, "l_veshara"))
++	{
++		return 2; // v2.81: "eine Gestalt aus rotem Licht", she lives in a holocron
++	}
 +	if (ent < MAX_CLIENTS || ent >= MAX_GENTITIES || owmp.rolle[ent] == MPR_NICHTS)
 +	{
 +		return 0;
@@ -67924,10 +68016,10 @@ index 0000000..9e9e222
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..1c412e6
+index 0000000..12c132c
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,8838 @@
+@@ -0,0 +1,8840 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -67954,6 +68046,7 @@ index 0000000..1c412e6
 +#include "g_local.h"
 +#include "g_openworld_auftrag.h" // v2.77
 +#include "g_openworld_journal.h"
++#include "mb2_werte.h"
 +#include "g_openworld_level.h"
 +#include <string>
 +void OWHW_Fertig(const char* quest); // v2.77 g_openworld_heimweg.inc
@@ -73467,9 +73560,10 @@ index 0000000..1c412e6
 +		}
 +		else if (!Q_stricmpn(p, "$kampfgefuehl", 13))
 +		{
-+			const int s = gi.cvar("g_MB2Schwung", "1", CVAR_ARCHIVE)->integer, u = gi.cvar("g_MB2Puffer", "250", CVAR_ARCHIVE)->integer;
++			
++			const int s = static_cast<int>(MB2_WertMein(MW_GESAMT)), u = gi.cvar("g_MB2Puffer", "250", CVAR_ARCHIVE)->integer;
 +			static char kampf[300];
-+			Com_sprintf(kampf, sizeof kampf, "Rueckprall und Schwung: %s. Frueher Klick wird gemerkt: %s. Entwaffnen: %s. Einschlaege: %s.", s <= 0 ? "aus" : s == 1 ? "normal" : "stark",
++			Com_sprintf(kampf, sizeof kampf, "Rueckprall und Schwung: %s. Frueher Klick wird gemerkt: %s. Entwaffnen: %s. Einschlaege: %s.", s <= 0 ? "aus" : s == 100 ? "normal" : s == 170 ? "stark" : va("%d Prozent", s),
 +				u <= 0 ? "nein" : u < 200 ? "kurz" : "ja", gi.cvar("g_MB2DisarmLeicht", "1", CVAR_ARCHIVE)->integer ? "perfekter Block und Angriff antippen" : "dazu die Richtungstasten wie in Movie Battles", gi.cvar("ow_einschlag", "1", CVAR_ARCHIVE)->integer ? "wuchtig" : "wie im Original");
 +			rep = kampf;
 +			skip = 13;
@@ -88126,10 +88220,10 @@ index 0000000..1921c94
 +}
 diff --git a/code/game/g_openworld_schwarzerstern.h b/code/game/g_openworld_schwarzerstern.h
 new file mode 100644
-index 0000000..1d0f838
+index 0000000..8375414
 --- /dev/null
 +++ b/code/game/g_openworld_schwarzerstern.h
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,49 @@
 +// what the HUD of "Projekt Schwarzer Stern" shows (filled by g_openworld_schwarzerstern.inc, drawn by ..._hud.inc)
 +#pragma once
 +
@@ -88158,6 +88252,7 @@ index 0000000..1d0f838
 +	int ruf_art, stimmen; // 0 quiet, 1 it is about to call, 2 it calls; bits of the freed voices, 16 = show them
 +	float ruf;            // 0..1
 +	float marke_rest[12]; // 1 = just announced, 0 = now
++	bool marke_wache[12]; // v2.81: a guard, no impact
 +};
 +
 +bool OWX_Hier();
@@ -88180,10 +88275,10 @@ index 0000000..1d0f838
 +bool OWX_Konsole(const char* cmd);
 diff --git a/code/game/g_openworld_schwarzerstern.inc b/code/game/g_openworld_schwarzerstern.inc
 new file mode 100644
-index 0000000..25bd8c2
+index 0000000..5ba2f26
 --- /dev/null
 +++ b/code/game/g_openworld_schwarzerstern.inc
-@@ -0,0 +1,3623 @@
+@@ -0,0 +1,3626 @@
 +// ======================================================================
 +// PROJEKT SCHWARZER STERN: one map, one story, about fifteen minutes (ow_schwarzerstern.bsp, own pk3, can be deleted).
 +// A secret station of the Inquisitors at the Maw. Talk, sneak or fight the way in, two releases for the lift, down to the
@@ -91675,6 +91770,8 @@ index 0000000..25bd8c2
 +		if (owx.stein_da)
 +		{
 +			VectorCopy(owx.stein, h.marke[0]);
++			h.marke[0][2] -= 24.0f; // the place is that of a figure, the ring lies on the floor
++			h.marke_rest[0] = Com_Clamp(0, 1, static_cast<float>(owx.stein_da - level.time) / 1500.0f); // v2.81
 +			h.n_marken = 1;
 +		}
 +	}
@@ -91722,7 +91819,8 @@ index 0000000..25bd8c2
 +			if (e && owx.zustand[i] != XZ_WEG && Distance(e->currentOrigin, g_entities[0].currentOrigin) < 1500)
 +			{
 +				VectorCopy(e->currentOrigin, h.marke[h.n_marken]);
-+				h.marke[h.n_marken][2] += 50;
++				h.marke[h.n_marken][2] += 48;
++				h.marke_wache[h.n_marken] = true;
 +				h.n_marken++;
 +			}
 +		}
@@ -91809,10 +91907,10 @@ index 0000000..25bd8c2
 +}
 diff --git a/code/game/g_openworld_schwarzerstern_hud.inc b/code/game/g_openworld_schwarzerstern_hud.inc
 new file mode 100644
-index 0000000..41230f0
+index 0000000..d9039d4
 --- /dev/null
 +++ b/code/game/g_openworld_schwarzerstern_hud.inc
-@@ -0,0 +1,237 @@
+@@ -0,0 +1,283 @@
 +// ======================================================================
 +// HUD of "Projekt Schwarzer Stern" (see g_openworld_schwarzerstern.inc). Included by g_openworld_dialog.cpp behind
 +// g_openworld_hud.inc, whose drawing helpers it uses. Same rule as there: small, at the edge, only while it says something.
@@ -92028,26 +92126,72 @@ index 0000000..41230f0
 +				OWXH_Balken(320 - w * 0.5f, 319, w, 2, h.fortschritt, owhud_gold);
 +			}
 +		}
-+		for (int i = 0; i < h.n_marken; i++)
++
++	}
++}
++
++// v2.81: what lies in the world itself, called while the 3D picture is built. An impact (rocket on Nar Shaddaa, falling rock on Ossus)
++// is a ring of light on the ground that fills up until it comes down. A guard the radio knows of is a small ember above his head.
++// (Until v2.80 both were red dashes drawn on the screen, and the guards got the big ring of the rockets by mistake.)
++void OWXH_Welt()
++{
++	owx_hud_t h;
++	OWX_Hud(h);
++	if (!h.an)
++	{
++		return;
++	}
++	static qhandle_t rand = 0, kern = 0, punkt = 0;
++	if (!rand)
++	{
++		rand = cgi_R_RegisterShader("gfx/ow/warn_rand");
++		kern = cgi_R_RegisterShader("gfx/ow/warn_kern");
++		punkt = cgi_R_RegisterShader("gfx/ow/wach_punkt");
++	}
++	for (int i = 0; i < h.n_marken; i++)
++	{
++		if (h.marke_wache[i])
 +		{
-+			// a ring on the ground: the outer one is where it hurts, the inner one closes until it comes down
-+			for (int ring = 0; ring < 2; ring++)
++			const float weit = Distance(h.marke[i], cg.refdef.vieworg), hell = Com_Clamp(0.0f, 1.0f, (1500.0f - weit) / 700.0f);
++			if (hell <= 0.0f)
 +			{
-+				const float r = 104.0f * (ring ? h.marke_rest[i] : 1.0f);
-+				const int n = ring ? 24 : 44;
-+				for (int k = 0; k < n; k++)
-+				{
-+					const float w = static_cast<float>(k) * 6.2832f / static_cast<float>(n);
-+					vec3_t p = { h.marke[i][0] + r * cosf(w), h.marke[i][1] + r * sinf(w), h.marke[i][2] };
-+					float x, y;
-+					if (CG_WorldCoordToScreenCoordFloat(p, &x, &y) && x > 2 && x < 638 && y > 2 && y < 478)
-+					{
-+						const float s = OWHUD_Breit(ring ? 4.0f : 7.0f);
-+						CG_FillRect(x - s * 0.5f, y - 1.0f, s, ring ? 2.0f : 3.0f, ring ? owhud_gold : owxh_rot);
-+					}
-+				}
++				continue;
 +			}
++			refEntity_t e;
++			memset(&e, 0, sizeof e);
++			e.reType = RT_SPRITE;
++			e.customShader = punkt;
++			e.radius = Com_Clamp(4.0f, 15.0f, weit * 0.015f);
++			e.renderfx = RF_NODEPTH;
++			VectorCopy(h.marke[i], e.origin);
++			e.shaderRGBA[0] = static_cast<byte>(255.0f * hell);
++			e.shaderRGBA[1] = static_cast<byte>(96.0f * hell);
++			e.shaderRGBA[2] = static_cast<byte>(48.0f * hell);
++			e.shaderRGBA[3] = 255;
++			cgi_R_AddRefEntityToScene(&e);
++			continue;
 +		}
++		const float da = 1.0f - Com_Clamp(0.0f, 1.0f, h.marke_rest[i]); // 0 just announced, 1 now
++		const float puls = 0.85f + 0.15f * sinf(static_cast<float>(cg.time) * (0.008f + 0.012f * da));
++		for (int teil = 0; teil < 2; teil++)
++		{
++			const float r = teil ? 104.0f * (0.15f + 0.85f * da) : 104.0f / 0.9f, licht = (teil ? 0.25f + 0.55f * da : 0.55f + 0.3f * da) * puls;
++			polyVert_t v[4];
++			for (int k = 0; k < 4; k++)
++			{
++				const float s = k == 1 || k == 2 ? 1.0f : -1.0f, t = k >= 2 ? 1.0f : -1.0f;
++				VectorSet(v[k].xyz, h.marke[i][0] + s * r, h.marke[i][1] + t * r, h.marke[i][2] + 1.5f + static_cast<float>(teil));
++				v[k].st[0] = 0.5f + 0.5f * s;
++				v[k].st[1] = 0.5f + 0.5f * t;
++				v[k].modulate[0] = static_cast<byte>(255.0f * licht);
++				v[k].modulate[1] = static_cast<byte>((teil ? 70.0f : 120.0f) * licht);
++				v[k].modulate[2] = static_cast<byte>((teil ? 25.0f : 50.0f) * licht);
++				v[k].modulate[3] = 255;
++			}
++			cgi_R_AddPolyToScene(teil ? kern : rand, 4, v);
++		}
++		const vec3_t o = { h.marke[i][0], h.marke[i][1], h.marke[i][2] + 30.0f };
++		cgi_R_AddLightToScene(o, 90.0f + 70.0f * da, 0.9f * puls, 0.35f * puls, 0.12f * puls);
 +	}
 +}
 diff --git a/code/game/g_openworld_schwert.inc b/code/game/g_openworld_schwert.inc
@@ -99443,10 +99587,10 @@ index 0000000..06d3256
 +}
 diff --git a/code/game/g_openworld_uebung.inc b/code/game/g_openworld_uebung.inc
 new file mode 100644
-index 0000000..7f62f68
+index 0000000..f2b25b1
 --- /dev/null
 +++ b/code/game/g_openworld_uebung.inc
-@@ -0,0 +1,1124 @@
+@@ -0,0 +1,1129 @@
 +// ======================================================================
 +// v2.67 KLINGE UND ERBE, part 2. Included at the end of g_openworld.cpp. Data: openworld/uebung.txt
 +//
@@ -100405,6 +100549,11 @@ index 0000000..7f62f68
 +	return owue_vorn >= 0 || owue_kiste;
 +}
 +
++void OWUE_GeistVergessen(const int ent) // v2.81: he is gone, the next one with this number is somebody else
++{
++	owue_geist = ent == owue_geist ? -1 : owue_geist;
++}
++
 +void OWUE_MapInit()
 +{
 +	OWUE_Lade();
@@ -100570,6 +100719,134 @@ index 0000000..7f62f68
 +		}
 +	}
 +	return true;
++}
+diff --git a/code/game/g_openworld_vergehen.inc b/code/game/g_openworld_vergehen.inc
+new file mode 100644
+index 0000000..3f4d341
+--- /dev/null
++++ b/code/game/g_openworld_vergehen.inc
+@@ -0,0 +1,122 @@
++// g_openworld_vergehen.inc : v2.81 (Joel 30.12.: "ein Machtgeist ist wieder in die Menschengestalt zurueck und laeuft einfach weg, er soll
++// einfach verschwinden, wenn er wieder gehen muss").
++//
++// One rule for everything that is drawn as a spirit, whoever made it (trial, tomb, holocron, echo of the past):
++//   - a spirit never walks off. OW_SendAway hands it over, it stands still, fades in its own light and is gone.
++//   - once a spirit, always a spirit: the figure carries a mark that is saved with the game. If the module that made it forgets it
++//     (a loaded game, the end of a mission), it fades as well, and never stands there as a human being.
++
++extern bool OWUE_Geist(int ent);
++void OWUE_GeistVergessen(int ent);
++
++namespace
++{
++	constexpr int OWVG_MS = 1100; // how long it fades
++	struct
++	{
++		int seit; // level.time the fading began, 0 = no
++		int farbe; // 1 blue, 2 red
++	} owvg[MAX_GENTITIES];
++	const char* const owvg_marke[3] = { "", "ow_geist_blau", "ow_geist_rot" };
++
++	int OWVG_Marke(const gentity_t* e)
++	{
++		return !e->closetarget ? 0 : !Q_stricmp(e->closetarget, owvg_marke[1]) ? 1 : !Q_stricmp(e->closetarget, owvg_marke[2]) ? 2 : 0;
++	}
++}
++
++// drawing (g_openworld_holo.inc): 0 = not fading, else the colour. rest: 1 at the start, 0 at the end
++int OWVG_Farbe(const int n, float* rest)
++{
++	if (n < MAX_CLIENTS || n >= MAX_GENTITIES || !owvg[n].seit)
++	{
++		return 0;
++	}
++	*rest = Com_Clamp(0.0f, 1.0f, 1.0f - static_cast<float>(level.time - owvg[n].seit) / static_cast<float>(OWVG_MS));
++	return owvg[n].farbe;
++}
++
++// true: this one is a spirit and fades from now on, nobody has to send him anywhere
++bool OWVG_Los(const int n)
++{
++	if (n < MAX_CLIENTS || n >= MAX_GENTITIES)
++	{
++		return false;
++	}
++	if (owvg[n].seit)
++	{
++		return true;
++	}
++	gentity_t* e = &g_entities[n];
++	if (!e->inuse || !e->client || !e->NPC)
++	{
++		return false;
++	}
++	const int farbe = OWMP_GeistFarbe(n) ? OWMP_GeistFarbe(n) : OWVG_Marke(e);
++	if (!farbe)
++	{
++		return false;
++	}
++	owvg[n].seit = level.time > 0 ? level.time : 1;
++	owvg[n].farbe = farbe;
++	ow_leaving[n] = level.time + OWVG_MS + 5000; // for everybody who asks: he is on his way
++	ow_next_roam[n] = 0x7fffffff;
++	e->svFlags |= SVF_ICARUS_FREEZE;
++	e->flags |= FL_UNDYING | FL_NOTARGET;
++	e->contents = 0;
++	e->enemy = nullptr;
++	e->client->ps.weaponTime = OWVG_MS + 500;
++	if (e->client->ps.weapon == WP_SABER)
++	{
++		e->client->ps.SaberDeactivate();
++	}
++	VectorClear(e->client->ps.velocity);
++	VectorClear(e->client->ps.moveDir);
++	e->client->ps.speed = 0;
++	gi.linkentity(e);
++	G_PlayEffect(farbe == 2 ? "force/drain_hand" : "env/small_fire_blue", e->currentOrigin);
++	return true;
++}
++
++void OWVG_Frame() // OW_RunFrame, on every map
++{
++	for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++	{
++		gentity_t* e = &g_entities[i];
++		if (!e->inuse || !e->client || !e->NPC)
++		{
++			owvg[i].seit = 0;
++			continue;
++		}
++		if (owvg[i].seit)
++		{
++			if (level.time >= owvg[i].seit + OWVG_MS || level.time < owvg[i].seit)
++			{
++				owvg[i].seit = 0;
++				ow_leaving[i] = 0;
++				if (ow_fix_of[i] >= 0 && ow_fix[ow_fix_of[i]].ent == i)
++				{
++					ow_fix[ow_fix_of[i]].ent = -1;
++				}
++				ow_fix_of[i] = -1;
++				OWUE_GeistVergessen(i);
++				OWMP_Weg(i, false);
++			}
++			continue;
++		}
++		const int farbe = OWMP_GeistFarbe(i), marke = OWVG_Marke(e);
++		if (farbe && !e->closetarget)
++		{
++			e->closetarget = G_NewString(owvg_marke[farbe == 2 ? 2 : 1]);
++		}
++		else if (!farbe && marke && e->health > 0)
++		{
++			OWVG_Los(i); // forgotten by the one who called him
++		}
++	}
++}
++
++void OWVG_MapInit()
++{
++	memset(owvg, 0, sizeof owvg);
 +}
 diff --git a/code/game/g_openworld_vorschau.inc b/code/game/g_openworld_vorschau.inc
 new file mode 100644
@@ -109771,6 +110048,693 @@ index 0000000..fc8aa08
 +		OWWB_Slot(WB_CKLEID);
 +	}
 +}
+diff --git a/code/game/g_openworld_werkstatt.inc b/code/game/g_openworld_werkstatt.inc
+new file mode 100644
+index 0000000..7941f0f
+--- /dev/null
++++ b/code/game/g_openworld_werkstatt.inc
+@@ -0,0 +1,681 @@
++// g_openworld_werkstatt.inc : v2.81 KAMPF-WERKSTATT (Joel 30.12.: "ein Dev-Menue, damit ich einzelne Sachen anschauen und im Spiel
++// feintunen kann"). Every number behind block, rebound and swing (mb2_werte.h) has a slider that works at once. The game goes on
++// while the window is open, he sees himself from outside. Buttons show a hit without an enemy, slow motion and the camera help to look
++// closely, the curve shows the spring before and now. Everything is clicked. The numbers are kept (archive cvars).
++// Way in: star map, Optionen, "Kampf-Werkstatt", or Holonetz, Kampfgefuehl.
++
++#include "mb2_werte.h"
++
++extern qboolean PM_SaberInAttack(int move);
++extern void G_SetWeapon(gentity_t* self, int wp);
++
++namespace
++{
++	enum kw_tat_t { KWT_NICHTS, KWT_ZU, KWT_KLEIN, KWT_SEITE, KWT_REGLER, KWT_MINUS, KWT_PLUS, KWT_EINZEL, KWT_VERGLEICH, KWT_SATZ, KWT_ZURUECK, KWT_LADEN, KWT_MERKEN,
++		KWT_BLOCK, KWT_HIEB, KWT_KOMBO, KWT_SCHLEIFE, KWT_ZEIT, KWT_KAMERA };
++
++	struct kw_satz_t // a whole set. Only what differs from the standard
++	{
++		const char* name;
++		const char* text;
++		struct { int i; float w; } anders[12];
++		int n;
++	};
++	const kw_satz_t kw_satz[4] = {
++		{ "Standard", "Neu in v2.81: ein Viertel der Wucht kommt sofort, die Klinge geht in 240 ms zurueck.", {}, 0 },
++		{ "Wie bisher", "Genau wie in v2.78 bis v2.80.", {}, -1 },
++		{ "Knackig", "Klinge schnell in der Parade, harter Ruck, kurzes Nachschwingen.",
++			{ { MW_HIN, 50 }, { MW_SOFORT, 50 }, { MW_TEMPO, 25 }, { MW_DAEMPFUNG, 50 }, { MW_HALTEN, 160 }, { MW_HEIM, 180 }, { MW_BLEND, 80 } }, 7 },
++		{ "Wuchtig", "Grosser Ausschlag, beide rutschen, der Angreifer braucht laenger.",
++			{ { MW_BLOCK, 18 }, { MW_BLOCKPERFEKT, 11 }, { MW_ANPRALL, 20 }, { MW_ANPERFEKT, 28 }, { MW_SOFORT, 35 }, { MW_TEMPO, 15 }, { MW_DAUER, 125 }, { MW_SCHUB, 90 },
++				{ MW_MITGEHEN, 150 }, { MW_OFFEN, 200 } }, 10 },
++	};
++
++	struct
++	{
++		bool offen, klein, frisch, los;
++		int seite, hp, greif; // greif: the slider he holds, -1 none
++		int zeit; // slow motion: 0 = 100, 1 = 50, 2 = 25 percent
++		int kamera; // 0 behind, 1 side, 2 front
++		int schleife; // what repeats, 0 nothing, 1.. as KW_Zeige
++		int naechste; // level.time of the next repeat
++		int hieb_ab, hieb_perfekt, kombo_bis; // the shown swing
++		int meldung_bis;
++		int rad;
++		char meldung[96];
++		char kamera_alt[16], person_alt[8];
++		float vorher[MW_ANZAHL]; // one step back
++		bool vorher_da;
++		int kurve; // which hit the curve shows: 0 block, 1 perfect block, 2 stopped swing, 3 stopped by a perfect block
++	} kw = {};
++	nk_feld_t kw_feld[140];
++	int kw_felder = 0;
++	constexpr float KW_ZEIT[3] = { 1.0f, 0.5f, 0.25f };
++
++	bool KW_Feld(const float x, const float y, const float w, const float h, const int tat, const int wert)
++	{
++		if (kw_felder < static_cast<int>(sizeof kw_feld / sizeof kw_feld[0]))
++		{
++			kw_feld[kw_felder++] = { x, y, w, h, tat, wert, "" };
++		}
++		return NK_Drauf(x, y, w, h);
++	}
++
++	// a button of a fixed width. an = it is the chosen one
++	void KW_Knopf(const char* t, const float x, const float y, const float w, const float h, const int tat, const int wert, const bool an = false, const float g = 15.0f)
++	{
++		const bool auf = KW_Feld(x, y, w, h, tat, wert);
++		NK_Voll(x, y, w, h, an ? nk_gold : auf ? nk_knopf_an : nk_knopf);
++		if (auf && !an)
++		{
++			NK_Rahmen(x, y, w, h, nk_rand);
++		}
++		NK_Passend(t, x + w * 0.5f, y + h * 0.5f + g * 0.34f, g, w - 10, an ? nk_dunkel : auf ? nk_gold : nk_weiss, OWT_HALB, 1);
++	}
++
++	void KW_Sag(const char* t)
++	{
++		Q_strncpyz(kw.meldung, t, sizeof kw.meldung);
++		kw.meldung_bis = cgi_Milliseconds() + 3500;
++	}
++
++	void KW_Zeit(const int n)
++	{
++		kw.zeit = n;
++		gi.cvar_set("timescale", va("%g", KW_ZEIT[n]));
++	}
++
++	void KW_Kamera(const int n)
++	{
++		kw.kamera = n;
++		gi.cvar_set("cg_thirdPersonAngle", n == 1 ? "75" : n == 2 ? "155" : kw.kamera_alt);
++	}
++
++	void KW_Merke() // for one step back
++	{
++		for (int i = 0; i < MW_ANZAHL; i++)
++		{
++			kw.vorher[i] = MB2_WertMein(i);
++		}
++		kw.vorher_da = true;
++	}
++
++	void KW_Satz(const int n)
++	{
++		KW_Merke();
++		for (int i = 0; i < MW_ANZAHL; i++)
++		{
++			MB2_WertSetzen(i, kw_satz[n].n < 0 ? mb2_werte[i].v278 : mb2_werte[i].standard);
++		}
++		for (int k = 0; k < kw_satz[n].n; k++)
++		{
++			MB2_WertSetzen(kw_satz[n].anders[k].i, kw_satz[n].anders[k].w);
++		}
++		MB2_VergleichSetzen(false);
++		KW_Sag(kw_satz[n].text);
++	}
++
++	cvar_t* KW_Platz(const int n)
++	{
++		return gi.cvar(va("ow_werkstatt_platz%d", n), "", CVAR_ARCHIVE);
++	}
++
++	void KW_Speichern(const int n)
++	{
++		char z[256] = "";
++		for (int i = 0; i < MW_ANZAHL; i++)
++		{
++			Q_strcat(z, sizeof z, va("%g ", MB2_WertMein(i)));
++		}
++		KW_Platz(n);
++		gi.cvar_set(va("ow_werkstatt_platz%d", n), z);
++		KW_Sag(va("Deine Werte liegen jetzt auf Platz %d.", n));
++	}
++
++	void KW_Laden(const int n)
++	{
++		const char* p = KW_Platz(n)->string;
++		if (!p[0])
++		{
++			KW_Sag(va("Platz %d ist leer. Zuerst Merken.", n));
++			return;
++		}
++		KW_Merke();
++		for (int i = 0; i < MW_ANZAHL && *p; i++)
++		{
++			MB2_WertSetzen(i, static_cast<float>(atof(p)));
++			while (*p && *p != ' ')
++			{
++				p++;
++			}
++			p += *p ? 1 : 0;
++		}
++		MB2_VergleichSetzen(false);
++		KW_Sag(va("Platz %d geladen.", n));
++	}
++
++	bool KW_Schwert(gentity_t* pl) // the saber belongs in the hand
++	{
++		if (!pl->client->ps.weapons[WP_SABER])
++		{
++			KW_Sag("Dafuer brauchst du ein Lichtschwert.");
++			return false;
++		}
++		if (pl->client->ps.weapon != WP_SABER)
++		{
++			G_SetWeapon(pl, WP_SABER);
++			pl->client->ps.weaponstate = WEAPON_READY;
++		}
++		if (!pl->client->ps.SaberActive())
++		{
++			pl->client->ps.SaberActivate();
++		}
++		return true;
++	}
++
++	void KW_Zeige(gentity_t* pl, const int was) // 1 left, 2 above, 3 right, 4 perfect, 5 stopped swing, 6 stopped by a perfect block, 7 combo
++	{
++		if (!was || !KW_Schwert(pl))
++		{
++			kw.schleife = 0;
++			return;
++		}
++		kw.hieb_ab = kw.kombo_bis = 0;
++		if (was <= 4)
++		{
++			kw.kurve = was == 4 ? 1 : 0;
++			if (!MB2_VorfuehrenBlock(pl, was == 1 ? -1 : was == 3 ? 1 : 0, was == 4))
++			{
++				KW_Sag("Gerade nicht: erst die Bewegung zu Ende.");
++			}
++		}
++		else if (was <= 6)
++		{
++			kw.kurve = was == 6 ? 3 : 2;
++			kw.hieb_ab = level.time;
++			kw.hieb_perfekt = was == 6;
++		}
++		else
++		{
++			kw.kombo_bis = level.time + 2300;
++		}
++	}
++
++	void KW_Weg() // everything back as it was
++	{
++		if (!kw.offen)
++		{
++			return;
++		}
++		kw.offen = false;
++		kw.schleife = 0;
++		kw.hieb_ab = kw.kombo_bis = 0;
++		gi.cvar_set("timescale", "1");
++		gi.cvar_set("cg_thirdPersonAngle", kw.kamera_alt);
++		gi.cvar_set("cg_thirdPerson", kw.person_alt);
++	}
++
++	void KW_Auf()
++	{
++		const gentity_t* pl = &g_entities[0];
++		if (kw.offen || !pl->client || pl->health <= 0 || in_camera || OWZ_Laeuft() || OWWB_Offen() || OWDJ_Offen() || pl->s.m_iVehicleNum)
++		{
++			return;
++		}
++		if (owd_active)
++		{
++			OWD_Close();
++		}
++		if (nk_offen)
++		{
++			NK_Zu();
++		}
++		kw.offen = kw.frisch = true;
++		kw.klein = kw.los = false;
++		kw.greif = -1;
++		kw.hp = pl->health;
++		kw.zeit = kw.kamera = 0;
++		Q_strncpyz(kw.kamera_alt, gi.cvar("cg_thirdPersonAngle", "0", 0)->string, sizeof kw.kamera_alt);
++		Q_strncpyz(kw.person_alt, gi.cvar("cg_thirdPerson", "1", CVAR_ARCHIVE)->string, sizeof kw.person_alt);
++		gi.cvar_set("cg_thirdPerson", "1");
++		NK_Mass();
++		nk_mx = NK.w * 0.5f;
++		nk_my = NK.h * 0.5f;
++		NK_Klang("sound/interface/menuroam.wav");
++	}
++
++	// ------------------------------------------------------------------ clicks
++	float KW_Links() { return NK.w - 16 - 470; } // the right panel
++	constexpr float KW_BALKEN = 330.0f; // width of a slider
++
++	void KW_Ziehen(const int i)
++	{
++		const mb2_wert_t& w = mb2_werte[i];
++		const float t = Com_Clamp(0.0f, 1.0f, (nk_mx - (KW_Links() + 24 + 34)) / KW_BALKEN);
++		MB2_WertSetzen(i, w.min + floorf(t * (w.max - w.min) / w.schritt + 0.5f) * w.schritt);
++	}
++
++	void KW_Tu(gentity_t* pl, const nk_feld_t& f)
++	{
++		if (f.tat != KWT_REGLER)
++		{
++			NK_Klang("sound/interface/menuroam.wav");
++		}
++		switch (f.tat)
++		{
++		case KWT_ZU: KW_Weg(); return;
++		case KWT_KLEIN:
++			KW_Weg();
++			kw.klein = true; // the curve and the numbers stay on the picture while he fights
++			return;
++		case KWT_SEITE: kw.seite = f.wert; kw.kurve = f.wert == 1 ? 2 : f.wert == 0 ? 0 : kw.kurve; return;
++		case KWT_REGLER:
++			KW_Merke();
++			MB2_VergleichSetzen(false);
++			kw.greif = f.wert;
++			KW_Ziehen(f.wert);
++			return;
++		case KWT_MINUS:
++		case KWT_PLUS:
++			KW_Merke();
++			MB2_VergleichSetzen(false);
++			MB2_WertSetzen(f.wert, MB2_WertMein(f.wert) + (f.tat == KWT_PLUS ? 1.0f : -1.0f) * mb2_werte[f.wert].schritt);
++			return;
++		case KWT_EINZEL:
++			KW_Merke();
++			MB2_WertSetzen(f.wert, mb2_werte[f.wert].standard);
++			return;
++		case KWT_VERGLEICH: MB2_VergleichSetzen(!MB2_VergleichAn()); return;
++		case KWT_SATZ: KW_Satz(f.wert); return;
++		case KWT_ZURUECK:
++			if (kw.vorher_da)
++			{
++				float jetzt[MW_ANZAHL];
++				for (int i = 0; i < MW_ANZAHL; i++)
++				{
++					jetzt[i] = MB2_WertMein(i);
++					MB2_WertSetzen(i, kw.vorher[i]);
++				}
++				memcpy(kw.vorher, jetzt, sizeof jetzt); // once more: forward again
++				KW_Sag("Einen Schritt zurueck. Noch ein Klick geht wieder vor.");
++			}
++			return;
++		case KWT_LADEN: KW_Laden(f.wert); return;
++		case KWT_MERKEN: KW_Speichern(f.wert); return;
++		case KWT_BLOCK:
++		case KWT_HIEB:
++		case KWT_KOMBO:
++			if (kw.schleife)
++			{
++				kw.schleife = f.wert;
++				kw.naechste = level.time + 1600;
++			}
++			KW_Zeige(pl, f.wert);
++			return;
++		case KWT_SCHLEIFE:
++			kw.schleife = kw.schleife ? 0 : kw.kurve == 1 ? 4 : kw.kurve == 2 ? 5 : kw.kurve == 3 ? 6 : 3;
++			kw.naechste = level.time;
++			return;
++		case KWT_ZEIT: KW_Zeit(f.wert); return;
++		case KWT_KAMERA: KW_Kamera(f.wert); return;
++		default: return;
++		}
++	}
++
++	// ------------------------------------------------------------------ the picture
++	void KW_Kurve(const float x, const float y, const float w, const float h)
++	{
++		static const char* const was[4] = { "Block", "Perfekter Block", "Dein Hieb wird geblockt", "Dein Hieb wird perfekt geblockt" };
++		const bool blocker = kw.kurve < 2, perfekt = kw.kurve == 1 || kw.kurve == 3;
++		constexpr int N = 90;
++		constexpr float dauer = 0.8f;
++		static float alt[N], neu[N];
++		MB2_FederKurve(true, blocker, perfekt, alt, N, dauer);
++		MB2_FederKurve(false, blocker, perfekt, neu, N, dauer);
++		const vec4_t innen = { 0.02f, 0.045f, 0.065f, 0.9f }, blau = { 0.45f, 0.80f, 1.0f, 0.95f }, grau = { 0.55f, 0.60f, 0.64f, 0.75f };
++		NK_Voll(x, y, w, h, innen);
++		const float mitte = y + h * 0.66f, hoch = h * 0.46f / 22.0f;
++		NK_Voll(x, mitte, w, 1, nk_duenn);
++		for (int ms = 200; ms < 800; ms += 200)
++		{
++			const float sx = x + w * static_cast<float>(ms) / 800.0f;
++			NK_Voll(sx, y, 1, h, nk_duenn);
++			NK_Text(va("%d ms", ms), sx + 4, y + h - 5, 11, nk_matt);
++		}
++		const auto linie = [&](const float* k, const vec4_t c, const float dick)
++		{
++			for (int i = 0; i + 1 < N; i++)
++			{
++				const float a = mitte - k[i] * hoch, b = mitte - k[i + 1] * hoch, o = a < b ? a : b;
++				NK_Voll(x + w * static_cast<float>(i) / N, o - dick * 0.5f, w / N + 0.6f, fabsf(a - b) + dick, c);
++			}
++		};
++		linie(alt, grau, 1.4f);
++		linie(neu, nk_gold, 2.6f);
++		const mb2_messung_t& m = mb2_messung;
++		if (m.seit && m.blocker == blocker && m.perfekt == perfekt)
++		{
++			for (int i = 0; i < m.punkte && i * 16 < 800; i++) // what really happened (without a sign)
++			{
++				NK_Voll(x + w * static_cast<float>(i) / 50.0f - 1.2f, mitte - m.spur[i] * hoch - 1.2f, 2.4f, 2.4f, blau);
++			}
++		}
++		NK_Text(was[kw.kurve], x + 10, y + 18, 13, nk_weiss, OWT_HALB);
++		float rx = x + w - 10;
++		rx -= NK_Text("gemessen", rx, y + 18, 12, blau, OWT_TEXT, 2) + 12;
++		rx -= NK_Text("deine", rx, y + 18, 12, nk_gold, OWT_TEXT, 2) + 12;
++		NK_Text("Standard", rx, y + 18, 12, grau, OWT_TEXT, 2);
++	}
++
++	const char* KW_Messung()
++	{
++		const mb2_messung_t& m = mb2_messung;
++		if (!m.seit)
++		{
++			return "Noch kein Treffer gemessen.";
++		}
++		return va("Zuletzt %s: %.1f Grad nach %d ms, ruhig nach %d ms.", m.blocker ? m.perfekt ? "perfekter Block" : "Block" : m.perfekt ? "perfekt geblockt" : "geblockt",
++			m.spitze, m.spitze_ms, m.ruhe_ms);
++	}
++
++	void KW_ZeichneRegler(const int i, const float x, const float y)
++	{
++		const mb2_wert_t& w = mb2_werte[i];
++		const float v = MB2_WertMein(i), bx = x + 34, by = y + 24, spanne = w.max - w.min;
++		const bool anders = fabsf(v - w.standard) > w.schritt * 0.25f;
++		const bool auf = KW_Feld(bx - 4, by - 5, KW_BALKEN + 8, 22, KWT_REGLER, i) || kw.greif == i;
++		NK_Text(w.name, x, y + 12, 15.5f, anders ? nk_gold : nk_weiss, OWT_HALB);
++		NK_Text(va("%g%s%s", v, w.einheit[0] ? " " : "", w.einheit), x + 422, y + 12, 15.5f, anders ? nk_gold : nk_weiss, OWT_TITEL, 2);
++		KW_Knopf("-", x, by - 5, 26, 22, KWT_MINUS, i, false, 18);
++		KW_Knopf("+", x + 34 + KW_BALKEN + 8, by - 5, 26, 22, KWT_PLUS, i, false, 18);
++		if (anders)
++		{
++			KW_Knopf("0", x + 34 + KW_BALKEN + 38, by - 5, 22, 22, KWT_EINZEL, i, false, 12);
++		}
++		NK_Voll(bx, by + 3, KW_BALKEN, 6, nk_knopf);
++		const float t = (v - w.min) / spanne * KW_BALKEN, s = (w.standard - w.min) / spanne * KW_BALKEN;
++		NK_Voll(bx, by + 3, t, 6, anders ? nk_gold : nk_grau);
++		NK_Voll(bx + s - 1, by - 1, 2, 14, nk_weiss); // where the standard is
++		NK_Voll(bx + t - 4, by - 2, 8, 16, auf ? nk_weiss : nk_gold);
++		NK_Passend(w.satz, x, y + 54, 12.5f, 424, nk_grau);
++	}
++
++	void KW_Zeichne()
++	{
++		static const char* const seiten[4] = { "Parade", "Abprall", "Feder", "Hiebe" };
++		NK_Mass();
++		nk_mx = Com_Clamp(0, NK.w - 4, nk_mx);
++		kw_felder = 0;
++		// ---- right: the sliders
++		const float w = 470, x = KW_Links(), y = 16, h = NK.h - 32, ix = x + 24;
++		NK_Kasten(x, y, w, h);
++		NK_Text("KAMPF-WERKSTATT", ix, y + 34, 21, nk_weiss, OWT_TITEL);
++		{
++			const bool auf = KW_Feld(x + w - 40, y + 12, 30, 30, KWT_ZU, 0);
++			NK_Text("X", x + w - 25, y + 34, 20, auf ? nk_gold : nk_grau, OWT_TITEL, 1);
++		}
++		for (int i = 0; i < 4; i++)
++		{
++			KW_Knopf(seiten[i], ix + static_cast<float>(i) * 107, y + 48, 101, 28, KWT_SEITE, i, i == kw.seite);
++		}
++		float ry = y + 88;
++		const float zeile = h > 720 ? 66.0f : 64.0f;
++		for (int i = 0; i < MW_ANZAHL; i++)
++		{
++			if (mb2_werte[i].seite == kw.seite)
++			{
++				KW_ZeichneRegler(i, ix, ry);
++				ry += zeile;
++			}
++		}
++		// ---- below: sets
++		float uy = y + h - 158;
++		NK_Voll(ix, uy - 8, w - 48, 1, nk_duenn);
++		NK_Text("ALLES AUF EINMAL", ix, uy + 10, 12.5f, nk_gold, OWT_TITEL);
++		for (int i = 0; i < 4; i++)
++		{
++			KW_Knopf(kw_satz[i].name, ix + static_cast<float>(i) * 107, uy + 18, 101, 28, KWT_SATZ, i, false, 14);
++		}
++		uy += 52;
++		KW_Knopf(MB2_VergleichAn() ? "Du siehst: STANDARD (Klick: deine)" : "Du siehst: DEINE (Klick: Standard)", ix, uy, 208, 28, KWT_VERGLEICH, 0, MB2_VergleichAn(), 13);
++		KW_Knopf("Einen Schritt zurueck", ix + 214, uy, 208, 28, KWT_ZURUECK, 0, false, 13);
++		uy += 34;
++		for (int n = 1; n <= 2; n++)
++		{
++			const float px = ix + static_cast<float>(n - 1) * 214;
++			KW_Knopf(va("Platz %d laden", n), px, uy, 118, 28, KWT_LADEN, n, false, 13);
++			KW_Knopf("Merken", px + 122, uy, 86, 28, KWT_MERKEN, n, false, 13);
++		}
++		uy += 46;
++		if (kw.meldung_bis > cgi_Milliseconds())
++		{
++			NK_Passend(kw.meldung, ix, uy, 13, w - 48, nk_gold);
++		}
++		else
++		{
++			NK_Text("Weisser Strich: Standard. Was du einstellst, bleibt gespeichert.", ix, uy, 13, nk_matt);
++		}
++		// ---- left: show it
++		const float lw = 350, lx = 16, lh = 474, ly = NK.h - 16 - lh, kx = lx + 20, kb = lw - 40;
++		NK_Kasten(lx, ly, lw, lh);
++		NK_Text("ANSCHAUEN, OHNE GEGNER", kx, ly + 28, 15, nk_gold, OWT_TITEL);
++		float py = ly + 40;
++		const float d3 = (kb - 12) / 3, d2 = (kb - 6) / 2;
++		KW_Knopf("Treffer links", kx, py, d3, 28, KWT_BLOCK, 1, kw.schleife == 1, 13.5f);
++		KW_Knopf("oben", kx + d3 + 6, py, d3, 28, KWT_BLOCK, 2, kw.schleife == 2, 13.5f);
++		KW_Knopf("rechts", kx + 2 * (d3 + 6), py, d3, 28, KWT_BLOCK, 3, kw.schleife == 3, 13.5f);
++		py += 33;
++		KW_Knopf("Perfekter Block", kx, py, d2, 28, KWT_BLOCK, 4, kw.schleife == 4, 13.5f);
++		KW_Knopf("Kombo", kx + d2 + 6, py, d2, 28, KWT_KOMBO, 7, kw.schleife == 7, 13.5f);
++		py += 33;
++		KW_Knopf("Mein Hieb prallt ab", kx, py, d2, 28, KWT_HIEB, 5, kw.schleife == 5, 13.5f);
++		KW_Knopf("... perfekt geblockt", kx + d2 + 6, py, d2, 28, KWT_HIEB, 6, kw.schleife == 6, 13.5f);
++		py += 33;
++		KW_Knopf(kw.schleife ? "Wiederholt sich (Klick: aus)" : "Immer wiederholen", kx, py, kb, 28, KWT_SCHLEIFE, 0, kw.schleife != 0, 13.5f);
++		py += 42;
++		NK_Text("Tempo", kx, py + 18, 13.5f, nk_grau);
++		static const char* const tempo[3] = { "normal", "halb", "viertel" };
++		static const char* const kamera[3] = { "hinten", "Seite", "vorn" };
++		for (int i = 0; i < 3; i++)
++		{
++			KW_Knopf(tempo[i], kx + 66 + static_cast<float>(i) * 82, py, 76, 26, KWT_ZEIT, i, i == kw.zeit, 13.5f);
++			KW_Knopf(kamera[i], kx + 66 + static_cast<float>(i) * 82, py + 31, 76, 26, KWT_KAMERA, i, i == kw.kamera, 13.5f);
++		}
++		NK_Text("Kamera", kx, py + 49, 13.5f, nk_grau);
++		py += 68;
++		KW_Kurve(kx, py, kb, 138);
++		py += 156;
++		NK_Passend(KW_Messung(), kx, py, 12.5f, kb, nk_grau);
++		KW_Knopf("Im echten Kampf probieren", kx, py + 10, kb, 30, KWT_KLEIN, 0, false, 14.5f);
++		const vec4_t schwarz = { 0, 0, 0, 0.9f };
++		constexpr float g = 25;
++		NK_Bild("zeigerrand", nk_mx - g * 0.12f, nk_my - g * 0.03f, g, g, schwarz);
++		NK_Bild("zeiger", nk_mx - g * 0.12f, nk_my - g * 0.03f, g, g, nk_gold);
++	}
++}
++
++bool OWKW_Offen()
++{
++	return kw.offen;
++}
++
++void OWKW_Neustart() // a new map or a loaded game
++{
++	KW_Weg();
++	kw.klein = false;
++	kw.greif = -1;
++}
++
++// console "ow_werkstatt"; J and the star map key while the small line stands: back into the window
++void OWKW_Konsole()
++{
++	if (kw.offen)
++	{
++		KW_Weg();
++		return;
++	}
++	KW_Auf();
++}
++
++bool OWKW_Zurueck()
++{
++	if (!kw.klein)
++	{
++		return false;
++	}
++	KW_Auf();
++	return kw.offen;
++}
++
++bool OWKW_Rad(const int richtung)
++{
++	kw.rad = kw.offen ? richtung : 0;
++	return kw.offen;
++}
++
++// OW_DialogInput: true = the window is open, mouse and keys belong to it
++bool OWKW_Eingabe(gentity_t* pl, usercmd_t* ucmd, const int neu)
++{
++	if (!kw.offen)
++	{
++		return false;
++	}
++	if (pl->health <= 0 || pl->health < kw.hp || owd_active || in_camera || OWZ_Laeuft())
++	{
++		KW_Weg(); // somebody hits him
++		return false;
++	}
++	kw.hp = pl->health;
++	if (kw.frisch)
++	{
++		kw.frisch = false;
++		VectorCopy(pl->client->ps.viewangles, owd_view);
++		owd_view[PITCH] = owd_view[ROLL] = 0;
++		owd_prev_ang[0] = ucmd->angles[PITCH];
++		owd_prev_ang[1] = ucmd->angles[YAW];
++	}
++	const float dp = SHORT2ANGLE(static_cast<short>(ucmd->angles[PITCH] - owd_prev_ang[0]));
++	const float dy = SHORT2ANGLE(static_cast<short>(ucmd->angles[YAW] - owd_prev_ang[1]));
++	owd_prev_ang[0] = ucmd->angles[PITCH];
++	owd_prev_ang[1] = ucmd->angles[YAW];
++	nk_mx = Com_Clamp(0, NK.w - 4, nk_mx - dy * 20.0f);
++	nk_my = Com_Clamp(0, NK.h - 4, nk_my + dp * 20.0f);
++	for (int i = 0; i < 3; i++)
++	{
++		pl->client->ps.delta_angles[i] = ANGLE2SHORT(owd_view[i]) - ucmd->angles[i] & 0xffff;
++	}
++	const bool sprung = ucmd->upmove > 64, haelt = (ucmd->buttons & BUTTON_ATTACK) != 0;
++	kw.los = kw.los || (!(ucmd->buttons & (BUTTON_ATTACK | BUTTON_ALT_ATTACK | BUTTON_USE)) && !sprung);
++	ucmd->forwardmove = ucmd->rightmove = ucmd->upmove = 0;
++	ucmd->buttons = 0;
++	if (kw.los)
++	{
++		if (sprung || neu & BUTTON_ALT_ATTACK)
++		{
++			KW_Weg();
++			return true;
++		}
++		if (!haelt)
++		{
++			kw.greif = -1;
++		}
++		else if (kw.greif >= 0)
++		{
++			KW_Ziehen(kw.greif);
++		}
++		if (neu & BUTTON_ATTACK || kw.rad)
++		{
++			for (int i = kw_felder - 1; i >= 0; i--)
++			{
++				const nk_feld_t f = kw_feld[i];
++				if (!NK_Drauf(f.x, f.y, f.w, f.h) || (kw.rad && f.tat != KWT_REGLER))
++				{
++					continue;
++				}
++				if (kw.rad)
++				{
++					MB2_WertSetzen(f.wert, MB2_WertMein(f.wert) + static_cast<float>(kw.rad) * mb2_werte[f.wert].schritt);
++				}
++				else
++				{
++					KW_Tu(pl, f);
++				}
++				break;
++			}
++		}
++	}
++	kw.rad = 0;
++	if (!kw.offen)
++	{
++		return true;
++	}
++	// ---- what is being shown
++	if (kw.schleife && (level.time >= kw.naechste || kw.naechste > level.time + 5000))
++	{
++		KW_Zeige(pl, kw.schleife);
++		kw.naechste = level.time + (kw.schleife == 7 ? 3200 : 1600);
++	}
++	if (kw.kombo_bis)
++	{
++		const int rest = kw.kombo_bis - level.time;
++		if (rest <= 0 || rest > 5000)
++		{
++			kw.kombo_bis = 0;
++		}
++		else
++		{
++			ucmd->buttons |= BUTTON_ATTACK;
++		}
++	}
++	else if (kw.hieb_ab)
++	{
++		const int t = level.time - kw.hieb_ab;
++		static int im_hieb = 0;
++		if (!PM_SaberInAttack(pl->client->ps.saberMove))
++		{
++			im_hieb = 0;
++			ucmd->buttons |= t < 900 ? BUTTON_ATTACK : 0;
++		}
++		else
++		{
++			im_hieb = im_hieb ? im_hieb : level.time;
++			if (level.time - im_hieb >= 100 && MB2_VorfuehrenPrall(pl, kw.hieb_perfekt != 0))
++			{
++				kw.hieb_ab = im_hieb = 0;
++			}
++		}
++		if (t > 2500 || t < 0)
++		{
++			kw.hieb_ab = 0;
++		}
++	}
++	return true;
++}
++
++// at the start of OW_DrawDialog. true = the window is open
++bool OWKW_Zeichnen()
++{
++	static cvar_t* pause = nullptr;
++	pause = pause ? pause : gi.cvar("cl_paused", "0", 0);
++	if (kw.offen && pause->integer) // ESC
++	{
++		KW_Weg();
++		cgi_UI_SetActive_Menu(nullptr);
++	}
++	if (kw.offen)
++	{
++		KW_Zeichne();
++		return true;
++	}
++	if (kw.klein && !owd_active && !nk_offen && !OWWB_Offen())
++	{
++		NK_Mass();
++		char t[160];
++		Com_sprintf(t, sizeof t, "Werkstatt: %s", KW_Messung());
++		const float b = Q_max(NK_Breite(t, 13.5f), 300.0f) + 32, x = (NK.w - b) * 0.5f, y = NK.h - 50;
++		NK_Kasten(x, y, b, 42, 8);
++		NK_Text(t, NK.w * 0.5f, y + 17, 13.5f, nk_weiss, OWT_TEXT, 1);
++		NK_Text("Taste J oder Sternkarte: zurueck in die Werkstatt", NK.w * 0.5f, y + 34, 12.5f, nk_gold, OWT_TEXT, 1);
++	}
++	return false;
++}
 diff --git a/code/game/g_openworld_zeit.inc b/code/game/g_openworld_zeit.inc
 new file mode 100644
 index 0000000..8af1d6c
@@ -111025,6 +111989,60 @@ index 814bdfe..90ce92e 100644
  	{
  		if (ent->client->ps.groundEntityNum == ENTITYNUM_WORLD
  			&& ent->s.weapon != WP_STUN_BATON
+diff --git a/code/game/mb2_werte.h b/code/game/mb2_werte.h
+new file mode 100644
+index 0000000..75e2555
+--- /dev/null
++++ b/code/game/mb2_werte.h
+@@ -0,0 +1,48 @@
++// mb2_werte.h : v2.81 (Joel 30.12.: "ein Dev-Menue, damit ich einzelne Sachen anschauen und im Spiel feintunen kann"). The numbers behind
++// block, rebound and swing in one table (wp_saber_mb2.cpp). The Kampf-Werkstatt (g_openworld_werkstatt.inc) shows and changes them.
++#pragma once
++
++enum mb2_wert_e
++{
++	MW_BLOCK, MW_BLOCKPERFEKT, MW_HIN, MW_HALTEN, MW_HEIM, MW_SCHUB, // parry (the one who blocks)
++	MW_ANPRALL, MW_ANPERFEKT, MW_DAUER, MW_OFFEN, // rebound (the one who is blocked)
++	MW_GESAMT, MW_SOFORT, MW_TEMPO, MW_DAEMPFUNG, MW_HUEFTE, MW_HAND, // the spring in the body
++	MW_MITGEHEN, MW_HIEBTEMPO, MW_BLEND, MW_PUFFER, // swings
++	MW_ANZAHL
++};
++
++struct mb2_wert_t
++{
++	const char* cvar;
++	int seite; // page of the workshop
++	const char* name;
++	const char* satz; // what it does
++	const char* einheit;
++	float min, max, schritt;
++	float v278; // as it was before
++	float standard;
++	float teiler; // the cvar holds value / teiler
++};
++
++extern const mb2_wert_t mb2_werte[MW_ANZAHL];
++float MB2_Wert(int i); // what the fight uses now (standard while the comparison is on)
++float MB2_WertMein(int i); // what is set
++void MB2_WertSetzen(int i, float wert);
++void MB2_VergleichSetzen(bool an);
++bool MB2_VergleichAn();
++void MB2_FederKurve(bool standard, bool blocker, bool perfekt, float* grad, int anzahl, float sekunden);
++
++struct mb2_messung_t // the last contact of the player
++{
++	int seit; // level.time, 0 = none yet
++	bool blocker, perfekt;
++	float spitze; // degrees
++	int spitze_ms, ruhe_ms;
++	float spur[64]; // every 16 ms
++	int punkte;
++};
++extern mb2_messung_t mb2_messung;
++
++// the workshop shows it without an enemy. seite -1 left, 0 above, 1 right. false = no saber in the hand
++bool MB2_VorfuehrenBlock(gentity_t* pl, int seite, bool perfekt);
++bool MB2_VorfuehrenPrall(gentity_t* pl, bool perfekt); // only in the middle of a swing
 diff --git a/code/game/wp_saber.cpp b/code/game/wp_saber.cpp
 index 8058d78..581b255 100644
 --- a/code/game/wp_saber.cpp
@@ -111237,14 +112255,163 @@ index 8058d78..581b255 100644
  			self->client->NPC_class == CLASS_JANGO ||
  			self->client->NPC_class == CLASS_JANGODUAL))
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
-index ee3e276..e50ebfa 100644
+index ee3e276..7b61da9 100644
 --- a/code/game/wp_saber_mb2.cpp
 +++ b/code/game/wp_saber_mb2.cpp
-@@ -1548,8 +1548,13 @@ static int MB2_PBArcIndex(const gentity_t* viewer, const gentity_t* other)
+@@ -31,6 +31,7 @@ Active when g_MB2Combat is 1 and the Advanced MD combat mode
+ #include "wp_saber.h"
+ #include "../cgame/cg_local.h"
+ #include "wp_saber_mb2_duel.h"
++#include "mb2_werte.h"
+ 
+ extern qboolean G_ControlledByPlayer(const gentity_t* self);
+ extern qboolean InFront(vec3_t spot, vec3_t from, vec3_t fromAngles, float threshHold);
+@@ -586,7 +587,6 @@ qboolean MB2_TapFeint()
+ // Factor on top of Movie Duels' own speed; g_MB2SwingSpeed scales all.
+ // Only attacks, starts, transitions and returns, not bounces or parries.
+ // ---------------------------------------------------------------------------
+-static cvar_t* mb2_swing_speed;
+ 
+ 
+ // v21: MB2 tempo. Source: MB2 R20.1 forum post (hera, 2025-03-12, "take with a
+@@ -1257,6 +1257,80 @@ qboolean MB2_OwnsSwingSpeed(const gentity_t* gent, const int anim)
+ 	return MB2_SaberAnimPhase(anim, &level) ? qtrue : qfalse;
+ }
+ 
++// ===========================================================================
++// v2.81: the numbers of block, rebound and swing in one table, see mb2_werte.h
++// ===========================================================================
++const mb2_wert_t mb2_werte[MW_ANZAHL] = {
++	{ "g_MB2W_Block", 0, "Ausschlag beim Block", "So weit wirft es dich zurueck, wenn du blockst.", "Grad", 0, 40, 1, 13, 13, 1 },
++	{ "g_MB2W_BlockPerfekt", 0, "Ausschlag beim perfekten Block", "Kleiner heisst: du stehst wie ein Fels.", "Grad", 0, 40, 1, 8, 8, 1 },
++	{ "g_MB2W_Hin", 0, "Klinge in die Parade", "Wie lange die Klinge bis zur Parade braucht. Kurz ist knackig, lang ist weich.", "ms", 10, 250, 10, 100, 100, 1 },
++	{ "g_MB2ParryMs", 0, "Parade halten", "So lange bleibt die Klinge stehen, bevor sie zurueckgeht.", "ms", 50, 600, 10, 200, 200, 1 },
++	{ "g_MB2W_Heim", 0, "Klinge zurueck in die Ruhe", "Der Weg aus der Parade zurueck. Lang ist weich.", "ms", 50, 600, 10, 100, 240, 1 },
++	{ "g_MB2W_Schub", 0, "Rueckstoss der Fuesse", "Beide rutschen beim Treffer auseinander. 0 ist aus.", "", 0, 250, 10, 0, 0, 1 },
++	{ "g_MB2W_Angriff", 1, "Ausschlag, wenn dein Hieb geblockt wird", "So weit wirft es den Angreifer zurueck.", "Grad", 0, 40, 1, 13, 13, 1 },
++	{ "g_MB2W_AngriffPerfekt", 1, "Ausschlag bei perfektem Block", "Wenn der andere perfekt blockt.", "Grad", 0, 40, 1, 19, 19, 1 },
++	{ "g_MB2W_Dauer", 1, "Dauer des Rueckpralls", "100 ist wie in Movie Battles (240 ms). Mehr ist traeger.", "%", 40, 250, 5, 100, 100, 1 },
++	{ "g_MB2W_Offen", 1, "Offen nach perfektem Block", "So viel laenger ist der Angreifer danach wehrlos.", "ms", 0, 600, 20, 120, 120, 1 },
++	{ "g_MB2W_Gesamt", 2, "Rueckprall insgesamt", "Der Hauptregler fuer alles, was federt. 0 ist aus.", "%", 0, 300, 10, 100, 100, 1 },
++	{ "g_MB2W_Sofort", 2, "Wucht im ersten Bild", "Dieser Teil des Ausschlags ist sofort da, der Rest schwingt nach.", "%", 0, 100, 5, 0, 25, 1 },
++	{ "g_MB2W_Tempo", 2, "Tempo der Feder", "Hoch schnappt schnell zurueck, tief schwingt schwer.", "", 6, 40, 1, 19, 19, 1 },
++	{ "g_MB2W_Daempfung", 2, "Daempfung", "Tief wackelt lange nach, hoch steht sofort still.", "%", 5, 95, 5, 35, 35, 1 },
++	{ "g_MB2W_Huefte", 2, "Anteil der Huefte", "0 bewegt nur die Brust und die Arme, 100 nur die Huefte.", "%", 0, 100, 5, 40, 40, 1 },
++	{ "g_MB2W_Hand", 2, "Klinge im Handgelenk (Versuch)", "Das Schwert federt zusaetzlich in der Hand. Minus dreht die Richtung um.", "%", -200, 200, 10, 0, 0, 1 },
++	{ "g_MB2W_Mitgehen", 3, "Koerper geht mit dem Hieb", "Wie stark sich der Koerper in jeden Schlag legt.", "%", 0, 300, 10, 100, 100, 1 },
++	{ "g_MB2SwingSpeed", 3, "Tempo der Hiebe", "100 ist wie in Movie Battles.", "%", 50, 200, 5, 100, 100, 100 },
++	{ "g_MB2AnimBlend", 3, "Uebergang von Hieb zu Hieb", "Lang ist fliessend, kurz ist hart.", "ms", 0, 300, 10, 100, 100, 1 },
++	{ "g_MB2Puffer", 3, "Frueher Klick zaehlt", "So lange merkt sich das Spiel einen zu fruehen Angriff.", "ms", 0, 500, 25, 250, 250, 1 },
++};
++static cvar_t* mb2_wert_cvar[MW_ANZAHL];
++static bool mb2_vergleich = false;
++mb2_messung_t mb2_messung;
++
++static cvar_t* MB2_WertCvar(const int i)
++{
++	if (!mb2_wert_cvar[i])
++	{
++		const mb2_wert_t& w = mb2_werte[i];
++		char wort[32];
++		Com_sprintf(wort, sizeof wort, "%g", w.standard / w.teiler);
++		if (i == MW_GESAMT) // whoever had set "aus" or "stark" on the page Kampfgefuehl keeps it
++		{
++			const int alt = gi.cvar("g_MB2Schwung", "1", CVAR_ARCHIVE)->integer;
++			Com_sprintf(wort, sizeof wort, "%d", alt <= 0 ? 0 : alt >= 2 ? 170 : 100);
++		}
++		mb2_wert_cvar[i] = gi.cvar(w.cvar, wort, CVAR_ARCHIVE);
++	}
++	return mb2_wert_cvar[i];
++}
++
++float MB2_WertMein(const int i)
++{
++	const mb2_wert_t& w = mb2_werte[i];
++	return Com_Clamp(w.min, w.max, MB2_WertCvar(i)->value * w.teiler);
++}
++
++float MB2_Wert(const int i)
++{
++	return mb2_vergleich ? mb2_werte[i].standard : MB2_WertMein(i);
++}
++
++void MB2_WertSetzen(const int i, const float wert)
++{
++	const mb2_wert_t& w = mb2_werte[i];
++	MB2_WertCvar(i);
++	gi.cvar_set(w.cvar, va("%g", Com_Clamp(w.min, w.max, wert) / w.teiler));
++}
++
++void MB2_VergleichSetzen(const bool an)
++{
++	mb2_vergleich = an;
++}
++
++bool MB2_VergleichAn()
++{
++	return mb2_vergleich;
++}
++
+ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, const int anim)
+ {
+ 	(void)saber_anim_level;
+@@ -1264,10 +1338,7 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
+ 	{
+ 		return 1.0f;
+ 	}
+-	if (!mb2_swing_speed)
+-	{
+-		mb2_swing_speed = gi.cvar("g_MB2SwingSpeed", "1", CVAR_ARCHIVE);
+-	}
++	const float hieb = MB2_Wert(MW_HIEBTEMPO) * 0.01f, prall = 100.0f / MB2_Wert(MW_DAUER); // v2.81
+ 	int level = 0;
+ 	const int phase = MB2_SaberAnimPhase(anim, &level);
+ 	if (MB2_ExactOn())
+@@ -1279,7 +1350,11 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
+ 			float fx = static_cast<float>(len) / static_cast<float>(want);
+ 			if (phase >= 1 && phase <= 4)
+ 			{
+-				fx *= mb2_swing_speed->value > 0.2f ? mb2_swing_speed->value : 1.0f; // Joel's menu slider, default 100 %
++				fx *= hieb; // Joel's menu slider, default 100 %
++			}
++			else if (phase == 5)
++			{
++				fx *= prall;
+ 			}
+ 			return fx;
+ 		}
+@@ -1315,7 +1390,11 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
+ 		float f2 = len > 0 && want > 0 ? static_cast<float>(len) / static_cast<float>(want) : 1.0f;
+ 		if (phase != 5)
+ 		{
+-			f2 *= mb2_swing_speed->value > 0.2f ? mb2_swing_speed->value : 1.0f;
++			f2 *= hieb;
++		}
++		else
++		{
++			f2 *= prall;
+ 		}
+ 		return f2;
+ 	}
+@@ -1336,11 +1415,11 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
+ 		{
+ 			bounce_speed = gi.cvar("g_MB2BounceSpeed", "2.5", CVAR_ARCHIVE);
+ 		}
+-		f = bounce_speed->value > 0.2f ? bounce_speed->value : 1.0f;
++		f = (bounce_speed->value > 0.2f ? bounce_speed->value : 1.0f) * prall;
+ 		return f; // not scaled by g_MB2SwingSpeed
+ 	}
+ 	}
+-	f *= mb2_swing_speed->value > 0.2f ? mb2_swing_speed->value : 1.0f;
++	f *= hieb;
+ 	return f;
+ }
+ 
+@@ -1548,8 +1627,13 @@ static int MB2_PBArcIndex(const gentity_t* viewer, const gentity_t* other)
  	return 0;
  }
  
-+static void MB2_Prall(const gentity_t* blocker, const gentity_t* attacker, const vec3_t hit_loc, qboolean perfekt);
++static void MB2_Prall(gentity_t* blocker, gentity_t* attacker, const vec3_t hit_loc, qboolean perfekt);
 +static float MB2_WechselFaktor(const gentity_t* attacker);
 +int MB2_ParryMove(gentity_t* self, vec3_t hitloc, qboolean missile_block);
 +
@@ -111254,7 +112421,7 @@ index ee3e276..e50ebfa 100644
  	const int wt_before = blocker->client->ps.weaponTime;
  	WP_SaberMBlock(blocker, attacker, saber_num, blade_num, hit_loc);
  	// v35: Movie Duels' perfect-block parry (WP_SaberMBlockDirection) locks the blocker for a random
-@@ -1581,6 +1586,7 @@ static void MB2_PerfectBlockEffects(gentity_t* blocker, gentity_t* attacker, vec
+@@ -1581,6 +1665,7 @@ static void MB2_PerfectBlockEffects(gentity_t* blocker, gentity_t* attacker, vec
  		CGCam_BlockShakeSP(0.35f, 80);
  		mb2_hud_perfect_time = level.time;
  	}
@@ -111262,7 +112429,7 @@ index ee3e276..e50ebfa 100644
  	G_Sound(blocker, G_SoundIndex(va("sound/weapons/saber/saber_perfectblock%d.mp3", Q_irand(1, 3))));
  	MB2_MarkBlocked(blocker, attacker, saber_num, blade_num);
  }
-@@ -1589,7 +1595,7 @@ static void MB2_PerfectBlockEffects(gentity_t* blocker, gentity_t* attacker, vec
+@@ -1589,7 +1674,7 @@ static void MB2_PerfectBlockEffects(gentity_t* blocker, gentity_t* attacker, vec
  // guard is broken and the swing goes through to the body (MB2).
  static qboolean MB2_NormalBlock(gentity_t* blocker, gentity_t* attacker, vec3_t hit_loc, const int saber_num, const int blade_num, const float cost_mult = 1.0f)
  {
@@ -111271,7 +112438,7 @@ index ee3e276..e50ebfa 100644
  	if (cost < 1)
  	{
  		cost = 1;
-@@ -1604,6 +1610,7 @@ static qboolean MB2_NormalBlock(gentity_t* blocker, gentity_t* attacker, vec3_t
+@@ -1604,6 +1689,7 @@ static qboolean MB2_NormalBlock(gentity_t* blocker, gentity_t* attacker, vec3_t
  	}
  
  	PM_AddBlockFatigue(&blocker->client->ps, cost);
@@ -111279,7 +112446,7 @@ index ee3e276..e50ebfa 100644
  	if (blocker->client->ps.blockPoints <= BLOCK_POINTS_MAX / 2)
  	{
  		WP_SaberFatiguedParry(blocker, attacker, saber_num, blade_num, hit_loc);
-@@ -1612,6 +1619,7 @@ static qboolean MB2_NormalBlock(gentity_t* blocker, gentity_t* attacker, vec3_t
+@@ -1612,6 +1698,7 @@ static qboolean MB2_NormalBlock(gentity_t* blocker, gentity_t* attacker, vec3_t
  	{
  		WP_SaberParry(blocker, attacker, saber_num, blade_num);
  	}
@@ -111287,7 +112454,7 @@ index ee3e276..e50ebfa 100644
  	if (MB2_IsPlayer(blocker))
  	{
  		CGCam_BlockShakeSP(0.45f, 100);
-@@ -1787,8 +1795,17 @@ qboolean MB2_ResolveBlock(gentity_t* blocker, gentity_t* attacker, const int sab
+@@ -1787,8 +1874,17 @@ qboolean MB2_ResolveBlock(gentity_t* blocker, gentity_t* attacker, const int sab
  			const mb2Zone_t keys = MB2_KeyZone(blocker);
  			const qboolean keys_ok = keys.col == -incoming.col && keys.row == -incoming.row ? qtrue : qfalse;
  
@@ -111306,40 +112473,84 @@ index ee3e276..e50ebfa 100644
  				mb2_mblock_ready[blocker->s.number] = level.time + 200; // MB2 R20+: 200 ms
  				MB2_PerfectBlockEffects(blocker, attacker, hit_loc, saber_num, blade_num);
  				if (!MB2_SwingBlocking(attacker)) // v31: MB2 swing block = no disarm during your swing
-@@ -3400,6 +3417,7 @@ int MB2_BackwardBlend(const gentity_t* gent, const int blend_time)
+@@ -3382,17 +3478,13 @@ qboolean MB2_KickCancel(const playerState_t* ps)
+ // g_MB2AnimBlend = blend ms for backwards anims of saber users, 0 = MD.
+ int MB2_BackwardBlend(const gentity_t* gent, const int blend_time)
+ {
+-	static cvar_t* anim_blend = nullptr;
+-	if (!anim_blend)
+-	{
+-		anim_blend = gi.cvar("g_MB2AnimBlend", "100", CVAR_ARCHIVE);
+-	}
+-	if (blend_time <= 0 || anim_blend->integer <= 0 || !MB2_Active() || !gent || !gent->client
++	const int anim_blend = static_cast<int>(MB2_Wert(MW_BLEND)); // g_MB2AnimBlend
++	if (blend_time <= 0 || anim_blend <= 0 || !MB2_Active() || !gent || !gent->client
+ 		|| gent->client->ps.weapon != WP_SABER)
+ 	{
+ 		return 0;
+ 	}
+-	return anim_blend->integer;
++	return anim_blend;
+ }
+ 
+ // v45 (Joel): menu row "MB2 Combo Smoothing" 100/200/300 ms. Every saber anim
+@@ -3400,6 +3492,8 @@ int MB2_BackwardBlend(const gentity_t* gent, const int blend_time)
  // keep a longer Movie Duels blend; backwards anims use exactly this value, see
  // MB2_BackwardBlend). Special moves with very long blends are left alone.
  extern qboolean PM_InSaberAnim(int anim_in);
 +static int mb2_parry_seit[MAX_GENTITIES]; // v2.78: level.time of the last parry move
++static bool mb2_parry_neu[MAX_GENTITIES], mb2_parry_heim[MAX_GENTITIES]; // v2.81: the blade has to go there, the way back is open
  int MB2_SaberBlend(const gentity_t* gent, const int anim, const int blend_time)
  {
  	if (blend_time <= 0 || blend_time >= 1000 || !MB2_Active() || !gent || !gent->client
-@@ -3407,7 +3425,14 @@ int MB2_SaberBlend(const gentity_t* gent, const int anim, const int blend_time)
+@@ -3407,7 +3501,28 @@ int MB2_SaberBlend(const gentity_t* gent, const int anim, const int blend_time)
  	{
  		return blend_time;
  	}
 -	const int want = MB2_BackwardBlend(gent, blend_time);
 +	int want = MB2_BackwardBlend(gent, blend_time);
-+	// v2.78: out of a parry back into the guard the blade swings home over 240 ms (the time of a MB2 rebound)
-+	const int m = gent->client->ps.saberMove;
-+	if (want > 0 && want < 240 && mb2_parry_seit[gent->s.number] && level.time - mb2_parry_seit[gent->s.number] < 700
-+		&& (m == LS_READY || PM_SaberInReturn(m)))
++	// v2.78, v2.81: into the parry, and out of it back into the guard (240 ms, the time of a MB2 rebound). The move of the
++	// player state is still the one before when the animation is set, so v2.78 never met its own case here.
++	const int nr = gent->s.number, seit = level.time - mb2_parry_seit[nr];
++	if (mb2_parry_seit[nr] && seit >= 0 && want > 0 && anim != gent->client->ps.torsoAnim)
 +	{
-+		want = 240;
++		int stufe = 0;
++		if (mb2_parry_neu[nr] && seit <= 150)
++		{
++			mb2_parry_neu[nr] = false;
++			mb2_parry_heim[nr] = true;
++			const int hin = static_cast<int>(MB2_Wert(MW_HIN));
++			return hin < 100 ? hin : hin > want ? hin : want;
++		}
++		const int phase = MB2_SaberAnimPhase(PM_StyleSaberAnimToBase(anim), &stufe);
++		if (mb2_parry_heim[nr] && seit < 1500 && (!phase || phase == 4)) // the guard, or the return into it
++		{
++			mb2_parry_heim[nr] = false;
++			return static_cast<int>(MB2_Wert(MW_HEIM));
++		}
++		mb2_parry_heim[nr] = false; // a counter swing: the blend of the swings
 +	}
  	return want > blend_time ? want : blend_time;
  }
  
-@@ -3429,6 +3454,8 @@ extern qboolean PM_InRoll(const playerState_t* ps);
+@@ -3427,14 +3542,14 @@ extern qboolean PM_SaberInKnockaway(int move);
+ extern qboolean PM_SaberInBrokenParry(int move);
+ extern qboolean PM_InRoll(const playerState_t* ps);
  static cvar_t* mb2_parry_flow;
- static cvar_t* mb2_parry_ms;
- 
-+static int mb2_prall_bis[MAX_GENTITIES]; // v2.78: the next rebound of this one came from a perfect block
+-static cvar_t* mb2_parry_ms;
 +
++static int mb2_prall_bis[MAX_GENTITIES]; // v2.78: the next rebound of this one came from a perfect block
+ 
  static qboolean MB2_ParryFlowOn()
  {
  	if (!mb2_parry_flow)
-@@ -3452,8 +3479,10 @@ int MB2_ParryMove(gentity_t* self, vec3_t hitloc, const qboolean missile_block)
+ 	{
+ 		mb2_parry_flow = gi.cvar("g_MB2ParryFlow", "1", CVAR_ARCHIVE);
+-		mb2_parry_ms = gi.cvar("g_MB2ParryMs", "200", CVAR_ARCHIVE);
+ 	}
+ 	return mb2_parry_flow->integer && MB2_Active() ? qtrue : qfalse;
+ }
+@@ -3452,8 +3567,10 @@ int MB2_ParryMove(gentity_t* self, vec3_t hitloc, const qboolean missile_block)
  	{
  		return -1;
  	}
@@ -111352,17 +112563,21 @@ index ee3e276..e50ebfa 100644
  		|| PM_InRoll(ps) || PM_InKnockDown(ps)
  		|| BG_InKnockDown(ps->legsAnim) || BG_InKnockDown(ps->torsoAnim)
  		|| PM_SaberInMassiveBounce(ps->torsoAnim) || PM_SaberInBashedAnim(ps->torsoAnim))
-@@ -3482,6 +3511,7 @@ int MB2_ParryMove(gentity_t* self, vec3_t hitloc, const qboolean missile_block)
+@@ -3482,6 +3599,8 @@ int MB2_ParryMove(gentity_t* self, vec3_t hitloc, const qboolean missile_block)
  	{
  		blocked = rightdot >= 0.0f ? BLOCKED_LOWER_RIGHT : BLOCKED_LOWER_LEFT;
  	}
 +	mb2_parry_seit[self->s.number] = level.time;
++	mb2_parry_neu[self->s.number] = true;
  	ps->saberBlocked = blocked;
  	ps->saberBounceMove = LS_NONE;
  	ps->weaponTime = 0; // the parry move starts on the next move update
-@@ -3500,6 +3530,20 @@ void MB2_AfterBlock(playerState_t* ps, const int blocked_before)
+@@ -3498,8 +3617,22 @@ void MB2_AfterBlock(playerState_t* ps, const int blocked_before)
+ 	if (blocked_before >= BLOCKED_UPPER_RIGHT && blocked_before <= BLOCKED_TOP && PM_SaberInParry(ps->saberMove)
+ 		&& ps->saberMove != LS_PARRY_B)
  	{
- 		const int ms = mb2_parry_ms->integer > 0 ? mb2_parry_ms->integer : 200;
+-		const int ms = mb2_parry_ms->integer > 0 ? mb2_parry_ms->integer : 200;
++		const int ms = static_cast<int>(MB2_Wert(MW_HALTEN));
  		ps->weaponTime = ms;
 +		// v2.78: the parry animations have two frames (50 ms), so the blade snapped away before anybody saw it.
 +		// It holds as long as the recovery now; a counter swing or the next parry still cuts in.
@@ -111376,23 +112591,26 @@ index ee3e276..e50ebfa 100644
 +	{
 +		// thrown back by a perfect block: a moment longer open
 +		mb2_prall_bis[ps->clientNum] = 0;
-+		ps->weaponTime += 120;
-+		ps->torsoAnimTimer += 120;
++		ps->weaponTime += static_cast<int>(MB2_Wert(MW_OFFEN));
++		ps->torsoAnimTimer += static_cast<int>(MB2_Wert(MW_OFFEN));
  	}
  }
  
-@@ -3902,3 +3946,250 @@ int MB2_SinglePoseMs(const gentity_t* gent, const int anim, const int dur_ms)
+@@ -3900,5 +4033,384 @@ int MB2_SinglePoseMs(const gentity_t* gent, const int anim, const int dur_ms)
+ 		return 0;
+ 	}
  	const int want = MB2_ExactMs(base);
- 	return want > 0 ? want : 0;
- }
+-	return want > 0 ? want : 0;
++	int stufe = 0;
++	return want > 0 ? MB2_SaberAnimPhase(base, &stufe) == 5 ? static_cast<int>(want * MB2_Wert(MW_DAUER) * 0.01f) : want : 0;
++}
 +
 +// ===========================================================================
 +// v2.78 (Joel M28, M29): the swing of the body. In Movie Battles a block throws the blade back and it settles again; Movie
 +// Duels only changes the pose. Here every saber fighter has a damped spring on spine and chest (cg_players.cpp adds it to
 +// the bone angles, arms and blade follow). A block kicks it, a swing leans into its direction, so the blades of a combo
-+// flow into each other instead of clicking from pose to pose. Not on the camera. g_MB2Schwung 0 off, 1 normal, 2 strong.
++// flow into each other instead of clicking from pose to pose. Not on the camera. The numbers: mb2_werte.h.
 +// ===========================================================================
-+static cvar_t* mb2_schwung;
 +static struct
 +{
 +	vec3_t w, v; // angles (pitch, yaw, roll), speed per second
@@ -111402,11 +112620,7 @@ index ee3e276..e50ebfa 100644
 +
 +static float MB2_SchwungStaerke()
 +{
-+	if (!mb2_schwung)
-+	{
-+		mb2_schwung = gi.cvar("g_MB2Schwung", "1", CVAR_ARCHIVE);
-+	}
-+	return !MB2_Active() || mb2_schwung->integer <= 0 ? 0.0f : mb2_schwung->integer >= 2 ? 1.7f : 1.0f;
++	return MB2_Active() ? MB2_Wert(MW_GESAMT) * 0.01f : 0.0f; // v2.81: 100 as before "normal", 170 "stark"
 +}
 +
 +// where a quad lies, seen by the one who swings: side 1 right, height 1 up
@@ -111418,38 +112632,74 @@ index ee3e276..e50ebfa 100644
 +	*hoehe = quad >= 0 && quad < 8 ? h[quad] : 0.0f;
 +}
 +
++// the start speed that lets the spring swing out one degree. As in v2.78 (32) for the old tempo and damping, and right for all others
++static float MB2_FederStart(const float omega, const float d)
++{
++	const float w = sqrtf(1.0f - d * d);
++	return omega * 1.0702f * expf(d / w * acosf(d));
++}
++
 +// a push in degrees: the spring swings out about that far
 +static void MB2_Stoss(const gentity_t* ent, const float neigung, const float gier, const float roll)
 +{
-+	const float k = MB2_SchwungStaerke() * 32.0f;
++	const float staerke = MB2_SchwungStaerke(), sofort = MB2_Wert(MW_SOFORT) * 0.01f;
 +	const int n = ent->s.number;
-+	if (k <= 0.0f || n < 0 || n >= MAX_GENTITIES)
++	if (staerke <= 0.0f || n < 0 || n >= MAX_GENTITIES)
 +	{
 +		return;
 +	}
-+	float* v = mb2_feder[n].v;
-+	v[PITCH] = neigung * k; // not added up: a flurry of hits does not fold anybody
-+	v[YAW] = gier * k;
-+	v[ROLL] = roll * k;
++	const float k = MB2_FederStart(MB2_Wert(MW_TEMPO), MB2_Wert(MW_DAEMPFUNG) * 0.01f) * (1.0f - sofort);
++	const vec3_t weg = { neigung * staerke, gier * staerke, roll * staerke };
++	for (int i = 0; i < 3; i++)
++	{
++		mb2_feder[n].v[i] = weg[i] * k; // not added up: a flurry of hits does not fold anybody
++		mb2_feder[n].w[i] += (Com_Clamp(-22.0f, 22.0f, weg[i]) - mb2_feder[n].w[i]) * sofort; // v2.81: a part of it is there in the first picture
++	}
 +}
 +
-+static void MB2_Prall(const gentity_t* blocker, const gentity_t* attacker, const vec3_t hit_loc, const qboolean perfekt)
++static void MB2_Messen(const gentity_t* ent, const bool blocker, const bool perfekt)
 +{
-+	if (MB2_IsPlayer(blocker))
++	if (!ent->s.number)
 +	{
-+		mb2_letzter_block = level.time;
++		memset(&mb2_messung, 0, sizeof mb2_messung);
++		mb2_messung.seit = Q_max(1, level.time);
++		mb2_messung.blocker = blocker;
++		mb2_messung.perfekt = perfekt;
 +	}
-+	// the attacker: back to where the swing came from
++}
++
++// v2.81: the feet slide back a little (g_MB2W_Schub, 0 = off)
++static void MB2_Schub(gentity_t* ent, const vec3_t dir)
++{
++	const float schub = MB2_Wert(MW_SCHUB);
++	if (schub <= 0.0f || ent->client->ps.groundEntityNum == ENTITYNUM_NONE)
++	{
++		return;
++	}
++	VectorMA(ent->client->ps.velocity, schub, dir, ent->client->ps.velocity);
++	ent->client->ps.pm_time = 120;
++	ent->client->ps.pm_flags |= PMF_TIME_KNOCKBACK;
++}
++
++// the attacker: back to where the swing came from
++static float MB2_PrallAngreifer(const gentity_t* attacker, const bool perfekt)
++{
 +	const int m = attacker->client->ps.saberMove;
 +	float s0, h0;
 +	MB2_QuadLage(m > LS_NONE && m < LS_MOVE_MAX ? saberMoveData[m].startQuad : Q_R, &s0, &h0);
-+	const float a = perfekt ? 19.0f : 13.0f;
++	const float a = MB2_Wert(perfekt ? MW_ANPERFEKT : MW_ANPRALL);
++	MB2_Messen(attacker, false, perfekt);
 +	MB2_Stoss(attacker, h0 > 0.0f ? -h0 * a * 0.7f : -a * 0.25f, -s0 * a, s0 * a * 0.4f);
 +	if (perfekt && attacker->s.number >= 0 && attacker->s.number < MAX_GENTITIES)
 +	{
 +		mb2_prall_bis[attacker->s.number] = level.time + 300;
 +	}
-+	// the blocker: away from the side of the hit; a perfect block stands firm
++	return s0;
++}
++
++// the blocker: away from the side of the hit; a perfect block stands firm. s0: the side the attacker swings from
++static void MB2_PrallBlocker(const gentity_t* blocker, const vec3_t hit_loc, const float s0, const bool perfekt)
++{
 +	vec3_t dir, rechts;
 +	const vec3_t gier = { 0, blocker->client->ps.viewangles[YAW], 0 };
 +	VectorSubtract(hit_loc, blocker->currentOrigin, dir);
@@ -111465,9 +112715,92 @@ index ee3e276..e50ebfa 100644
 +	{
 +		seite = seite > 0.0f ? Q_max(seite, 0.7f) : Q_min(seite, -0.7f);
 +	}
-+	const float b = perfekt ? 8.0f : 13.0f;
++	const float b = MB2_Wert(perfekt ? MW_BLOCKPERFEKT : MW_BLOCK);
 +	const bool hoch = hit_loc[2] > blocker->client->renderInfo.eyePoint[2] - 22.0f;
++	MB2_Messen(blocker, true, perfekt);
 +	MB2_Stoss(blocker, hoch ? -b * 0.6f : b * 0.35f, seite * b, -seite * b * 0.5f);
++}
++
++static void MB2_Prall(gentity_t* blocker, gentity_t* attacker, const vec3_t hit_loc, const qboolean perfekt)
++{
++	if (MB2_IsPlayer(blocker))
++	{
++		mb2_letzter_block = level.time;
++	}
++	const float s0 = MB2_PrallAngreifer(attacker, perfekt != qfalse);
++	MB2_PrallBlocker(blocker, hit_loc, s0, perfekt != qfalse);
++	vec3_t weg;
++	VectorSubtract(attacker->currentOrigin, blocker->currentOrigin, weg);
++	weg[2] = 0;
++	VectorNormalize(weg);
++	MB2_Schub(attacker, weg);
++	VectorScale(weg, -1.0f, weg);
++	MB2_Schub(blocker, weg);
++}
++
++// ---- the Kampf-Werkstatt shows a hit without an enemy
++bool MB2_VorfuehrenBlock(gentity_t* pl, const int seite, const bool perfekt)
++{
++	vec3_t vorn, rechts, ort;
++	const vec3_t gier = { 0, pl->client->ps.viewangles[YAW], 0 };
++	AngleVectors(gier, vorn, rechts, nullptr);
++	VectorMA(pl->currentOrigin, 26.0f, vorn, ort);
++	VectorMA(ort, 16.0f * static_cast<float>(seite), rechts, ort);
++	ort[2] = pl->client->renderInfo.eyePoint[2] + (seite ? -12.0f : 2.0f);
++	if (MB2_ParryMove(pl, ort, qfalse) < 0)
++	{
++		return false;
++	}
++	MB2_PrallBlocker(pl, ort, 0.0f, perfekt);
++	VectorScale(vorn, -1.0f, vorn);
++	MB2_Schub(pl, vorn);
++	G_PlayEffect("saber/saber_block", ort);
++	G_Sound(pl, G_SoundIndex(perfekt ? va("sound/weapons/saber/saber_perfectblock%d.mp3", Q_irand(1, 3)) : va("sound/weapons/saber/saberblock%d.wav", Q_irand(1, 9))));
++	return true;
++}
++
++bool MB2_VorfuehrenPrall(gentity_t* pl, const bool perfekt)
++{
++	playerState_t* ps = &pl->client->ps;
++	if (!PM_SaberInAttack(ps->saberMove) || ps->saberBlocked != BLOCKED_NONE)
++	{
++		return false;
++	}
++	MB2_PrallAngreifer(pl, perfekt);
++	ps->saberBlocked = BLOCKED_ATK_BOUNCE;
++	ps->saberBounceMove = LS_NONE;
++	ps->userInt3 &= ~(1 << FLAG_SLOWBOUNCE);
++	G_PlayEffect("saber/saber_block", pl->client->ps.saber[0].blade[0].muzzlePoint);
++	G_Sound(pl, G_SoundIndex(va("sound/weapons/saber/saberblock%d.wav", Q_irand(1, 9))));
++	return true;
++}
++
++// the way of the spring after one hit, for the picture in the workshop
++void MB2_FederKurve(const bool standard, const bool blocker, const bool perfekt, float* grad, const int anzahl, const float sekunden)
++{
++	const auto wert = [&](const int i) { return standard ? mb2_werte[i].standard : MB2_WertMein(i); };
++	const float a = wert(blocker ? perfekt ? MW_BLOCKPERFEKT : MW_BLOCK : perfekt ? MW_ANPERFEKT : MW_ANPRALL) * wert(MW_GESAMT) * 0.01f;
++	const float omega = wert(MW_TEMPO), d = wert(MW_DAEMPFUNG) * 0.01f, sofort = wert(MW_SOFORT) * 0.01f;
++	float w = Com_Clamp(-22.0f, 22.0f, a) * sofort, v = a * MB2_FederStart(omega, d) * (1.0f - sofort), t = 0.0f;
++	for (int i = 0; i < anzahl; i++)
++	{
++		for (const float ziel = sekunden * static_cast<float>(i) / static_cast<float>(anzahl - 1); t < ziel; t += 0.004f)
++		{
++			v += (-w * omega * omega - 2.0f * d * omega * v) * 0.004f;
++			w = Com_Clamp(-22.0f, 22.0f, w + v * 0.004f);
++		}
++		grad[i] = w;
++	}
++}
++
++float MB2_HueftAnteil() // cg_players.cpp: this much in the hip, the rest in the chest
++{
++	return MB2_Wert(MW_HUEFTE) * 0.01f;
++}
++
++float MB2_HandAnteil()
++{
++	return MB2_Wert(MW_HAND) * 0.01f;
 +}
 +
 +// cg_players.cpp, every frame per drawn body: moves the spring on once and returns the angles
@@ -111513,11 +112846,12 @@ index ee3e276..e50ebfa 100644
 +				MB2_QuadLage(saberMoveData[m].endQuad, &s, &h); // and through with it
 +				k = 1.0f;
 +			}
++			k *= MB2_Wert(MW_MITGEHEN) * 0.01f;
 +			ziel[PITCH] = -h * 3.0f * k * staerke;
 +			ziel[YAW] = -s * 5.0f * k * staerke;
 +			ziel[ROLL] = s * 2.5f * k * staerke;
 +		}
-+		constexpr float omega = 19.0f, daempfung = 0.35f; // about three swings a second, gone after half a second
++		const float omega = MB2_Wert(MW_TEMPO), daempfung = MB2_Wert(MW_DAEMPFUNG) * 0.01f; // 19 and 35: about three swings a second, gone after half a second
 +		while (dt > 0.0f)
 +		{
 +			const float h = dt > 0.008f ? 0.008f : dt;
@@ -111528,6 +112862,26 @@ index ee3e276..e50ebfa 100644
 +				f.w[k] = Com_Clamp(-22.0f, 22.0f, f.w[k]);
 +			}
 +			dt -= h;
++		}
++	}
++	if (!nummer && mb2_messung.seit) // what the workshop shows of the last contact
++	{
++		auto& me = mb2_messung;
++		const int t = level.time - me.seit;
++		const float g = VectorLength(f.w);
++		if (t < 0)
++		{
++			me.seit = 0;
++		}
++		else if (t < 1024)
++		{
++			for (const int bis = t / 16; me.punkte <= bis && me.punkte < 64;)
++			{
++				me.spur[me.punkte++] = g;
++			}
++			me.spitze_ms = g > me.spitze ? t : me.spitze_ms;
++			me.spitze = Q_max(me.spitze, g);
++			me.ruhe_ms = g > 1.0f ? t : me.ruhe_ms;
 +		}
 +	}
 +	if (fabsf(f.w[0]) + fabsf(f.w[1]) + fabsf(f.w[2]) < 0.05f)
@@ -111549,18 +112903,14 @@ index ee3e276..e50ebfa 100644
 +// ---------------------------------------------------------------------------
 +void MB2_Puffer(gentity_t* ent, usercmd_t* ucmd)
 +{
-+	static cvar_t* c = nullptr;
++	const int puffer = static_cast<int>(MB2_Wert(MW_PUFFER)); // g_MB2Puffer
 +	static bool war = false;
 +	static int bis = 0, zug = LS_NONE;
 +	static signed char vor = 0, seit = 0;
-+	if (!c)
-+	{
-+		c = gi.cvar("g_MB2Puffer", "250", CVAR_ARCHIVE);
-+	}
 +	const bool druck = (ucmd->buttons & BUTTON_ATTACK) != 0;
 +	const bool neu = druck && !war;
 +	war = druck;
-+	if (!ent || !ent->client || c->integer <= 0 || !MB2_Active() || ent->health <= 0 || in_camera)
++	if (!ent || !ent->client || puffer <= 0 || !MB2_Active() || ent->health <= 0 || in_camera)
 +	{
 +		bis = 0;
 +		return;
@@ -111583,7 +112933,7 @@ index ee3e276..e50ebfa 100644
 +		bis = 0;
 +		if (ps.weaponTime > 0 && !PM_SaberInStart(ps.saberMove))
 +		{
-+			bis = level.time + c->integer;
++			bis = level.time + puffer;
 +			zug = ps.saberMove;
 +			vor = ucmd->forwardmove;
 +			seit = ucmd->rightmove;
@@ -111631,4 +112981,4 @@ index ee3e276..e50ebfa 100644
 +	}
 +	mb2_wechsel_bis = 0;
 +	return 1.6f;
-+}
+ }
