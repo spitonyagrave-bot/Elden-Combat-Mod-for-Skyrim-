@@ -81723,10 +81723,10 @@ index 0000000..023bbf6
 +}
 diff --git a/code/game/g_openworld_ruestteile.inc b/code/game/g_openworld_ruestteile.inc
 new file mode 100644
-index 0000000..6df3dba
+index 0000000..c900945
 --- /dev/null
 +++ b/code/game/g_openworld_ruestteile.inc
-@@ -0,0 +1,955 @@
+@@ -0,0 +1,1118 @@
 +// ======================================================================
 +// v2.79 RUESTUNG IN KOERPERTEILEN (Joel, M80 and M81: "ein inquisitor helm geht auf den koerper von luke").
 +// Included by g_openworld_werkbank.inc. Data: openworld/ruestungen.txt. Page 5 of the workbench.
@@ -81749,13 +81749,17 @@ index 0000000..6df3dba
 +	const char* const owrt_teilwort[OWRT_TEILE] = { "kopf", "schulter", "torso", "arme", "beine", "umhang" };
 +	const char* const owrt_teilname[OWRT_TEILE] = { "Helm", "Schultern", "Brust", "Arme", "Beine", "Ruecken" };
 +	const char* const owrt_familie[3] = { "jedi", "sith", "jagd" };
++	constexpr float OWRT_LANG = 53.5f;
 +	enum { OWRT_JETPACK = 1, OWRT_FLAMME = 2, OWRT_HAKEN = 4 };
 +	struct owrt_bonus_t { short was[3], wert[3]; int zahl; }; // was: a value of the workbench, from 100 on an effect of lohn.txt
 +	struct owrt_satz_t
 +	{
 +		char key[24], name[40], text[180], quelle[160], npc[160];
 +		char modell[48], haut[32];
++		char flaechen[400];        // " name=2 name=-2 ": surfaces of this model that the words sort wrong
++		bool auf;                  // the head part sits on his own head, a mask or an open helmet
 +		int familie, teile, extra; // teile: bits, what the data offers
++		int zu;                    // bits: the parts that close the shoulder without a sleeve below them
 +		int da;                    // -1 not looked at yet, else the bits the installed model really has
 +		owrt_bonus_t drei, voll;
 +	};
@@ -81763,7 +81767,7 @@ index 0000000..6df3dba
 +	int owrt_n = 0;
 +
 +	// ---- a mesh file: its surfaces, sorted by the part of the body ----
-+	struct owrt_flaeche_t { char name[64]; int teil; bool aus; };
++	struct owrt_flaeche_t { char name[64]; int teil; bool aus, ansatz; short stumpf; float hoch, breit; }; // hoch: the highest point in the mesh, breit: how far it goes to the side at the shoulder
 +	struct owrt_modell_t
 +	{
 +		char datei[MAX_QPATH], anim[MAX_QPATH];
@@ -81784,21 +81788,36 @@ index 0000000..6df3dba
 +		return false;
 +	}
 +
++	bool OWRT_Ansatz(const char* n) // l_shoulder, torsoa_r_shoulder, l_shoulder_tcw: the upper end of the sleeve, no armour. It belongs to the shirt
++	{
++		const int lang = static_cast<int>(strlen(n));
++		return lang >= 10 && (!strcmp(n + lang - 10, "l_shoulder") || !strcmp(n + lang - 10, "r_shoulder") || !strncmp(n + 1, "_shoulder_tcw", 13));
++	}
++
 +	int OWRT_Gruppe(const char* n) // -1 = nothing of its own to say, the parent decides. -2 = no real surface
 +	{
 +		static const char* const umhang[] = { "cape", "cloak", "robe", "mantle", "poncho", "jetpack", "jet_pack", "backpack", "wings", nullptr };
-+		static const char* const schulter[] = { "shoulder", "shoulda", "shldr", "pauldron", "spaulder", nullptr };
++		static const char* const schulter[] = { "shoulder", "shoulda", "shldr", "pauldron", "spaulder", "torso_pads", nullptr };
 +		static const char* const kopf[] = { "helm", "hair", "horn", "eyes", "eye_", "face", "mouth", "teeth", "visor", "antenna", "goggle", "mask", "tongue", "lekku", "beard", "brow", "tentacle", nullptr };
 +		static const char* const arme[] = { "gaunt", "glove", "elbow", "forearm", "wrist", "vambrace", "bracer", "finger", "hand", nullptr };
 +		static const char* const beine[] = { "leg", "foot", "feet", "boot", "knee", "thigh", "holster", "belt", "skirt", "calf", "shin", "pouch", "kama", "tunic", nullptr };
 +		static const char* const torso[] = { "torso", "chest", "armor", "armour", "neck", "collar", nullptr };
-+		if (n[0] == '*' || strstr(n, "_cap_"))
++		const int lang = static_cast<int>(strlen(n));
++		if (n[0] == '*' || strstr(n, "_cap_") || (lang > 4 && !strcmp(n + lang - 4, "_off")))
 +		{
 +			return -2;
 +		}
 +		if (!strncmp(n, "head", 4) || strstr(n, "_head_"))
 +		{
 +			return 0;
++		}
++		if (!strcmp(n, "l_pad") || !strcmp(n, "r_pad") || !strcmp(n, "robe_shoulders"))
++		{
++			return 1;
++		}
++		if (OWRT_Ansatz(n))
++		{
++			return 2;
 +		}
 +		if (OWRT_Wort(n, umhang) || (strstr(n, "hood") && strncmp(n, "hood_h", 6)))
 +		{
@@ -81878,8 +81897,37 @@ index 0000000..6df3dba
 +				Q_strlwr(f.name);
 +				f.aus = (zahl(o + 64) & 2) != 0;
 +				f.teil = OWRT_Gruppe(f.name);
++				f.ansatz = OWRT_Ansatz(f.name);
++				f.stumpf = -1; // the engine cuts "_off" from the names: an empty "hips_off" is then found instead of the real "hips"
++				for (size_t k = 0; k < m->f.size() && f.stumpf < 0; k++)
++				{
++					const size_t l = strlen(f.name);
++					f.stumpf = !strncmp(m->f[k].name, f.name, l) && (!m->f[k].name[l] || !strcmp(m->f[k].name + l, "_off")) ? static_cast<short>(k) : f.stumpf;
++				}
++				f.hoch = -999;
++				f.breit = 0;
 +				m->f.push_back(f);
 +				eltern.push_back(zahl(o + 132));
++			}
++			for (size_t i = 0, l = zahl(148) + 4; i < m->f.size() && l + 4 * m->f.size() < static_cast<size_t>(len); i++) // the first level of detail
++			{
++				const int o = static_cast<int>(l) + zahl(static_cast<int>(l + 4 * i));
++				if (o < 0 || o + 40 > len)
++				{
++					break;
++				}
++				const int nr = zahl(o + 4), punkte = zahl(o + 12), v = o + zahl(o + 16);
++				if (nr < 0 || nr >= static_cast<int>(m->f.size()) || punkte < 0 || punkte > 100000 || v < 0 || v + punkte * 32 > len)
++				{
++					break;
++				}
++				for (int k = 0; k < punkte; k++)
++				{
++					float w[3];
++					memcpy(w, d + v + k * 32 + 12, sizeof w);
++					m->f[nr].hoch = w[2] > m->f[nr].hoch ? w[2] : m->f[nr].hoch;
++					m->f[nr].breit = w[2] > 49 && w[2] < 56 && fabsf(w[0]) > m->f[nr].breit ? fabsf(w[0]) : m->f[nr].breit;
++				}
 +			}
 +			for (size_t i = 0; i < m->f.size(); i++)
 +			{
@@ -81954,6 +82002,35 @@ index 0000000..6df3dba
 +			}
 +			z[l] = 0;
 +			p += *p ? 1 : 0;
++			if (!Q_stricmpn(z, "flaeche ", 8)) // flaeche KEY [aufgesetzt] name=torso name=aus: right below its satz
++			{
++				char w[80];
++				int len = 0;
++				const char* q = z + 8;
++				if (sscanf(q, "%79s%n", w, &len) != 1 || !owrt_n || Q_stricmp(owrt_satz[owrt_n - 1].key, w))
++				{
++					gi.Printf(S_COLOR_YELLOW "[Ruestung] Zeile nicht verstanden: %s\n", z);
++					continue;
++				}
++				owrt_satz_t& s = owrt_satz[owrt_n - 1];
++				Q_strncpyz(s.flaechen, " ", sizeof s.flaechen);
++				for (q += len, len = 0; sscanf(q, "%79s%n", w, &len) == 1 && len > 0; q += len, len = 0)
++				{
++					char* g = strchr(w, '=');
++					s.auf = s.auf || !Q_stricmp(w, "aufgesetzt");
++					if (g)
++					{
++						*g++ = 0;
++						int teil = -2;
++						for (int i = 0; i < OWRT_TEILE; i++)
++						{
++							teil = !Q_stricmp(g, owrt_teilwort[i]) ? i : teil;
++						}
++						Q_strcat(s.flaechen, sizeof s.flaechen, va("%s=%d ", Q_strlwr(w), teil));
++					}
++				}
++				continue;
++			}
 +			if (Q_stricmpn(z, "satz ", 5))
 +			{
 +				continue;
@@ -82057,6 +82134,21 @@ index 0000000..6df3dba
 +		return nullptr;
 +	}
 +
++	int OWRT_TeilVon(const owrt_satz_t& s, const owrt_flaeche_t& f) // the slot of a surface in this set
++	{
++		if (s.flaechen[0])
++		{
++			char n[72];
++			Com_sprintf(n, sizeof n, " %s=", f.name);
++			const char* p = strstr(s.flaechen, n);
++			if (p)
++			{
++				return atoi(p + strlen(n));
++			}
++		}
++		return f.teil;
++	}
++
 +	const char* OWRT_Haut(const owrt_satz_t& s)
 +	{
 +		return strchr(s.haut, '|') ? va("models/players/%s/|%s", s.modell, s.haut) : va("models/players/%s/model_%s.skin", s.modell, s.haut);
@@ -82108,12 +82200,22 @@ index 0000000..6df3dba
 +			{
 +				std::string aus;
 +				OWRT_HautAus(s, aus);
++				float arm = -999, brust = 0;
 +				for (const owrt_flaeche_t& f : m->f)
 +				{
 +					char n[64];
 +					Q_strncpyz(n, f.name, sizeof n);
-+					s.da |= f.teil >= 0 && !f.aus && aus.find(va(" %s ", Q_strlwr(n))) == std::string::npos ? 1 << f.teil : 0;
++					const int teil = OWRT_TeilVon(s, f);
++					if (teil < 0 || f.aus || aus.find(va(" %s ", Q_strlwr(n))) != std::string::npos)
++					{
++						continue;
++					}
++					s.da |= 1 << teil;
++					arm = teil == 3 && f.hoch > arm ? f.hoch : arm;
++					brust = teil == 2 && f.breit > brust ? f.breit : brust;
 +				}
++				// long sleeves reach the shoulder themselves. Half sleeves end below: then the shirt has the rest
++				s.zu = (arm >= OWRT_LANG ? 1 << 3 : 0) | (brust >= 10.5f || arm < OWRT_LANG ? 1 << 2 : 0);
 +				s.da &= s.teile;
 +			}
 +		}
@@ -82208,11 +82310,51 @@ index 0000000..6df3dba
 +		char key[24], spieler[MAX_QPATH];
 +		CGhoul2Info_v g2;
 +		int haut;
-+		bool gut;
++		bool gut, auf;
++		float hoch;
 +	};
 +	owrt_bild_t owrt_bild[OWRT_TEILE];
 +	std::vector<short> owrt_versteckt;
 +	const owrt_modell_t* owrt_versteckt_von = nullptr;
++
++	bool OWRT_Sichtbar(const CGhoul2Info* g, const owrt_modell_t* m, const int i)
++	{
++		for (const surfaceInfo_t& e : g->mSlist)
++		{
++			if (e.surface == i)
++			{
++				return !(e.offFlags & 2);
++			}
++		}
++		return !m->f[i].aus;
++	}
++
++	bool OWRT_Schalten(CGhoul2Info* g, const owrt_modell_t* m, const int i, const bool an)
++	{
++		if (OWRT_Sichtbar(g, m, i) == an)
++		{
++			return true;
++		}
++		const int stumpf = m->f[i].stumpf;
++		if (stumpf < 0)
++		{
++			return gi.G2API_SetSurfaceOnOff(g, m->f[i].name, an ? 0 : 2);
++		}
++		for (int runde = 0; runde < 2; runde++) // two surfaces with one name: by number. A new entry comes only through the engine
++		{
++			for (surfaceInfo_t& e : g->mSlist)
++			{
++				if (e.surface == i || (runde && e.surface == stumpf))
++				{
++					e.surface = i;
++					e.offFlags = an ? e.offFlags & ~2 : e.offFlags | 2;
++					return true;
++				}
++			}
++			gi.G2API_SetSurfaceOnOff(g, m->f[i].name, m->f[stumpf].aus ? 0 : 2);
++		}
++		return false;
++	}
 +
 +	void OWRT_Leeren(owrt_bild_t& b)
 +	{
@@ -82262,6 +82404,8 @@ index 0000000..6df3dba
 +		Q_strncpyz(b.key, key, sizeof b.key);
 +		Q_strncpyz(b.spieler, pl->datei, sizeof b.spieler);
 +		owrt_satz_t* s = OWRT_Satz(key);
++		b.auf = s && s->auf && !teil;
++		b.hoch = -999;
 +		const owrt_modell_t* m = s && OWRT_Da(*s) & 1 << teil ? OWRT_Modell(va("models/players/%s/model.glm", s->modell)) : nullptr;
 +		const char* datei = m && m->knochen == pl->knochen ? OWRT_Datei(m, pl, s->modell) : nullptr;
 +		if (!datei)
@@ -82293,13 +82437,14 @@ index 0000000..6df3dba
 +			{
 +				continue;
 +			}
-+			if (m->f[i].teil == teil)
++			if (OWRT_TeilVon(*s, m->f[i]) == teil)
 +			{
 +				b.gut = true;
++				b.hoch = m->f[i].hoch > b.hoch ? m->f[i].hoch : b.hoch;
 +			}
 +			else
 +			{
-+				gi.G2API_SetSurfaceOnOff(g, m->f[i].name, 2);
++				OWRT_Schalten(g, m, static_cast<int>(i), false);
 +			}
 +		}
 +	}
@@ -82362,7 +82507,7 @@ index 0000000..6df3dba
 +		{
 +			for (const short i : owrt_versteckt)
 +			{
-+				gi.G2API_SetSurfaceOnOff(g, owrt_versteckt_von->f[i].name, 0);
++				OWRT_Schalten(g, owrt_versteckt_von, i, true);
 +			}
 +		}
 +	}
@@ -82406,7 +82551,7 @@ index 0000000..6df3dba
 +		{
 +			continue;
 +		}
-+		weg |= 1 << i;
++		weg |= i || !b.auf ? 1 << i : 0;
 +		refEntity_t r = *koerper;
 +		r.ghoul2 = &b.g2;
 +		r.customSkin = b.haut;
@@ -82417,10 +82562,28 @@ index 0000000..6df3dba
 +	{
 +		return;
 +	}
++	bool zu = false; // is the shoulder closed by what he wears? If not, the end of his own sleeve stays, or his whole sleeve
++	for (int i = 0; i < OWRT_TEILE; i++)
++	{
++		const owrt_satz_t* st = weg & 1 << i ? OWRT_Satz(OWRT_Soll(i)) : nullptr;
++		zu = zu || (st && st->zu & 1 << i);
++	}
++	// the collar of a few shirts belongs to the helmet. Without that helmet his own shirt stays below
++	const bool hals = weg & 1 << 2 && (!(weg & 1) || Q_stricmp(OWRT_Soll(0), OWRT_Soll(2))) && owrt_bild[2].hoch < 57.5f;
++	// trousers without the shirt that hangs over them: his own waist (hipsa_torso) closes the gap
++	const bool bund = weg & 1 << 4 && Q_stricmp(OWRT_Soll(4), OWRT_Soll(2));
 +	owrt_versteckt_von = m;
 +	for (size_t i = 0; i < m->f.size(); i++)
 +	{
-+		if (m->f[i].teil >= 0 && weg & 1 << m->f[i].teil && !m->f[i].aus && !gi.G2API_GetSurfaceRenderStatus(g, m->f[i].name) && gi.G2API_SetSurfaceOnOff(g, m->f[i].name, 2))
++		if ((hals && m->f[i].teil == 2 && !m->f[i].ansatz) || (bund && !strncmp(m->f[i].name, "hips", 4) && strstr(m->f[i].name, "_torso")))
++		{
++			continue;
++		}
++		if (m->f[i].ansatz ? !zu : !zu && weg & 1 << 3 && m->f[i].teil == 3 && strstr(m->f[i].name, "_arm") && m->f[i].hoch > owrt_bild[3].hoch + 2.5f)
++		{
++			continue;
++		}
++		if (m->f[i].teil >= 0 && (weg & 1 << m->f[i].teil || m->f[i].ansatz) && !m->f[i].aus && OWRT_Sichtbar(g, m, static_cast<int>(i)) && OWRT_Schalten(g, m, static_cast<int>(i), false))
 +		{
 +			owrt_versteckt.push_back(static_cast<short>(i));
 +		}
