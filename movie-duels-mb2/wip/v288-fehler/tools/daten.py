@@ -46,8 +46,9 @@ if os.path.exists(W+'lehre.txt'):
     a='Jede Zeile bringt dich zur naechsten Lehrstunde. Gelernte Kraefte liegen im Rad deiner Machtkraefte.'
     D=E(D,'text Sieben Lehrer, sieben Kraefte, je drei Stufen. '+a,'text Acht Lehrer, acht Kraefte, je drei Stufen. '+a+'\n'+'\n'.join(h))
     D=E(D,'[Machtlehre] Alle sieben Lehrer','[Machtlehre] Alle acht Lehrer',2)
-D=E(D,'antwort rg_neu | [Neu in dieser Version] Ragdolls, Runde 2','antwort bg_neu | [Neu in dieser Version] Leute, die auf dich zukommen')
+D=E(D,'antwort wa_neu | [Neu in dieser Version] Selbst fliegen','antwort bg_neu | [Neu in dieser Version] Leute, die auf dich zukommen')
+D=E(D,'antwort rg_neu | [Version 2.87] Ragdolls, Runde 2','antwort rg_neu | [Version 2.89] Ragdolls, Runde 2')   # falsche Nummer aus bau90
 D+=L(W+'neu.txt')
 S('dialoge_dienste.txt',D)
 t=L(f'{A}/netz.txt'); assert len(re.findall(r'(?m)^neu ',t))==1
-S('netz.txt',re.sub(r'(?m)^neu .*$','neu 2.89b | ^3NEU IN 2.89B:^7 Es gibt Leute, die nicht warten, bis du sie ansprichst. Und Yoda hat ein Holocron hinterlassen. Mehr im Holonetz: [Neu in dieser Version].',t))
+S('netz.txt',re.sub(r'(?m)^neu .*$','neu 2.91 | ^3NEU IN 2.91:^7 Es gibt Leute, die nicht warten, bis du sie ansprichst. Und Yoda hat ein Holocron hinterlassen. Mehr im Holonetz: [Neu in dieser Version].',t))
