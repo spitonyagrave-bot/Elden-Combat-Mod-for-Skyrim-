@@ -110,7 +110,7 @@ gfx/ow/huelle_rand
 		map gfx/ow/huelle_rand
 		blendFunc GL_ONE GL_ONE
 		tcGen environment
-		rgbGen wave sin .55 .18 0 .31
+		rgbGen wave sin .34 .12 0 .31
 	}
 }
 gfx/ow/faden_rot

@@ -18,7 +18,7 @@ for k in range(8):
                 e = []
                 for a in range(3):
                     q = tuple(round(float(c), 2) for c in (-p[a][1], p[a][0], p[a][2])); m = tuple(round(float(c), 2) for c in (-n[a][1], n[a][0], n[a][2])); e.append(v.setdefault((q, m, (round(float(uv[a][0]), 3), round(float(uv[a][1]), 3))), len(v)))
-                tri.append(e)
+                tri.append(e[::-1])     # md3 winds the other way round than the map models
             assert len(v) < 1000; alle += [q for q, _, _ in v]; nf += 1
             def nrm(n): l = math.sqrt(sum(c * c for c in n)) or 1; x, y, z = [c / l for c in n]; return (int(math.atan2(y, x) * 255 / (2 * math.pi)) & 255) << 8 | (int(math.acos(max(-1, min(1, z))) * 255 / (2 * math.pi)) & 255)
             A = b''.join(struct.pack('<3i', *t) for t in tri); S = ('models/ow/schrein/' + s).encode().ljust(64, b'\0') + struct.pack('<i', 0)
@@ -51,7 +51,7 @@ o += '''gfx/ow/huelle_rand
 		map gfx/ow/huelle_rand
 		blendFunc GL_ONE GL_ONE
 		tcGen environment
-		rgbGen wave sin .55 .18 0 .31
+		rgbGen wave sin .34 .12 0 .31
 	}
 }
 gfx/ow/faden_rot
