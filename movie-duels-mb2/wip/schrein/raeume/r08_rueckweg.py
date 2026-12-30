@@ -7,7 +7,7 @@ def rohrgang(x0, x1, y0, y1, z, h, w='w_alt', f='m_erde'):
     b.box(x0 - 24, y0, z - 24, x1 + 24, y1, z, 'x_caulk', False, o=f); b.box(x0 - 24, y0, z + h, x1 + 24, y1, z + h + 24, 'x_caulk', False, u=w); b.box(x0 - 24, y0, z, x0, y1, z + h, 'x_caulk', False, e=w); b.box(x1, y0, z, x1 + 24, y1, z + h, 'x_caulk', False, w=w)
 rohrgang(-80, 80, 3484, 3776, U2, 190)
 huelle(-240, 3800, 240, 4240, U2, U2 + 300, 'm_erde', 'w_alt', 'w_alt', loch={'s': [(-80, U2, 80, U2 + 190)], 'n': [(-80, U2, 80, U2 + 190)]})
-n = 26; y0, y1 = 4264, 4680
+n = 52; y0, y1 = 4264, 4760
 for s in (-1, 1): b.box(min(s * 80, s * 104), 4264, U2 - 24, max(s * 80, s * 104), 4776, UO + 214, 'x_caulk', False, w='w_alt' if s > 0 else 'x_caulk', e='w_alt' if s < 0 else 'x_caulk')
 b.prisma([(-80, y0), (80, y0), (80, y1), (-80, y1)], U2 + 190, UO + 214, 'x_caulk', u='w_alt', detail=False, zu=lambda p: U2 + 190 + (p[1] - y0) / (y1 - y0) * (UO - U2)); b.prisma([(-80, y0), (80, y0), (80, y1), (-80, y1)], U2 - 24, UO, 'x_caulk', detail=False, zo=lambda p: U2 - 12 + (p[1] - y0) / (y1 - y0) * (UO - U2))
 b.box(-80, y1, UO - 24, 80, 4776, UO, 'x_caulk', False, o='m_erde'); b.box(-80, y1, UO + 190, 80, 4776, UO + 214, 'x_caulk', False, u='w_alt')
@@ -18,7 +18,7 @@ for x in (-130, 130):
     for y in (3910, 4130): saeule(b, x, y, U2, 300, 24, 170 if (x, y) == (130, 4130) else None, 'm_alt')
 truemmer(b, 170, 4180, U2, 8, 60, 26, 51); truemmer(b, -190, 3860, U2, 5, 40, 20, 52)
 rl.huelle_robe(b, -205, 4020, U2, 90, 6, False, .9, False); rl.kerzen(b, 200, 3850, U2, 6, 14, 3, 80); rl.kerzen(b, -200, 4200, U2, 7, 14, 4, 80)
-b.licht((0, 4020, U2 + 230), 190, (.8, .8, .9)); b.licht((0, 3640, U2 + 130), 90, STAUB, S_AUS); b.licht((0, 4470, U2 + 270), 130, STAUB); b.licht((0, 4720, UO + 140), 120, STAUB)
+b.licht((0, 4020, U2 + 230), 330, (.8, .8, .9)); b.licht((0, 3640, U2 + 130), 170, STAUB, S_AUS); b.licht((0, 4470, U2 + 270), 260, STAUB); b.licht((0, 4720, UO + 140), 230, STAUB)
 # second chamber: roots of the garden, light falls in; behind the grille the stair to the garden
 def wurz(P, r0, r1): m = len(P); b.rohr('m_leder', P, [r0 + (r1 - r0) * i / (m - 1) for i in range(m)], 8, (96, 96))
 for k in range(16):

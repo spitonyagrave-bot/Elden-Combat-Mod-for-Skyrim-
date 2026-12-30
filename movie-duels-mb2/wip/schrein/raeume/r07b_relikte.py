@@ -31,7 +31,7 @@ for w, art, h in ((22.5, 0, 330), (67.5, 4, 330), (112.5, 7, 330), (157.5, 5, 33
     with b.an(x, y, 0, w - 90): rl.koloss(b, 0, 0, 0, 0, h, art)
     b.licht((*drall(w, 640)[:2], 60), 120, ROT)
 b.gruppe = 'relikte4'
-for k, w in enumerate((11, 34, 57, 79, 101, 123, 146, 169, 191, 213, 327, 349)):    # along the wall: coffins, hounds, standards, urns
+for k, w in enumerate((11, 34, 57, 79, 101, 123, 146, 169, 191, 349)):    # along the wall: coffins, hounds, standards, urns
     x, y, _ = drall(w, 846 if k % 3 else 838)
     with b.an(x, y, 0, w - 90):
         if k % 3 == 0: rl.standarte(b, 0, 0, 0, 0, 210, k)

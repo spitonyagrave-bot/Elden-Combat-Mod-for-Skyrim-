@@ -113,7 +113,7 @@ for j in range(4):       # frame and signs on the panes
         for u in (-.84, .84):
             k = [pf(u - .10, Z0 - 40, 4), pf(u + .10, Z0 - 40, 4), pf(u, Z0 - 120, 4)]; [rippe(p, q, 4.4, 'm_gold') for p, q in zip(k, k[1:] + k[:1])]
 with gruppe('x_spitze@x_spitze'):     # the tip: frame, comes down by itself (both glass tips go with it, the game moves them)
-    with b.ent(classname='func_door', targetname='x_spitze', angle=-2, lip=-90, speed=26, wait=-1, soundset='huge_door'): b.box(-3, -3, ZT - 60, 3, 3, ZT - 54, 'x_nichts')
+    with b.ent(classname='func_door', targetname='x_spitze', angle=-2, lip=124, speed=13, wait=-1, soundset='huge_door'): b.box(-3, -3, ZT - 60, 3, 3, ZT - 54, 'x_nichts')
     for j in range(4):
         with b.an(0, 0, 0, 90 * j): rippe(pf(-1, ZT - 8), pf(-1, Z1 + 10), 9); rippe(pf(-1, ZT - 8), pf(1, ZT - 8), 11); rippe(pf(-1, ZT - 8, 6), pf(1, ZT - 8, 6), 4, 'm_gold')
 with gruppe('x_kern@x_kern'):     # what one sees in the gap when it opens: a core

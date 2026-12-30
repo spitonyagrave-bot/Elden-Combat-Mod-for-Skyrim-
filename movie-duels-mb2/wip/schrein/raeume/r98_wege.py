@@ -10,7 +10,7 @@ if not NUR and os.path.exists(f'{HIER}/walk.txt'):
         for k in WEG:
             if frei[k] == n - 1 and all(frei.get((k[0] + i, k[1] + j, k[2] + h), -1) >= n - 1 or any((k[0] + i, k[1] + j, k[2] + g) in WEG and frei[(k[0] + i, k[1] + j, k[2] + g)] >= n - 1 for g in (-1, 1)) for i in (-1, 0, 1) for j in (-1, 0, 1) for h in (0,)): frei[k] = n
     # doors: a point on both sides, never inside (the game only recognises a door between two points that stand free)
-    TUER = [(0, 651, 28, 'y'), (771, 0, -932, 'x'), (-796, 0, -932, 'x')]
+    TUER = [(0, -488, 24, 'y'), (0, 912, -886, 'y'), (0, 3484, -1476, 'y')]
     PKT = [(x + (d if a == 'x' else 0), y + (d if a == 'y' else 0), z) for x, y, z, a in TUER for d in (-52, 52)]
     # nav_kaputt.txt: links the game itself refused (nav.sh asks it), by place; they are not tried again
     KAPUTT = {frozenset((tuple(map(int, l.split()[:3])), tuple(map(int, l.split()[3:])))) for l in open(f'{HIER}/nav_kaputt.txt')} if os.path.exists(f'{HIER}/nav_kaputt.txt') else set()
