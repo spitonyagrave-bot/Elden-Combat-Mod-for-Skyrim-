@@ -1,4 +1,4 @@
-// v2.81 (Joel 30.12.: "was ist das fuer ein haesslicher Rand bei der Black Star Prison"): Einschlag am Boden und Wachen im Funk. Licht statt Striche.
+// v2.80b (Joel 30.12.: "was ist das fuer ein haesslicher Rand bei der Black Star Prison"): Einschlag am Boden und Wachen im Funk. Licht statt Striche.
 gfx/ow/warn_rand
 {
 	nopicmip

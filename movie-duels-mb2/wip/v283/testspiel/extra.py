@@ -1,4 +1,4 @@
-# v2.81: wie v280/extra.py, dazu ow_tkw (Werkstatt) und ow_tgeist. v2.78 Testbefehl ow_tk, nur im Testspiel: Kampf Schritt fuer Schritt nachstellen
+# v2.80b: wie v280/extra.py, dazu ow_tkw (Werkstatt) und ow_tgeist. v2.78 Testbefehl ow_tk, nur im Testspiel: Kampf Schritt fuer Schritt nachstellen
 exec(open('/home/user/elden-combat-mod-for-skyrim-/movie-duels-mb2/wip/v279/testspiel/extra.py').read())
 ers('code/game/g_openworld.cpp', '	if (!Q_stricmp(cmd, "ow_tkill"))', '''	if (!Q_stricmp(cmd, "ow_tk"))
 	{
