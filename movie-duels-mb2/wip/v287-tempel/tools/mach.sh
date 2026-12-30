@@ -1,5 +1,5 @@
 #!/bin/bash
-# v2.81: Vorgaenger A (Daten-pk3 v2.82) + wip/v286 -> /tmp/pk und /tmp/neu.pk3, dann pruefen. NUR=1: ohne Pruefung
+# v2.81: Vorgaenger A (Daten-pk3 v2.82) + wip/v287-tempel -> /tmp/pk und /tmp/neu.pk3, dann pruefen. NUR=1: ohne Pruefung
 W=$(readlink -f $(dirname $0)/..); export A=${A:-/mnt/project-files/spieldateien/zzz_OpenWorld-v2.82.pk3}; H=/tmp/a86_$(md5sum $A | cut -c1-8)
 [ -d $H ] || { mkdir -p $H; (cd $H; unzip -q $A); }
 rm -rf /tmp/pk /tmp/paket82; cp -r $H /tmp/pk; mkdir -p /tmp/paket82/openworld
