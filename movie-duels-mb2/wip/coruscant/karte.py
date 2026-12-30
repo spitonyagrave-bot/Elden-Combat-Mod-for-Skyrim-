@@ -223,6 +223,12 @@ for i in range(len(kant) - 1):
                 h = R.uniform(-600, 1500) if nah else R.uniform(300, 3400) ** 1.0; h = h * 1.6 + 900 if rand else h
                 if R.random() < .10: h += R.uniform(1500, 3200) * (0.4 if nah else 1)
                 turm(x, y, w, d, h, R.choice((0, 0, 90, 180, 0)) if abs(w - d) < 200 else R.choice((0, 180))); nT += 1
+# v2.90 more landing places, in the open crossings (after the city: every tower stays where Joel knows it)
+NEU = {'heights': (7400, -5900, 1120, 135), 'daecher': (7400, 10800, 1900, 225), 'plattform': (14200, -4000, 1120, 180), 'dex': (-4000, -9300, 240, 45), 'gassen': (-5900, 14200, -2900, 270), 'werke': (-9300, -5900, -300, 225)}
+for n9, q9 in NEU.items():
+    x, y, z = q9[:3]; landeplatz(x, y, z, 0, arm=0); grp(x, y)
+    with b.an(x, y, 0): P = eck(8, 170); wandring('t_beton', P, P, TIEF - 200, z - 200, 700); sperr(P, TIEF - 200, z - 200); leiste(P, z - 420, {'gassen': 'rot', 'werke': 'rot', 'dex': 'bern'}.get(n9, 'blau'), 16)
+PLATZ.update(NEU)
 # floor of light, haze above it
 b.gruppe = 'tiefe'; N9 = 15; q = 2 * S0 / N9
 for i in range(N9):
@@ -287,4 +293,5 @@ for n, z in (('x_caulk', ['nodraw', 'nomarks']), ('x_clip', ['nodraw', 'nonsolid
 os.makedirs(f'{BASE}/shaders', exist_ok=True); open(f'{BASE}/shaders/ow_co.shader', 'w').write('// Ueber den Daechern von Coruscant\n' + '\n'.join(o))
 W = {'music': 'cinematic_1', 'message': 'Ueber den Daechern', 'gridsize': '900 900 700', 'distancecull': 26000, '_minvertexlight': 40, '_mingridlight': 40, '_color': '.80 .62 .70', 'ambient': 34, '_blocksize': '8192 8192 8192'}
 print(len(o), 'shaders'); g, n1, n2 = b.schreiben(BASE, NAME, W, (START[0], START[1], START[2] + 60)); print(nT, 'towers', len(SPUR), 'lanes', n1, 'brushes', n2, 'ents', sum(g.values()), 'tris', max(g.values()), 'max per model')
-with open(f'{BASE}/coruscant.txt', 'w') as f: f.write(open(os.path.dirname(os.path.abspath(__file__)) + '/coruscant.txt').read() + '\n'); f.writelines('spur ' + ' '.join('%d' % v for v in s[:6]) + '\n' for i, s in enumerate(SPUR) if i not in (4, 5, 7, 13, 15, 16, 19, 25, 26, 36, 66, 76))      # these touch a tower: light only (ow_cf pruef)
+ZU_ENG = {'6540 -6050 1060 -21800 -6050 1060', '-12850 21800 -1380 -12850 -6540 -1380', '-21800 10950 1920 7266 10950 1920', '-21800 -12550 1920 -15986 -12550 1920', '10950 -21800 2470 10950 -11626 2470', '-12353 -12550 -1080 21800 -12550 -1080', '2906 -5750 -1140 21800 -5750 -1140', '-21800 -9450 1000 -17440 -9450 1000', '-16350 -6540 -1440 -16350 21800 -1440', '-4150 -21800 -1380 -4150 21800 -1380', '10650 3633 -1380 10650 -8720 -1380', '21800 -3850 -1080 2180 -3850 -1080', '-10900 -9450 1000 9446 -9450 1000', '7250 -21800 -1440 7250 21800 -1440', '-16050 21800 760 -16050 -7266 760', '-16350 -21800 -1440 -16350 -11626 -1440', '-21800 -12550 -1080 -15986 -12550 -1080', '-21800 -5750 -1140 -2180 -5750 -1140', '-6540 10950 -1080 12353 10950 -1080', '7550 21800 760 7550 -5813 760'}
+with open(f'{BASE}/coruscant.txt', 'w') as f: f.write(open(os.path.dirname(os.path.abspath(__file__)) + '/coruscant.txt').read() + '\n'); f.writelines('spur ' + ' '.join('%d' % v for v in s[:6]) + '\n' for i, s in enumerate(SPUR) if ' '.join('%d' % v for v in s[:6]) not in ZU_ENG)      # these touch a tower: light only (ow_cf pruef)
