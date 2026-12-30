@@ -149,7 +149,6 @@ def republica(x, y):
             with b.an(0, 0, 0, 72 * i):
                 with b.an(1250, 0, 0): r = 300; P2 = eck(8, r); h = 2100 + 900 * (i % 3); wandring(T, P2, P2, TIEF, h, 1000); sperr(P2, TIEF, h); b.dreh('t_senat', [(r * 1.1, h), (r * .8, h + 260), (0, h + 620)], 8, (500, 500))
         mast(8780, 1500, 22)
-        b.quad('l_rot', (-46, -604, 6420), (46, -604, 6420), (46, -604, 6500), (-46, -604, 6500), (0, 0, 1, 1), fein=999)      # one window up there is not amber
 # ---------- the works: chimneys, fire, nobody lives there
 def werke(x, y):
     b.gruppe = 'werke'
@@ -288,4 +287,4 @@ for n, z in (('x_caulk', ['nodraw', 'nomarks']), ('x_clip', ['nodraw', 'nonsolid
 os.makedirs(f'{BASE}/shaders', exist_ok=True); open(f'{BASE}/shaders/ow_co.shader', 'w').write('// Ueber den Daechern von Coruscant\n' + '\n'.join(o))
 W = {'music': 'cinematic_1', 'message': 'Ueber den Daechern', 'gridsize': '900 900 700', 'distancecull': 26000, '_minvertexlight': 40, '_mingridlight': 40, '_color': '.80 .62 .70', 'ambient': 34, '_blocksize': '8192 8192 8192'}
 print(len(o), 'shaders'); g, n1, n2 = b.schreiben(BASE, NAME, W, (START[0], START[1], START[2] + 60)); print(nT, 'towers', len(SPUR), 'lanes', n1, 'brushes', n2, 'ents', sum(g.values()), 'tris', max(g.values()), 'max per model')
-with open(f'{BASE}/coruscant_spuren.txt', 'w') as f: f.writelines('spur ' + ' '.join('%d' % v for v in s[:6]) + '\n' for s in SPUR)
+with open(f'{BASE}/coruscant.txt', 'w') as f: f.write(open(os.path.dirname(os.path.abspath(__file__)) + '/coruscant.txt').read() + '\n'); f.writelines('spur ' + ' '.join('%d' % v for v in s[:6]) + '\n' for i, s in enumerate(SPUR) if i not in (4, 5, 7, 13, 15, 16, 19, 25, 26, 36, 66, 76))      # these touch a tower: light only (ow_cf pruef)
