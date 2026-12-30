@@ -16,6 +16,9 @@ Joel: der Verteidiger zuckt nicht, pariert sauber, die Klinge des Gegners geht s
 - `bg_panimate.cpp`, mb2_letzter_blend: Ghoul2 wirft eine laufende Blende weg, wenn eine neue beginnt. War sie unter halb fertig, startet die neue jetzt vom alten Bild. Gemessen: Sprung von rund 65 auf 10 Grad im ersten Bild. Schalter g_MB2Blendsprung 0.
 - Unverändert: Zeitlupen-Parade, Entwaffnen, Klänge, Kamerawackeln.
 
+## Holonetz
+Die Zeile "[Neu in dieser Version]" lag seit v2.81 im Knoten m_zweit (einfuegen-Zeilen ohne eigenen Knoten gehen in den zuletzt genannten). `tools/daten.py` setzt sie jetzt hinter "[Optionen]" auf die erste Seite. Nächste Lieferung: dort ersetzen, nicht neu anhängen.
+
 ## Testspiel mit ECHTEN Bewegungen
 - `/mnt/project-files/spieldateien/figuren/chagrians.pk3` enthält das echte Skelett `_humanoid.gla` (21376 Bilder, 53 Knochen). Die zugehörige animation.cfg fehlt überall. `messung/pose2.py` sucht zu jeder Schwert-Animation passende echte Bilder nach Klingenrichtung und schreibt eine Ersatz-animation.cfg. Die Bildfolgen sind also nachgestellt, die Übergänge und Zeiten echt.
 - `testspiel/extra.py`: `ow_tkl 1` schreibt je Bild die Klinge, `messung/kurve2.py LOG` zeichnet sie. Läufe mit `+set fixedtime 10`.
