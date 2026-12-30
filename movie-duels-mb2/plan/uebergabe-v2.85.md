@@ -1,6 +1,8 @@
 # Übergabe v2.85 "Lebende Ragdolls" (M47, Ragdoll-Teil von Paket G, 30.12.2026)
 Branch claude/project-thread-qzqt46, enthält v2.82, v2.83 (Crew) und v2.84 (Parade). Wer danach liefert, mergt diesen Branch vorher (es gibt nur eine DLL).
 
+**Kein eigenes Paket:** v2.86 (Branch claude/project-thread-fkhmve) hat diesen Stand eingemergt und zuerst geliefert. Ein v2.85-Paket danach würde die DLL zurückdrehen. Weiterbauen auf v2.86 oder neuer.
+
 ## Bauen und prüfen
 `wip/v288-ragdoll/tools/mach.sh` baut /tmp/neu.pk3 und /tmp/menue.pk3 aus v2.84 + `wip/v288-ragdoll/daten/bau.py`. `wip/v288-ragdoll/tools/paket.sh DLL` packt NUR geänderte Dateien (Joels Regel vom 30.12.). Testspiel: `wip/v288-ragdoll/testspiel/sync.sh`, Szenen aus `szenen.py` (s_*.cfg).
 Falle: ein Patch-Stück an der letzten Zeile einer Datei ohne Zeilenende scheitert nur auf Windows. `wip/v267/tools/patchwindows.sh` muss "passt" sagen. Das Prüfskript check84 meldet "z_band fehlt": alt und harmlos, der Dialog liegt in Joels Dateien.
