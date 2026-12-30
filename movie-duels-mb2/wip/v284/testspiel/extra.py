@@ -26,3 +26,6 @@ void OWT_Mk(const char* w, int x) // ow_tmk rad N (waehlen) | schwach P | taste 
 }
 '''; open(_p,'w').write(_s)
 ers('code/game/g_openworld.cpp', '	if (!Q_stricmp(cmd, "ow_tkw"))', '	if (!Q_stricmp(cmd, "ow_tmk")) { extern void OWT_Mk(const char*, int); OWT_Mk(gi.argv(1), atoi(gi.argv(2))); return true; }\n	if (!Q_stricmp(cmd, "ow_tkw"))')
+
+# ow_tlehr NAME: vor diese Figur stellen und sie ansehen (danach +use wie im Spiel)
+ers('code/game/g_openworld.cpp', '	if (!Q_stricmp(cmd, "ow_tkw"))', '	if (!Q_stricmp(cmd, "ow_tlehr")) { for (int i = 1; i < globals.num_entities; i++) { gentity_t* e = &g_entities[i]; if (e->inuse && e->NPC && e->client && e->fullName && !Q_stricmp(e->fullName, gi.argv(1))) { vec3_t zu, w; VectorCopy(e->currentOrigin, zu); zu[0] += 56; G_SetOrigin(&g_entities[0], zu); VectorCopy(zu, g_entities[0].client->ps.origin); VectorSet(w, 0, 180, 0); SetClientViewAngle(&g_entities[0], w); gi.linkentity(&g_entities[0]); gi.Printf("[T] lehrer %d %s geist %d\\n", i, e->NPC_type, OWMP_GeistFarbe(i)); break; } } return true; }\n	if (!Q_stricmp(cmd, "ow_tkw"))')
