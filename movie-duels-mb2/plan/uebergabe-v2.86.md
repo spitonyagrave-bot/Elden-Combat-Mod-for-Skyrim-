@@ -14,5 +14,5 @@ Branch claude/project-thread-fkhmve, enthält v2.82 bis v2.85 (Crew, Parade, Rag
 check76 meldet 242 "Fehler", in v2.85 genau dieselben 242 (alte Prüfregeln). check84 "z_band fehlt": alt und harmlos.
 
 ## Im Testspiel gesehen (Ersatzfiguren und Ersatzkarten, nicht Joels Spiel)
-Reise mit Schiff, Sprung und Landung; "Stellung halten" mit eingemauerten Gegnern bis zur nächsten Welle; 3 von 3 Dingen abgeschaltet; 211 von 224 Probeplätzen für Dinge gefunden, keiner in einer Wand; tödlicher Treffer im Training (Leben bleibt 1, kein Bacta-Tank); echter Kampf mit tödlichem Treffer (Bacta wie bisher); Machtsturm Stufe 1 im Büro von Anfang bis Schluss, danach steht Darth Sidious mit Schwert da; Machtseuche in fremder Ära.
-Nicht gesehen: die echte Karte ffa_ns_hideout und Mos Eisley, die Körperhaltung der echten Figuren, die Stufen 2 und 3 des Machtsturms.
+Reise mit Schiff, Sprung und Landung; "Stellung halten" mit eingemauerten Gegnern bis zur nächsten Welle; 3 von 3 Dingen abgeschaltet; 211 von 224 Probeplätzen für Dinge gefunden, keiner in einer Wand; tödlicher Treffer im Training (Leben bleibt 1, kein Bacta-Tank); echter Kampf mit tödlichem Treffer (Bacta wie bisher); Machtsturm Stufe 1 im Büro von Anfang bis Schluss, danach steht Darth Sidious mit Schwert da; Machtseuche in fremder Ära; Stufe 2 und 3 des Machtsturms abschnittsweise (Stufe 3 auf einer Ersatzkarte).
+Nicht gesehen: die echte Karte ffa_ns_hideout und Mos Eisley, die Körperhaltung der echten Figuren.
