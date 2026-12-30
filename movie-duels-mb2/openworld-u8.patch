@@ -23647,7 +23647,7 @@ index 0000000..e0d9d5e
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..2f44c32
+index 0000000..b26d012
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
 @@ -0,0 +1,5149 @@
@@ -25142,7 +25142,7 @@ index 0000000..2f44c32
 +			{
 +				// v2.78: how the saber fight feels (page m_kampf). "kampfart schwung 0|1|2", "kampfart puffer 0|150|250", "kampfart entwaffnen 0|1"
 +				const char* c = !Q_stricmp(w2, "schwung") ? "g_MB2Schwung" : !Q_stricmp(w2, "puffer") ? "g_MB2Puffer" : !Q_stricmp(w2, "entwaffnen") ? "g_MB2DisarmLeicht" :
-+					!Q_stricmp(w2, "einschlag") ? "ow_einschlag" : nullptr; // v2.79 M58
++					!Q_stricmp(w2, "einschlag") ? "ow_einschlag" : !Q_stricmp(w2, "holostimme") ? "ow_holo_stimme" : nullptr; // v2.79 M58, v2.79b
 +				if (c)
 +				{
 +					gi.cvar_set(c, va("%d", atoi(w3)));
@@ -38735,10 +38735,10 @@ index 0000000..e79a74a
 +int OWQ_SternkartenZiele(nk_ziel_t* out, int max);
 diff --git a/code/game/g_openworld_galaxis.inc b/code/game/g_openworld_galaxis.inc
 new file mode 100644
-index 0000000..4305432
+index 0000000..d775824
 --- /dev/null
 +++ b/code/game/g_openworld_galaxis.inc
-@@ -0,0 +1,1677 @@
+@@ -0,0 +1,1718 @@
 +// ======================================================================
 +// Neue Sternkarte (Joel 23.12.2026: "gestreched", "die fonts wie die dialog box. die boxen wie die dialog box",
 +// "Quest objective zu sehen", "uebersichtlicher und mit nummern", "routings von funktionen").
@@ -40151,6 +40151,47 @@ index 0000000..4305432
 +void OWNK_Neustart() // a new map or a loaded game
 +{
 +	nk_offen = false;
++}
++
++// v2.79b (Joel 30.12.: "ich habe die alte Sternkarte wieder"): the key ran the menu "sternkarte". Whichever zzz_Sternkarte.pk3 lies in
++// the folder decided what came up. Now every key that calls that menu calls the new map itself. Once per start: autoexec_sp.cfg binds it again.
++void OWNK_Tasten()
++{
++	static bool fertig = false;
++	if (fertig)
++	{
++		return;
++	}
++	fertig = true;
++	bool eine = false;
++	for (const char* datei : { "MovieDuels-SP.cfg", "autoexec_sp.cfg", "autoexec.cfg" })
++	{
++		char* buf = nullptr;
++		if (gi.FS_ReadFile(datei, reinterpret_cast<void**>(&buf)) <= 0 || !buf)
++		{
++			continue;
++		}
++		for (const char* p = buf; *p;)
++		{
++			char taste[32] = "", rest[64] = "";
++			if (sscanf(p, " bind \"%31[^\"\r\n]\" \"%63[^\"\r\n]\"", taste, rest) != 2)
++			{
++				sscanf(p, " bind %31[^\" \t\r\n] \"%63[^\"\r\n]\"", taste, rest);
++			}
++			if (taste[0] && taste[0] != ';' && !Q_stricmp(rest, "uimenu sternkarte"))
++			{
++				gi.SendConsoleCommand(va("bind \"%s\" \"ow_sternkarte\"\n", taste));
++				eine = true;
++			}
++			while (*p && *p != '\n')
++			{
++				p++;
++			}
++			p += *p ? 1 : 0;
++		}
++		gi.FS_FreeFile(buf);
++	}
++	gi.Printf("Sternkarte: %s\n", eine ? "Taste auf die neue Karte gelegt" : "keine Taste auf dem alten Menue gefunden");
 +}
 +
 +// console "ow_sternkarte [knoten|werkbank]"
@@ -74583,7 +74624,7 @@ index 0000000..6af6dca
 +}
 diff --git a/code/game/g_openworld_raumhafen.inc b/code/game/g_openworld_raumhafen.inc
 new file mode 100644
-index 0000000..2efa20c
+index 0000000..fe9f802
 --- /dev/null
 +++ b/code/game/g_openworld_raumhafen.inc
 @@ -0,0 +1,812 @@
@@ -75333,7 +75374,7 @@ index 0000000..2efa20c
 +	// a menu of the wardrobe opens once the dialogue box is gone
 +	if (owrh_menue[0] && level.time >= owrh_menue_um && !OW_DialogOffen())
 +	{
-+		gi.SendConsoleCommand(va("uimenu %s\n", owrh_menue));
++		gi.SendConsoleCommand(!Q_stricmp(owrh_menue, "sternkarte") ? "ow_sternkarte\n" : va("uimenu %s\n", owrh_menue)); // v2.79b: never the old map
 +		owrh_menue[0] = 0;
 +	}
 +	if (!owrh.aktiv || !pl || !pl->client || pl->health <= 0)
@@ -93083,10 +93124,10 @@ index 0000000..f228b2f
 +}
 diff --git a/code/game/g_openworld_stimme.inc b/code/game/g_openworld_stimme.inc
 new file mode 100644
-index 0000000..2997333
+index 0000000..abde27e
 --- /dev/null
 +++ b/code/game/g_openworld_stimme.inc
-@@ -0,0 +1,778 @@
+@@ -0,0 +1,780 @@
 +// ======================================================================
 +// v2.74b VOICES (Joel 25.12.: "Ila hat einen Gedanken von einem Mann", "der Purge Trooper teilt sich Gedanken mit einem anderen")
 +//
@@ -93792,7 +93833,9 @@ index 0000000..2997333
 +		return;
 +	}
 +	char path[MAX_QPATH];
-+	Com_sprintf(path, sizeof path, "sound/ow_stimme/t/%08x_droidep.mp3", OWST_Hash(t));
++	Com_sprintf(path, sizeof path, "%08x_droidef", OWST_Hash(t)); // v2.79b: Joel recorded the Holonetz twice, the second voice is an option
++	const bool zwei = gi.cvar("ow_holo_stimme", "0", CVAR_ARCHIVE)->integer && std::binary_search(owst_da.begin(), owst_da.end(), std::string(path));
++	Com_sprintf(path, sizeof path, "sound/ow_stimme/t/%08x_%s.mp3", OWST_Hash(t), zwei ? "droidef" : "droidep");
 +	const sfxHandle_t s = cgi_S_RegisterSound(path);
 +	const int ms = OWST_Laenge(path);
 +	if (ent >= MAX_CLIENTS)
@@ -100294,10 +100337,10 @@ index 0000000..11c6ab8
 +}
 diff --git a/code/game/g_openworld_wege.inc b/code/game/g_openworld_wege.inc
 new file mode 100644
-index 0000000..ef415c1
+index 0000000..44b3d63
 --- /dev/null
 +++ b/code/game/g_openworld_wege.inc
-@@ -0,0 +1,1728 @@
+@@ -0,0 +1,1730 @@
 +// ======================================================================
 +// v2.70c (Joel 24.12.: "die mission wird dir erst freigegeben wenn du mission A oder B gemacht hast ... spiel zeigt mir
 +// stattdessen die mission welche benoetigt ist"): DER WEG. Included at the end of g_openworld.cpp.
@@ -101627,6 +101670,8 @@ index 0000000..ef415c1
 +	}
 +	owwe_naechst = level.time + 1500;
 +	OWWE_TasteJ();
++	extern void OWNK_Tasten();
++	OWNK_Tasten(); // v2.79b
 +	if (!owwe_angesagt) // once per map: whose mission this is
 +	{
 +		for (const owwe_mission_t& m : owwe_m)

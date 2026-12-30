@@ -17,7 +17,7 @@ def pausen(x):
     p=[(a[1],b[0]) for a,b in zip(lauf,lauf[1:]) if b[0]-a[1]>=30]
     return [(a*F/SR,b*F/SR) for a,b in p],lauf[0][0]*F/SR,lauf[-1][1]*F/SR
 # Vorlaut-Fallen (Joel, 25.12.2026): manche geklonten Stimmen sprechen vor JEDEM Satz einen Laut mit. Kuerzeste und laengste Dauer in s.
-VORLAUT={'REBELL-2':(.08,.30),'IMP-2':(.08,.30),'ARBEITER':(.08,.30),'GANOVE-3':(.20,.60),'ZAMBA':(.20,.60),'NEBENROLLE':(.08,.30)}
+VORLAUT={'REBELL-2':(.08,.30),'IMP-2':(.08,.30),'ARBEITER':(.08,.30),'GANOVE-3':(.20,.60),'ZAMBA':(.20,.60),'NEBENROLLE':(.08,.30),'DROIDE-P':(.08,.26),'DROIDE-B':(.08,.26)}   # Droiden (30.12.2026): "Oh" vor jedem Satz
 OHNE_VORLAUT=['ZAMBA_K01','ZAMBA_D01']   # Aufnahmen vom 29.12. ohne den Laut, am Klangbild geprueft
 FEN=np.hanning(480); HZ=np.fft.rfftfreq(1024,1/SR); BAND=(HZ>250)&(HZ<6000)
 # Von Hand am Klangbild nachgeschaut: so viele s Rauschen haengen noch vor dem Satz.
