@@ -8,6 +8,13 @@ from concurrent.futures import ThreadPoolExecutor
 HELM='highpass=f=350,lowpass=f=3600,acompressor=threshold=-20dB:ratio=4,'; MASKE='asetrate=22050*0.93,aresample=22050,atempo=1.075,aecho=0.8:0.5:18:0.25,'
 # BLECH ist Joels Wahl (25.12.2026, Hoerprobe ab Sekunde 15): Protokolldroiden wie C-3PO und Holonetz. Werte nicht aendern.
 BLECH='highpass=f=250,lowpass=f=5000,flanger=delay=2:depth=2:speed=0.5,aecho=0.8:0.6:12:0.25,'
+# DROIDE (Joel, 30.12.2026: "droiden stimme mit noch mehr droiden stimme effekt"): BLECH verstaerkt. Gleichbleibende Maschinen-Tonhoehe (Phase auf 0) ueber einer
+# leisen echten Stimme, dazu Schnarren (70 Hz, grobe Abtastung) und Blechgehaeuse. Verstaendlich geprueft mit der Texterkennung. Gilt fuer alle Droiden und das Holonetz.
+DROIDE=("aresample=44100,highpass=f=280:p=2,lowpass=f=5200,acompressor=threshold=-22dB:ratio=4:attack=4:release=80:makeup=2,asplit=3[d][r][k];[d]volume=0.9[dl];"
+    "[r]afftfilt=real='hypot(re,im)*cos(0)':imag='hypot(re,im)*sin(0)':win_size=512:overlap=0.75,volume=1.0[ro];"
+    "[k]tremolo=f=70:d=.6,acrusher=bits=9:mix=0.45:mode=lin:aa=1:samples=3,highpass=f=900,volume=0.45[kr];"
+    "[dl][ro][kr]amix=3:normalize=0,aecho=0.85:0.75:7|13|19:0.4|0.3|0.2,flanger=delay=2:depth=2:speed=0.5,"
+    "equalizer=f=1500:t=q:w=1.2:g=4,equalizer=f=3000:t=q:w=1.4:g=4,lowpass=f=5500:p=2,aresample=22050,")
 # Maennlicher und rauer (Hoerprobe-rau.mp3, Stufe 1 und 2). Joels Wahl steht noch aus: RAUH={'KLON':1,'PURGE-1':2} schaltet es je Stimme ein.
 RAUH={}
 def rau(st):
@@ -28,11 +35,11 @@ def mando(mitte): return ('aresample=44100,highpass=f=220:p=2,acompressor=thresh
     f'equalizer=f={mitte}:t=q:w=1.1:g=5,equalizer=f=2600:t=q:w=1.4:g=3.5,equalizer=f=420:t=q:w=1.2:g=-3,aecho=0.85:0.8:5|8|11:0.32|0.24|0.16,lowpass=f=4600:p=2,lowpass=f=5200:p=2,aresample=22050,')
 # Diese Rollen hat Joel mit je eigener Stimme aufgenommen (25.12.2026): keine Tonhoehe mehr dazu. Ausnahme PURGE-2: auf die Stimme von PURGE-1 gezogen
 # (gemessen 173 gegen 158 Hz), Joel will nur EINE Purge-Stimme.
-EIGEN='ADEL ADMIRALIN ALTER ARBEITER BIB BOSSK BUERGER-F1 BUERGER-F2 BUERGER-M1 BUERGER-M2 BX GANOVE-1 GANOVE-2 GANOVE-3 HAENDLER ILA IMP-1 IMP-2 INQUISITOR-1 INQUISITOR-2 INQUISITORIN JAEGER-1 JAEGER-2 JAREK JEDI-F JEDI-M1 JEDI-M2 KLON MANDO-1 MANDO-2 MANDO-F MEISTER NEBENROLLE NIMA OFFIZIER OFFIZIERIN PURGE-1 PYKE QUILL REBELL-1 REBELL-2 SCHUSS SITH-1 SITH-2 SITH-F TECHNIK-1 TECHNIK-2 WIRT ZAMBA'.split()
+EIGEN='DROIDE-P DROIDE-B ADEL ADMIRALIN ALTER ARBEITER BIB BOSSK BUERGER-F1 BUERGER-F2 BUERGER-M1 BUERGER-M2 BX GANOVE-1 GANOVE-2 GANOVE-3 HAENDLER ILA IMP-1 IMP-2 INQUISITOR-1 INQUISITOR-2 INQUISITORIN JAEGER-1 JAEGER-2 JAREK JEDI-F JEDI-M1 JEDI-M2 KLON MANDO-1 MANDO-2 MANDO-F MEISTER NEBENROLLE NIMA OFFIZIER OFFIZIERIN PURGE-1 PYKE QUILL REBELL-1 REBELL-2 SCHUSS SITH-1 SITH-2 SITH-F TECHNIK-1 TECHNIK-2 WIRT ZAMBA'.split()
 HOEHE={**{r:f for r,f in HOEHE.items() if r not in EIGEN},'PURGE-2':.913}
 def ton(f): return f'asetrate=22050*{f},aresample=22050,atempo={min(2,max(.5,(1+1/f)/2)):.3f},'   # tiefer oder hoeher, dabei etwas langsamer oder schneller
 F={'IMP-1':HELM,'IMP-2':HELM,'PURGE-1':purge('PURGE-1'),'PURGE-2':purge('PURGE-2'),'KLON':HELM,'MANDO-1':mando(900),'MANDO-2':mando(1000),'MANDO-F':mando(1250),'PYKE':MASKE,'INQUISITOR-1':MASKE,'INQUISITOR-2':MASKE,
-'HOLONETZ':BLECH,'DROIDE-B':BLECH,'DROIDE-P':BLECH,'BX':BLECH}   # Runde 3: zuordnung3.csv und bloecke3.csv (liste3.py). INQUISITORIN und SITH-F ohne Klang, bis Joel anders waehlt
+'HOLONETZ':DROIDE,'DROIDE-B':DROIDE,'DROIDE-P':DROIDE,'BX':DROIDE}   # Runde 3: zuordnung3.csv und bloecke3.csv (liste3.py). INQUISITORIN und SITH-F ohne Klang, bis Joel anders waehlt
 AL={'huttisch':ton(.84),'rodian':ton(1.16)+'chorus=0.7:0.8:22:0.35:0.6:1.6,','trando':ton(.74)+'asoftclip=type=tanh:threshold=0.6,','jawa':ton(1.5),'tief':ton(.68)+'aecho=0.8:0.6:26:0.4,'}
 Z={r['id'].lower():r for r in csv.DictReader(open(sys.argv[1],encoding='utf-8'),delimiter=';')}
 for a in AL:

@@ -83,4 +83,9 @@ E_='einfuegen holo_droide start antwort '
 eins(E_+'m_kampf | [Kampfgefuehl] Rueckprall, Schwung, Entwaffnen\n',E_+'m_kampf | [Kampfgefuehl] Rueckprall, Entwaffnen, Einschlaege\n')
 z=E_+'m_kampf | Entwaffnen: zusaetzlich Richtungstasten wie in Movie Battles | kampfart entwaffnen 0\n'
 eins(z,z+E_+'m_kampf | Einschlaege und Explosionen: wuchtig (UltimateWeapons) | kampfart einschlag 1\n'+E_+'m_kampf | Einschlaege und Explosionen: wie im Original | kampfart einschlag 0\n')
+# v2.79b: Joel hat das Holonetz zweimal eingesprochen (Droide P und Droide F), Auswahl unter Optionen
+z=E_+'m_flug | [Flug] Ereignisse unterwegs, ja oder nein\n'
+eins(z,E_+'m_stimme | [Stimme] Welche Droiden-Stimme im Holonetz spricht\n'+z)
+z='einfuegen holo_droide start knoten m_flug\n'
+eins(z,'einfuegen holo_droide start knoten m_stimme\neinfuegen holo_droide start text Welche Stimme soll ich benutzen?\n'+E_+'ende | Stimme eins (Droide P) | kampfart holostimme 0\n'+E_+'ende | Stimme zwei (Droide F) | kampfart holostimme 1\n'+E_+'m_optionen | Zurueck.\n'+z)
 open(f'{N}/dialoge_dienste.txt','w',encoding='latin-1',newline='\n').write(d)
