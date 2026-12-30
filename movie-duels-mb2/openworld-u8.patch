@@ -3151,6 +3151,30 @@ index 34e3839..51a18c3 100644
  	gentity_t* other = nullptr;
  	qboolean humanoid = qtrue;
  
+diff --git a/code/game/AI_Rancor.cpp b/code/game/AI_Rancor.cpp
+index 7297424..91e178d 100644
+--- a/code/game/AI_Rancor.cpp
++++ b/code/game/AI_Rancor.cpp
+@@ -810,7 +810,7 @@ void Rancor_Attack(const float distance, const qboolean do_charge, const qboolea
+ 
+ 			if ((!(NPC->spawnflags & SPF_RANCOR_FASTKILL) || victim->s.number < MAX_CLIENTS) &&
+ 				victim->health > 0 &&
+-				Q_irand(0, 1))
++				(victim->s.number == 0 || victim->flags & FL_UNDYING || Q_irand(0, 1))) // v2.83: he never swallows the player or his crew whole
+ 			{
+ 				// Quick bite
+ 				NPC_SetAnim(NPC, SETANIM_BOTH, BOTH_ATTACK1, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
+@@ -1064,6 +1064,10 @@ void Rancor_Attack(const float distance, const qboolean do_charge, const qboolea
+ 				}
+ 
+ 				G_Sound(victim, G_SoundIndex("sound/chars/rancor/chomp.wav"));
++				if (victim->health > 0 && (victim->s.number == 0 || victim->flags & FL_UNDYING) && Q_irand(0, 1))
++				{
++					Rancor_DropVictim(NPC); // v2.83: tough meat, he lets go
++				}
+ 			}
+ 			break;
+ 
 diff --git a/code/game/AI_Stormtrooper.cpp b/code/game/AI_Stormtrooper.cpp
 index 845081a..798842e 100644
 --- a/code/game/AI_Stormtrooper.cpp
@@ -3410,10 +3434,78 @@ index f46fd4d..583471f 100644
  				if (ps->leanofs > 0)
  				{
 diff --git a/code/game/bg_panimate.cpp b/code/game/bg_panimate.cpp
-index a85e608..9e615d4 100644
+index a85e608..eb83053 100644
 --- a/code/game/bg_panimate.cpp
 +++ b/code/game/bg_panimate.cpp
-@@ -10252,6 +10252,27 @@ void PM_TorsoAnimation()
+@@ -6383,6 +6383,12 @@ extern qboolean PM_InSaberAnim(int anim);
+ extern float MB2_SwingSpeedFactor(const gentity_t* gent, int saber_anim_level, int anim);
+ extern int MB2_BackwardBlend(const gentity_t* gent, int blend_time);
+ extern int MB2_SaberBlend(const gentity_t* gent, int anim, int blend_time);
++extern int mb2_fest_ms;
++
++// v2.83: a new blend takes only the current picture of the running animation as its start (G2_Set_Bone_Anim_Index), a blend that
++// was still on its way is thrown away: the blade jumps to where it wanted to go. If it had not even gone half way, the picture
++// it came from is the nearer one. g_MB2Blendsprung 0 = as before.
++static struct { int von, start, dauer, gla; } mb2_letzter_blend[MAX_GENTITIES];
+ extern qboolean MB2_OwnsSwingSpeed(const gentity_t* gent, int anim);
+ extern void MB2_SetPlayedAnim(int anim);
+ extern int MB2_SinglePoseMs(const gentity_t* gent, int anim, int dur_ms);
+@@ -6879,7 +6885,7 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+ 	int anim_end = cur_anim.firstFrame + animations[anim].numFrames;
+ 
+ 	blend_time = MB2_SaberBlend(gent, anim, blend_time); // v45: menu "MB2 Combo Smoothing" (100/200/300 ms)
+-	if (mb2_pose_ms > blend_time)
++	if (mb2_pose_ms > blend_time && !mb2_fest_ms)
+ 	{
+ 		blend_time = mb2_pose_ms; // v48: travel into the 1-frame rebound pose over MB2's rebound time
+ 	}
+@@ -6907,7 +6913,7 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+ 		const int temp = anim_end;
+ 		anim_end = anim_start;
+ 		anim_start = temp;
+-		blend_time = MB2_BackwardBlend(gent, blend_time); // v44: MB2/MP blends backwards anims too (0 = MD)
++		blend_time = mb2_fest_ms ? mb2_fest_ms : MB2_BackwardBlend(gent, blend_time); // v44: MB2/MP blends backwards anims too (0 = MD)
+ 	}
+ 
+ 	// If The Animation Is Walking Or Running, Attempt To Scale The Playback Speed To Match
+@@ -7128,6 +7134,36 @@ void PM_SetAnimFinal(int* torso_anim, int* legs_anim,
+ 			animSpeed *= gent->client->ps.forceUpperAnimSpeed;
+ 		}
+ 
++		const int nr = gent->s.number;
++		if (gent->client->ps.weapon == WP_SABER && nr >= 0 && nr < MAX_GENTITIES && !(tors_on_anim_now && !anim_restart))
++		{
++			static cvar_t* sprung = nullptr;
++			if (!sprung)
++			{
++				sprung = gi.cvar("g_MB2Blendsprung", "1", CVAR_ARCHIVE);
++			}
++			auto& b = mb2_letzter_blend[nr];
++			const int seit = actual_time - b.start;
++			int von = tors_animating ? static_cast<int>(tors_current) : -1;
++			if (seit == 0 && b.dauer > 0 && b.gla == cur_anim.glaIndex)
++			{
++				von = b.von; // twice in one picture: Ghoul2 keeps the start
++			}
++			else if (sprung->integer && blend_time > 0 && von >= 0 && b.gla == cur_anim.glaIndex && seit > 0 && seit * 2 < b.dauer)
++			{
++				von = b.von;
++				gi.G2API_SetBoneAnimIndex(&gent->ghoul2[gent->playerModel], tors_bone, von, von + 1, BONE_ANIM_OVERRIDE_FREEZE, 1.0f, actual_time, -1.0f, -1);
++				if (gent->motionBone != -1)
++				{
++					gi.G2API_SetBoneAnimIndex(&gent->ghoul2[gent->playerModel], gent->motionBone, von, von + 1, BONE_ANIM_OVERRIDE_FREEZE, 1.0f, actual_time, -1.0f, -1);
++				}
++			}
++			b.von = von;
++			b.start = actual_time;
++			b.dauer = von >= 0 && anim_flags & BONE_ANIM_BLEND ? blend_time : 0;
++			b.gla = cur_anim.glaIndex;
++		}
++
+ 		gi.G2API_SetAnimIndex(&gent->ghoul2[gent->playerModel], cur_anim.glaIndex);
+ 		gi.G2API_SetBoneAnimIndex(&gent->ghoul2[gent->playerModel], tors_bone,
+ 			anim_start,
+@@ -10252,6 +10288,27 @@ void PM_TorsoAnimation()
  		return;
  	}
  
@@ -4033,10 +4125,10 @@ index f210c19..e293635 100644
  static qboolean G_IsBobaDeflect(const gentity_t* ent, const gentity_t* other)
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..1628eb2
+index 0000000..c0027cd
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,13360 @@
+@@ -0,0 +1,13371 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -4364,6 +4456,10 @@ index 0000000..1628eb2
 +void OWBG_MapInit(); // v2.68 g_openworld_begleiter.inc
 +void OWBG_Frame(gentity_t* pl);
 +bool OWBG_Konsole(const char* cmd);
++bool OWLG_Vergeben(const char* typ); // v2.83 g_openworld_legenden.inc
++void OWLG_MapInit();
++void OWLG_Frame(gentity_t* pl);
++bool OWLG_Konsole(const char* cmd);
 +bool OWBG_Voll();
 +void OWBG_Gegangen(int k);
 +bool OWZK_Laeuft();
@@ -7337,7 +7433,7 @@ index 0000000..1628eb2
 +	// Spawns one NPC of this type at pos. Returns nullptr if it did not work.
 +	gentity_t* OW_SpawnAt(ow_type_t* type, const vec3_t pos, const float yaw)
 +	{
-+		if (!OWN_Erlaubt(type->name, ow_spawn_art))
++		if (OWLG_Vergeben(type->name) || !OWN_Erlaubt(type->name, ow_spawn_art)) // v2.83: who belongs to your crew stands nowhere else
 +		{
 +			return nullptr; // v2.59: this known character is already here, or not of this time
 +		}
@@ -9336,11 +9432,15 @@ index 0000000..1628eb2
 +		{ "md_fennec", "Fennec Shand", 6 },
 +		{ "md_krrsantan", "Black Krrsantan", 4 },
 +		{ "boba_fett_esb", "Boba Fett", 4 },
++		{ "ow_dengar", "Dengar", 7 },
++		{ "ow_ig88", "IG-88", 6 },
++		{ "ow_zuckuss", "Zuckuss", 6 },
++		{ "ow_4lom", "4-LOM", 6 },
 +	};
 +
 +	bool OW_RivalFree(const ow_rivale_t& r)
 +	{
-+		if (!(r.eras & OW_EraBit()) || OW_LegendUsed(r.type) || OWGX_PromiHier()) // v2.82: one famous face per visit
++		if (!(r.eras & OW_EraBit()) || OW_LegendUsed(r.type) || OWLG_Vergeben(r.type) || OWGX_PromiHier()) // v2.82: one famous face per visit
 +		{
 +			return false;
 +		}
@@ -11855,6 +11955,7 @@ index 0000000..1628eb2
 +	OWWB_MapInit(); // v2.67
 +	OWUE_MapInit(); // v2.67 practice duels, hidden finds, meditation, the sleeping gift
 +	OWBG_MapInit(); // v2.68 your crew
++	OWLG_MapInit(); // v2.83
 +	OWTR_MapInit();
 +	OWMU_MapInit();
 +	OWGE_MapInit();
@@ -13826,6 +13927,7 @@ index 0000000..1628eb2
 +			OWBE_Frame(&g_entities[0]); // v2.66 the prisoner
 +			OWUE_Frame(&g_entities[0]); // v2.67 practice duels, places, the sleeping gift
 +			OWBG_Frame(&g_entities[0]); // v2.68 your crew
++			OWLG_Frame(&g_entities[0]); // v2.83
 +			OWP_Frame(&g_entities[0]); // v2.50 clock, dark side reactions, visions
 +		}
 +		OWPU_Frame(); // v2.75
@@ -14427,7 +14529,7 @@ index 0000000..1628eb2
 +		OWDJ_Start(gi.argc() > 1 ? gi.argv(1) : "jarek");
 +		return true;
 +	}
-+	if (OWGX_Konsole(cmd) || OWTU_Konsole(cmd) || OWPU_Konsole(cmd) || OWGA_Konsole(cmd) || OWRE_Konsole(cmd) || OWKU_Konsole(cmd) || OWZW_Konsole(cmd) || OWGE_Konsole(cmd) || OWBG_Konsole(cmd) || OWWB_Konsole(cmd) || OWUE_Konsole(cmd) || OWLA_Konsole(cmd) || OWRL_Konsole(cmd) || OWDN_Konsole(cmd) || OWWE_Konsole(cmd) || OWIM_Konsole(cmd) || OWER_Konsole(cmd) || OWFR_Konsole(cmd) || OWSL_Konsole(cmd) || OWSN_Konsole(cmd) || OWLE_Konsole(cmd) || OWCR_Konsole(cmd) || OWGR_Konsole(cmd)) // v2.61: ow_crew, ow_grab_test
++	if (OWLG_Konsole(cmd) || OWGX_Konsole(cmd) || OWTU_Konsole(cmd) || OWPU_Konsole(cmd) || OWGA_Konsole(cmd) || OWRE_Konsole(cmd) || OWKU_Konsole(cmd) || OWZW_Konsole(cmd) || OWGE_Konsole(cmd) || OWBG_Konsole(cmd) || OWWB_Konsole(cmd) || OWUE_Konsole(cmd) || OWLA_Konsole(cmd) || OWRL_Konsole(cmd) || OWDN_Konsole(cmd) || OWWE_Konsole(cmd) || OWIM_Konsole(cmd) || OWER_Konsole(cmd) || OWFR_Konsole(cmd) || OWSL_Konsole(cmd) || OWSN_Konsole(cmd) || OWLE_Konsole(cmd) || OWCR_Konsole(cmd) || OWGR_Konsole(cmd)) // v2.61: ow_crew, ow_grab_test
 +	{
 +		return true;
 +	}
@@ -17330,6 +17432,7 @@ index 0000000..1628eb2
 +#include "g_openworld_beute.inc" // v2.66 Gefangene, Kopfgeld auf dich
 +#include "g_openworld_uebung.inc" // v2.67 Uebungsduelle, Verstecke, Meditation, Schlummernde Gabe
 +#include "g_openworld_begleiter.inc" // v2.68 Deine Crew
++#include "g_openworld_legenden.inc" // v2.83 Legenden an Bord, Krankenbucht, Chronik
 +#include "g_openworld_pult.inc" // v2.75 the look at the console
 +
 +// v2.70b (Joel 24.12.): maps that are gone from the star map. Everything that still points there (an order that runs, a saved place)
@@ -18350,10 +18453,10 @@ index 0000000..e5be140
 +}
 diff --git a/code/game/g_openworld_begleiter.inc b/code/game/g_openworld_begleiter.inc
 new file mode 100644
-index 0000000..e791c66
+index 0000000..fe79b61
 --- /dev/null
 +++ b/code/game/g_openworld_begleiter.inc
-@@ -0,0 +1,2509 @@
+@@ -0,0 +1,2568 @@
 +// ======================================================================
 +// v2.68 DEINE CREW. Included at the end of g_openworld.cpp. Data: openworld/begleiter.txt
 +//
@@ -18387,11 +18490,14 @@ index 0000000..e791c66
 +bool OWWB_OutfitKoerper(int wer, const char* key, char* modell, char* skin, char* npc);
 +bool OWNK_Seite(const char* knoten);
 +void OWF_Reise(const char* karte);
++int OWLG_Schaden(gentity_t* targ, gentity_t* attacker, int d, int wer_a, int wer_t); // v2.83 g_openworld_legenden.inc
++void OWLG_Kampf(int i, gentity_t* e, gentity_t* pl);
++void OWLG_NachKampf(gentity_t* pl);
 +
 +namespace
 +{
 +	constexpr int BG_ILA = OWCR_N, BG_N = OWCR_N + 1;
-+	constexpr int BG_LEHREN = 24, BG_REDEN = 220, BG_LEHRER = 8, BG_URTEILE = 60;
++	constexpr int BG_LEHREN = 48, BG_REDEN = 300, BG_LEHRER = 16, BG_URTEILE = 100;
 +	enum { BGB_SCHADEN, BGB_SCHUSS, BGB_SCHUTZ, BGB_LEBEN = 7, BGB_TEMPO = 8 }; // the numbers of owwb_bonus_t
 +
 +	struct owbg_brief_t
@@ -18537,8 +18643,26 @@ index 0000000..e791c66
 +		return va("crew_%s_l_%s", OWBG_Id(owbg_lehre[k].wer), owbg_lehre[k].wort);
 +	}
 +
++	bool OWBG_IstLegende(const int i)
++	{
++		return i >= OWCR_LEGENDE && i < OWCR_N;
++	}
++
++	int OWBG_TreueVon(int i);
++
 +	bool OWBG_Kann(const int wer, const char* wort)
 +	{
++		if (OWBG_IstLegende(wer)) // a legend needs no teacher: he shows more the more he trusts you
++		{
++			for (int k = 0; k < owbg_nl; k++)
++			{
++				if (owbg_lehre[k].wer == wer && !Q_stricmp(owbg_lehre[k].wort, wort))
++				{
++					return OWBG_TreueVon(wer) >= owbg_lehre[k].treue;
++				}
++			}
++			return false;
++		}
 +		return OWS_GetWert(va("crew_%s_l_%s", OWBG_Id(wer), wort)) > 0;
 +	}
 +
@@ -18636,6 +18760,10 @@ index 0000000..e791c66
 +
 +	const char* OWBG_Rang(const int i)
 +	{
++		if (OWBG_IstLegende(i) && OWS_GetWert(va("mentor_%s", OWBG_Id(i))))
++		{
++			return "Mentor";
++		}
 +		const int t = OWBG_TreueVon(i);
 +		return t <= -5 ? "Will gehen" : t < 0 ? "Misstrauisch" : t < 4 ? "Mitreisend" : t < 7 ? "Freund" : t < 10 ? "Vertraut" : "Familie";
 +	}
@@ -18682,7 +18810,7 @@ index 0000000..e791c66
 +	void OWBG_Benommen(const int n, const int ms)
 +	{
 +		gentity_t* v = &g_entities[n];
-+		if (!OWBG_Feind(v) || n == ow_duell_ent || v->max_health >= 900 || v->svFlags & SVF_ICARUS_FREEZE)
++		if (!OWBG_Feind(v) || n == ow_duell_ent || v->client->NPC_class == CLASS_RANCOR || v->max_health >= 900 || v->svFlags & SVF_ICARUS_FREEZE)
 +		{
 +			return; // not the big ones, and nobody a scene is holding
 +		}
@@ -19017,6 +19145,10 @@ index 0000000..e791c66
 +				}
 +			}
 +		}
++		else if (OWBG_IstLegende(i))
++		{
++			OWLG_Kampf(i, e, pl);
++		}
 +		// he goes for the one you fight
 +		if (owbg_ziel >= MAX_CLIENTS && level.time - owbg_ziel_um < 6000 && OWBG_TreueVon(i) >= 3 && OWBG_Feind(&g_entities[owbg_ziel]) &&
 +			e->enemy != &g_entities[owbg_ziel] && Distance(e->currentOrigin, g_entities[owbg_ziel].currentOrigin) < 900.0f && Q_irand(0, 3) == 0 &&
@@ -19028,6 +19160,7 @@ index 0000000..e791c66
 +
 +	void OWBG_NachKampf(gentity_t* pl)
 +	{
++		OWLG_NachKampf(pl);
 +		for (int i = 0; i < BG_N; i++)
 +		{
 +			const gentity_t* e = OWBG_Ent(i);
@@ -19053,14 +19186,19 @@ index 0000000..e791c66
 +	// ------------------------------------------------------------------ joint attacks
 +	const char* OWBG_GRuf(const int i, const bool griff)
 +	{
-+		switch (i == BG_ILA ? 9 : i == OWCR_MEISTER ? 8 : i == OWCR_NIMA ? 7 : i)
++		switch (i == BG_ILA ? 29 : i == OWCR_MEISTER ? 28 : i == OWCR_NIMA ? 27 : i)
 +		{
 +		case 0: return griff ? "Ziel haelt still. Danke." : "Ziel liegt. Das vereinfacht vieles.";
 +		case 1: return griff ? "Halt ihn! Halt ihn! So ist gut!" : "Bleib liegen, Freund. Ernsthaft.";
 +		case 2: return griff ? "Hab ihn." : "Runter ist runter.";
 +		case 3: return griff ? "Festhalten! Gesicht weg!" : "Fang! Ach, du liegst ja schon!";
-+		case 7: return griff ? "Ich hasse das. Lass los, wenn ich da bin!" : "Tut mir leid. Tut mir wirklich leid!";
-+		case 8: return griff ? "So nicht. Aber wenn schon, dann kurz." : "Jetzt.";
++		case OWCR_LEGENDE: return griff ? "Halt ihn ruhig. Er soll mich sehen." : "Beute liegt. Beute bleibt liegen.";
++		case OWCR_LEGENDE + 1: return griff ? "Nicht wackeln, Partner!" : "Ah, der liegt gut!";
++		case OWCR_LEGENDE + 2: return griff ? "Ziel fixiert. Danke fuer Ihre Mitarbeit." : "Ziel horizontal. Trefferquote hundert.";
++		case OWCR_LEGENDE + 3: return griff ? "Zuckuss hat diesen Augenblick gesehen." : "Er fiel, wie der Nebel es zeigte.";
++		case OWCR_LEGENDE + 4: return griff ? "Halten Sie ihn. Ich brauche seine Schluessel." : "Bitte bleiben Sie liegen. Das war eine Bitte.";
++		case 27: return griff ? "Ich hasse das. Lass los, wenn ich da bin!" : "Tut mir leid. Tut mir wirklich leid!";
++		case 28: return griff ? "So nicht. Aber wenn schon, dann kurz." : "Jetzt.";
 +		default: return griff ? OWSch_Sagt("Gebt ihn mir, Meister.", "Halt ihn. Nur kurz.") : OWSch_Sagt("Er gehoert mir.", "Ich bin schon da.");
 +		}
 +	}
@@ -19578,6 +19716,10 @@ index 0000000..e791c66
 +
 +	bool OWBG_LehreOffen(const int wer)
 +	{
++		if (OWBG_IstLegende(wer))
++		{
++			return false;
++		}
 +		for (int n = 0; n < 3; n++)
 +		{
 +			const int k = OWBG_LehreNr(wer, n);
@@ -19604,7 +19746,7 @@ index 0000000..e791c66
 +
 +	bool OWBG_Verloren(const int wer) // left, and may still be found once
 +	{
-+		return wer < OWCR_MEISTER && OWCR_Wert(wer, "") == 2 && OWCR_Wert(wer, "_fort") > 0;
++		return wer != OWCR_MEISTER && wer < OWCR_N && OWCR_Wert(wer, "") == 2 && OWCR_Wert(wer, "_fort") > 0;
 +	}
 +
 +	void OWBG_PostenFrame(const gentity_t* pl)
@@ -19638,6 +19780,11 @@ index 0000000..e791c66
 +			if (!OWUE_KarteIn(owbg_lehrer[i].karten))
 +			{
 +				continue;
++			}
++			if (OWQ_Check(va("rm_lq%sa", OWBG_Id(owbg_lehrer[i].wer)), "aktiv") || OWQ_Check(va("rm_lq%sb", OWBG_Id(owbg_lehrer[i].wer)), "aktiv"))
++			{
++				k = -1;
++				break; // v2.83: the mission brings the teacher itself, never two of him
 +			}
 +			if (OWBG_Verloren(owbg_lehrer[i].wer))
 +			{
@@ -19719,7 +19866,8 @@ index 0000000..e791c66
 +		const char* b;
 +	};
 +	const owbg_streit_t owbg_streite[] = { { 1, "bx", "jarek" }, { 2, "schuss", "zamba" }, { 3, "ila", "jarek" }, { 4, "bx", "schuss" }, { 5, "zamba", "bx" },
-+		{ 6, "ila", "schuss" }, { 7, "nima", "zamba" }, { 8, "jarek", "schuss" } };
++		{ 6, "ila", "schuss" }, { 7, "nima", "zamba" }, { 8, "jarek", "schuss" },
++		{ 9, "bossk", "zamba" }, { 10, "dengar", "jarek" }, { 11, "ig88", "bx" }, { 12, "lom", "zuckuss" } };
 +
 +	void OWBG_StreitFrame()
 +	{
@@ -19800,9 +19948,9 @@ index 0000000..e791c66
 +
 +	void OWBG_TreueFrame()
 +	{
-+		for (int i = 0; i < OWCR_MEISTER; i++)
++		for (int i = 0; i < OWCR_N; i++)
 +		{
-+			if (!OWCR_Da(i) || owbg[i].gewarnt || !OWCR_Ent(i))
++			if (i == OWCR_MEISTER || !OWCR_Da(i) || owbg[i].gewarnt || !OWCR_Ent(i))
 +			{
 +				continue;
 +			}
@@ -20016,7 +20164,7 @@ index 0000000..e791c66
 +	}
 +	*name = owbg_lehre[k].name;
 +	*text = owbg_lehre[k].text;
-+	*kann = OWS_GetWert(OWBG_LehreWert(k)) > 0;
++	*kann = OWBG_Kann(wer, owbg_lehre[k].wort);
 +	return true;
 +}
 +
@@ -20103,6 +20251,7 @@ index 0000000..e791c66
 +			d = d * 88 / 100;
 +		}
 +	}
++	d = OWLG_Schaden(targ, attacker, d, npc_a ? OWBG_Wer(a) : a == 0 ? -2 : -1, npc_t ? OWBG_Wer(t) : t == 0 ? -2 : -1);
 +	return d < 1 ? 1 : d;
 +}
 +
@@ -20127,7 +20276,7 @@ index 0000000..e791c66
 +	{
 +		return va("streit_%d", owbg_streit);
 +	}
-+	if (i < OWCR_MEISTER)
++	if (i != OWCR_MEISTER && i < OWCR_N)
 +	{
 +		const int t = OWCR_Wert(i, "_treue");
 +		if (t <= -3 && t > -5 && !OWCR_Wert(i, "_aus"))
@@ -20300,9 +20449,9 @@ index 0000000..e791c66
 +int OWBG_Check(const char* w, const int npc)
 +{
 +	OWBG_Lade();
-+	if (!Q_stricmpn(w, "cw", 2) && w[2] >= '1' && w[2] <= '9') // v2.70b
++	if (!Q_stricmpn(w, "cw", 2) && ((w[2] >= '1' && w[2] <= '9') || (w[2] >= 'a' && w[2] <= 'd' && !w[3]))) // v2.70b, v2.83 a..d = 10..13
 +	{
-+		return OWBG_Nter(w[2] - '0') >= 0 ? 1 : 0;
++		return OWBG_Nter(w[2] >= 'a' ? w[2] - 'a' + 10 : w[2] - '0') >= 0 ? 1 : 0;
 +	}
 +	if (!Q_stricmp(w, "cwer"))
 +	{
@@ -20320,7 +20469,7 @@ index 0000000..e791c66
 +	if (!Q_stricmpn(w, "verloren_", 9))
 +	{
 +		const int i = OWBG_Nr(w + 9);
-+		return i >= 0 && i < OWCR_MEISTER && OWBG_Verloren(i) ? 1 : 0;
++		return i >= 0 && i < OWCR_N && OWBG_Verloren(i) ? 1 : 0;
 +	}
 +	if (!Q_stricmpn(w, "lehrer_", 7))
 +	{
@@ -20386,10 +20535,10 @@ index 0000000..e791c66
 +	{
 +		return nullptr;
 +	}
-+	if (!Q_stricmpn(p, "$bg_cw", 6) && p[6] >= '1' && p[6] <= '9') // v2.70b
++	if (!Q_stricmpn(p, "$bg_cw", 6) && ((p[6] >= '1' && p[6] <= '9') || (p[6] >= 'a' && p[6] <= 'd'))) // v2.70b
 +	{
 +		*l = 7;
-+		const int i = OWBG_Nter(p[6] - '0');
++		const int i = OWBG_Nter(p[6] >= 'a' ? p[6] - 'a' + 10 : p[6] - '0');
 +		const char* r;
 +		return i < 0 ? "" : va("%s %s (%s)", owbg_mit[i] ? "[Kommt mit]" : "[An Bord]", OWBG_Name(i), (OWBG_Treue(i, &r), r));
 +	}
@@ -20433,7 +20582,7 @@ index 0000000..e791c66
 +	OWBG_Lade();
 +	if (!Q_stricmp(w, "cw")) // v2.70b who comes along
 +	{
-+		const int i = OWBG_Nter(atoi(a));
++		const int i = OWBG_Nter(a[0] >= 'a' ? a[0] - 'a' + 10 : atoi(a));
 +		if (i >= 0 && !owbg_mit[i] && OWBG_MitZahl() >= BG_MIT)
 +		{
 +			OW_Holonetz(va("^3CREW:^7 Mehr als %d gehen nicht auf einmal. Lass erst jemanden an Bord.", BG_MIT));
@@ -20652,7 +20801,7 @@ index 0000000..e791c66
 +
 +void OWBG_Gegangen(const int k) // "crew geht": he may be found once more
 +{
-+	if (k < OWCR_MEISTER && OWCR_Wert(k, "_fort") == 0)
++	if (k != OWCR_MEISTER && OWCR_Wert(k, "_fort") == 0)
 +	{
 +		OWCR_Setz(k, "_fort", OWLA_Tag() + 1);
 +		OW_Holonetz(va("^3SPUR:^7 Wohin er geht, weisst du: %s. Vielleicht ein letztes Mal.", OWBG_LehrerWo(k)));
@@ -20701,6 +20850,19 @@ index 0000000..e791c66
 +		{
 +			extern void OWWB_IlaKleid(const char* key);
 +			OWWB_IlaKleid("eradicator");
++		}
++	}
++	if (OWS_GetWert("bg_index") < 2) // v2.83: Ila was number 7 when the legends were not there yet
++	{
++		OWS_PutWert("bg_index", 2);
++		const int mit = OWS_GetWert("ns_mit");
++		if (mit & 1 << 6)
++		{
++			OWS_PutWert("ns_mit", (mit & ~(1 << 6)) | 1 << BG_ILA);
++		}
++		if (OWS_GetWert("ns_opfer") == 7)
++		{
++			OWS_PutWert("ns_opfer", BG_ILA + 1);
 +		}
 +	}
 +	owbg_schau_wer = -1;
@@ -21897,10 +22059,10 @@ index 0000000..0545935
 +}
 diff --git a/code/game/g_openworld_crew.inc b/code/game/g_openworld_crew.inc
 new file mode 100644
-index 0000000..48e6d6b
+index 0000000..9173de6
 --- /dev/null
 +++ b/code/game/g_openworld_crew.inc
-@@ -0,0 +1,968 @@
+@@ -0,0 +1,1013 @@
 +// ======================================================================
 +// v2.61 (Joel 22.12.2026): DIE CREW. Included at the end of g_openworld.cpp.
 +//
@@ -21926,6 +22088,11 @@ index 0000000..48e6d6b
 +void OWCR_Befehl(const char* w2, const char* w3, const char* w4, int npc);
 +int OWCR_Check(const char* w, int npc);
 +const char* OWCR_DialogName(int ent);
++bool OWLG_HeuteAnBord(int k); // v2.83 g_openworld_legenden.inc
++void OWLG_Verwundet(int k);
++int OWLG_Check(const char* w, int k);
++void OWLG_Eigen(const char* w, int k, int npc);
++const char* OWLG_DialogName(int k, int ent);
 +int OWST_Sprich(int n, const char* text); // v2.72s voices, g_openworld_holo.inc
 +
 +namespace
@@ -21949,10 +22116,18 @@ index 0000000..48e6d6b
 +		{ "nima", "Nima Sool", "Nima", "md_jed5|~jedi+kotor|~kotor+jedi|JediF|Jedi", "c6", 1, "NIMA: Ich habe Brot. Es ist von gestern. Also, von gestern GESTERN. Iss." },
 +		// v2.63: the Jedi master, a friend beside you. Only for Jedi in the Clone Wars (g_openworld_meister.inc)
 +		{ "meister", "Ordan Veyl", "Ordan", "ow_ordan|md_jedimaster3_jt|md_jedimaster5_jt|md_jediveteran3_jt|md_jed15|md_jed3", "c5", 1, "ORDAN: Atme. Langsamer. Siehst du, das meiste davon war gar nicht deins." },
++		// v2.83 the legends of the bounty hunters: won in a mission, a mentor after the second one (g_openworld_legenden.inc).
++		// Behind the master on purpose: saved numbers (ns_mit, ns_opfer) count from the front
++		{ "bossk", "Bossk", "Bossk", "md_bossk|~bossk|Trandoshan", "c7", -1, "BOSSK: Trink. Frag nicht, was es war. Es war schnell." },
++		{ "dengar", "Dengar", "Dengar", "ow_dengar|human_merc_key", "c8", 0, "DENGAR: Hier, saubere Binde. Na ja. Eine Binde." },
++		{ "ig88", "IG-88", "IG-88", "ow_ig88|bxdroid", "c9", 0, "IG-88: Ihre Ueberlebenschance betrug 61 Prozent. Jetzt 64. Gern geschehen." },
++		{ "zuckuss", "Zuckuss", "Zuckuss", "ow_zuckuss|Rodian", "c10", 1, "ZUCKUSS: Zuckuss hat eine Binde uebrig. Der Nebel sagte, dass du sie brauchst." },
++		{ "lom", "4-LOM", "4-LOM", "ow_4lom|bxdroid", "c11", 0, "4-LOM: Ein Fund. Der Vorbesitzer war unaufmerksam. Das ist kein Diebstahl, das ist Statistik." },
 +	};
 +	constexpr int OWCR_N = sizeof owcr_liste / sizeof owcr_liste[0];
-+	constexpr int OWCR_MEISTER = OWCR_N - 1;
-+	constexpr int OWCR_NIMA = OWCR_N - 2;
++	constexpr int OWCR_NIMA = 4, OWCR_MEISTER = 5, OWCR_LEGENDE = 6; // the first of the legends
++	static_assert(OWCR_N == 11, "crew list");
++	bool owcr_spawnt = false; // our own spawn: only then a legend of the crew may appear
 +
 +	struct owcr_stand_t
 +	{
@@ -22011,6 +22186,10 @@ index 0000000..48e6d6b
 +		{
 +			// while he plays how they met she is only the voice in the dark, never there twice
 +			return OWCR_Wert(k, "") == 1 && !OWQ_Check("rm_lebexil1", "aktiv") && (OW_Fraktion() == 3 || OW_Fraktion() == 4) && ow_aera && ow_aera->integer != 1;
++		}
++		if (k >= OWCR_LEGENDE + 2) // IG-88, Zuckuss and 4-LOM hunt after the Clone Wars: hidden in that time, never lost
++		{
++			return OWCR_Wert(k, "") == 1 && ow_aera && ow_aera->integer != 1;
 +		}
 +		return k == OWCR_MEISTER ? OWMS_Da(OWCR_Wert(k, "")) : OWCR_Wert(k, "") == 1;
 +	}
@@ -22116,9 +22295,9 @@ index 0000000..48e6d6b
 +			gi.Printf(S_COLOR_YELLOW "[OpenWorld] Crew %s: keine Figur (%s)\n", owcr_liste[k].name, owcr_liste[k].typen);
 +			return nullptr;
 +		}
-+		ow_spawn_vorrang = true;
++		ow_spawn_vorrang = owcr_spawnt = true;
 +		gentity_t* e = OW_SpawnAt(&ow_types[ti], pos, yaw);
-+		ow_spawn_vorrang = false;
++		ow_spawn_vorrang = owcr_spawnt = false;
 +		if (!e)
 +		{
 +			return nullptr;
@@ -22370,6 +22549,20 @@ index 0000000..48e6d6b
 +			}
 +			ps.stats[STAT_ARMOR] = ps.stats[STAT_ARMOR] + 50 > 100 ? 100 : ps.stats[STAT_ARMOR] + 50;
 +			break;
++		case OWCR_LEGENDE:
++		case OWCR_LEGENDE + 1:
++		case OWCR_LEGENDE + 2:
++		case OWCR_LEGENDE + 3:
++			if (pl->health >= ps.stats[STAT_MAX_HEALTH] * 3 / 4)
++			{
++				owcr[k].perk = false; // later, when you need it
++				return;
++			}
++			pl->health = ps.stats[STAT_HEALTH] = Q_min(ps.stats[STAT_MAX_HEALTH], pl->health + 40);
++			break;
++		case OWCR_LEGENDE + 4:
++			gi.cvar_set("ow_credits", va("%d", gi.cvar("ow_credits", "0", CVAR_ARCHIVE)->integer + 120));
++			break;
 +		case OWCR_NIMA:
 +			if (pl->health >= ps.stats[STAT_MAX_HEALTH])
 +			{
@@ -22404,7 +22597,7 @@ index 0000000..48e6d6b
 +bool OWCR_SchiffPlatz(const int wer, vec3_t out)
 +{
 +	static const float v[7][2] = { { -330, -540 }, { -330, -820 }, { 0, -900 }, { -60, -760 }, { -150, -680 }, { -60, -620 }, { -230, -600 } };
-+	if (wer < 0 || wer > 6)
++	if (wer < 0 || wer > OWCR_N)
 +	{
 +		return false;
 +	}
@@ -22412,7 +22605,7 @@ index 0000000..48e6d6b
 +	{
 +		return true; // v2.63: what he does today needs another place
 +	}
-+	const vec3_t p = { v[wer][0], v[wer][1], 26.0f };
++	const vec3_t p = { v[wer % 7][0], v[wer % 7][1], 26.0f };
 +	return (OW_SpotFits(p) && OW_DropToFloor(p, out)) || OWSch_SchiffPlatz(out);
 +}
 +
@@ -22485,6 +22678,7 @@ index 0000000..48e6d6b
 +				c.ruhe_bis = level.time + 180000;
 +				c.next = c.ruhe_bis;
 +				OWCR_Gehen(k);
++				OWLG_Verwundet(k); // v2.83: he lies in the sick bay on the next visit
 +				OW_Holonetz(va("BEGLEITER: %s ist schwer verwundet und zieht sich zurueck. In drei Minuten seid ihr wieder zusammen.",
 +					owcr_liste[k].name));
 +			}
@@ -22504,7 +22698,7 @@ index 0000000..48e6d6b
 +		{
 +			continue;
 +		}
-+		if (!schiff && !dabei && !tempel)
++		if ((!schiff && !dabei && !tempel) || (schiff && !dabei && !OWLG_HeuteAnBord(k)))
 +		{
 +			continue;
 +		}
@@ -22633,6 +22827,10 @@ index 0000000..48e6d6b
 +		return nullptr;
 +	}
 +	static char out[32];
++	if (const char* lg = OWLG_DialogName(k, ent))
++	{
++		return lg; // v2.83: he fetches you, or he lies in the sick bay
++	}
 +	if (k == OWCR_MEISTER && OWCR_Wert(k, "") == 0)
 +	{
 +		return "meister_erst"; // v2.63: the first meeting
@@ -22677,6 +22875,10 @@ index 0000000..48e6d6b
 +	{
 +		return OWS_GetWert("schueler") < 1 && !OWSch_Fremd() && !OWS_GetWert("schueler_tot") && !OWS_GetWert("schueler_verbannt") && !OWS_GetWert("schueler_jedi") &&
 +			OWS_GetWert("sith3_wahl") != 5 ? 1 : 0;
++	}
++	if (const int lg = OWLG_Check(w, k); lg >= 0)
++	{
++		return lg;
 +	}
 +	if (k < 0)
 +	{
@@ -22764,6 +22966,11 @@ index 0000000..48e6d6b
 +		return;
 +	}
 +	const int k = OWCR_Wer(npc);
++	if (!Q_stricmp(w2, "eigen"))
++	{
++		OWLG_Eigen(w3, k, npc);
++		return;
++	}
 +	if (k < 0)
 +	{
 +		return;
@@ -23998,10 +24205,10 @@ index 0000000..e0d9d5e
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..f264a44
+index 0000000..af5ec37
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,5218 @@
+@@ -0,0 +1,5225 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -24128,6 +24335,7 @@ index 0000000..f264a44
 +void OWBG_Antwort(int npc, const char* text, const char* cmds, bool offen);
 +void OWBG_AntwortWeg();
 +bool OWBG_Marker(vec3_t pos, bool& here, const char*& text);
++bool OWLG_Marker(vec3_t pos, bool& here, const char*& text); // v2.83
 +extern const char* OWRL_DialogName(int ent);
 +extern void OWM_Start(const char* wort);
 +bool OWM_AndereZeit(const char* wort); // v2.70: does it play in another time?
@@ -24231,6 +24439,7 @@ index 0000000..f264a44
 +bool OWST_Mann(int n);
 +void OWST_Still(int n);
 +bool OWST_Gruss(int n, char* out, int size);
++const char* OWLG_IdVonName(const char* name); // v2.83 g_openworld_legenden.inc
 +bool OWST_Ware(int n, char* out, int size);
 +void OWST_Abschied(int n);
 +void OWST_Geraet(const char* anlass, int ent);
@@ -28377,6 +28586,11 @@ index 0000000..f264a44
 +		out[0] = 0;
 +		const char* r = OW_NpcRoleName(n);
 +		const char* s = OW_NpcSeiteName(n);
++		if (OWLG_IdVonName(g_entities[n].fullName)[0] && r && Q_stricmp(r, "begleiter") && Q_stricmp(r, "crew"))
++		{
++			Q_strncpyz(out, "Kopfgeldjaeger", groesse);
++			return;
++		}
 +		for (const auto& e : rollen)
 +		{
 +			if (r && !Q_stricmp(r, e.wort) && !(Q_stricmp(r, "begleiter") && OW_FixName(n) && OW_FixName(n)[0])) // v2.69: a secretary with a name is no "Wache"
@@ -28497,7 +28711,7 @@ index 0000000..f264a44
 +			OWHUD_Echo(mp, echo); // v2.62b: in a tomb the Force leads you, not the quest marker
 +		}
 +		else if (!OWMP_Aktiv() && !(owd_active && owd_journal) && !OWTR_Laeuft() && pl->client &&
-+			(OWX_Marker(mp, here, mt) || OWRB_Marker(mp, here, mt) || OWBE_Marker(mp, here, mt) || (!OWX_Hier() && OWQ_Marker(mp, here, mt, kopf)) || OWBG_Marker(mp, here, mt) ||
++			(OWX_Marker(mp, here, mt) || OWRB_Marker(mp, here, mt) || OWBE_Marker(mp, here, mt) || (!OWX_Hier() && OWQ_Marker(mp, here, mt, kopf)) || OWBG_Marker(mp, here, mt) || OWLG_Marker(mp, here, mt) ||
 +				(!OWX_Hier() && OWNK_Marker(here, mt))))
 +		{
 +			// bounty tracker: beeps faster the closer the target is
@@ -31092,7 +31306,7 @@ index 0000000..9a1dfeb
 +}
 diff --git a/code/game/g_openworld_dlgtext.inc b/code/game/g_openworld_dlgtext.inc
 new file mode 100644
-index 0000000..b22ca39
+index 0000000..a45a360
 --- /dev/null
 +++ b/code/game/g_openworld_dlgtext.inc
 @@ -0,0 +1,360 @@
@@ -31202,7 +31416,7 @@ index 0000000..b22ca39
 +	// "Name: ..." without brackets: only for people we know, else "Regel eins: ..." would become somebody
 +	bool OWDS_Bekannt(const std::string& s, const char* kopf, const bool zeilenanfang)
 +	{
-+		static const char* const crew[] = { "Ila", "Jarek", "Schuss", "Zamba", "BX-41", "Nima", "Ordan", "Meister Ordan" };
++		static const char* const crew[] = { "Ila", "Jarek", "Schuss", "Zamba", "BX-41", "Nima", "Ordan", "Meister Ordan", "Bossk", "Dengar", "IG-88", "Zuckuss", "4-LOM" };
 +		for (const char* c : crew)
 +		{
 +			if (!Q_stricmp(c, s.c_str()))
@@ -31458,10 +31672,10 @@ index 0000000..b22ca39
 +}
 diff --git a/code/game/g_openworld_druck.inc b/code/game/g_openworld_druck.inc
 new file mode 100644
-index 0000000..dd918da
+index 0000000..dff72e4
 --- /dev/null
 +++ b/code/game/g_openworld_druck.inc
-@@ -0,0 +1,2102 @@
+@@ -0,0 +1,2143 @@
 +// ======================================================================
 +// v2.80 DRUCK: missions that start in the middle of it. Included at the end of g_openworld.cpp. Data: openworld/druck.txt
 +//
@@ -31480,6 +31694,8 @@ index 0000000..dd918da
 +// ======================================================================
 +
 +int OWQ_WertVon(const char* quest);
++void OWLG_EinsatzEnde(); // v2.83 g_openworld_legenden.inc
++void OWLG_Gefallen();
 +
 +namespace
 +{
@@ -32290,11 +32506,48 @@ index 0000000..dd918da
 +		}
 +	}
 +
++	// v2.83 a beast needs room: a spot where its body fits, far from the player
++	bool OWDR_Bestienplatz(const gentity_t* pl, vec3_t ort)
++	{
++		static const vec3_t mi = { -62, -62, 0 }, ma = { 62, 62, 128 };
++		float best = -1.0f;
++		for (int i = 0; i < ow_num_spots; i++)
++		{
++			const float d = Distance(ow_spots[i], pl->currentOrigin);
++			if (d < 420.0f || d > 1900.0f || owl_adist[i] < 0 || fabs(ow_spots[i][2] - pl->currentOrigin[2]) > 260.0f)
++			{
++				continue;
++			}
++			const vec3_t p = { ow_spots[i][0], ow_spots[i][1], ow_spots[i][2] + 6.0f };
++			trace_t tr;
++			gi.trace(&tr, p, mi, ma, p, ENTITYNUM_NONE, MASK_NPCSOLID, static_cast<EG2_Collision>(0), 0);
++			const float w = 1000.0f - fabs(d - 900.0f) + Q_irand(0, 200);
++			if (!tr.startsolid && !tr.allsolid && w > best)
++			{
++				best = w;
++				VectorCopy(p, ort);
++			}
++		}
++		return best >= 0.0f;
++	}
++
 +	bool OWDR_BossKommt(gentity_t* pl)
 +	{
 +		const owdr_takt_t& t = OWDR_T();
 +		vec3_t ort;
-+		if (t.fest)
++		std::string boss = OWDR_Liste(t.feld[0]);
++		const bool bestie = boss.compare(0, 6, "rancor") == 0;
++		if (bestie && !OWDR_Bestienplatz(pl, ort))
++		{
++			gi.Printf("[Druck] kein Platz fuer die Bestie\n");
++			const size_t p = boss.find('|');
++			boss = p == std::string::npos ? OWDR_D().feinde : boss.substr(p + 1);
++			OWDR_Herkunft(pl, false, ort);
++		}
++		else if (bestie)
++		{
++		}
++		else if (t.fest)
 +		{
 +			VectorCopy(t.ort, ort);
 +		}
@@ -32312,7 +32565,7 @@ index 0000000..dd918da
 +		}
 +		vec3_t dir;
 +		VectorSubtract(pl->currentOrigin, ort, dir);
-+		gentity_t* e = OWL_SpawnOne(OWDR_Liste(t.feld[0]).c_str(), 0, OW_GEGNER, OWDR_D().seite.c_str(), ort, vectoyaw(dir), true);
++		gentity_t* e = OWL_SpawnOne(boss.c_str(), 0, OW_GEGNER, OWDR_D().seite.c_str(), ort, vectoyaw(dir), true);
 +		e = e ? e : OWL_SpawnOne(OWDR_D().feinde.c_str(), 0, OW_GEGNER, OWDR_D().seite.c_str(), ort, vectoyaw(dir), true);
 +		if (!e)
 +		{
@@ -32679,6 +32932,7 @@ index 0000000..dd918da
 +		}
 +		dr.phase = DP_ENDE;
 +		dr.um = level.time + 2500;
++		OWLG_EinsatzEnde(); // v2.83 bets and finds
 +	}
 +
 +	void OWDR_TaktFertig()
@@ -33191,6 +33445,7 @@ index 0000000..dd918da
 +	{
 +		return;
 +	}
++	OWLG_Gefallen(); // v2.83
 +	for (int& n : dr.feind)
 +	{
 +		if (OWFR_Lebt(n))
@@ -40533,7 +40788,7 @@ index 0000000..4f15329
 +}
 diff --git a/code/game/g_openworld_funk.inc b/code/game/g_openworld_funk.inc
 new file mode 100644
-index 0000000..42a2720
+index 0000000..034c465
 --- /dev/null
 +++ b/code/game/g_openworld_funk.inc
 @@ -0,0 +1,812 @@
@@ -40917,7 +41172,7 @@ index 0000000..42a2720
 +		const int h = OWS_GetWert("leg_h");
 +		for (const owfu_legende_t& l : owfu_legenden)
 +		{
-+			if (h && OWFU_Hash(l.key) == h && (l.wenn.empty() || OWD_Bedingung(l.wenn.c_str())))
++			if (h && OWFU_Hash(l.key) == h && !(l.key == "bossk" && OWS_GetWert("crew_bossk") == 1) && (l.wenn.empty() || OWD_Bedingung(l.wenn.c_str())))
 +			{
 +				return &l;
 +			}
@@ -43348,10 +43603,10 @@ index 0000000..9595a05
 +}
 diff --git a/code/game/g_openworld_galaxisleben.inc b/code/game/g_openworld_galaxisleben.inc
 new file mode 100644
-index 0000000..3ea2eed
+index 0000000..1033ed4
 --- /dev/null
 +++ b/code/game/g_openworld_galaxisleben.inc
-@@ -0,0 +1,823 @@
+@@ -0,0 +1,853 @@
 +// ======================================================================
 +// v2.82 LEBENDIGE GALAXIS, part 2 (part 1: g_openworld_galaxisleben_szene.inc)
 +//
@@ -43375,7 +43630,7 @@ index 0000000..3ea2eed
 +	std::vector<owgx_netz_t> owgx_netz;
 +	std::string owgx_neu_v, owgx_neu;
 +
-+	enum { OWGX_BRETT, OWGX_GITTER, OWGX_ZELLE };
++	enum { OWGX_BRETT, OWGX_GITTER, OWGX_ZELLE, OWGX_CHRONIK, OWGX_BUCHT };
 +	struct owgx_ding_t
 +	{
 +		int art, ent, paar;  // paar: the other end, or the number of the cell
@@ -43642,6 +43897,31 @@ index 0000000..3ea2eed
 +				G_FreeEntity(&g_entities[i]);
 +			}
 +		}
++		if (!Q_stricmp(level.mapname, "yt2000e")) // v2.83: the chronicle on the wall of the lounge, the kit of the sick bay
++		{
++			static const float an[][2] = { { -330, -540 }, { -330, -820 }, { -230, -600 }, { -60, -620 }, { 0, -900 }, { -60, -760 }, { 170, -640 }, { 340, -900 }, { -560, -420 }, { 540, -260 } };
++			vec3_t da;
++			float blick;
++			for (const auto& a : an)
++			{
++				const vec3_t p = { a[0], a[1], 26.0f };
++				vec3_t boden;
++				if (OW_SpotFits(p) && OW_DropToFloor(p, boden) && OWGX_Wand(boden, 62.0f, 74.0f, da, blick))
++				{
++					OWGX_Neu(OWGX_CHRONIK, "ow/brett", da, blick);
++					break;
++				}
++			}
++			const vec3_t p = { -88.0f, -155.0f, 26.0f };
++			vec3_t boden;
++			if (OW_DropToFloor(p, boden))
++			{
++				boden[2] += ow_mins[2];
++				OWGX_Neu(OWGX_BUCHT, "ow/buendel", boden, 0.0f);
++			}
++			OW_Debug("[Galaxis] an Bord %d Dinge", owgx_nd);
++			return;
++		}
 +		if (!OWGX_KarteTaugt())
 +		{
 +			return;
@@ -43777,7 +44057,7 @@ index 0000000..3ea2eed
 +			Com_sprintf(t, sizeof t, "%s", OWGX_StTeil(o.paar, 1).c_str());
 +			return t;
 +		}
-+		return o.art == OWGX_BRETT ? "Auftragsbrett" : "Lockeres Gitter";
++		return o.art == OWGX_CHRONIK ? "Chronik" : o.art == OWGX_BUCHT ? "Krankenbucht" : o.art == OWGX_BRETT ? "Auftragsbrett" : "Lockeres Gitter";
 +	}
 +
 +	void OWGX_Benutzen(gentity_t* pl)
@@ -43787,6 +44067,11 @@ index 0000000..3ea2eed
 +		{
 +			owgx_zelle_jetzt = o.paar;
 +			OW_DialogStartMit(o.ent, "gx_insasse");
++			return;
++		}
++		if (o.art == OWGX_CHRONIK || o.art == OWGX_BUCHT)
++		{
++			OW_HoloObjekt(o.art == OWGX_CHRONIK ? "crew_chronik" : "crew_bucht", OWGX_Name(o));
 +			return;
 +		}
 +		if (o.art == OWGX_BRETT)
@@ -43941,8 +44226,8 @@ index 0000000..3ea2eed
 +		{
 +			const float d = Distance(o.ort, pl->currentOrigin);
 +			const float weit = o.art == OWGX_BRETT ? 900.0f : 300.0f;
-+			const int hell = d < weit ? o.art == OWGX_BRETT ? 26 : 9 + static_cast<int>(3.0f * sin(level.time * 0.004f)) : 0;
-+			e->s.constantLight = !hell ? 0 : o.art == OWGX_BRETT ? 80 | 170 << 8 | 230 << 16 | hell << 24 : 210 | 170 << 8 | 110 << 16 | hell << 24;
++			const int hell = d < weit ? o.art == OWGX_BRETT || o.art == OWGX_CHRONIK ? 26 : 9 + static_cast<int>(3.0f * sin(level.time * 0.004f)) : 0;
++			e->s.constantLight = !hell ? 0 : o.art == OWGX_BRETT || o.art == OWGX_BUCHT ? 80 | 170 << 8 | 230 << 16 | hell << 24 : 210 | 170 << 8 | 110 << 16 | hell << 24;
 +		}
 +		if (owgx_vorn < 0 && OWGX_Nah(pl, o) && (o.art != OWGX_ZELLE || !OWCR_Kampf(pl)))
 +		{
@@ -43956,7 +44241,7 @@ index 0000000..3ea2eed
 +		if (owgx_vorn >= 0 && !OW_DialogOffen())
 +		{
 +			const owgx_ding_t& o = owgx_d[owgx_vorn];
-+			gi.SendServerCommand(0, va("cp \"%s\n^3BENUTZEN:^7 %s\"", OWGX_Name(o), o.art == OWGX_BRETT ? "Auftraege ansehen"
++			gi.SendServerCommand(0, va("cp \"%s\n^3BENUTZEN:^7 %s\"", OWGX_Name(o), o.art == OWGX_CHRONIK ? "lesen, was ihr erlebt habt" : o.art == OWGX_BUCHT ? "wer hier liegt, und Hilfe fuer dich" : o.art == OWGX_BRETT ? "Auftraege ansehen"
 +				: o.art == OWGX_ZELLE ? "durch das Feld sprechen" : "hindurchkriechen"));
 +		}
 +	}
@@ -51162,7 +51447,7 @@ index 0000000..90f4501
 +}
 diff --git a/code/game/g_openworld_hud.inc b/code/game/g_openworld_hud.inc
 new file mode 100644
-index 0000000..3e655d1
+index 0000000..e98f174
 --- /dev/null
 +++ b/code/game/g_openworld_hud.inc
 @@ -0,0 +1,861 @@
@@ -51921,7 +52206,7 @@ index 0000000..3e655d1
 +		was = p + 2;
 +		if (klein && !macht)
 +		{
-+			static const char* const crew[] = { "Ila", "Jarek", "BX", "CT-1180", "Schuss", "Zamba" };
++			static const char* const crew[] = { "Ila", "Jarek", "BX", "CT-1180", "Schuss", "Zamba", "Nima", "Ordan", "Bossk", "Dengar", "IG-88", "Zuckuss", "4-LOM" };
 +			art = farbe == '1' ? OWZ_GEFAHR : OWZ_LEUTE; // a name: somebody speaks
 +			for (const char* c : crew)
 +			{
@@ -53904,10 +54189,10 @@ index 0000000..6c1e4a7
 +}
 diff --git a/code/game/g_openworld_kontrollpunkt.inc b/code/game/g_openworld_kontrollpunkt.inc
 new file mode 100644
-index 0000000..cd91f84
+index 0000000..87eed8d
 --- /dev/null
 +++ b/code/game/g_openworld_kontrollpunkt.inc
-@@ -0,0 +1,858 @@
+@@ -0,0 +1,859 @@
 +// ======================================================================
 +// v2.59 (Joel 22.12.2026): KONTROLLPUNKTE + KRANKENSTATION + EINMAL-REGEL.
 +// Included at the end of g_openworld.cpp (same unit: level, fixed figures, scenes, prison).
@@ -54308,6 +54593,7 @@ index 0000000..cd91f84
 +		{ "Aayla", "md_aayla", 1 }, { "Depa", "md_depa", 1 }, { "Drallig", "md_drallig", 1 }, { "Vos", "md_vos|md_quinlan", 7 },
 +		{ "Stass Allie", "md_stass", 1 }, { "Ahsoka", "md_ahsoka", 7 }, { "Rex", "md_clo_rex", 7 }, { "Cody", "md_clo_cody", 3 },
 +		{ "Fox", "md_clo_fox", 3 }, { "Fives", "md_clo_fives", 1 }, { "Cad Bane", "md_cadbane", 7 }, { "Bossk", "md_bossk", 7 },
++		{ "Dengar", "ow_dengar", 7 }, { "IG-88", "ow_ig88", 6 }, { "Zuckuss", "ow_zuckuss", 6 }, { "4-LOM", "ow_4lom", 6 },
 +		{ "Embo", "md_embo", 7 }, { "Durge", "md_durge", 1 }, { "Greedo", "md_greedo", 7 }, { "Fennec", "md_fennec", 6 },
 +		{ "Krrsantan", "md_krrsantan", 7 }, { "Boba Fett", "boba_fett", 6 }, { "Hondo", "md_hondo", 7 }, { "Jabba", "jabba", 7 },
 +		{ "Bo-Katan", "bokatan", 7 }, { "Vizsla", "md_mando_vizsla", 1 }, { "Padme", "md_padme|padme", 1 }, { "Bail Organa", "md_bail_organa", 7 },
@@ -55278,7 +55564,7 @@ index 0000000..cbba794
 +}
 diff --git a/code/game/g_openworld_laden.inc b/code/game/g_openworld_laden.inc
 new file mode 100644
-index 0000000..49e7d59
+index 0000000..ba2d162
 --- /dev/null
 +++ b/code/game/g_openworld_laden.inc
 @@ -0,0 +1,1293 @@
@@ -55332,7 +55618,7 @@ index 0000000..49e7d59
 +	{
 +		char wort[24], text[260];
 +	};
-+	constexpr int OWLA_LAEDEN = 24, OWLA_ZEILEN = 128, OWLA_LEHREN = 8, OWLA_KAEMPFER = 8, OWLA_SAETZE = 160, OWLA_WAREN = 24;
++	constexpr int OWLA_LAEDEN = 24, OWLA_ZEILEN = 128, OWLA_LEHREN = 8, OWLA_KAEMPFER = 8, OWLA_SAETZE = 320, OWLA_WAREN = 24;
 +	constexpr int OWLA_DUELL_LEHRE = 16; // owe_duell_art
 +	constexpr int OWLA_DUELL_ARENA = 17;
 +	owla_laden_t owla_laden[OWLA_LAEDEN];
@@ -58291,10 +58577,10 @@ index 0000000..916c996
 +}
 diff --git a/code/game/g_openworld_leben.inc b/code/game/g_openworld_leben.inc
 new file mode 100644
-index 0000000..1b6d270
+index 0000000..66bb6b6
 --- /dev/null
 +++ b/code/game/g_openworld_leben.inc
-@@ -0,0 +1,1118 @@
+@@ -0,0 +1,1141 @@
 +// ======================================================================
 +// v2.63 LEBEN AN ORTEN (Joel 23.12.2026, note on v2.62). Included at the end of g_openworld.cpp.
 +//
@@ -58666,6 +58952,11 @@ index 0000000..1b6d270
 +			{ TAT_TISCH, TAT_SCHLAF, TAT_STERNE, TAT_WAFFE, TAT_PLATZ, TAT_R5 },
 +			{ TAT_STERNE, TAT_UEBUNG, TAT_SCHLAF, TAT_PLATZ, TAT_STERNE, TAT_UEBUNG }, // v2.64 Nima
 +			{ TAT_MEDITATION, TAT_STERNE, TAT_TISCH, TAT_UEBUNG, TAT_PLATZ, TAT_R5 },
++			{ TAT_WAFFE, TAT_SCHLAF, TAT_PLATZ, TAT_STERNE, TAT_PLATZ, TAT_WAFFE }, // v2.83 Bossk, Dengar, IG-88, Zuckuss, 4-LOM
++			{ TAT_TISCH, TAT_SCHLAF, TAT_WAFFE, TAT_STERNE, TAT_PLATZ, TAT_R5 },
++			{ TAT_WAFFE, TAT_PLATZ, TAT_STERNE, TAT_TISCH, TAT_PLATZ, TAT_R5 },
++			{ TAT_MEDITATION, TAT_STERNE, TAT_PLATZ, TAT_MEDITATION, TAT_WAFFE, TAT_PLATZ },
++			{ TAT_TISCH, TAT_R5, TAT_PLATZ, TAT_STERNE, TAT_PLATZ, TAT_TISCH },
 +		};
 +		bool belegt[TAT_N] = {};
 +		int folge[OWLE_LEUTE];
@@ -58821,7 +59112,7 @@ index 0000000..1b6d270
 +			owle_geste_um[wer] = owle_geste_bis[wer] + Q_irand(2500, 7000);
 +			return;
 +		}
-+		if (t == TAT_SCHLAF && !Q_stricmp(OWLE_Id(wer), "schuss"))
++		if (t == TAT_SCHLAF && !owle_liegt[wer] && !Q_stricmp(OWLE_Id(wer), "schuss"))
 +		{
 +			OWLE_AnimEins(e, basis[TAT_PLATZ], 1); // he sleeps on his feet, his back to the wall
 +			return;
@@ -59033,6 +59324,20 @@ index 0000000..1b6d270
 +		return false;
 +	}
 +	owle_yaw[wer] = 270.0f;
++	if (wer > 0 && OWCR_Wert(wer - 1, "_wund")) // v2.83: the last bunk is the sick bay
++	{
++		owle_tat[wer] = TAT_SCHLAF;
++		bool frei = true;
++		for (int k = 0; k < OWLE_LEUTE; k++)
++		{
++			frei &= k == wer || owle_liegt[k] != OWLE_BETTEN;
++		}
++		const int b = frei ? OWLE_BETTEN - 1 : OWLE_BETTEN - 2;
++		owle_liegt[wer] = b + 1;
++		owle_yaw[wer] = 90.0f;
++		VectorSet(out, owle_bett[b][0], owle_bett[b][1], owle_bett[b][2] + 24.0f);
++		return true;
++	}
 +	auto passt = [&out](const float x, const float y, const float z)
 +	{
 +		const vec3_t p = { x, y, z };
@@ -59074,6 +59379,10 @@ index 0000000..1b6d270
 +		for (int i = 0; i < OWLE_BETTEN; i++)
 +		{
 +			const int b = (ab + i) % OWLE_BETTEN;
++			if (b == OWLE_BETTEN - 1)
++			{
++				continue; // v2.83: kept free for the wounded
++			}
 +			bool belegt = false;
 +			for (int k = 0; k < OWLE_LEUTE; k++)
 +			{
@@ -59411,6 +59720,847 @@ index 0000000..1b6d270
 +	{
 +		gi.Printf("[Leben] %s: %s\n", OWLE_Id(i), owle_tat_wort[owle_tat[i]][0] ? owle_tat_wort[owle_tat[i]] : "eigener Platz");
 +	}
++	return true;
++}
+diff --git a/code/game/g_openworld_legenden.inc b/code/game/g_openworld_legenden.inc
+new file mode 100644
+index 0000000..0a9d281
+--- /dev/null
++++ b/code/game/g_openworld_legenden.inc
+@@ -0,0 +1,835 @@
++// ======================================================================
++// v2.83 (Joel, Mega-Notiz M37, M38, M65, M84, Nr. 12): LEGENDEN AN BORD. Included after g_openworld_begleiter.inc.
++//
++//   holen      somebody of the crew who has something on his mind comes to YOU, on foot, on a quiet map, and asks you aboard.
++//              Nobody writes a letter, nobody talks to an empty room. He waits a minute and a half, then he goes home
++//   bucht      who was badly hurt lies in the last bunk (value crew_ID_wund = day + 1): bacta, sit with him, or let him sleep
++//   chronik    a board in the lounge: what you did together (dialogue crew_chronik)
++//   an Bord    every second day one thing happens on the parked ship: a stowaway, a fire, a practice fight of two of them
++//   Eigenes    Bossk's pot, Dengar's bet, IG-88's exercise, the mist of Zuckuss, the finds of 4-LOM ("crew eigen WORT")
++//   Mentoren   after the second mission a legend is a mentor (value mentor_ID): one thing you can do from then on, for good
++//
++// Dialogue: "crew eigen WORT", "braucht crew heute_WORT", "braucht crew mentor", $lg_... Console: ow_legende
++// ======================================================================
++
++const char* OWFU_LegendeKarte();
++bool OWDR_ImKampf(); // g_openworld_druck.inc
++
++namespace
++{
++	enum { LG_BOSSK = 0, LG_DENGAR, LG_IG, LG_ZUCKUSS, LG_LOM, LG_N };
++
++	struct owlg_t
++	{
++		int bord = -1;        // who is on board on this visit (bits), -1 = not decided yet
++		int holt = -1;        // crew number of the one who came for you
++		int holt_seit = 0;
++		bool holt_nah = false, holt_ruf = false;
++		int next = 0, seit = 0;
++		int ereignis = 0;     // 0 not yet, 1 done
++		bool geheilt = false, zaeh = false, topf = false;
++		int regen = 0;
++		int bereit[LG_N][3] = {};
++		bool mentor[LG_N] = {};
++		int mentor_um = 0;
++	};
++	owlg_t owlg;
++
++	bool OWLG_Heute(const char* wort) // not used yet today
++	{
++		return OWS_GetWert(va("lg_t_%s", wort)) != OWLA_Tag() + 1;
++	}
++
++	void OWLG_HeuteWeg(const char* wort)
++	{
++		OWS_PutWert(va("lg_t_%s", wort), OWLA_Tag() + 1);
++	}
++
++	bool OWLG_Still(const gentity_t* pl) // nothing else wants the player now
++	{
++		return pl->health > 0 && !OWCR_Kampf(pl) && !OW_DialogOffen() && !OWZ_Laeuft() && !OWZ_Kino() && !OWL_Laeuft() && !OWL_AutorHier() && !OWMP_Aktiv() &&
++			!OWX_Hier() && !OWG_Haft() && !OW_DuellLaeuft() && !OWZK_Laeuft() && !OWDR_ImKampf();
++	}
++
++	// why he wants to talk: 3 his story, 2 his mission, 1 an evening he has not told yet, 0 nothing
++	int OWLG_Grund(const int k)
++	{
++		if (OWCR_Wert(k, "_treue") >= 4 && !OWCR_Wert(k, "_story"))
++		{
++			return 3;
++		}
++		if (OWS_GetWert(va("lq_%s_a", owcr_liste[k].id)) && !OWS_GetWert(va("lq_%s_b", owcr_liste[k].id)) && OWCR_Wert(k, "_treue") >= 3)
++		{
++			return 2;
++		}
++		return OWCR_Wert(k, "_k") < 4 && OWCR_Wert(k, "_treue") > -3 ? 1 : 0;
++	}
++
++	bool OWLG_Bereit(const int l, const int n, const int ruhe)
++	{
++		if (level.time < owlg.bereit[l][n])
++		{
++			return false;
++		}
++		owlg.bereit[l][n] = level.time + ruhe;
++		return true;
++	}
++
++	void OWLG_Holt(const int k)
++	{
++		vec3_t pos;
++		if (!OW_GefolgePlatz(&g_entities[0], pos, false))
++		{
++			return;
++		}
++		gentity_t* e = OWCR_Spawn(k, pos, g_entities[0].client->ps.viewangles[YAW]);
++		if (!e)
++		{
++			return;
++		}
++		OWCR_Folgen(k, e);
++		OWS_PutWert("lg_holt", OWLA_Tag() + 1);
++		owlg.holt = k;
++		owlg.holt_seit = level.time;
++		owlg.holt_nah = owlg.holt_ruf = false;
++	}
++
++	void OWLG_HoltFrame(const gentity_t* pl)
++	{
++		if (owlg.holt >= 0)
++		{
++			const int k = owlg.holt;
++			const gentity_t* e = OWCR_Ent(k);
++			if (!e || OWCR_ListenPlatz(k) >= 0)
++			{
++				owlg.holt = -1; // gone, or he stays with you
++				return;
++			}
++			if (!owlg.holt_nah && Distance(e->currentOrigin, pl->currentOrigin) < 190.0f && OW_PlayerCanSee(pl, e->currentOrigin))
++			{
++				static const char* const rufe[3] = { "Da bist du. Hast du einen Moment?", "Ich hab dich gesucht. Es geht um etwas.", "Komm mit aufs Schiff. Ich will dir was zeigen." };
++				owlg.holt_nah = true;
++				OWSD_Sag(e->s.number, OWLG_Grund(k) == 3 ? rufe[2] : rufe[Q_irand(0, 1)], level.time, 6000);
++			}
++			if (level.time - owlg.holt_seit > 95000 && !OW_DialogOffen() && !OWCR_Kampf(pl))
++			{
++				OWSD_Sag(e->s.number, "Spaeter dann. Du weisst, wo ich schlafe.", level.time, 4000);
++				OWCR_Gehen(k);
++				owlg.holt = -1;
++			}
++			return;
++		}
++		if (level.time - owlg.seit < 70000 || OWS_GetWert("lg_holt") >= OWLA_Tag() + 1 || !OWLG_Still(pl) || OWBG_Voll() || OWGX_PromiHier() || Q_irand(0, 9))
++		{
++			return;
++		}
++		int wahl = -1, summe = 0;
++		for (int k = 0; k < OWCR_N; k++)
++		{
++			if (k == OWCR_MEISTER || !OWCR_Da(k) || OWCR_ListenPlatz(k) >= 0 || OWCR_Ent(k) || OWCR_Wert(k, "_wund"))
++			{
++				continue;
++			}
++			const int g = OWLG_Grund(k);
++			const int w = g * g;
++			summe += w;
++			if (w && Q_irand(1, summe) <= w)
++			{
++				wahl = k;
++			}
++		}
++		if (wahl >= 0)
++		{
++			OWLG_Holt(wahl);
++		}
++	}
++
++	int OWLG_Zwei(int& a, int& b) // two of the crew who stand around on board
++	{
++		int n = 0;
++		a = b = -1;
++		for (int k = 0; k < OWCR_N; k++)
++		{
++			const gentity_t* e = OWCR_Da(k) ? OWCR_Ent(k) : nullptr;
++			if (!e || k == OWCR_MEISTER || OWCR_Wert(k, "_wund") || PM_InKnockDown(&e->client->ps))
++			{
++				continue;
++			}
++			n++;
++			if (a < 0 || Q_irand(0, n - 1) == 0)
++			{
++				b = a;
++				a = k;
++			}
++			else if (b < 0 || Q_irand(0, 1))
++			{
++				b = k;
++			}
++		}
++		return b >= 0 ? n : 0;
++	}
++
++	bool OWLG_Ereignis(const gentity_t* pl, const int art)
++	{
++		if (art == 0)
++		{
++			OWRB_EnternAls(ow_aera && ow_aera->integer == 1 ? "Weequay|bxdroid" : "Weequay|Rodian", 1, 2, "Blinder Passagier",
++				"^1AN BORD:^7 Im Frachtraum sind Schritte, die zu niemandem gehoeren.", "^3SCHIFF:^7 Zwei blinde Passagiere mit Blastern. In ihren Taschen: 180 Credits und dein Tuercode.", 180);
++			return true;
++		}
++		if (art == 1)
++		{
++			OWRB_Brand(pl);
++			return true;
++		}
++		int a, b;
++		if (!OWLG_Zwei(a, b))
++		{
++			return false;
++		}
++		gentity_t* x = OWCR_Ent(a);
++		gentity_t* y = OWCR_Ent(b);
++		if (Distance(x->currentOrigin, y->currentOrigin) > 700.0f || !OWZK_Start(x->s.number, y->s.number, ZK_UEBUNG, Q_irand(0, 1)))
++		{
++			return false;
++		}
++		OWSD_Sag(x->s.number, "Drei Runden. Wer verliert, putzt die Kombuese.", level.time, 5000);
++		return true;
++	}
++
++	void OWLG_BordFrame(const gentity_t* pl)
++	{
++		if (owlg.ereignis || level.time - owlg.seit < 40000 || OWRB_Ziel()[0] || owrb.phase != RB_AUS || !OWLG_Still(pl))
++		{
++			return;
++		}
++		owlg.ereignis = 1;
++		const int tag = OWLA_Tag() + 1;
++		int da = OWSch_Hat() ? 1 : 0;
++		for (int k = 0; k < OWCR_N; k++)
++		{
++			da += OWCR_Da(k) ? 1 : 0;
++		}
++		if (da < 2 || OWS_GetWert("lg_bord") + 2 > tag)
++		{
++			return;
++		}
++		OWS_PutWert("lg_bord", tag);
++		const int art = OWS_GetWert("lg_bord_art") % 3; // each in turn, never the same twice
++		OWS_PutWert("lg_bord_art", art + 1);
++		if (!OWLG_Ereignis(pl, art))
++		{
++			OWLG_Ereignis(pl, 1);
++		}
++	}
++
++	void OWLG_Klagt(const int l, const char* text)
++	{
++		if (const gentity_t* e = OWCR_Ent(OWCR_LEGENDE + l))
++		{
++			OWST_Sprich(e->s.number, text);
++		}
++		OW_Holonetz(va("^5%s:^7 \"%s\"", owcr_liste[OWCR_LEGENDE + l].name, text));
++	}
++
++	void OWLG_Zahl(const char* cvar, const int n)
++	{
++		gi.cvar_set(cvar, va("%d", gi.cvar(cvar, "0", CVAR_ARCHIVE)->integer + n));
++	}
++}
++
++// who sleeps on the ship tonight: the hurt, who has something to say, and then by turns. Seven at most
++bool OWLG_HeuteAnBord(const int k)
++{
++	if (owlg.bord < 0)
++	{
++		owlg.bord = 0;
++		int n = OWSch_Hat() ? 1 : 0;
++		const int will = OWS_GetWert("lg_will") - 1;
++		for (int i = 0; i < OWCR_N; i++)
++		{
++			n += OWCR_Da(i) && OWCR_ListenPlatz(i) >= 0 ? 1 : 0;
++		}
++		for (int runde = 0; runde < 3; runde++)
++		{
++			for (int j = 0; j < OWCR_N && n < 7; j++)
++			{
++				const int i = (j + OWLA_Tag() * 3) % OWCR_N;
++				if (!OWCR_Da(i) || OWCR_ListenPlatz(i) >= 0 || owlg.bord & 1 << i)
++				{
++					continue;
++				}
++				if (runde == 2 || (runde == 0 ? i == will || OWCR_Wert(i, "_wund") : OWLG_Grund(i) >= 2))
++				{
++					owlg.bord |= 1 << i;
++					n++;
++				}
++			}
++		}
++	}
++	return (owlg.bord & 1 << k) != 0;
++}
++
++void OWLG_Verwundet(const int k) // he lies in the sick bay until tomorrow
++{
++	OWCR_Setz(k, "_wund", OWLA_Tag() + 1);
++}
++
++// one of the five by his name, wherever he stands: he greets with his own words. "" = nobody of them
++const char* OWLG_IdVonName(const char* name)
++{
++	for (int k = OWCR_LEGENDE; name && k < OWCR_N; k++)
++	{
++		if (!Q_stricmp(name, owcr_liste[k].name))
++		{
++			return owcr_liste[k].id;
++		}
++	}
++	return "";
++}
++
++// a legend of the crew stands nowhere else: not as a rival, not as the legend of the day, not in a scene
++bool OWLG_Vergeben(const char* typ)
++{
++	if (owcr_spawnt || !typ)
++	{
++		return false;
++	}
++	for (int k = OWCR_LEGENDE; k < OWCR_N; k++)
++	{
++		const char* t = owcr_liste[k].typen;
++		const size_t n = strcspn(t, "|");
++		if (strlen(typ) == n && !Q_stricmpn(t, typ, n))
++		{
++			return OWCR_Wert(k, "") == 1;
++		}
++	}
++	return false;
++}
++
++const char* OWLG_DialogName(const int k, const int ent)
++{
++	static char t[32];
++	if (owlg.holt == k && !OWCR_ImSchiff() && OWCR_ListenPlatz(k) < 0 && ow_begl_slot[ent])
++	{
++		Com_sprintf(t, sizeof t, "crew_%s_holt", owcr_liste[k].id);
++		return t;
++	}
++	if (OWCR_ImSchiff() && k != OWCR_MEISTER && OWCR_Wert(k, "_wund"))
++	{
++		Com_sprintf(t, sizeof t, "crew_%s_wund", owcr_liste[k].id);
++		return t;
++	}
++	return nullptr;
++}
++
++// -1 = not my word
++int OWLG_Check(const char* w, const int k)
++{
++	if (!Q_stricmpn(w, "heute_", 6))
++	{
++		return OWLG_Heute(w + 6) ? 1 : 0;
++	}
++	if (!Q_stricmpn(w, "wund_", 5))
++	{
++		const int i = OWCR_Idx(w + 5);
++		return i >= 0 && OWCR_Wert(i, "_wund") ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "wunde")) // you are hurt yourself
++	{
++		return !owlg.geheilt && g_entities[0].health < g_entities[0].client->ps.stats[STAT_MAX_HEALTH] ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "bacta"))
++	{
++		return g_entities[0].client->ps.inventory[INV_BACTA_CANISTER] > 0 ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "wette"))
++	{
++		return OWS_GetWert("lg_wette") ? 1 : 0;
++	}
++	if (!Q_stricmpn(w, "fort_", 5)) // belongs to the crew, but is not on board on this visit
++	{
++		const int i = OWCR_Idx(w + 5);
++		return i >= 0 && OWCR_Da(i) && !OWCR_Ent(i) ? 1 : 0;
++	}
++	if (!Q_stricmp(w, "mentorda")) // at least one of them is a mentor
++	{
++		for (int i = OWCR_LEGENDE; i < OWCR_N; i++)
++		{
++			if (OWS_GetWert(va("mentor_%s", owcr_liste[i].id)))
++			{
++				return 1;
++			}
++		}
++		return 0;
++	}
++	if (!Q_stricmp(w, "mentor"))
++	{
++		return k >= 0 && OWS_GetWert(va("mentor_%s", owcr_liste[k].id)) ? 1 : 0;
++	}
++	return -1;
++}
++
++void OWLG_Eigen(const char* w, const int k, const int npc)
++{
++	gentity_t* pl = &g_entities[0];
++	playerState_t& ps = pl->client->ps;
++	if (!Q_stricmp(w, "kommt")) // "let us go": he waits for you on board
++	{
++		OWS_PutWert("lg_will", owlg.holt + 1);
++	}
++	else if (!Q_stricmp(w, "spaeter"))
++	{
++		if (owlg.holt >= 0)
++		{
++			OWCR_Gehen(owlg.holt);
++			owlg.holt = -1;
++		}
++	}
++	else if (!Q_stricmpn(w, "ruf_", 4))
++	{
++		const int i = OWCR_Idx(w + 4);
++		if (i >= 0 && OWCR_Da(i))
++		{
++			OWLG_HeuteAnBord(i);
++			owlg.bord |= 1 << i;
++			owcr[i].next = owcr[i].versuche = 0;
++			OW_Holonetz(va("^3CREW:^7 %s ist auf dem Weg an Bord.", owcr_liste[i].name));
++		}
++	}
++	else if (!Q_stricmp(w, "bacta") && k >= 0 && ps.inventory[INV_BACTA_CANISTER] > 0)
++	{
++		ps.inventory[INV_BACTA_CANISTER]--;
++		OWCR_Setz(k, "_wund", 0);
++		OWCR_Treue(k, 2, false);
++		G_SoundOnEnt(&g_entities[npc], CHAN_ITEM, "sound/player/pickuphealth.wav");
++		OW_Holonetz(va("^3KRANKENBUCHT:^7 %s ist wieder auf den Beinen.", owcr_liste[k].name));
++	}
++	else if (!Q_stricmp(w, "sitzen") && k >= 0 && OWLG_Heute("sitzen"))
++	{
++		OWLG_HeuteWeg("sitzen");
++		OWCR_Treue(k, 1, false);
++	}
++	else if (!Q_stricmp(w, "heilen") && !owlg.geheilt)
++	{
++		owlg.geheilt = true;
++		pl->health = ps.stats[STAT_HEALTH] = ps.stats[STAT_MAX_HEALTH];
++		G_SoundOnEnt(pl, CHAN_ITEM, "sound/player/pickuphealth.wav");
++		OW_Holonetz("^3KRANKENBUCHT:^7 Verbunden, gereinigt, geflucht. Volles Leben.");
++	}
++	else if (!Q_stricmp(w, "topf") && OWLG_Heute("topf"))
++	{
++		OWLG_HeuteWeg("topf");
++		OWS_PutWert("lg_topf", 1);
++		OW_Holonetz("^3BOSSKS TOPF:^7 Auf dem naechsten Planeten hast du 40 Leben mehr als sonst.");
++	}
++	else if (!Q_stricmp(w, "wette") && !OWS_GetWert("lg_wette") && gi.cvar("ow_credits", "0", CVAR_ARCHIVE)->integer >= 200)
++	{
++		OWS_PutWert("lg_wette", 1);
++		OW_Holonetz("^3DENGARS WETTE:^7 200 Credits, dass du den naechsten Einsatz schaffst, ohne einmal zu Boden zu gehen.");
++	}
++	else if (!Q_stricmp(w, "uebung") && OWCR_ImSchiff() && owrb.phase == RB_AUS && !OWRB_Ziel()[0])
++	{
++		OWLG_HeuteWeg("uebung");
++		OWRB_EnternAls("bxdroid|battledroid", 2, 2, "Uebungsdroide", "^3IG-88:^7 Uebung beginnt. Die Uebungsdroiden wissen nicht, dass es eine Uebung ist.",
++			"^3IG-88:^7 Uebung beendet. Beurteilung: ausreichend. 250 Credits aus dem Schrottwert.", 250);
++	}
++	else if (!Q_stricmp(w, "nebel"))
++	{
++		OWLG_HeuteWeg("nebel");
++	}
++	else if (!Q_stricmp(w, "fund") && OWLG_Heute("fund"))
++	{
++		OWLG_HeuteWeg("fund");
++		const int art = Q_irand(0, 2);
++		if (art == 1 && ps.inventory[INV_BACTA_CANISTER] < 5)
++		{
++			ps.stats[STAT_ITEMS] |= 1 << INV_BACTA_CANISTER;
++			ps.inventory[INV_BACTA_CANISTER]++;
++			OW_Holonetz("^34-LOMS FUND:^7 Ein Bacta-Kanister. Das Etikett einer Privatklinik klebt noch dran.");
++		}
++		else if (art == 2 && ps.ammo[AMMO_THERMAL] < 8)
++		{
++			ps.weapons[WP_THERMAL] = 1;
++			ps.ammo[AMMO_THERMAL] += 2;
++			OW_Holonetz("^34-LOMS FUND:^7 Zwei Thermaldetonatoren aus einer Handtasche.");
++		}
++		else
++		{
++			const int c = Q_irand(8, 22) * 10;
++			OWLG_Zahl("ow_credits", c);
++			OW_Holonetz(va("^34-LOMS FUND:^7 %d Credits. Er nennt es Finderlohn.", c));
++		}
++	}
++	else if (!Q_stricmp(w, "zurueck") && OWLG_Heute("fund"))
++	{
++		OWLG_HeuteWeg("fund");
++		OWS_PutWert("lg_zurueck", OWS_GetWert("lg_zurueck") + 1);
++	}
++}
++
++// ---------------- in a fight ----------------
++void OWLG_Kampf(const int i, gentity_t* e, gentity_t* pl)
++{
++	const int l = i - OWCR_LEGENDE;
++	int nah = -1;
++	gentity_t* v = e->enemy && OWBG_Feind(e->enemy) ? e->enemy : nullptr;
++	switch (l)
++	{
++	case LG_BOSSK:
++		if (OWBG_Kann(i, "nachwachsen") && e->health > 0 && e->health < e->max_health && OWLG_Bereit(l, 0, 2500))
++		{
++			e->health = Q_min(e->max_health, e->health + e->max_health / 20); // they grow back whole arms
++			e->client->ps.stats[STAT_HEALTH] = e->health;
++		}
++		if (OWBG_Kann(i, "bruellen") && OWBG_FeindeBei(e->currentOrigin, 260.0f, &nah) >= 2 && OWLG_Bereit(l, 1, 24000))
++		{
++			NPC_SetAnim(e, SETANIM_TORSO, BOTH_FORCEPUSH, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
++			G_SoundOnEnt(e, CHAN_VOICE, "sound/chars/trandoshan1/misc/anger1.mp3");
++			for (int n = MAX_CLIENTS; n < globals.num_entities; n++)
++			{
++				if (OWBG_Feind(&g_entities[n]) && Distance(g_entities[n].currentOrigin, e->currentOrigin) < 280.0f)
++				{
++					OWBG_Benommen(n, 2200);
++				}
++			}
++			OWLG_Klagt(l, "Ich rieche eure Angst!");
++		}
++		break;
++	case LG_DENGAR:
++		if (v && OWBG_Kann(i, "sprengung") && Distance(v->currentOrigin, e->currentOrigin) < 700.0f && Distance(v->currentOrigin, pl->currentOrigin) > 170.0f &&
++			OWBG_Sieht(e, v) && OWLG_Bereit(l, 0, 23000))
++		{
++			OWBG_Blick(e, v);
++			NPC_SetAnim(e, SETANIM_TORSO, BOTH_THERMAL_THROW, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
++			OWBG_Knall(e, v->currentOrigin, 70, 150.0f);
++		}
++		if (OWBG_Kann(i, "dazwischen") && pl->health < pl->client->ps.stats[STAT_MAX_HEALTH] / 3 && level.time >= owlg.bereit[l][1])
++		{
++			int n = 0;
++			for (int j = MAX_CLIENTS; j < globals.num_entities; j++)
++			{
++				gentity_t* z = &g_entities[j];
++				if (OWBG_Feind(z) && z->enemy == pl && j != ow_duell_ent && Distance(z->currentOrigin, e->currentOrigin) < 900.0f)
++				{
++					G_SetEnemy(z, e);
++					n++;
++				}
++			}
++			if (n)
++			{
++				OWLG_Bereit(l, 1, 26000);
++				OWLG_Klagt(l, "He! Hier steht der huebschere von uns!");
++			}
++		}
++		break;
++	case LG_IG:
++		if (v && OWBG_Kann(i, "salve") && OWBG_Sieht(e, v) && v->s.number != ow_duell_ent && OWLG_Bereit(l, 0, 17000))
++		{
++			vec3_t d;
++			OWBG_Blick(e, v);
++			VectorSubtract(v->currentOrigin, e->currentOrigin, d);
++			VectorNormalize(d);
++			G_PlayEffect("sparks/spark_explosion", v->currentOrigin);
++			G_Damage(v, e, e, d, v->currentOrigin, 45, DAMAGE_NO_HIT_LOC, MOD_BLASTER);
++			OWBG_Benommen(v->s.number, 900);
++		}
++		break;
++	case LG_ZUCKUSS:
++		if (OWBG_Kann(i, "ammoniak") && OWBG_FeindeBei(e->currentOrigin, 600.0f, &nah) >= 2 && Distance(g_entities[nah].currentOrigin, pl->currentOrigin) > 120.0f && OWLG_Bereit(l, 0, 25000))
++		{
++			vec3_t ort;
++			VectorCopy(g_entities[nah].currentOrigin, ort);
++			G_PlayEffect("volumetric/large_steam", ort);
++			for (int n = MAX_CLIENTS; n < globals.num_entities; n++)
++			{
++				if (OWBG_Feind(&g_entities[n]) && Distance(g_entities[n].currentOrigin, ort) < 240.0f)
++				{
++					OWBG_Benommen(n, 2600);
++				}
++			}
++			OWLG_Klagt(l, "Atmet. Zuckuss teilt gern.");
++		}
++		break;
++	case LG_LOM:
++		if (v && OWBG_Kann(i, "ueberlast") && Distance(v->currentOrigin, e->currentOrigin) < 500.0f && OWBG_Sieht(e, v) && v->s.number != ow_duell_ent && OWLG_Bereit(l, 0, 20000))
++		{
++			OWBG_Blick(e, v);
++			v->s.powerups |= 1 << PW_SHOCKED;
++			v->client->ps.powerups[PW_SHOCKED] = level.time + 2500;
++			OWBG_Benommen(v->s.number, 2500);
++			G_Sound(v, G_SoundIndex("sound/weapons/demp2/altfire.wav"));
++		}
++		break;
++	default:
++		break;
++	}
++}
++
++// the last word about a hit. wer: -2 = you, -1 = anybody, else the crew number
++int OWLG_Schaden(gentity_t* targ, gentity_t* attacker, int d, const int wer_a, const int wer_t)
++{
++	const int la = wer_a >= OWCR_LEGENDE && wer_a < OWCR_N ? wer_a - OWCR_LEGENDE : -1;
++	const int lt = wer_t >= OWCR_LEGENDE && wer_t < OWCR_N ? wer_t - OWCR_LEGENDE : -1;
++	const bool feind = targ->client && targ->client->playerTeam == TEAM_ENEMY;
++	if (la >= 0 && feind)
++	{
++		if (la == LG_BOSSK && targ->health < targ->max_health / 2 && OWBG_Kann(wer_a, "witterung"))
++		{
++			d = d * 135 / 100;
++		}
++		if (la == LG_IG && targ->health >= targ->max_health && OWBG_Kann(wer_a, "erstschuss"))
++		{
++			d = d * 160 / 100;
++		}
++	}
++	if (lt >= 0 && ((lt == LG_DENGAR && OWBG_Kann(wer_t, "flickwerk")) || (lt == LG_IG && OWBG_Kann(wer_t, "panzer"))))
++	{
++		d = d * 72 / 100;
++	}
++	if (wer_a == -2 && feind)
++	{
++		if (owlg.mentor[LG_BOSSK] && targ->health < targ->max_health / 2)
++		{
++			d = d * 118 / 100;
++		}
++		if (owlg.mentor[LG_IG] && targ->health >= targ->max_health)
++		{
++			d = d * 125 / 100;
++		}
++		const gentity_t* lom = OWCR_Ent(OWCR_LEGENDE + LG_LOM);
++		if (lom && OWBG_Folgt(lom) && lom->enemy == targ && OWBG_Kann(OWCR_LEGENDE + LG_LOM, "prognose"))
++		{
++			d = d * 112 / 100;
++		}
++	}
++	if (wer_t == -2 && targ->client)
++	{
++		if (owlg.mentor[LG_ZUCKUSS] && attacker->client)
++		{
++			vec3_t vor, hin;
++			AngleVectors(targ->client->ps.viewangles, vor, nullptr, nullptr);
++			VectorSubtract(attacker->currentOrigin, targ->currentOrigin, hin);
++			if (DotProduct(hin, vor) < 0.0f)
++			{
++				d = d * 75 / 100;
++			}
++		}
++		const gentity_t* zu = OWCR_Ent(OWCR_LEGENDE + LG_ZUCKUSS);
++		if (zu && OWBG_Folgt(zu) && OWBG_Kann(OWCR_LEGENDE + LG_ZUCKUSS, "vorahnung"))
++		{
++			d = d * 90 / 100;
++		}
++		if (owlg.mentor[LG_DENGAR] && !owlg.zaeh && targ->health - d < targ->client->ps.stats[STAT_MAX_HEALTH] / 4)
++		{
++			owlg.zaeh = true;
++			targ->client->ps.stats[STAT_ARMOR] = 100;
++			OW_Holonetz("^3DENGARS TRICK:^7 Zaehne zusammen, noch einmal hoch. Volle Ruestung.");
++			d = d / 3;
++		}
++	}
++	return d;
++}
++
++void OWLG_NachKampf(gentity_t* pl)
++{
++	const gentity_t* lom = OWCR_Ent(OWCR_LEGENDE + LG_LOM);
++	const bool kann = lom && OWBG_Folgt(lom) && OWBG_Kann(OWCR_LEGENDE + LG_LOM, "langfinger");
++	const int c = (kann ? Q_irand(30, 80) : 0) + (owlg.mentor[LG_LOM] ? Q_irand(25, 60) : 0);
++	if (c)
++	{
++		OWLG_Zahl("ow_credits", c);
++		OW_Holonetz(va(kann ? "^54-LOM:^7 \"Das lag herum. In einer Tasche. Die lag auch herum.\" (+%d Credits)" : "^34-LOMS LEKTION:^7 Du findest, was andere uebersehen. (+%d Credits)", c));
++	}
++}
++
++// ---------------- missions ----------------
++void OWLG_Gefallen()
++{
++	if (OWS_GetWert("lg_wette"))
++	{
++		OWS_PutWert("lg_wette", 0);
++		OWS_PutWert("lg_wette_v", OWS_GetWert("lg_wette_v") + 1);
++		OWLG_Zahl("ow_credits", -Q_min(200, gi.cvar("ow_credits", "0", CVAR_ARCHIVE)->integer));
++		OW_Holonetz("^3DENGARS WETTE:^7 Verloren. Irgendwo reibt sich einer die verbundenen Haende. 200 Credits weg.");
++	}
++}
++
++void OWLG_EinsatzEnde()
++{
++	if (OWS_GetWert("lg_wette"))
++	{
++		OWS_PutWert("lg_wette", 0);
++		OWS_PutWert("lg_wette_g", OWS_GetWert("lg_wette_g") + 1);
++		OWLG_Zahl("ow_credits", 200);
++		OW_Holonetz("^3DENGARS WETTE:^7 Gewonnen, ohne einen Kratzer am Stolz. 200 Credits von Dengar.");
++	}
++}
++
++// ---------------- marks and words ----------------
++bool OWLG_Marker(vec3_t pos, bool& here, const char*& text)
++{
++	static char t[80];
++	if (OWCR_ImSchiff())
++	{
++		const int k = OWS_GetWert("lg_will") - 1;
++		const gentity_t* e = k >= 0 && k < OWCR_N && OWCR_Da(k) ? OWCR_Ent(k) : nullptr;
++		if (!e || owrb.phase != RB_AUS)
++		{
++			return false;
++		}
++		VectorCopy(e->currentOrigin, pos);
++		Com_sprintf(t, sizeof t, "%s will reden", owcr_liste[k].name);
++	}
++	else
++	{
++		const gentity_t* e = owlg.holt >= 0 ? OWCR_Ent(owlg.holt) : nullptr;
++		if (!e || !owlg.holt_nah)
++		{
++			return false;
++		}
++		VectorCopy(e->currentOrigin, pos);
++		Com_sprintf(t, sizeof t, "%s sucht dich", owcr_liste[owlg.holt].name);
++	}
++	here = true;
++	text = t;
++	return true;
++}
++
++const char* OWLG_Platzhalter(const char* p, int* l)
++{
++	static char t[320];
++	if (Q_stricmpn(p, "$lg_", 4))
++	{
++		return nullptr;
++	}
++	if (!Q_stricmpn(p, "$lg_wund", 8) || !Q_stricmpn(p, "$lg_fort", 8))
++	{
++		const bool wund = p[4] == 'w';
++		*l = 8;
++		t[0] = 0;
++		for (int k = 0; k < OWCR_N; k++)
++		{
++			if (OWCR_Da(k) && (wund ? OWCR_Wert(k, "_wund") != 0 : !OWCR_Ent(k)))
++			{
++				Q_strcat(t, sizeof t, va("%s%s", t[0] ? ", " : "", owcr_liste[k].name));
++			}
++		}
++		return t[0] ? t : "niemand";
++	}
++	if (!Q_stricmpn(p, "$lg_nebel", 9))
++	{
++		*l = 9;
++		OWFU_Laden();
++		const char* karte = OWFU_LegendeKarte();
++		if (karte[0])
++		{
++			Com_sprintf(t, sizeof t, "einen beruehmten Namen, heute, auf %s", OWQ_MapNamePub(karte));
++			return t;
++		}
++		for (int k = 0; k < OWCR_N; k++)
++		{
++			if (OWCR_Da(k) && OWLG_Grund(k) >= 2)
++			{
++				Com_sprintf(t, sizeof t, "ein Schiff, dein Schiff, und %s, der etwas nicht laut sagt", owcr_liste[k].name);
++				return t;
++			}
++		}
++		return "nur Nebel. Auch das ist eine Antwort";
++	}
++	if (!Q_stricmpn(p, "$lg_zahlen", 10))
++	{
++		*l = 10;
++		Com_sprintf(t, sizeof t, "%d Reisen. %d Gegner gemeinsam gelegt. %d Lecks geflickt. Wetten gegen Dengar: %d gewonnen, %d verloren. %d Funde von 4-LOM zurueckgebracht.",
++			OWS_GetWert("reisen"), OWS_GetWert("crew_gemeinsam"), OWS_GetWert("rb_lecks") * 3, OWS_GetWert("lg_wette_g"), OWS_GetWert("lg_wette_v"), OWS_GetWert("lg_zurueck"));
++		return t;
++	}
++	return nullptr;
++}
++
++// ---------------- life ----------------
++void OWLG_MapInit()
++{
++	owlg = owlg_t();
++	owlg.seit = level.time;
++	const int tag = OWLA_Tag() + 1;
++	for (int k = 0; k < OWCR_N; k++)
++	{
++		const int w = OWCR_Wert(k, "_wund");
++		if (w && w < tag)
++		{
++			OWCR_Setz(k, "_wund", 0); // a night's sleep
++		}
++	}
++	if (OWS_GetWert("lg_topf") && !OWCR_ImSchiff())
++	{
++		owlg.topf = true;
++		OWS_PutWert("lg_topf", 0);
++	}
++}
++
++void OWLG_Frame(gentity_t* pl)
++{
++	if (!pl || !pl->client || level.time < owlg.next || pl->health <= 0)
++	{
++		return;
++	}
++	owlg.next = level.time + 1000;
++	if (level.time >= owlg.mentor_um)
++	{
++		owlg.mentor_um = level.time + 5000;
++		for (int l = 0; l < LG_N; l++)
++		{
++			owlg.mentor[l] = OWS_GetWert(va("mentor_%s", owcr_liste[OWCR_LEGENDE + l].id)) != 0;
++		}
++	}
++	if (owlg.topf && level.time - owlg.seit > 6000)
++	{
++		owlg.topf = false;
++		pl->health = pl->client->ps.stats[STAT_HEALTH] = pl->client->ps.stats[STAT_MAX_HEALTH] + 40;
++		OW_Holonetz("^3BOSSKS TOPF:^7 Er liegt schwer im Magen. Und er haelt. (Leben +40)");
++	}
++	if (OWCR_ImSchiff())
++	{
++		const int k = OWS_GetWert("lg_will") - 1;
++		const gentity_t* e = k >= 0 && k < OWCR_N ? OWCR_Ent(k) : nullptr;
++		if (e && OW_DialogOffen() && Distance(e->currentOrigin, pl->currentOrigin) < 130.0f)
++		{
++			OWS_PutWert("lg_will", 0); // you listen
++		}
++		OWLG_BordFrame(pl);
++		return;
++	}
++	OWLG_HoltFrame(pl);
++}
++
++bool OWLG_Konsole(const char* cmd)
++{
++	if (Q_stricmp(cmd, "ow_legende"))
++	{
++		return false;
++	}
++	char w[24], a[24];
++	Q_strncpyz(w, gi.argc() > 1 ? gi.argv(1) : "", sizeof w);
++	Q_strncpyz(a, gi.argc() > 2 ? gi.argv(2) : "", sizeof a);
++	const int k = OWCR_Idx(a);
++	if (!Q_stricmp(w, "holt") && k >= 0)
++	{
++		OWLG_Holt(k);
++	}
++	else if (!Q_stricmp(w, "wund") && k >= 0)
++	{
++		OWCR_Setz(k, "_wund", OWLA_Tag() + 1);
++	}
++	else if (!Q_stricmp(w, "bord"))
++	{
++		gi.Printf("[Legenden] Ereignis %s: %s\n", a, OWLG_Ereignis(&g_entities[0], atoi(a)) ? "ja" : "nein");
++	}
++	else if (!Q_stricmp(w, "eigen"))
++	{
++		OWLG_Eigen(a, -1, 0);
++	}
++	gi.Printf("[Legenden] an Bord %x, holt %d, Phase %d, Mentoren %d%d%d%d%d, Wette %d, Topf %d\n", owlg.bord, owlg.holt, owrb.phase, owlg.mentor[0], owlg.mentor[1],
++		owlg.mentor[2], owlg.mentor[3], owlg.mentor[4], OWS_GetWert("lg_wette"), OWS_GetWert("lg_topf"));
 +	return true;
 +}
 diff --git a/code/game/g_openworld_leitfaden.inc b/code/game/g_openworld_leitfaden.inc
@@ -66122,10 +67272,10 @@ index 0000000..725c736
 +}
 diff --git a/code/game/g_openworld_narshaddaa.inc b/code/game/g_openworld_narshaddaa.inc
 new file mode 100644
-index 0000000..24366a2
+index 0000000..0df84f5
 --- /dev/null
 +++ b/code/game/g_openworld_narshaddaa.inc
-@@ -0,0 +1,2409 @@
+@@ -0,0 +1,2410 @@
 +// ======================================================================
 +// v2.68 NAR SHADDAA, "Zum Durstigen Hutten": one map, one night (ow_narshaddaa.bsp, own pk3, can be deleted).
 +// "In a city that never gets dark somebody takes a person from you, and you have to follow over the roofs."
@@ -66535,7 +67685,7 @@ index 0000000..24366a2
 +		int dabei[BG_N], nd = 0, sonst[BG_N], ns = 0;
 +		for (int i = 0; i < BG_N; i++)
 +		{
-+			if (!OWBG_Hat(i))
++			if (!OWBG_Hat(i) || OWBG_IstLegende(i)) // v2.83: nobody kidnaps a legend
 +			{
 +				continue;
 +			}
@@ -67233,7 +68383,8 @@ index 0000000..24366a2
 +				OWNS_CrewHer(n);
 +				static const char* w[BG_N + 1] = { "Vierhundert Stufen. Meine Gelenke haben mitgezaehlt.", "Du haettest warten koennen. Ich bin alt. Und teuer.",
 +					"Treppe gesichert. Er gehoert uns.", "Ich habe den Lift gefunden! Er brennt jetzt!", "Ich bin gesprungen! Es war nicht so hoch wie es aussah! Es war hoeher!",
-+					"Verzeih. Der Weg nach oben war laenger als meine Geduld.", "Nicht ohne mich." };
++					"Verzeih. Der Weg nach oben war laenger als meine Geduld.", "Wer war das? Ich will ihn riechen.", "Vierhundert Stufen, Partner. Du zahlst das Bier.",
++					"Verspaetung vier Minuten. Verluste der Gegenseite: alle.", "Zuckuss sah dich fallen. Zuckuss sah dich auch aufstehen.", "Ich habe unterwegs elf Schluessel gefunden.", "Nicht ohne mich." };
 +				OWX_Sagt(OWBG_KurzName(wer), w[wer < BG_N ? wer : BG_N], 4500);
 +			}
 +		}
@@ -72444,10 +73595,10 @@ index 0000000..9e9e222
 +}
 diff --git a/code/game/g_openworld_quest.cpp b/code/game/g_openworld_quest.cpp
 new file mode 100644
-index 0000000..5400f58
+index 0000000..e99b331
 --- /dev/null
 +++ b/code/game/g_openworld_quest.cpp
-@@ -0,0 +1,8849 @@
+@@ -0,0 +1,8856 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: quests, journal and saved progress
@@ -72514,6 +73665,7 @@ index 0000000..5400f58
 +const char* OWUE_Platzhalter(const char* p, int* l); // v2.67 g_openworld_uebung.inc
 +void OWUE_DuellEnde(int art, int r);
 +const char* OWBG_Platzhalter(const char* p, int* l); // v2.68 g_openworld_begleiter.inc
++const char* OWLG_Platzhalter(const char* p, int* l); // v2.83
 +const char* OWLA_Platzhalter(const char* p, int* l, int npc); // v2.65 g_openworld_laden.inc
 +const char* OWFU_Platzhalter(const char* p, int* l); // v2.66 g_openworld_funk.inc
 +const char* OWRB_Platzhalter(const char* p, int* l);
@@ -73766,6 +74918,7 @@ index 0000000..5400f58
 +		OWQ_LoadFile("openworld/quests_leben.txt"); // v2.64 Leben je Rolle
 +		OWQ_LoadFile("openworld/quests_fang.txt"); // v2.66 Der grosse Fang
 +		OWQ_LoadFile("openworld/quests_galaxis.txt"); // v2.82 people one meets again
++		OWQ_LoadFile("openworld/quests_legenden.txt"); // v2.83 what the crew and the bounty hunters ask of you
 +		OWQ_LoadFile("openworld/quests_wege.txt"); // v2.70c the way into each faction
 +		OWQ_LoadFile("openworld/quests_macht.txt"); // new force powers: 21 lessons
 +		OWQ_LoadFile("openworld/quests_abschnitte.txt"); // v2.59 sections for the quests of quests.txt
@@ -78163,6 +79316,11 @@ index 0000000..5400f58
 +				rep = r8;
 +				skip = l;
 +			}
++			else if (const char* r83 = OWLG_Platzhalter(p, &l)) // v2.83
++			{
++				rep = r83;
++				skip = l;
++			}
 +			else if (const char* r7 = OWUE_Platzhalter(p, &l)) // v2.67
 +			{
 +				rep = r7;
@@ -79107,7 +80265,7 @@ index 0000000..5400f58
 +	{
 +		const char* vorn;
 +		int art;
-+	} w[] = { { "rm_schueler", 1 }, { "rm_ila", 1 }, { "rm_zamba", 1 }, { "rm_schuss", 1 }, { "rm_jarek", 1 }, { "rm_bx", 1 },
++	} w[] = { { "rm_schueler", 1 }, { "rm_ila", 1 }, { "rm_lq", 1 }, { "rm_zamba", 1 }, { "rm_schuss", 1 }, { "rm_jarek", 1 }, { "rm_bx", 1 },
 +		{ "rm_leb", 2 }, { "weg_imp", 2 }, { "weg_inq", 2 }, { "rm_inq", 2 }, { "rm_isb", 2 }, { "rm_impaus", 2 }, { "rm_sturm", 2 }, { "rm_hutten", 3 }, { "rm_pykes", 3 }, { "rm_watch", 3 },
 +		{ "rm_hondo", 3 }, { "rm_gilde", 3 }, { "rm_zyg", 3 }, { "rm_sonne", 3 }, { "rm_dawn", 3 }, { "rm_zann", 3 }, { "rm_karrde", 3 },
 +		{ "rm_fang", 3 }, { "jg_", 3 }, { "kopf", 3 }, { "lizenz", 3 }, { "syndikate", 3 }, { "hutt", 3 }, { "pyke", 3 }, { "dw", 3 }, { "bo", 3 },
@@ -86997,10 +88155,10 @@ index 0000000..cce251d
 +}
 diff --git a/code/game/g_openworld_reise.inc b/code/game/g_openworld_reise.inc
 new file mode 100644
-index 0000000..47608c2
+index 0000000..e132990
 --- /dev/null
 +++ b/code/game/g_openworld_reise.inc
-@@ -0,0 +1,1149 @@
+@@ -0,0 +1,1185 @@
 +// ======================================================================
 +// v2.66 (Joel, Whiteboard 3 Nr. 12): ZWISCHEN DEN STERNEN. Included at the end of g_openworld.cpp after g_openworld_funk.inc.
 +//
@@ -87060,6 +88218,9 @@ index 0000000..47608c2
 +		int leck = 0, leck_seit = 0, leck_ding = -1;
 +		vec3_t leck_ort[3] = {};
 +		int letzter = -1;    // the last one of the last wave
++		char wer[32] = "", ende[200] = ""; // v2.83: not pirates (a stowaway, IG-88's exercise)
++		int lohn = 0;
++		bool brand = false;  // v2.83: a fire on board, not leaks
 +	};
 +	owrb_t owrb;
 +	int owrb_next = 0;
@@ -87241,7 +88402,7 @@ index 0000000..47608c2
 +				continue;
 +			}
 +			VectorSubtract(pl->currentOrigin, ort, d);
-+			gentity_t* e = OWRB_Figur(typ, owrb.gesetz ? "Enterkommando" : "Pirat", owrb.gesetz ? OW_LawSeite() : OW_SEITE_BANDE, ort, vectoyaw(d));
++			gentity_t* e = OWRB_Figur(typ, owrb.wer[0] ? owrb.wer : owrb.gesetz ? "Enterkommando" : "Pirat", owrb.gesetz ? OW_LawSeite() : OW_SEITE_BANDE, ort, vectoyaw(d));
 +			if (e)
 +			{
 +				owrb.ent[k] = e->s.number;
@@ -87263,6 +88424,29 @@ index 0000000..47608c2
 +		OWRB_Phase(RB_KAMPF, 3500);
 +		OWRB_Alarm(2.5f);
 +		OW_Holonetz(gesetz ? "^1ALARM:^7 Ein Enterkommando schneidet sich durch die Schleuse!" : "^1ALARM:^7 Piraten! Sie haengen an der Luftschleuse!");
++	}
++
++	// v2.83: a fight on the parked ship with other people and other words
++	void OWRB_EnternAls(const char* typen, const int wellen, const int je, const char* wer, const char* text, const char* ende, const int lohn)
++	{
++		owrb = owrb_t();
++		Q_strncpyz(owrb.typen, typen, sizeof owrb.typen);
++		Q_strncpyz(owrb.wer, wer, sizeof owrb.wer);
++		Q_strncpyz(owrb.ende, ende, sizeof owrb.ende);
++		owrb.wellen = wellen;
++		owrb.je = je;
++		owrb.lohn = lohn;
++		OWRB_Phase(RB_KAMPF, 3500);
++		G_SoundOnEnt(&g_entities[0], CHAN_AUTO, "sound/movers/camera_on.mp3");
++		OW_Holonetz(text);
++	}
++
++	void OWRB_LecksLos(const gentity_t* pl);
++	void OWRB_Brand(const gentity_t* pl)
++	{
++		owrb = owrb_t();
++		owrb.brand = true;
++		OWRB_LecksLos(pl);
 +	}
 +
 +	void OWRB_Fertig(const char* text)
@@ -87359,12 +88543,12 @@ index 0000000..47608c2
 +		}
 +		if (n < 3)
 +		{
-+			OWRB_Fertig("^3ASTEROIDENFELD:^7 Jarek haette geflucht, R5 pfeift nur. Ihr seid durch.");
++			OWRB_Fertig(owrb.brand ? "^3SCHIFF:^7 Rauch aus der Kombuese. Nur der Kaf." : "^3ASTEROIDENFELD:^7 Jarek haette geflucht, R5 pfeift nur. Ihr seid durch.");
 +			return;
 +		}
 +		OWRB_Phase(RB_LECKS, 75000);
 +		OWRB_Alarm(3.0f);
-+		OW_Holonetz("^1ASTEROIDENFELD:^7 Drei Lecks in der Huelle! Folge der Markierung und halte Benutzen gedrueckt. 75 Sekunden.");
++		OW_Holonetz(owrb.brand ? "^1FEUER AN BORD:^7 Drei Brandherde! Folge der Markierung und halte Benutzen gedrueckt. 75 Sekunden." : "^1ASTEROIDENFELD:^7 Drei Lecks in der Huelle! Folge der Markierung und halte Benutzen gedrueckt. 75 Sekunden.");
 +	}
 +
 +	void OWRB_Ereignis(const gentity_t* pl)
@@ -87417,7 +88601,7 @@ index 0000000..47608c2
 +			break;
 +		default:
 +			OWRB_Phase(RB_RUHIG, 14000);
-+			for (const char* w : { "jarek", "bx", "schuss", "zamba" })
++			for (const char* w : { "jarek", "bx", "schuss", "zamba", "dengar", "bossk", "ig88", "zuckuss", "lom" })
 +			{
 +				if (Q_irand(0, 1) && OWCR_Spruch(w, "flug"))
 +				{
@@ -87459,7 +88643,7 @@ index 0000000..47608c2
 +				}
 +			}
 +		}
-+		if (owrb.welle == owrb.wellen && lebend == 1 && !owrb.gesetz && g_entities[einer].health < g_entities[einer].max_health / 2)
++		if (owrb.welle == owrb.wellen && lebend == 1 && !owrb.gesetz && !owrb.wer[0] && g_entities[einer].health < g_entities[einer].max_health / 2)
 +		{
 +			// the last pirate has seen enough
 +			G_SetWeapon(&g_entities[einer], WP_MELEE);
@@ -87495,7 +88679,12 @@ index 0000000..47608c2
 +		{
 +			return; // first decide about the one on his knees
 +		}
-+		if (owrb.gesetz)
++		if (owrb.wer[0])
++		{
++			gi.cvar_set("ow_credits", va("%d", ow_credits_wert() + owrb.lohn));
++			OWRB_Fertig(owrb.ende);
++		}
++		else if (owrb.gesetz)
 +		{
 +			OW_FahndungDialog(100);
 +			OWFU_Tat("kreuzer");
@@ -87516,7 +88705,7 @@ index 0000000..47608c2
 +		if (level.time > funke || funke - level.time > 2000)
 +		{
 +			funke = level.time + 700;
-+			G_PlayEffect(Q_irand(0, 3) ? "sparks/spark" : "sparks/spark_explosion", o);
++			G_PlayEffect(owrb.brand ? "env/small_fire" : Q_irand(0, 3) ? "sparks/spark" : "sparks/spark_explosion", o);
 +			if (!Q_irand(0, 7))
 +			{
 +				OWRB_Alarm(1.5f);
@@ -87537,10 +88726,10 @@ index 0000000..47608c2
 +				if (owrb.leck >= 3)
 +				{
 +					OWS_PutWert("rb_lecks", OWS_GetWert("rb_lecks") + 1);
-+					OWRB_Fertig("^3HUELLE DICHT:^7 Alle drei Lecks geflickt. R5 pfeift etwas, das nach Respekt klingt.");
++					OWRB_Fertig(owrb.brand ? "^3FEUER AUS:^7 Alle drei Brandherde sind geloescht. Die Kombuese riecht noch eine Woche nach dir." : "^3HUELLE DICHT:^7 Alle drei Lecks geflickt. R5 pfeift etwas, das nach Respekt klingt.");
 +					return;
 +				}
-+				OW_Holonetz(va("^3HUELLE:^7 Leck %d von 3 ist dicht.", owrb.leck));
++				OW_Holonetz(va(owrb.brand ? "^3FEUER:^7 %d von 3 geloescht." : "^3HUELLE:^7 Leck %d von 3 ist dicht.", owrb.leck));
 +			}
 +		}
 +		else
@@ -87553,7 +88742,7 @@ index 0000000..47608c2
 +			const int weg = hab < 200 ? hab : 200;
 +			gi.cvar_set("ow_credits", va("%d", hab - weg));
 +			OWRB_Alarm(4.0f);
-+			OWRB_Fertig(va("^1HUELLENBRUCH:^7 Die Notschotten schliessen. Die Reparatur kostet %d Credits.", weg));
++			OWRB_Fertig(va(owrb.brand ? "^1SCHIFF:^7 Die Loeschanlage springt an und ruiniert alles, was das Feuer uebrig liess. %d Credits." : "^1HUELLENBRUCH:^7 Die Notschotten schliessen. Die Reparatur kostet %d Credits.", weg));
 +		}
 +	}
 +
@@ -87878,6 +89067,11 @@ index 0000000..47608c2
 +	case RB_RUHIG:
 +		if (level.time >= owrb.wann && ruhig && !OWCR_Kampf(pl) && OW_BesiegtEnt() < 0)
 +		{
++			if (!OWRB_Ziel()[0]) // v2.83: the ship is parked, it was only a bad evening
++			{
++				owrb = owrb_t();
++				break;
++			}
 +			OWRB_Phase(RB_DA, 90000);
 +			CGCam_Shake(1.0f, 700);
 +			OW_Holonetz(va("^3GLEICH DA:^7 %s liegt voraus. Zum Landen: Holonetz (H), [Landen]. Du kannst dir Zeit lassen.", OWRB_ZielName()));
@@ -87897,7 +89091,7 @@ index 0000000..47608c2
 +		here = true;
 +		static char t[80];
 +		const int s = (owrb.wann - level.time) / 1000;
-+		Com_sprintf(t, sizeof t, owrb.leck_seit ? "Leck %d von 3: halten ..." : "Leck %d von 3 flicken (%d s)", owrb.leck + 1, s > 0 ? s : 0);
++		Com_sprintf(t, sizeof t, owrb.brand ? owrb.leck_seit ? "Feuer %d von 3: halten ..." : "Feuer %d von 3 loeschen (%d s)" : owrb.leck_seit ? "Leck %d von 3: halten ..." : "Leck %d von 3 flicken (%d s)", owrb.leck + 1, s > 0 ? s : 0);
 +		text = t;
 +		return true;
 +	}
@@ -100646,7 +101840,7 @@ index 0000000..6ab4a5b
 +}
 diff --git a/code/game/g_openworld_spielstaende.inc b/code/game/g_openworld_spielstaende.inc
 new file mode 100644
-index 0000000..ec45d9b
+index 0000000..49d5067
 --- /dev/null
 +++ b/code/game/g_openworld_spielstaende.inc
 @@ -0,0 +1,792 @@
@@ -100810,7 +102004,7 @@ index 0000000..ec45d9b
 +			fertig += ows_q[i].val >= 100;
 +		}
 +		int crew = OWS_Wert("schueler") >= 1;
-+		for (const char* c : { "crew_bx", "crew_jarek", "crew_schuss", "crew_zamba", "crew_nima", "crew_meister" })
++		for (const char* c : { "crew_bx", "crew_jarek", "crew_schuss", "crew_zamba", "crew_nima", "crew_meister", "crew_bossk", "crew_dengar", "crew_ig88", "crew_zuckuss", "crew_lom" })
 +		{
 +			crew += OWS_Wert(c) == 1;
 +		}
@@ -101673,10 +102867,10 @@ index 0000000..fa038f6
 +}
 diff --git a/code/game/g_openworld_stimme.inc b/code/game/g_openworld_stimme.inc
 new file mode 100644
-index 0000000..dff6331
+index 0000000..a291f8e
 --- /dev/null
 +++ b/code/game/g_openworld_stimme.inc
-@@ -0,0 +1,781 @@
+@@ -0,0 +1,788 @@
 +// ======================================================================
 +// v2.74b VOICES (Joel 25.12.: "Ila hat einen Gedanken von einem Mann", "der Purge Trooper teilt sich Gedanken mit einem anderen")
 +//
@@ -102194,6 +103388,8 @@ index 0000000..dff6331
 +//     SPRECHER  as in the names of the recordings, so everybody has his own words in his own voice
 +//     ROLLE     what the player is: alle or a word of "anrede"
 +// ----------------------------------------------------------------------
++const char* OWLG_IdVonName(const char* name); // v2.83 g_openworld_legenden.inc
++
 +namespace
 +{
 +	struct owkw_t
@@ -102290,6 +103486,11 @@ index 0000000..dff6331
 +	// who greets with which words: his voice once he has one. Else the words that fit his trade, not those of an innkeeper from a passer-by
 +	std::string OWKW_Darf(const int n)
 +	{
++		const char* legende = OWLG_IdVonName(g_entities[n].fullName);
++		if (legende[0])
++		{
++			return std::string(" ") + legende + " ";
++		}
 +		if (owst_wer[n] == g_entities[n].NPC_type && owst_stimme[n][0])
 +		{
 +			return std::string(" ") + owst_stimme[n] + " ";
@@ -116268,10 +117469,10 @@ index 0000000..fc8aa08
 +}
 diff --git a/code/game/g_openworld_werkstatt.inc b/code/game/g_openworld_werkstatt.inc
 new file mode 100644
-index 0000000..5e73a50
+index 0000000..db72a35
 --- /dev/null
 +++ b/code/game/g_openworld_werkstatt.inc
-@@ -0,0 +1,936 @@
+@@ -0,0 +1,946 @@
 +// g_openworld_werkstatt.inc : v2.80b KAMPF-WERKSTATT (Joel 30.12.: "ein Dev-Menue, damit ich einzelne Sachen anschauen und im Spiel
 +// feintunen kann"). Every number behind block, rebound and swing (mb2_werte.h) has a slider that works at once. The game goes on
 +// while the window is open, he sees himself from outside. Buttons show a hit without an enemy, slow motion and the camera help to look
@@ -116294,17 +117495,20 @@ index 0000000..5e73a50
 +	{
 +		const char* name;
 +		const char* text;
-+		struct { int i; float w; } anders[12];
++		struct { int i; float w; } anders[16];
 +		int n;
 +	};
-+	const kw_satz_t kw_satz[4] = {
-+		{ "Standard", "Neu: ein Viertel der Wucht kommt sofort, die Klinge geht in 240 ms zurueck.", {}, 0 },
-+		{ "Wie bisher", "Genau wie in v2.78 bis v2.80.", {}, -1 },
++	constexpr int KW_SAETZE = 5; // the sixth button is slot 3, what he had before v2.83
++	const kw_satz_t kw_satz[KW_SAETZE] = {
++		{ "Movie Battles", "Neu: du stehst ruhig, die Klinge steht, die andere schwingt sauber zurueck.", {}, 0 },
++		{ "Mit Rueckprall", "Wie in v2.80b bis v2.82: der Koerper federt bei jedem Treffer.", {}, -2 },
++		{ "Ganz alt", "Genau wie in v2.78 bis v2.80.", {}, -1 },
 +		{ "Knackig", "Klinge schnell in der Parade, harter Ruck, kurzes Nachschwingen.",
-+			{ { MW_HIN, 50 }, { MW_SOFORT, 50 }, { MW_TEMPO, 25 }, { MW_DAEMPFUNG, 50 }, { MW_HALTEN, 160 }, { MW_HEIM, 180 }, { MW_BLEND, 80 } }, 7 },
++			{ { MW_HIN, 50 }, { MW_SOFORT, 50 }, { MW_TEMPO, 25 }, { MW_DAEMPFUNG, 50 }, { MW_HALTEN, 160 }, { MW_HEIM, 180 }, { MW_BLEND, 80 },
++				{ MW_BLOCK, 13 }, { MW_BLOCKPERFEKT, 8 }, { MW_ANPRALL, 13 }, { MW_ANPERFEKT, 19 }, { MW_OFFEN, 120 } }, 12 },
 +		{ "Wuchtig", "Grosser Ausschlag, beide rutschen, der Angreifer braucht laenger.",
 +			{ { MW_BLOCK, 18 }, { MW_BLOCKPERFEKT, 11 }, { MW_ANPRALL, 20 }, { MW_ANPERFEKT, 28 }, { MW_SOFORT, 35 }, { MW_TEMPO, 15 }, { MW_DAUER, 125 }, { MW_SCHUB, 90 },
-+				{ MW_MITGEHEN, 150 }, { MW_OFFEN, 200 } }, 10 },
++				{ MW_MITGEHEN, 150 }, { MW_OFFEN, 200 }, { MW_HIN, 100 }, { MW_HALTEN, 200 }, { MW_HEIM, 240 }, { MW_DAEMPFUNG, 35 } }, 14 },
 +	};
 +
 +	struct
@@ -116384,7 +117588,7 @@ index 0000000..5e73a50
 +		KW_Merke();
 +		for (int i = 0; i < MW_ANZAHL && mb2_werte[i].seite < 5; i++) // the body has its own sets
 +		{
-+			MB2_WertSetzen(i, kw_satz[n].n < 0 ? mb2_werte[i].v278 : mb2_werte[i].standard);
++			MB2_WertSetzen(i, kw_satz[n].n == -1 ? mb2_werte[i].v278 : kw_satz[n].n == -2 ? mb2_werte[i].v280 : mb2_werte[i].standard);
 +		}
 +		for (int k = 0; k < kw_satz[n].n; k++)
 +		{
@@ -116440,7 +117644,7 @@ index 0000000..5e73a50
 +		const char* p = KW_Platz(n)->string;
 +		if (!p[0])
 +		{
-+			KW_Sag(va("Platz %d ist leer. Zuerst Merken.", n));
++			KW_Sag(n == 3 ? "Von frueher ist nichts gespeichert." : va("Platz %d ist leer. Zuerst Merken.", n));
 +			return;
 +		}
 +		KW_Merke();
@@ -116454,7 +117658,7 @@ index 0000000..5e73a50
 +			p += *p ? 1 : 0;
 +		}
 +		MB2_VergleichSetzen(false);
-+		KW_Sag(va("Platz %d geladen.", n));
++		KW_Sag(n == 3 ? "Deine Einstellungen von vor v2.83." : va("Platz %d geladen.", n));
 +	}
 +
 +	bool KW_Schwert(gentity_t* pl) // the saber belongs in the hand
@@ -116550,6 +117754,7 @@ index 0000000..5e73a50
 +		{
 +			NK_Zu();
 +		}
++		MB2_WerteUmstellen();
 +		kw.offen = kw.frisch = true;
 +		kw.klein = kw.los = false;
 +		kw.greif = -1;
@@ -116950,14 +118155,20 @@ index 0000000..5e73a50
 +			}
 +		}
 +		// ---- below: sets
-+		float uy = y + h - 158;
++		float uy = y + h - (koerper ? 158 : 190);
 +		NK_Voll(ix, uy - 8, w - 48, 1, nk_duenn);
 +		NK_Text("ALLES AUF EINMAL", ix, uy + 10, 12.5f, nk_gold, OWT_TITEL);
-+		for (int i = 0; i < 4; i++)
++		for (int i = 0; i < 4 && koerper; i++)
 +		{
-+			KW_Knopf(koerper ? kw_ksatz[i].name : kw_satz[i].name, ix + static_cast<float>(i) * 107, uy + 18, 101, 28, koerper ? KWT_KSATZ : KWT_SATZ, i, false, 14);
++			KW_Knopf(kw_ksatz[i].name, ix + static_cast<float>(i) * 107, uy + 18, 101, 28, KWT_KSATZ, i, false, 14);
 +		}
-+		uy += 52;
++		for (int i = 0; i <= KW_SAETZE && !koerper; i++)
++		{
++			const bool davor = i == KW_SAETZE;
++			KW_Knopf(davor ? "Meine davor" : kw_satz[i].name, ix + static_cast<float>(i % 3) * 142.5f, uy + 18 + static_cast<float>(i / 3) * 32, 137, 28,
++				davor ? KWT_LADEN : KWT_SATZ, davor ? 3 : i, false, 14);
++		}
++		uy += koerper ? 52 : 84;
 +		KW_Knopf(MB2_VergleichAn() ? "Du siehst: STANDARD (Klick: deine)" : "Du siehst: DEINE (Klick: Standard)", ix, uy, 208, 28, KWT_VERGLEICH, 0, MB2_VergleichAn(), 13);
 +		KW_Knopf("Einen Schritt zurueck", ix + 214, uy, 208, 28, KWT_ZURUECK, 0, false, 13);
 +		uy += 34;
@@ -118464,10 +119675,10 @@ index 814bdfe..90ce92e 100644
  			&& ent->s.weapon != WP_STUN_BATON
 diff --git a/code/game/mb2_werte.h b/code/game/mb2_werte.h
 new file mode 100644
-index 0000000..74cb518
+index 0000000..e69fffc
 --- /dev/null
 +++ b/code/game/mb2_werte.h
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,52 @@
 +// mb2_werte.h : v2.80b (Joel 30.12.: "ein Dev-Menue, damit ich einzelne Sachen anschauen und im Spiel feintunen kann"). The numbers behind
 +// block, rebound and swing in one table (wp_saber_mb2.cpp). The Kampf-Werkstatt (g_openworld_werkstatt.inc) shows and changes them.
 +#pragma once
@@ -118478,6 +119689,7 @@ index 0000000..74cb518
 +	MW_ANPRALL, MW_ANPERFEKT, MW_DAUER, MW_OFFEN, // rebound (the one who is blocked)
 +	MW_GESAMT, MW_SOFORT, MW_TEMPO, MW_DAEMPFUNG, MW_HUEFTE, MW_HAND, // the spring in the body
 +	MW_MITGEHEN, MW_HIEBTEMPO, MW_BLEND, MW_PUFFER, // swings
++	MW_RUECKWEG, // v2.83: rebound, at the end because the saved slots go by the order
 +	MW_RDGEWICHT, MW_RDMUSKEL, MW_RDWUCHT, MW_RDTREFFER, MW_RDWUNDE, MW_RDGRIFF, MW_RDAB, MW_RDLIEGEN, // v2.83 body (ow_ragdoll.h)
 +	MW_ANZAHL
 +};
@@ -118492,6 +119704,7 @@ index 0000000..74cb518
 +	float min, max, schritt;
 +	float v278; // as it was before
 +	float standard;
++	float v280; // the standard of v2.80b to v2.82, with the spring
 +	float teiler; // the cvar holds value / teiler
 +};
 +
@@ -118499,6 +119712,7 @@ index 0000000..74cb518
 +float MB2_Wert(int i); // what the fight uses now (standard while the comparison is on)
 +float MB2_WertMein(int i); // what is set
 +void MB2_WertSetzen(int i, float wert);
++void MB2_WerteUmstellen(); // v2.83: once, the new standard; what was set goes to slot 3
 +void MB2_VergleichSetzen(bool an);
 +bool MB2_VergleichAn();
 +void MB2_FederKurve(bool standard, bool blocker, bool perfekt, float* grad, int anzahl, float sekunden);
@@ -118870,7 +120084,7 @@ index 8058d78..581b255 100644
  			self->client->NPC_class == CLASS_JANGO ||
  			self->client->NPC_class == CLASS_JANGODUAL))
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
-index ee3e276..7bfcb35 100644
+index ee3e276..ffc8e15 100644
 --- a/code/game/wp_saber_mb2.cpp
 +++ b/code/game/wp_saber_mb2.cpp
 @@ -31,6 +31,7 @@ Active when g_MB2Combat is 1 and the Advanced MD combat mode
@@ -118889,42 +120103,44 @@ index ee3e276..7bfcb35 100644
  
  
  // v21: MB2 tempo. Source: MB2 R20.1 forum post (hera, 2025-03-12, "take with a
-@@ -1257,6 +1257,88 @@ qboolean MB2_OwnsSwingSpeed(const gentity_t* gent, const int anim)
+@@ -1257,6 +1257,127 @@ qboolean MB2_OwnsSwingSpeed(const gentity_t* gent, const int anim)
  	return MB2_SaberAnimPhase(anim, &level) ? qtrue : qfalse;
  }
  
 +// ===========================================================================
 +// v2.80b: the numbers of block, rebound and swing in one table, see mb2_werte.h
 +// ===========================================================================
++// v2.83 (Joel 30.12., video of Movie Battles II, 60 pictures a second): the last but one number is v2.80b
 +const mb2_wert_t mb2_werte[MW_ANZAHL] = {
-+	{ "g_MB2W_Block", 0, "Ausschlag beim Block", "So weit wirft es dich zurueck, wenn du blockst.", "Grad", 0, 40, 1, 13, 13, 1 },
-+	{ "g_MB2W_BlockPerfekt", 0, "Ausschlag beim perfekten Block", "Kleiner heisst: du stehst wie ein Fels.", "Grad", 0, 40, 1, 8, 8, 1 },
-+	{ "g_MB2W_Hin", 0, "Klinge in die Parade", "Wie lange die Klinge bis zur Parade braucht. Kurz ist knackig, lang ist weich.", "ms", 10, 250, 10, 100, 100, 1 },
-+	{ "g_MB2ParryMs", 0, "Parade halten", "So lange bleibt die Klinge stehen, bevor sie zurueckgeht.", "ms", 50, 600, 10, 200, 200, 1 },
-+	{ "g_MB2W_Heim", 0, "Klinge zurueck in die Ruhe", "Der Weg aus der Parade zurueck. Lang ist weich.", "ms", 50, 600, 10, 100, 240, 1 },
-+	{ "g_MB2W_Schub", 0, "Rueckstoss der Fuesse", "Beide rutschen beim Treffer auseinander. 0 ist aus.", "", 0, 250, 10, 0, 0, 1 },
-+	{ "g_MB2W_Angriff", 1, "Ausschlag, wenn dein Hieb geblockt wird", "So weit wirft es den Angreifer zurueck.", "Grad", 0, 40, 1, 13, 13, 1 },
-+	{ "g_MB2W_AngriffPerfekt", 1, "Ausschlag bei perfektem Block", "Wenn der andere perfekt blockt.", "Grad", 0, 40, 1, 19, 19, 1 },
-+	{ "g_MB2W_Dauer", 1, "Dauer des Rueckpralls", "100 ist wie in Movie Battles (240 ms). Mehr ist traeger.", "%", 40, 250, 5, 100, 100, 1 },
-+	{ "g_MB2W_Offen", 1, "Offen nach perfektem Block", "So viel laenger ist der Angreifer danach wehrlos.", "ms", 0, 600, 20, 120, 120, 1 },
-+	{ "g_MB2W_Gesamt", 2, "Rueckprall insgesamt", "Der Hauptregler fuer alles, was federt. 0 ist aus.", "%", 0, 300, 10, 100, 100, 1 },
-+	{ "g_MB2W_Sofort", 2, "Wucht im ersten Bild", "Dieser Teil des Ausschlags ist sofort da, der Rest schwingt nach.", "%", 0, 100, 5, 0, 25, 1 },
-+	{ "g_MB2W_Tempo", 2, "Tempo der Feder", "Hoch schnappt schnell zurueck, tief schwingt schwer.", "", 6, 40, 1, 19, 19, 1 },
-+	{ "g_MB2W_Daempfung", 2, "Daempfung", "Tief wackelt lange nach, hoch steht sofort still.", "%", 5, 95, 5, 35, 35, 1 },
-+	{ "g_MB2W_Huefte", 2, "Anteil der Huefte", "0 bewegt nur die Brust und die Arme, 100 nur die Huefte.", "%", 0, 100, 5, 40, 40, 1 },
-+	{ "g_MB2W_Hand", 2, "Klinge im Handgelenk (Versuch)", "Das Schwert federt zusaetzlich in der Hand. Minus dreht die Richtung um.", "%", -200, 200, 10, 0, 0, 1 },
-+	{ "g_MB2W_Mitgehen", 3, "Koerper geht mit dem Hieb", "Wie stark sich der Koerper in jeden Schlag legt.", "%", 0, 300, 10, 100, 100, 1 },
-+	{ "g_MB2SwingSpeed", 3, "Tempo der Hiebe", "100 ist wie in Movie Battles.", "%", 50, 200, 5, 100, 100, 100 },
-+	{ "g_MB2AnimBlend", 3, "Uebergang von Hieb zu Hieb", "Lang ist fliessend, kurz ist hart.", "ms", 0, 300, 10, 100, 100, 1 },
-+	{ "g_MB2Puffer", 3, "Frueher Klick zaehlt", "So lange merkt sich das Spiel einen zu fruehen Angriff.", "ms", 0, 500, 25, 250, 250, 1 },
-+	{ "ow_rd_gewicht", 5, "Gewicht", "Hoch faellt schwer und schnell, tief schwebt.", "%", 30, 200, 5, 100, 100, 1 },
-+	{ "ow_rd_muskel", 5, "Muskelkraft", "0 ist schlaff wie eine Puppe. Hoch rudert und stemmt sich dagegen.", "%", 0, 250, 10, 100, 100, 1 },
-+	{ "ow_rd_wucht", 5, "Wucht von Stoessen", "Wie weit Machtstoss, Explosion und Schuesse den Koerper werfen.", "%", 20, 300, 10, 100, 100, 1 },
-+	{ "ow_rd_treffer", 5, "Zucken bei Treffern im Stehen", "Lebende werden getroffen, ohne umzufallen. 0 ist aus.", "%", 0, 300, 10, 100, 100, 1 },
-+	{ "ow_rd_wunde", 5, "Hand auf der Wunde", "Wie lange sie sich die getroffene Stelle halten. 0 ist aus.", "%", 0, 400, 20, 100, 100, 1 },
-+	{ "ow_rd_griff", 5, "Festhalten an Kanten und Leuten", "Wie lange die Haende halten. 0 ist aus.", "%", 0, 400, 20, 100, 100, 1 },
-+	{ "ow_rd_ab", 5, "Umfallen ab Tempo", "Ab diesem Stoss wird ein Lebender zur Ragdoll.", "", 40, 400, 10, 120, 120, 1 },
-+	{ "ow_rd_liegen", 5, "Liegen bleiben", "So lange bleibt er liegen, bevor er aufsteht.", "ms", 100, 4000, 100, 700, 700, 1 },
++	{ "g_MB2W_Block", 0, "Ausschlag beim Block", "So weit wirft es dich zurueck, wenn du blockst.", "Grad", 0, 40, 1, 13, 0, 13, 1 },
++	{ "g_MB2W_BlockPerfekt", 0, "Ausschlag beim perfekten Block", "0 heisst: du stehst wie ein Fels, wie in Movie Battles.", "Grad", 0, 40, 1, 8, 0, 8, 1 },
++	{ "g_MB2W_Hin", 0, "Klinge in die Parade", "Wie lange die Klinge bis zur Parade braucht. Kurz ist knackig, lang ist weich.", "ms", 10, 250, 10, 100, 50, 100, 1 },
++	{ "g_MB2ParryMs", 0, "Parade halten", "So lange bleibt die Klinge stehen, bevor sie zurueckgeht.", "ms", 50, 600, 10, 200, 180, 200, 1 },
++	{ "g_MB2W_Heim", 0, "Klinge zurueck in die Ruhe", "Der Weg aus der Parade zurueck. Lang ist weich.", "ms", 50, 600, 10, 100, 100, 240, 1 },
++	{ "g_MB2W_Schub", 0, "Rueckstoss der Fuesse", "Beide rutschen beim Treffer auseinander. 0 ist aus.", "", 0, 250, 10, 0, 0, 0, 1 },
++	{ "g_MB2W_Angriff", 1, "Ausschlag, wenn dein Hieb geblockt wird", "So weit wirft es den Angreifer zurueck.", "Grad", 0, 40, 1, 13, 0, 13, 1 },
++	{ "g_MB2W_AngriffPerfekt", 1, "Ausschlag bei perfektem Block", "Wenn der andere perfekt blockt.", "Grad", 0, 40, 1, 19, 0, 19, 1 },
++	{ "g_MB2W_Dauer", 1, "Dauer des Rueckpralls", "100 ist wie in Movie Battles (240 ms). Mehr ist traeger.", "%", 40, 250, 5, 100, 100, 100, 1 },
++	{ "g_MB2W_Offen", 1, "Offen nach perfektem Block", "So viel laenger ist der Angreifer danach wehrlos.", "ms", 0, 600, 20, 120, 0, 120, 1 },
++	{ "g_MB2W_Gesamt", 2, "Rueckprall insgesamt", "Der Hauptregler fuer alles, was federt. 0 ist aus.", "%", 0, 300, 10, 100, 100, 100, 1 },
++	{ "g_MB2W_Sofort", 2, "Wucht im ersten Bild", "Dieser Teil des Ausschlags ist sofort da, der Rest schwingt nach.", "%", 0, 100, 5, 0, 25, 25, 1 },
++	{ "g_MB2W_Tempo", 2, "Tempo der Feder", "Hoch schnappt schnell zurueck, tief schwingt schwer.", "", 6, 40, 1, 19, 19, 19, 1 },
++	{ "g_MB2W_Daempfung", 2, "Daempfung", "Tief wackelt lange nach, hoch steht sofort still.", "%", 5, 95, 5, 35, 85, 35, 1 },
++	{ "g_MB2W_Huefte", 2, "Anteil der Huefte", "0 bewegt nur die Brust und die Arme, 100 nur die Huefte.", "%", 0, 100, 5, 40, 40, 40, 1 },
++	{ "g_MB2W_Hand", 2, "Klinge im Handgelenk (Versuch)", "Das Schwert federt zusaetzlich in der Hand. Minus dreht die Richtung um.", "%", -200, 200, 10, 0, 0, 0, 1 },
++	{ "g_MB2W_Mitgehen", 3, "Koerper geht mit dem Hieb", "Wie stark sich der Koerper in jeden Schlag legt.", "%", 0, 300, 10, 100, 100, 100, 1 },
++	{ "g_MB2SwingSpeed", 3, "Tempo der Hiebe", "100 ist wie in Movie Battles.", "%", 50, 200, 5, 100, 100, 100, 100 },
++	{ "g_MB2AnimBlend", 3, "Uebergang von Hieb zu Hieb", "Lang ist fliessend, kurz ist hart.", "ms", 0, 300, 10, 100, 100, 100, 1 },
++	{ "g_MB2Puffer", 3, "Frueher Klick zaehlt", "So lange merkt sich das Spiel einen zu fruehen Angriff.", "ms", 0, 500, 25, 250, 250, 250, 1 },
++	{ "g_MB2W_Rueckweg", 1, "Klinge schwingt zurueck", "Wie lange die geblockte Klinge zurueckschwingt, bevor sie stillsteht.", "ms", 50, 400, 10, 170, 120, 170, 1 },
++	{ "ow_rd_gewicht", 5, "Gewicht", "Hoch faellt schwer und schnell, tief schwebt.", "%", 30, 200, 5, 100, 100, 100, 1 },
++	{ "ow_rd_muskel", 5, "Muskelkraft", "0 ist schlaff wie eine Puppe. Hoch rudert und stemmt sich dagegen.", "%", 0, 250, 10, 100, 100, 100, 1 },
++	{ "ow_rd_wucht", 5, "Wucht von Stoessen", "Wie weit Machtstoss, Explosion und Schuesse den Koerper werfen.", "%", 20, 300, 10, 100, 100, 100, 1 },
++	{ "ow_rd_treffer", 5, "Zucken bei Treffern im Stehen", "Lebende werden getroffen, ohne umzufallen. 0 ist aus.", "%", 0, 300, 10, 100, 100, 100, 1 },
++	{ "ow_rd_wunde", 5, "Hand auf der Wunde", "Wie lange sie sich die getroffene Stelle halten. 0 ist aus.", "%", 0, 400, 20, 100, 100, 100, 1 },
++	{ "ow_rd_griff", 5, "Festhalten an Kanten und Leuten", "Wie lange die Haende halten. 0 ist aus.", "%", 0, 400, 20, 100, 100, 100, 1 },
++	{ "ow_rd_ab", 5, "Umfallen ab Tempo", "Ab diesem Stoss wird ein Lebender zur Ragdoll.", "", 40, 400, 10, 120, 120, 120, 1 },
++	{ "ow_rd_liegen", 5, "Liegen bleiben", "So lange bleibt er liegen, bevor er aufsteht.", "ms", 100, 4000, 100, 700, 700, 700, 1 },
 +};
 +static cvar_t* mb2_wert_cvar[MW_ANZAHL];
 +static bool mb2_vergleich = false;
@@ -118955,6 +120171,7 @@ index ee3e276..7bfcb35 100644
 +
 +float MB2_Wert(const int i)
 +{
++	MB2_WerteUmstellen();
 +	return mb2_vergleich ? mb2_werte[i].standard : MB2_WertMein(i);
 +}
 +
@@ -118970,6 +120187,42 @@ index ee3e276..7bfcb35 100644
 +	mb2_vergleich = an;
 +}
 +
++// v2.83: his config still holds the numbers of v2.80b, so a new standard alone would never reach him. Once: what is set goes to
++// slot 3 (Kampf-Werkstatt, "Meine davor"), then the numbers that got a new standard change over. The rest stays as he has it.
++void MB2_WerteUmstellen()
++{
++	static bool fertig = false;
++	if (fertig)
++	{
++		return;
++	}
++	fertig = true;
++	if (gi.cvar("g_MB2W_Stand", "0", CVAR_ARCHIVE)->integer >= 283)
++	{
++		return;
++	}
++	char z[512] = "";
++	for (int i = 0; i < MW_RUECKWEG; i++)
++	{
++		if (!mb2_wert_cvar[i] && i != MW_GESAMT)
++		{
++			gi.cvar(mb2_werte[i].cvar, va("%g", mb2_werte[i].v280 / mb2_werte[i].teiler), CVAR_ARCHIVE); // never set: it was the standard of then
++		}
++		Q_strcat(z, sizeof z, va("%g ", MB2_WertMein(i)));
++	}
++	Q_strcat(z, sizeof z, "170 ");
++	gi.cvar("ow_werkstatt_platz3", "", CVAR_ARCHIVE);
++	gi.cvar_set("ow_werkstatt_platz3", z);
++	for (int i = 0; i < MW_ANZAHL; i++)
++	{
++		if (mb2_werte[i].standard != mb2_werte[i].v280)
++		{
++			MB2_WertSetzen(i, mb2_werte[i].standard);
++		}
++	}
++	gi.cvar_set("g_MB2W_Stand", "283");
++}
++
 +bool MB2_VergleichAn()
 +{
 +	return mb2_vergleich;
@@ -118978,7 +120231,7 @@ index ee3e276..7bfcb35 100644
  float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, const int anim)
  {
  	(void)saber_anim_level;
-@@ -1264,10 +1346,7 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
+@@ -1264,10 +1385,7 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
  	{
  		return 1.0f;
  	}
@@ -118990,7 +120243,7 @@ index ee3e276..7bfcb35 100644
  	int level = 0;
  	const int phase = MB2_SaberAnimPhase(anim, &level);
  	if (MB2_ExactOn())
-@@ -1279,7 +1358,11 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
+@@ -1279,7 +1397,11 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
  			float fx = static_cast<float>(len) / static_cast<float>(want);
  			if (phase >= 1 && phase <= 4)
  			{
@@ -119003,7 +120256,7 @@ index ee3e276..7bfcb35 100644
  			}
  			return fx;
  		}
-@@ -1315,7 +1398,11 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
+@@ -1315,7 +1437,11 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
  		float f2 = len > 0 && want > 0 ? static_cast<float>(len) / static_cast<float>(want) : 1.0f;
  		if (phase != 5)
  		{
@@ -119016,7 +120269,7 @@ index ee3e276..7bfcb35 100644
  		}
  		return f2;
  	}
-@@ -1336,11 +1423,11 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
+@@ -1336,11 +1462,11 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
  		{
  			bounce_speed = gi.cvar("g_MB2BounceSpeed", "2.5", CVAR_ARCHIVE);
  		}
@@ -119030,7 +120283,7 @@ index ee3e276..7bfcb35 100644
  	return f;
  }
  
-@@ -1548,8 +1635,13 @@ static int MB2_PBArcIndex(const gentity_t* viewer, const gentity_t* other)
+@@ -1548,8 +1674,13 @@ static int MB2_PBArcIndex(const gentity_t* viewer, const gentity_t* other)
  	return 0;
  }
  
@@ -119044,7 +120297,7 @@ index ee3e276..7bfcb35 100644
  	const int wt_before = blocker->client->ps.weaponTime;
  	WP_SaberMBlock(blocker, attacker, saber_num, blade_num, hit_loc);
  	// v35: Movie Duels' perfect-block parry (WP_SaberMBlockDirection) locks the blocker for a random
-@@ -1581,6 +1673,7 @@ static void MB2_PerfectBlockEffects(gentity_t* blocker, gentity_t* attacker, vec
+@@ -1581,6 +1712,7 @@ static void MB2_PerfectBlockEffects(gentity_t* blocker, gentity_t* attacker, vec
  		CGCam_BlockShakeSP(0.35f, 80);
  		mb2_hud_perfect_time = level.time;
  	}
@@ -119052,7 +120305,7 @@ index ee3e276..7bfcb35 100644
  	G_Sound(blocker, G_SoundIndex(va("sound/weapons/saber/saber_perfectblock%d.mp3", Q_irand(1, 3))));
  	MB2_MarkBlocked(blocker, attacker, saber_num, blade_num);
  }
-@@ -1589,7 +1682,7 @@ static void MB2_PerfectBlockEffects(gentity_t* blocker, gentity_t* attacker, vec
+@@ -1589,7 +1721,7 @@ static void MB2_PerfectBlockEffects(gentity_t* blocker, gentity_t* attacker, vec
  // guard is broken and the swing goes through to the body (MB2).
  static qboolean MB2_NormalBlock(gentity_t* blocker, gentity_t* attacker, vec3_t hit_loc, const int saber_num, const int blade_num, const float cost_mult = 1.0f)
  {
@@ -119061,7 +120314,7 @@ index ee3e276..7bfcb35 100644
  	if (cost < 1)
  	{
  		cost = 1;
-@@ -1604,6 +1697,7 @@ static qboolean MB2_NormalBlock(gentity_t* blocker, gentity_t* attacker, vec3_t
+@@ -1604,6 +1736,7 @@ static qboolean MB2_NormalBlock(gentity_t* blocker, gentity_t* attacker, vec3_t
  	}
  
  	PM_AddBlockFatigue(&blocker->client->ps, cost);
@@ -119069,7 +120322,7 @@ index ee3e276..7bfcb35 100644
  	if (blocker->client->ps.blockPoints <= BLOCK_POINTS_MAX / 2)
  	{
  		WP_SaberFatiguedParry(blocker, attacker, saber_num, blade_num, hit_loc);
-@@ -1612,6 +1706,7 @@ static qboolean MB2_NormalBlock(gentity_t* blocker, gentity_t* attacker, vec3_t
+@@ -1612,6 +1745,7 @@ static qboolean MB2_NormalBlock(gentity_t* blocker, gentity_t* attacker, vec3_t
  	{
  		WP_SaberParry(blocker, attacker, saber_num, blade_num);
  	}
@@ -119077,7 +120330,7 @@ index ee3e276..7bfcb35 100644
  	if (MB2_IsPlayer(blocker))
  	{
  		CGCam_BlockShakeSP(0.45f, 100);
-@@ -1787,8 +1882,17 @@ qboolean MB2_ResolveBlock(gentity_t* blocker, gentity_t* attacker, const int sab
+@@ -1787,8 +1921,17 @@ qboolean MB2_ResolveBlock(gentity_t* blocker, gentity_t* attacker, const int sab
  			const mb2Zone_t keys = MB2_KeyZone(blocker);
  			const qboolean keys_ok = keys.col == -incoming.col && keys.row == -incoming.row ? qtrue : qfalse;
  
@@ -119096,7 +120349,7 @@ index ee3e276..7bfcb35 100644
  				mb2_mblock_ready[blocker->s.number] = level.time + 200; // MB2 R20+: 200 ms
  				MB2_PerfectBlockEffects(blocker, attacker, hit_loc, saber_num, blade_num);
  				if (!MB2_SwingBlocking(attacker)) // v31: MB2 swing block = no disarm during your swing
-@@ -3382,17 +3486,13 @@ qboolean MB2_KickCancel(const playerState_t* ps)
+@@ -3382,17 +3525,13 @@ qboolean MB2_KickCancel(const playerState_t* ps)
  // g_MB2AnimBlend = blend ms for backwards anims of saber users, 0 = MD.
  int MB2_BackwardBlend(const gentity_t* gent, const int blend_time)
  {
@@ -119117,21 +120370,28 @@ index ee3e276..7bfcb35 100644
  }
  
  // v45 (Joel): menu row "MB2 Combo Smoothing" 100/200/300 ms. Every saber anim
-@@ -3400,6 +3500,8 @@ int MB2_BackwardBlend(const gentity_t* gent, const int blend_time)
+@@ -3400,14 +3539,44 @@ int MB2_BackwardBlend(const gentity_t* gent, const int blend_time)
  // keep a longer Movie Duels blend; backwards anims use exactly this value, see
  // MB2_BackwardBlend). Special moves with very long blends are left alone.
  extern qboolean PM_InSaberAnim(int anim_in);
 +static int mb2_parry_seit[MAX_GENTITIES]; // v2.78: level.time of the last parry move
 +static bool mb2_parry_neu[MAX_GENTITIES], mb2_parry_heim[MAX_GENTITIES]; // v2.80b: the blade has to go there, the way back is open
++int mb2_fest_ms; // v2.83: this blend is meant exactly like that, also for animations that run backwards
  int MB2_SaberBlend(const gentity_t* gent, const int anim, const int blend_time)
  {
++	mb2_fest_ms = 0;
  	if (blend_time <= 0 || blend_time >= 1000 || !MB2_Active() || !gent || !gent->client
-@@ -3407,7 +3509,28 @@ int MB2_SaberBlend(const gentity_t* gent, const int anim, const int blend_time)
+ 		|| gent->client->ps.weapon != WP_SABER || !PM_InSaberAnim(anim))
  	{
  		return blend_time;
  	}
 -	const int want = MB2_BackwardBlend(gent, blend_time);
 +	int want = MB2_BackwardBlend(gent, blend_time);
++	int rueck = 0;
++	if (want > 0 && MB2_SaberAnimPhase(PM_StyleSaberAnimToBase(anim), &rueck) == 5)
++	{
++		return mb2_fest_ms = static_cast<int>(MB2_Wert(MW_RUECKWEG)); // v2.83: one clean way back, then the blade rests
++	}
 +	// v2.78, v2.80b: into the parry, and out of it back into the guard (240 ms, the time of a MB2 rebound). The move of the
 +	// player state is still the one before when the animation is set, so v2.78 never met its own case here.
 +	const int nr = gent->s.number, seit = level.time - mb2_parry_seit[nr];
@@ -119143,20 +120403,20 @@ index ee3e276..7bfcb35 100644
 +			mb2_parry_neu[nr] = false;
 +			mb2_parry_heim[nr] = true;
 +			const int hin = static_cast<int>(MB2_Wert(MW_HIN));
-+			return hin < 100 ? hin : hin > want ? hin : want;
++			return mb2_fest_ms = hin;
 +		}
 +		const int phase = MB2_SaberAnimPhase(PM_StyleSaberAnimToBase(anim), &stufe);
 +		if (mb2_parry_heim[nr] && seit < 1500 && (!phase || phase == 4)) // the guard, or the return into it
 +		{
 +			mb2_parry_heim[nr] = false;
-+			return static_cast<int>(MB2_Wert(MW_HEIM));
++			return mb2_fest_ms = static_cast<int>(MB2_Wert(MW_HEIM));
 +		}
 +		mb2_parry_heim[nr] = false; // a counter swing: the blend of the swings
 +	}
  	return want > blend_time ? want : blend_time;
  }
  
-@@ -3427,14 +3550,14 @@ extern qboolean PM_SaberInKnockaway(int move);
+@@ -3427,14 +3596,14 @@ extern qboolean PM_SaberInKnockaway(int move);
  extern qboolean PM_SaberInBrokenParry(int move);
  extern qboolean PM_InRoll(const playerState_t* ps);
  static cvar_t* mb2_parry_flow;
@@ -119173,7 +120433,7 @@ index ee3e276..7bfcb35 100644
  	}
  	return mb2_parry_flow->integer && MB2_Active() ? qtrue : qfalse;
  }
-@@ -3452,8 +3575,10 @@ int MB2_ParryMove(gentity_t* self, vec3_t hitloc, const qboolean missile_block)
+@@ -3452,8 +3621,13 @@ int MB2_ParryMove(gentity_t* self, vec3_t hitloc, const qboolean missile_block)
  	{
  		return -1;
  	}
@@ -119181,12 +120441,38 @@ index ee3e276..7bfcb35 100644
 -		|| PM_SaberInBrokenParry(ps->saberMove) || PM_SaberInKnockaway(ps->saberMove)
 +	// v2.78 (Joel M28: "wenn geblockt oder geparried wird das zeug nicht registriert"): somebody who comes out of his own
 +	// swing (return) or out of a rebound had no parry at all, the hit was blocked without any movement
-+	if (PM_SaberInAttack(ps->saberMove) || PM_SaberInStart(ps->saberMove) || PM_SaberInTransition(ps->saberMove)
++	// v2.83: a blow stopped in the middle of an own blow (swing block), or while winding up, ran into Movie Duels' poses: one picture,
++	// then frozen for 300 to 900 ms. Two blows that meet both go back; out of the wind-up it is a parry like any other.
++	const bool eigener_hieb = ps->saberMove >= LS_A_TL2BR && ps->saberMove <= LS_A_T2B;
++	if (PM_SaberInAttack(ps->saberMove) && !eigener_hieb
 +		|| PM_SaberInBrokenParry(ps->saberMove)
  		|| PM_InRoll(ps) || PM_InKnockDown(ps)
  		|| BG_InKnockDown(ps->legsAnim) || BG_InKnockDown(ps->torsoAnim)
  		|| PM_SaberInMassiveBounce(ps->torsoAnim) || PM_SaberInBashedAnim(ps->torsoAnim))
-@@ -3482,6 +3607,8 @@ int MB2_ParryMove(gentity_t* self, vec3_t hitloc, const qboolean missile_block)
+@@ -3464,6 +3638,22 @@ int MB2_ParryMove(gentity_t* self, vec3_t hitloc, const qboolean missile_block)
+ 	{
+ 		return -1; // block behind the back: keep Movie Duels
+ 	}
++	if (eigener_hieb)
++	{
++		if (ps->saberBlocked == BLOCKED_NONE)
++		{
++			ps->saberBlocked = BLOCKED_ATK_BOUNCE;
++			ps->saberBounceMove = LS_NONE;
++			ps->userInt3 &= ~(1 << FLAG_SLOWBOUNCE);
++		}
++		return 1;
++	}
++	const int vorhin = level.time - mb2_parry_seit[self->s.number];
++	if (mb2_parry_seit[self->s.number] && vorhin >= 0 && vorhin < 120
++		&& (PM_SaberInParry(ps->saberMove) || ps->saberBlocked >= BLOCKED_UPPER_RIGHT && ps->saberBlocked <= BLOCKED_TOP))
++	{
++		return 1; // the same blow touches again: the blade stands, it does not start a second time
++	}
+ 	vec3_t diff, fwdangles = { 0, 0, 0 }, right;
+ 	VectorSubtract(hitloc, self->client->renderInfo.eyePoint, diff);
+ 	diff[2] = 0;
+@@ -3482,6 +3672,8 @@ int MB2_ParryMove(gentity_t* self, vec3_t hitloc, const qboolean missile_block)
  	{
  		blocked = rightdot >= 0.0f ? BLOCKED_LOWER_RIGHT : BLOCKED_LOWER_LEFT;
  	}
@@ -119195,7 +120481,7 @@ index ee3e276..7bfcb35 100644
  	ps->saberBlocked = blocked;
  	ps->saberBounceMove = LS_NONE;
  	ps->weaponTime = 0; // the parry move starts on the next move update
-@@ -3498,8 +3625,22 @@ void MB2_AfterBlock(playerState_t* ps, const int blocked_before)
+@@ -3498,8 +3690,22 @@ void MB2_AfterBlock(playerState_t* ps, const int blocked_before)
  	if (blocked_before >= BLOCKED_UPPER_RIGHT && blocked_before <= BLOCKED_TOP && PM_SaberInParry(ps->saberMove)
  		&& ps->saberMove != LS_PARRY_B)
  	{
@@ -119219,12 +120505,17 @@ index ee3e276..7bfcb35 100644
  	}
  }
  
-@@ -3900,5 +4041,384 @@ int MB2_SinglePoseMs(const gentity_t* gent, const int anim, const int dur_ms)
+@@ -3899,6 +4105,388 @@ int MB2_SinglePoseMs(const gentity_t* gent, const int anim, const int dur_ms)
+ 	{
  		return 0;
  	}
- 	const int want = MB2_ExactMs(base);
+-	const int want = MB2_ExactMs(base);
 -	return want > 0 ? want : 0;
-+	int stufe = 0;
++	int want = MB2_ExactMs(base), stufe = 0;
++	if (want > 0 && want < 240 && MB2_SaberAnimPhase(base, &stufe) == 5)
++	{
++		want = 240; // v2.83: in the reference video the next move begins 240 to 265 ms after the contact, the blade rests before
++	}
 +	return want > 0 ? MB2_SaberAnimPhase(base, &stufe) == 5 ? static_cast<int>(want * MB2_Wert(MW_DAUER) * 0.01f) : want : 0;
 +}
 +
@@ -119267,9 +120558,9 @@ index ee3e276..7bfcb35 100644
 +{
 +	const float staerke = MB2_SchwungStaerke(), sofort = MB2_Wert(MW_SOFORT) * 0.01f;
 +	const int n = ent->s.number;
-+	if (staerke <= 0.0f || n < 0 || n >= MAX_GENTITIES)
++	if (staerke <= 0.0f || n < 0 || n >= MAX_GENTITIES || neigung == 0.0f && gier == 0.0f && roll == 0.0f)
 +	{
-+		return;
++		return; // v2.83: nothing to push, then a running lean just fades
 +	}
 +	const float k = MB2_FederStart(MB2_Wert(MW_TEMPO), MB2_Wert(MW_DAEMPFUNG) * 0.01f) * (1.0f - sofort);
 +	const vec3_t weg = { neigung * staerke, gier * staerke, roll * staerke };
