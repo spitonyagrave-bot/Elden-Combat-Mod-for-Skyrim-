@@ -16,3 +16,13 @@ ers('code/game/g_openworld.cpp', '	if (!Q_stricmp(cmd, "ow_tkw"))', '''	if (!Q_s
 		return true;
 	}
 	if (!Q_stricmp(cmd, "ow_tkw"))'''.replace('\\\\n','\\n'))
+_p='code/game/g_openworld_macht.inc'; _s=open(_p).read()+'''
+void OWT_Mk(const char* w, int x) // ow_tmk rad N (waehlen) | schwach P | taste ms | wo
+{
+	extern void CG_OWMachtWaehlen(int); gentity_t* pl = &g_entities[0];
+	if (!Q_stricmp(w, "rad")) CG_OWMachtWaehlen(x);
+	if (!Q_stricmp(w, "schwach")) for (int i = 1; i < globals.num_entities; i++) if (OWMT_Feind(&g_entities[i])) { g_entities[i].health = Q_max(1, g_entities[i].max_health * x / 100); g_entities[i].client->ps.weapon = WP_SABER; }
+	gi.Printf("[T] mk wahl %d kandidat %d fin %d schlag %d leben %d kraft %d duell %d kniet %d\\n", owmt.wahl, owmt.fin_kand, owmt.fin_seit, owmt.fin_schlag, pl->health, pl->client->ps.forcePower, ow_duell_ent, OW_BesiegtEnt());
+}
+'''; open(_p,'w').write(_s)
+ers('code/game/g_openworld.cpp', '	if (!Q_stricmp(cmd, "ow_tkw"))', '	if (!Q_stricmp(cmd, "ow_tmk")) { extern void OWT_Mk(const char*, int); OWT_Mk(gi.argv(1), atoi(gi.argv(2))); return true; }\n	if (!Q_stricmp(cmd, "ow_tkw"))')

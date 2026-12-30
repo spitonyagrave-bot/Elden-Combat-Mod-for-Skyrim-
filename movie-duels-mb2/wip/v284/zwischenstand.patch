@@ -281,7 +281,7 @@ index 612a13f..ce9c23b 100644
  #include "g_openworld_tueren.inc" // v2.75t Verbundene Orte: mehrere Karten, Tueren dazwischen
 +#include "g_openworld_macht.inc" // neue Machtkraefte
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
-index 8c5b68e..b85757d 100644
+index 8c5b68e..686ebe5 100644
 --- a/code/game/g_openworld_dialog.cpp
 +++ b/code/game/g_openworld_dialog.cpp
 @@ -277,6 +277,7 @@ bool OWNK_Marker(bool& here, const char*& text);
@@ -303,7 +303,15 @@ index 8c5b68e..b85757d 100644
  			else if (!Q_stricmp(w1, "kampfwerkstatt"))
  			{
  				gi.SendConsoleCommand("ow_werkstatt\n"); // v2.80b, when this page is closed
-@@ -4898,6 +4903,7 @@ const char* OW_KartenTitel()
+@@ -4413,6 +4418,7 @@ void OW_DrawDialog()
+ 	{
+ 		return;
+ 	}
++	OWMT_Hud();
+ 	if (OWDJ_Offen()) // v2.68
+ 	{
+ 		OWDJ_Zeichnen();
+@@ -4898,6 +4904,7 @@ const char* OW_KartenTitel()
  
  #include "g_openworld_holo.inc"
  #include "g_openworld_galaxis.inc" // neue Sternkarte
@@ -311,7 +319,7 @@ index 8c5b68e..b85757d 100644
  #include "g_openworld_werkstatt.inc" // v2.80b Kampf-Werkstatt
  
  // v2.41 (Expertenrunde 11): a pulsing gold light at the goal of this map, so the eye finds it in the open world
-@@ -4909,6 +4915,7 @@ void OW_ZielLeuchtfeuer()
+@@ -4909,6 +4916,7 @@ void OW_ZielLeuchtfeuer()
  {
  	OWHY_Szene();
  	OWXH_Welt(); // v2.80b
@@ -383,10 +391,10 @@ index 2b55952..dd918da 100644
  		int t = OWS_GetWert(OWDR_Key(d, "t"));
 diff --git a/code/game/g_openworld_macht.inc b/code/game/g_openworld_macht.inc
 new file mode 100644
-index 0000000..34d59f1
+index 0000000..7a91548
 --- /dev/null
 +++ b/code/game/g_openworld_macht.inc
-@@ -0,0 +1,1567 @@
+@@ -0,0 +1,1901 @@
 +// g_openworld_macht.inc : NEUE MACHTKRAEFTE, the logic (see ow_macht.h). Included at the end of g_openworld.cpp.
 +//
 +//   Machtschrei          a breath, then the front runs outward: 1 stagger, 2 panic, 3 paralysed and the weapons fall
@@ -1634,8 +1642,265 @@ index 0000000..34d59f1
 +		}
 +	}
 +
++	// ------------------------------------------------------------------ the finisher: a duel ends with the power he carries
++	constexpr int OWMT_FIN_SCHLAG = 1500, OWMT_FIN_ENDE = 2700;
++
++	int OWMT_FinKand(const gentity_t* pl)
++	{
++		if (owmt.wahl < 0 || owmt.fin_seit || OWMT_Stufe(owmt.wahl) <= 0 || !OWMT_Frei(pl))
++		{
++			return 0;
++		}
++		vec3_t vorn;
++		AngleVectors(pl->client->ps.viewangles, vorn, nullptr, nullptr);
++		int best = 0;
++		float bd = 270.0f;
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			const gentity_t* e = &g_entities[i];
++			if (!OWMT_Feind(e) || (e->client->ps.weapon != WP_SABER && i != ow_duell_ent && i != dr.boss) || e->max_health <= 0 || (i == dr.boss && dr.bossphase < 2))
++			{
++				continue;
++			}
++			const int grenze = i == ow_duell_ent ? ow_duell_bruch + (100 - ow_duell_bruch) / 5 : i == dr.boss ? 14 : 28;
++			if (e->health * 100 / e->max_health > grenze)
++			{
++				continue;
++			}
++			vec3_t d, a, b;
++			VectorSubtract(e->currentOrigin, pl->currentOrigin, d);
++			const float weit = VectorNormalize(d);
++			VectorCopy(pl->currentOrigin, a);
++			VectorCopy(e->currentOrigin, b);
++			a[2] += 30.0f;
++			b[2] += 24.0f;
++			if (weit < bd && DotProduct(d, vorn) > 0.55f && !OWMT_SiehtWand(a, b))
++			{
++				bd = weit;
++				best = i;
++			}
++		}
++		return best;
++	}
++
++	bool OWMT_FinStart(gentity_t* pl, const int k)
++	{
++		const int n = owmt.fin_kand;
++		if (!n || !OWMT_Feind(&g_entities[n]) || owmt.fin_seit)
++		{
++			return false;
++		}
++		gentity_t* e = &g_entities[n];
++		owmt.fin_seit = level.time;
++		owmt.fin_wer = n;
++		owmt.fin_kraft = k;
++		owmt.fin_schlag = 0;
++		owmt.fin_kand = 0;
++		VectorCopy(e->currentOrigin, owmt.fin_ort);
++		vec3_t d, a;
++		VectorSubtract(pl->currentOrigin, e->currentOrigin, d);
++		vectoangles(d, a);
++		a[PITCH] = a[ROLL] = 0;
++		SetClientViewAngle(e, a);
++		static const int pose[MK_ANZAHL] = { BOTH_SONICPAIN_HOLD, BOTH_FALLDEATH1INAIR, BOTH_FALLDEATH1INAIR, BOTH_KNEES1, BOTH_SONICPAIN_HOLD, BOTH_CHOKE3, BOTH_KNEES1 };
++		OWMT_Bann(e, OWMT_FIN_ENDE, pose[k]);
++		OWMT_Offen(e, 5000);
++		OWMT_Geste(pl, k == MK_MED ? BOTH_FORCEHEAL_START : k == MK_SCHREI ? BOTH_FORCE_RAGE : BOTH_FORCEGRIP_HOLD, BOTH_FORCE_PROTECT, SETANIM_TORSO, OWMT_FIN_SCHLAG + 500);
++		OWMT_Lupe(700, 0.35f);
++		OWMT_Moral(k);
++		vec3_t boden, hoch;
++		trace_t tr;
++		vec3_t tief = { e->currentOrigin[0], e->currentOrigin[1], e->currentOrigin[2] - 300.0f };
++		gi.trace(&tr, e->currentOrigin, vec3_origin, vec3_origin, tief, n, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
++		VectorCopy(tr.endpos, boden);
++		boden[2] += 3.0f;
++		switch (k)
++		{
++		case MK_SCHREI: OWMT_KlangIch("schrei_atem"); break;
++		case MK_STURM:
++			VectorCopy(boden, hoch);
++			hoch[2] += 250.0f;
++			gi.trace(&tr, boden, vec3_origin, vec3_origin, hoch, n, MASK_SOLID, static_cast<EG2_Collision>(0), 0);
++			VectorCopy(boden, owmt.sturm_boden);
++			VectorCopy(tr.endpos, owmt.sturm_ort);
++			owmt.sturm_ort[2] = Q_max(boden[2] + 110.0f, tr.endpos[2] - 34.0f);
++			owmt.sturm_seit = level.time;
++			owmt.sturm_bis = level.time + OWMT_FIN_ENDE;
++			owmt.sturm_stufe = 1;
++			owmt.sturm_weit = 170.0f;
++			owmt.sturm_schlag = level.time + 60000; // the bolts come from here
++			OWMT_Klang(owmt.sturm_ort, "sturm_auf");
++			break;
++		case MK_MAHL: OWMT_Klang(e->currentOrigin, "mahl_auf"); break;
++		case MK_FELD:
++			VectorCopy(boden, owmt.feld_ort);
++			owmt.feld_seit = level.time;
++			owmt.feld_bis = owmt.feld_max = level.time + OWMT_FIN_ENDE;
++			owmt.feld_stufe = 2;
++			owmt.feld_weit = 130.0f;
++			owmt.feld_takt = level.time + 60000;
++			OWMT_Klang(boden, "feld_auf");
++			break;
++		case MK_QUAL:
++			owmt.qual_seit = level.time;
++			owmt.qual_bis = level.time + OWMT_FIN_ENDE;
++			owmt.qual_stufe = 1;
++			owmt.qual_wer = n;
++			owmt.qual_kniet = true;
++			OWMT_Klang(e->currentOrigin, "qual_auf");
++			break;
++		case MK_SEUCHE:
++			owmt.seuche_seit = owmt.seuche_seit ? owmt.seuche_seit : level.time;
++			owmt.seuche_stufe = Q_max(1, owmt.seuche_stufe);
++			OWMT_Anstecken(e, 0);
++			OWMT_Klang(e->currentOrigin, "seuche_auf");
++			break;
++		case MK_MED: OWMT_KlangIch("med_auf"); break;
++		default: break;
++		}
++		return true;
++	}
++
++	void OWMT_FinSchlag(gentity_t* pl, gentity_t* e, const int k)
++	{
++		const int n = e->s.number;
++		vec3_t m, weg;
++		VectorCopy(e->currentOrigin, m);
++		m[2] += 14.0f;
++		VectorSubtract(e->currentOrigin, pl->currentOrigin, weg);
++		weg[2] = 0;
++		VectorNormalize(weg);
++		OWMT_Lupe(560, 0.25f);
++		int hin = 0, auf = 0;
++		switch (k)
++		{
++		case MK_SCHREI: hin = 780; auf = 330; break; // the scream itself runs since OWMT_FinFrame
++		case MK_STURM:
++			owmt.sturm_hell = level.time;
++			for (int i = 0; i < 6; i++)
++			{
++				const vec3_t von = { owmt.sturm_ort[0] + Q_flrand(-120.0f, 120.0f), owmt.sturm_ort[1] + Q_flrand(-120.0f, 120.0f), owmt.sturm_ort[2] };
++				OWMT_Blitz(von, m, 5.0f + static_cast<float>(i) * 1.5f, 420 + i * 70, 0);
++			}
++			OWMT_Klang(m, "sturm_blitz3");
++			hin = 160;
++			break;
++		case MK_MAHL:
++			VectorCopy(m, owmt.mahl_ort);
++			owmt.mahl_weit = 60.0f;
++			owmt.mahl_ende = level.time;
++			owmt.mahl_ende_stufe = 3;
++			OWMT_Klang(m, "mahl_los");
++			hin = 520;
++			auf = 380;
++			break;
++		case MK_FELD:
++			OWMP_Heilen(pl, pl->client->ps.stats[STAT_MAX_HEALTH] / 2);
++			OWMT_Klang(m, "feld_seele");
++			break;
++		case MK_QUAL: OWMT_Klang(m, "feld_seele"); break;
++		case MK_SEUCHE:
++		{
++			int l[8], da = 0;
++			const int z = OWMT_Um(m, 420.0f, l, 8);
++			for (int i = 0; i < z && da < 3; i++)
++			{
++				if (l[i] != n && !owmt.krank[l[i]])
++				{
++					OWMT_Anstecken(&g_entities[l[i]], n);
++					da++;
++				}
++			}
++			owmt.seele[n] = level.time;
++			OWMT_Klang(m, "seuche_ende");
++			break;
++		}
++		case MK_MED:
++			OWMP_Macht(pl, 100);
++			OWMT_KlangIch("med_zu");
++			break;
++		default: break;
++		}
++		e->client->ps.stasisTime = 0;
++		owmt.lahm[n] = 0;
++		if (n == ow_duell_ent) // the duel decides what becomes of him: on his knees, away or dead
++		{
++			e->health = e->client->ps.stats[STAT_HEALTH] = Q_max(1, Q_min(e->health, e->max_health * ow_duell_bruch / 100));
++			return;
++		}
++		if (n == dr.boss)
++		{
++			e->health = e->client->ps.stats[STAT_HEALTH] = Q_max(1, Q_min(e->health, e->max_health / 25));
++			return;
++		}
++		if (k == MK_MED && dr.phase == 0 && OW_IsOurs(e)) // the light side ends it without a death
++		{
++			OW_KnienJetzt(n);
++			OW_Holonetz("^3Er gibt auf.^7 Der Kampf in ihm ist vorbei. Geh hin und sprich ihn an.");
++			return;
++		}
++		if (hin)
++		{
++			VectorScale(weg, static_cast<float>(hin), e->client->ps.velocity);
++			e->client->ps.velocity[2] = static_cast<float>(auf);
++			e->client->ps.pm_time = 400;
++			e->client->ps.pm_flags |= PMF_TIME_KNOCKBACK;
++			e->client->ps.groundEntityNum = ENTITYNUM_NONE;
++		}
++		OWMT_Tut(e, e->health + 500, k == MK_STURM ? MOD_FORCE_LIGHTNING : k == MK_FELD || k == MK_SEUCHE ? MOD_FORCE_DRAIN : MOD_FORCE_GRIP);
++	}
++
++	void OWMT_FinFrame(gentity_t* pl)
++	{
++		gentity_t* e = &g_entities[owmt.fin_wer];
++		const int t = level.time - owmt.fin_seit, k = owmt.fin_kraft;
++		if (t < 0 || t > OWMT_FIN_ENDE || pl->health <= 0 || (!owmt.fin_schlag && (!e->inuse || !e->client || e->health <= 0)))
++		{
++			owmt.fin_seit = 0;
++			return;
++		}
++		if (owmt.fin_schlag)
++		{
++			return;
++		}
++		pl->client->ps.forcePowerRegenDebounceTime = level.time + 500;
++		pl->client->ps.weaponTime = Q_max(pl->client->ps.weaponTime, 200);
++		if (k == MK_STURM || k == MK_MAHL || k == MK_SEUCHE) // he hangs in the air
++		{
++			const float ziel = owmt.fin_ort[2] + (k == MK_SEUCHE ? 18.0f : 46.0f) * Com_Clamp(0.0f, 1.0f, static_cast<float>(t) / 800.0f);
++			VectorClear(e->client->ps.velocity);
++			e->client->ps.velocity[2] = Com_Clamp(-160.0f, 220.0f, (ziel - e->currentOrigin[2]) * 6.0f) + 40.0f;
++			e->client->ps.groundEntityNum = ENTITYNUM_NONE;
++			if (k == MK_MAHL)
++			{
++				e->client->ps.viewangles[YAW] += 9.0f + static_cast<float>(t) * 0.012f;
++			}
++		}
++		if (k == MK_FELD)
++		{
++			owmt.seele[owmt.fin_wer] = level.time - 120;
++		}
++		if (k == MK_SCHREI && !owmt.schrei_seit && t >= OWMT_FIN_SCHLAG - OWMT_ATEM)
++		{
++			owmt.schrei_seit = level.time;
++			owmt.schrei_stufe = 2;
++			owmt.schrei_los = false;
++			owmt.schrei_weit = 480.0f;
++		}
++		if (t >= OWMT_FIN_SCHLAG)
++		{
++			owmt.fin_schlag = level.time;
++			VectorCopy(e->currentOrigin, owmt.fin_ort);
++			OWMT_FinSchlag(pl, e, k);
++		}
++	}
++
 +	void OWMT_Los(gentity_t* pl, const int k, const int s)
 +	{
++		if (OWMT_FinStart(pl, k))
++		{
++			return;
++		}
 +		switch (k)
 +		{
 +		case MK_SCHREI: OWMT_Schrei(pl, s); break;
@@ -1686,9 +1951,65 @@ index 0000000..34d59f1
 +	gi.cvar_set(va("ow_mk_%s_%s", owmt_kraft[k].wort, owmt_was[w]), va("%g", Com_Clamp(0.0f, 300.0f, prozent)));
 +}
 +
++void OWMT_Probe(const int k, const int stufe)
++{
++	gentity_t* pl = &g_entities[0];
++	if (k < 0 || k >= MK_ANZAHL || stufe < 1 || stufe > 3 || !pl->client || pl->health <= 0)
++	{
++		return;
++	}
++	OWMT_MahlEnde(pl, false);
++	OWMT_MedEnde(pl);
++	const int alt = owmt.test_stufe;
++	owmt.test_stufe = stufe;
++	owmt.pause[k] = 0;
++	owmt.fin_kand = 0;
++	pl->client->ps.forcePower = pl->client->ps.forcePowerMax;
++	OWMT_Los(pl, k, stufe);
++	owmt.probe_bis = level.time + 4500;
++	owmt.test_stufe = alt;
++}
++
++void OWMT_Uebung(const bool an)
++{
++	gentity_t* pl = &g_entities[0];
++	for (int& n : owmt.ueb)
++	{
++		if (n > 0 && g_entities[n].inuse && g_entities[n].NPC)
++		{
++			G_FreeEntity(&g_entities[n]);
++		}
++		n = 0;
++	}
++	if (!an || !pl->client)
++	{
++		return;
++	}
++	for (int i = 0; i < 3; i++)
++	{
++		const vec3_t a = { 0, pl->client->ps.viewangles[YAW] + (static_cast<float>(i) - 1.0f) * 32.0f, 0 }, mn = { -16, -16, -16 }, mx = { 16, 16, 32 };
++		vec3_t v, o;
++		trace_t tr;
++		AngleVectors(a, v, nullptr, nullptr);
++		VectorMA(pl->currentOrigin, i == 1 ? 260.0f : 210.0f, v, o);
++		gi.trace(&tr, pl->currentOrigin, mn, mx, o, 0, MASK_PLAYERSOLID, static_cast<EG2_Collision>(0), 0);
++		if (tr.fraction < 0.35f)
++		{
++			continue;
++		}
++		if (gentity_t* e = OWMP_Spawn(i == 1 ? "~darkjedi|reborn_new|reborn" : "human_merc|stormtrooper|reborn", tr.endpos, a[YAW] + 180.0f, true, MPR_TOR))
++		{
++			e->targetname = G_NewString("ow_mt_uebung");
++			e->health = e->max_health = e->client->ps.stats[STAT_HEALTH] = e->client->ps.stats[STAT_MAX_HEALTH] = 260;
++			owmt.ueb[i] = e->s.number;
++		}
++	}
++}
++
 +// bg_pmove.cpp PM_CheckForceUseButton: the "use force" key, while one of the new powers is selected
 +void OWMT_Taste(gentity_t* pl, const int k, const bool an)
 +{
++	owmt.wahl = k < MK_ANZAHL ? k : -1;
 +	if (an && !owmt.taste)
 +	{
 +		owmt.taste = true;
@@ -1730,6 +2051,32 @@ index 0000000..34d59f1
 +		OWMT_MahlEnde(pl, false);
 +		OWMT_MedEnde(pl);
 +	}
++	if (owmt.probe_bis && (level.time > owmt.probe_bis || owmt.probe_bis > level.time + 10000))
++	{
++		owmt.probe_bis = 0;
++		if (!owmt.taste)
++		{
++			OWMT_MahlEnde(pl, true);
++			OWMT_MedEnde(pl);
++		}
++	}
++	for (const int n : owmt.ueb)
++	{
++		if (owmt.ruhe && n > 0 && g_entities[n].inuse && g_entities[n].client && g_entities[n].NPC)
++		{
++			G_ClearEnemy(&g_entities[n]);
++			g_entities[n].client->ps.weaponTime = Q_max(g_entities[n].client->ps.weaponTime, 200);
++		}
++	}
++	{
++		const int alt = owmt.fin_kand;
++		owmt.fin_kand = OWMT_FinKand(pl);
++		owmt.fin_seit_kand = alt == owmt.fin_kand ? owmt.fin_seit_kand : level.time;
++	}
++	if (owmt.fin_seit)
++	{
++		OWMT_FinFrame(pl);
++	}
 +	if (owmt.schrei_seit)
 +	{
 +		OWMT_SchreiFrame(pl);
@@ -1767,6 +2114,7 @@ index 0000000..34d59f1
 +		gi.cvar_set("timescale", "1");
 +	}
 +	memset(&owmt, 0, sizeof owmt);
++	owmt.wahl = -1;
 +	owmt_hinweis = 0;
 +}
 +
@@ -1899,7 +2247,6 @@ index 0000000..34d59f1
 +	OWMT_KlangIch("lernen");
 +	OWTR_Gross(alt ? va("STUFE %d", s) : "NEUE KRAFT", va("%s: %s", owmt_kraft[k].name, owmt_kraft[k].stufe[s - 1]), "");
 +	OW_Holonetz(va("^3%s, Stufe %d:^7 %s. Sie liegt jetzt im Rad der Machtkraefte und ist ausgewaehlt. (%s)", owmt_kraft[k].name, s, owmt_kraft[k].stufe[s - 1], owmt_kraft[k].taste));
-+	extern void CG_OWMachtWaehlen(int k);
 +	CG_OWMachtWaehlen(k);
 +}
 +
@@ -1922,12 +2269,7 @@ index 0000000..34d59f1
 +	else if (!Q_stricmp(a, "los"))
 +	{
 +		const int k = OWMT_Nr(gi.argc() > 2 ? gi.argv(2) : "");
-+		if (k >= 0 && OWMT_Stufe(k))
-+		{
-+			owmt.pause[k] = 0;
-+			pl->client->ps.forcePower = pl->client->ps.forcePowerMax;
-+			OWMT_Los(pl, k, OWMT_Stufe(k));
-+		}
++		OWMT_Probe(k, gi.argc() > 3 ? atoi(gi.argv(3)) : 3);
 +	}
 +	else if (!Q_stricmp(a, "aus"))
 +	{
@@ -1956,10 +2298,10 @@ index 0000000..34d59f1
 +}
 diff --git a/code/game/g_openworld_macht_bild.inc b/code/game/g_openworld_macht_bild.inc
 new file mode 100644
-index 0000000..906e305
+index 0000000..4d3602a
 --- /dev/null
 +++ b/code/game/g_openworld_macht_bild.inc
-@@ -0,0 +1,888 @@
+@@ -0,0 +1,993 @@
 +// g_openworld_macht_bild.inc : NEUE MACHTKRAEFTE, picture and sound (see ow_macht.h). Included in g_openworld_dialog.cpp, called while the
 +// 3D scene is built (OW_ZielLeuchtfeuer) and for the figures (cg_players.cpp). Reads owmt, writes nothing of the game.
 +// Everything is drawn from simple parts: sprites, ribbons that face the eye, rings on the ground, a sphere, ref entities.
@@ -2748,6 +3090,110 @@ index 0000000..906e305
 +	}
 +}
 +
++namespace
++{
++	// ------------------------------------------------------------------ the finisher
++	const vec3_t mb_kraftfarbe[MK_ANZAHL] = { { 1.0f, 0.36f, 0.28f }, { 0.55f, 0.62f, 1.0f }, { 0.5f, 0.42f, 1.0f }, { 1.0f, 0.16f, 0.1f }, { 0.72f, 0.3f, 1.0f }, { 0.4f, 1.0f, 0.15f }, { 1.0f, 0.78f, 0.38f } };
++
++	void MB_Fin()
++	{
++		if (!owmt.fin_seit)
++		{
++			return;
++		}
++		const int k = owmt.fin_kraft, t = cg.time - owmt.fin_seit;
++		const vec3_t& f = mb_kraftfarbe[k];
++		const float z = MB_Zeit(), bild = OWMT_Wert(k, MKW_BILD);
++		vec3_t m, hand;
++		VectorCopy(cg_entities[owmt.fin_wer].lerpOrigin, m);
++		m[2] += 12.0f;
++		VectorCopy(cg_entities[0].lerpOrigin, hand);
++		hand[2] += 20.0f;
++		if (!owmt.fin_schlag)
++		{
++			const float a = MB_Weich(static_cast<float>(t) / 1300.0f), puls = 0.7f + 0.3f * sinf(z * 16.0f);
++			const vec3_t boden = { owmt.fin_ort[0], owmt.fin_ort[1], owmt.fin_ort[2] - 21.0f };
++			MB_Boden(MB_RING, boden, 190.0f * (1.0f - fmodf(z * 1.4f, 1.0f)) + 20.0f, 0, f[0], f[1], f[2], a * fmodf(z * 1.4f, 1.0f) * bild);
++			for (int i = 0; i < 5; i++) // the threads that hold him
++			{
++				MB_Seele(hand, m, i * 3, a * (0.8f - 0.12f * static_cast<float>(i)) * bild, f[0], f[1], f[2], 2.0f + 0.8f * static_cast<float>(i));
++			}
++			for (int i = 0; i < 30; i++) // everything runs into him
++			{
++				const float p = fmodf(z * (0.9f + 0.5f * MB_Zufall(91, i)) + MB_Zufall(92, i), 1.0f), w = MB_Zufall(93, i) * 6.283f + p * 2.0f, h = (MB_Zufall(94, i) - 0.5f) * 2.4f, r = 150.0f * (1.0f - p);
++				const vec3_t q = { m[0] + cosf(w) * cosf(h) * r, m[1] + sinf(w) * cosf(h) * r, m[2] + sinf(h) * r };
++				MB_Sprite(MB_FUNKE, q, 4.5f, 0, f[0], f[1], f[2], a * sinf(p * 3.1416f) * bild);
++			}
++			MB_Sprite(MB_SCHEIN, m, (30.0f + 60.0f * a) * puls, 0, f[0], f[1], f[2], a * 0.7f * bild);
++			if (k == MK_MAHL)
++			{
++				MB_Kugel(m, 92.0f - 38.0f * a, 0.4f, 0.4f, 1.0f, (0.5f + 0.6f * a) * bild, z * 3.0f);
++			}
++			if (k == MK_MED)
++			{
++				MB_Boden(MB_GOLD, boden, 80.0f * a, z * 0.6f, 1.0f, 0.78f, 0.38f, a * bild);
++			}
++			MB_Licht(m, 260.0f * a * puls, f[0], f[1], f[2]);
++			return;
++		}
++		const float s = static_cast<float>(cg.time - owmt.fin_schlag) / 1000.0f, rest = 1.0f - MB_Weich(s);
++		if (rest <= 0.0f)
++		{
++			return;
++		}
++		VectorCopy(owmt.fin_ort, m);
++		const vec3_t boden = { m[0], m[1], m[2] - 21.0f };
++		const float auf = 1.0f - (1.0f - Q_min(1.0f, s)) * (1.0f - Q_min(1.0f, s));
++		MB_Boden(MB_RING, boden, 40.0f + 420.0f * auf, 0, f[0], f[1], f[2], rest * bild);
++		MB_Boden(MB_RING, boden, 20.0f + 250.0f * auf, 1.0f, 0.5f + f[0] * 0.5f, 0.5f + f[1] * 0.5f, 0.5f + f[2] * 0.5f, rest * 0.8f * bild);
++		MB_Sprite(MB_SCHEIN, m, 90.0f + 150.0f * auf, 0, f[0], f[1], f[2], rest * rest * bild);
++		if (s < 0.35f)
++		{
++			MB_Linse(m, 1.0f + 9.0f * s, 240.0f * (1.0f - s / 0.35f));
++		}
++		for (int i = 0; i < 60; i++)
++		{
++			const float w = MB_Zufall(95, i) * 6.283f, h = MB_Zufall(96, i) * 1.4f - 0.2f, r = auf * (90.0f + 260.0f * MB_Zufall(97, i));
++			const vec3_t q = { m[0] + cosf(w) * cosf(h) * r, m[1] + sinf(w) * cosf(h) * r, m[2] + sinf(h) * r - 120.0f * s * s };
++			const vec3_t q2 = { q[0] - cosf(w) * cosf(h) * 16.0f, q[1] - sinf(w) * cosf(h) * 16.0f, q[2] - sinf(h) * 16.0f };
++			byte c0[4], c1[4];
++			MB_Farbe(c0, f[0], f[1], f[2], rest * bild);
++			MB_Farbe(c1, f[0], f[1], f[2], 0.0f);
++			MB_Band(MB_BAND, q, q2, 1.8f, 0.6f, c0, c1);
++		}
++		MB_Licht(m, 520.0f * rest, f[0], f[1], f[2]);
++	}
++}
++
++void MB_Zeichen(const int k, const float x, const float y, const float g, const vec4_t c) // the sign of a power
++{
++	cgi_R_SetColor(c);
++	cgi_R_DrawStretchPic(x * NK.kx, y * NK.ky, g * NK.kx, g * NK.ky, 0, 0, 1, 1, cgi_R_RegisterShaderNoMip(va("gfx/ow_macht/i_%s", owmt_kraft[k].wort)));
++	cgi_R_SetColor(nullptr);
++}
++
++// a line over the figure he can finish (OW_DrawDialog)
++void OWMT_Hud()
++{
++	if (!owmt.fin_kand || owmt.fin_seit || owmt.wahl < 0 || cg.time - owmt.fin_seit_kand < 120)
++	{
++		return;
++	}
++	NK_Mass();
++	char t[96];
++	Com_sprintf(t, sizeof t, "%s: BEENDE ES", owmt_kraft[owmt.wahl].name);
++	for (char* c = t; *c && *c != ':'; c++)
++	{
++		*c = static_cast<char>(toupper(*c));
++	}
++	const float b = NK_Breite(t, 18) + 74, x = (NK.w - b) * 0.5f, y = NK.h * 0.70f, da = 0.75f + 0.25f * sinf(static_cast<float>(cg.time) * 0.008f);
++	NK_Kasten(x, y, b, 54, 8);
++	const vec4_t c = { 1, 1, 1, da };
++	MB_Zeichen(owmt.wahl, x + 10, y + 8, 38, c);
++	NK_Text(t, x + 58, y + 25, 18, nk_gold, OWT_TITEL);
++	NK_Text("Machttaste druecken", x + 58, y + 43, 13, nk_weiss);
++}
++
 +void OWMT_Welt() // OW_ZielLeuchtfeuer: once per picture
 +{
 +	if (!cg.snap || cg.hyperspace)
@@ -2761,6 +3207,7 @@ index 0000000..906e305
 +	MB_Med();
 +	MB_Figuren();
 +	MB_Qual();
++	MB_Fin();
 +	MB_Blitze();
 +}
 +
@@ -2848,12 +3295,326 @@ index 0000000..906e305
 +	}
 +	return n && (owmt.lahm[n] > cg.time || owmt.getragen[n]);
 +}
+diff --git a/code/game/g_openworld_werkstatt.inc b/code/game/g_openworld_werkstatt.inc
+index 4341f2d..0cad70a 100644
+--- a/code/game/g_openworld_werkstatt.inc
++++ b/code/game/g_openworld_werkstatt.inc
+@@ -12,7 +12,8 @@ extern void G_SetWeapon(gentity_t* self, int wp);
+ namespace
+ {
+ 	enum kw_tat_t { KWT_NICHTS, KWT_ZU, KWT_KLEIN, KWT_SEITE, KWT_REGLER, KWT_MINUS, KWT_PLUS, KWT_EINZEL, KWT_VERGLEICH, KWT_SATZ, KWT_ZURUECK, KWT_LADEN, KWT_MERKEN,
+-		KWT_BLOCK, KWT_HIEB, KWT_KOMBO, KWT_SCHLEIFE, KWT_ZEIT, KWT_KAMERA };
++		KWT_BLOCK, KWT_HIEB, KWT_KOMBO, KWT_SCHLEIFE, KWT_ZEIT, KWT_KAMERA,
++		KWT_MKRAFT, KWT_MSTUFE, KWT_MREGLER, KWT_MMINUS, KWT_MPLUS, KWT_MEINZEL, KWT_MLOS, KWT_MGEGNER, KWT_MSTD }; // page 5: the new powers
+ 
+ 	struct kw_satz_t // a whole set. Only what differs from the standard
+ 	{
+@@ -43,6 +44,9 @@ namespace
+ 		int meldung_bis;
+ 		int rad;
+ 		char meldung[96];
++		char weite_alt[16]; // how far the camera stood
++		bool still; // nobody attacks him while page 5 is open
++		int kraft, mstufe; // page 5: which power, which stage
+ 		char kamera_alt[16], person_alt[8];
+ 		float vorher[MW_ANZAHL]; // one step back
+ 		bool vorher_da;
+@@ -201,6 +205,21 @@ namespace
+ 		}
+ 	}
+ 
++	void KW_Still(const bool an)
++	{
++		owmt.ruhe = an;
++		if (an != kw.still)
++		{
++			kw.still = an;
++			g_entities[0].flags = an ? g_entities[0].flags | FL_NOTARGET : g_entities[0].flags & ~FL_NOTARGET;
++			if (an) // these pictures are large: a few steps back
++			{
++				Q_strncpyz(kw.weite_alt, gi.cvar("cg_thirdPersonRange", "80", CVAR_ARCHIVE)->string, sizeof kw.weite_alt);
++			}
++			gi.cvar_set("cg_thirdPersonRange", an ? "190" : kw.weite_alt);
++		}
++	}
++
+ 	void KW_Weg() // everything back as it was
+ 	{
+ 		if (!kw.offen)
+@@ -208,6 +227,8 @@ namespace
+ 			return;
+ 		}
+ 		kw.offen = false;
++		owmt.test_stufe = 0;
++		KW_Still(false);
+ 		kw.schleife = 0;
+ 		kw.hieb_ab = kw.kombo_bis = 0;
+ 		gi.cvar_set("timescale", "1");
+@@ -245,11 +266,45 @@ namespace
+ 	}
+ 
+ 	// ------------------------------------------------------------------ clicks
++	constexpr int KW_MACHT = 4; // the page
++	void KW_MachtSchritt(const int w, const float um) { OWMT_WertSetzen(kw.kraft, w, Com_Clamp(20.0f, 300.0f, OWMT_WertProzent(kw.kraft, w) + um)); }
++
++	void KW_MachtTu(const nk_feld_t& f)
++	{
++		switch (f.tat)
++		{
++		case KWT_MKRAFT: kw.kraft = f.wert; break;
++		case KWT_MSTUFE: kw.mstufe = f.wert; break;
++		case KWT_MMINUS: KW_MachtSchritt(f.wert, -10); break;
++		case KWT_MPLUS: KW_MachtSchritt(f.wert, 10); break;
++		case KWT_MEINZEL: OWMT_WertSetzen(kw.kraft, f.wert, 100); break;
++		case KWT_MLOS: OWMT_Probe(kw.kraft, kw.mstufe + 1); break;
++		case KWT_MGEGNER: OWMT_Uebung(f.wert != 0); break;
++		case KWT_MSTD:
++			for (int k = 0; k < MK_ANZAHL; k++)
++			{
++				for (int w = 0; w < MKW_ANZAHL && (f.wert || k == kw.kraft); w++)
++				{
++					OWMT_WertSetzen(k, w, 100);
++				}
++			}
++			KW_Sag(f.wert ? "Alle sieben Kraefte stehen wieder auf Standard." : "Diese Kraft steht wieder auf Standard.");
++			break;
++		default: break;
++		}
++	}
++
+ 	float KW_Links() { return NK.w - 16 - 470; } // the right panel
+ 	constexpr float KW_BALKEN = 330.0f; // width of a slider
+ 
+ 	void KW_Ziehen(const int i)
+ 	{
++		if (i >= 1000) // a new power: 20 to 300 percent
++		{
++			const float s = Com_Clamp(0.0f, 1.0f, (nk_mx - (KW_Links() + 24 + 34)) / KW_BALKEN);
++			OWMT_WertSetzen(kw.kraft, i - 1000, floorf((20.0f + s * 280.0f) / 5.0f + 0.5f) * 5.0f);
++			return;
++		}
+ 		const mb2_wert_t& w = mb2_werte[i];
+ 		const float t = Com_Clamp(0.0f, 1.0f, (nk_mx - (KW_Links() + 24 + 34)) / KW_BALKEN);
+ 		MB2_WertSetzen(i, w.min + floorf(t * (w.max - w.min) / w.schritt + 0.5f) * w.schritt);
+@@ -257,15 +312,32 @@ namespace
+ 
+ 	void KW_Tu(gentity_t* pl, const nk_feld_t& f)
+ 	{
+-		if (f.tat != KWT_REGLER)
++		if (f.tat != KWT_REGLER && f.tat != KWT_MREGLER)
+ 		{
+ 			NK_Klang("sound/interface/menuroam.wav");
+ 		}
++		if (f.tat == KWT_MREGLER)
++		{
++			kw.greif = 1000 + f.wert;
++			KW_Ziehen(kw.greif);
++			return;
++		}
++		if (f.tat >= KWT_MKRAFT)
++		{
++			KW_MachtTu(f);
++			return;
++		}
+ 		switch (f.tat)
+ 		{
+ 		case KWT_ZU: KW_Weg(); return;
+ 		case KWT_KLEIN:
+ 			KW_Weg();
++			if (f.wert == 1) // a new power in the real fight, this stage, until the next map
++			{
++				owmt.test_stufe = kw.mstufe + 1;
++				CG_OWMachtWaehlen(kw.kraft);
++				gi.SendServerCommand(0, va("cp \"%s, Stufe %d: %s\"", owmt_kraft[kw.kraft].name, kw.mstufe + 1, owmt_kraft[kw.kraft].taste));
++			}
+ 			kw.klein = true; // the curve and the numbers stay on the picture while he fights
+ 			return;
+ 		case KWT_SEITE: kw.seite = f.wert; kw.kurve = f.wert == 1 ? 2 : f.wert == 0 ? 0 : kw.kurve; return;
+@@ -400,9 +472,104 @@ namespace
+ 		NK_Passend(w.satz, x, y + 54, 12.5f, 424, nk_grau);
+ 	}
+ 
++	void KW_ZeichneMachtRegler(const int i, const float x, const float y)
++	{
++		static const char* const name[MKW_ANZAHL] = { "Staerke", "Reichweite", "Dauer", "Kosten", "Pause danach", "Bild und Licht" };
++		static const char* const satz[MKW_ANZAHL] = { "Schaden und Wucht", "Wie weit sie reicht", "Wie lange sie wirkt", "Wie viel Macht sie verbraucht", "Wie lange du warten musst", "Wie hell und kraeftig du sie siehst" };
++		const float v = OWMT_WertProzent(kw.kraft, i), bx = x + 34, by = y + 24;
++		const bool anders = fabsf(v - 100.0f) > 1.0f, auf = KW_Feld(bx - 4, by - 5, KW_BALKEN + 8, 22, KWT_MREGLER, i) || kw.greif == 1000 + i;
++		NK_Text(name[i], x, y + 12, 15.5f, anders ? nk_gold : nk_weiss, OWT_HALB);
++		NK_Text(satz[i], x + 130, y + 12, 12.5f, nk_grau);
++		NK_Text(va("%g %%", v), x + 422, y + 12, 15.5f, anders ? nk_gold : nk_weiss, OWT_TITEL, 2);
++		KW_Knopf("-", x, by - 5, 26, 22, KWT_MMINUS, i, false, 18);
++		KW_Knopf("+", x + 34 + KW_BALKEN + 8, by - 5, 26, 22, KWT_MPLUS, i, false, 18);
++		if (anders)
++		{
++			KW_Knopf("0", x + 34 + KW_BALKEN + 38, by - 5, 22, 22, KWT_MEINZEL, i, false, 12);
++		}
++		NK_Voll(bx, by + 3, KW_BALKEN, 6, nk_knopf);
++		const float t = Com_Clamp(0.0f, 1.0f, (v - 20.0f) / 280.0f) * KW_BALKEN, s = 80.0f / 280.0f * KW_BALKEN;
++		NK_Voll(bx, by + 3, t, 6, anders ? nk_gold : nk_grau);
++		NK_Voll(bx + s - 1, by - 1, 2, 14, nk_weiss);
++		NK_Voll(bx + t - 4, by - 2, 8, 16, auf ? nk_weiss : nk_gold);
++	}
++
++	// page 5: seven signs, three stages, six sliders; left: try it
++	void KW_ZeichneMacht(const float ix, const float y, const float h, const float w)
++	{
++		const owmt_kraft_t& k = owmt_kraft[kw.kraft];
++		float ry = y + 88;
++		for (int i = 0; i < MK_ANZAHL; i++)
++		{
++			const float px = ix + static_cast<float>(i) * 61;
++			const bool auf = KW_Feld(px, ry, 56, 56, KWT_MKRAFT, i), an = i == kw.kraft;
++			const vec4_t c = { 1, 1, 1, an || auf ? 1.0f : 0.5f };
++			if (an)
++			{
++				NK_Voll(px - 1, ry + 60, 58, 3, nk_gold);
++			}
++			MB_Zeichen(i, px + 2, ry + 2, 52, c);
++		}
++		ry += 88;
++		NK_Text(k.name, ix, ry, 21, nk_weiss, OWT_TITEL);
++		const int g = OWMT_Gelernt(kw.kraft);
++		NK_Text(g ? va("Gelernt: Stufe %d von 3", g) : "Noch nicht gelernt", ix + 422, ry, 13, g ? nk_gold : nk_grau, OWT_TEXT, 2);
++		NK_Passend(va("Lehrer: %s", k.wo), ix, ry + 20, 13, 422, nk_grau);
++		NK_Passend(va("Taste: %s", k.taste), ix, ry + 37, 13, 422, nk_grau);
++		ry += 48;
++		for (int i = 0; i < 3; i++)
++		{
++			KW_Knopf(va("Stufe %d", i + 1), ix + static_cast<float>(i) * 142, ry, 136, 28, KWT_MSTUFE, i, i == kw.mstufe, 14);
++		}
++		NK_Passend(k.stufe[kw.mstufe], ix, ry + 46, 14, 422, nk_gold);
++		ry += 58;
++		for (int i = 0; i < MKW_ANZAHL; i++)
++		{
++			KW_ZeichneMachtRegler(i, ix, ry);
++			ry += 47;
++		}
++		const float uy = y + h - 74;
++		NK_Voll(ix, uy - 8, w - 48, 1, nk_duenn);
++		KW_Knopf("Diese auf Standard", ix, uy, 208, 28, KWT_MSTD, 0, false, 13);
++		KW_Knopf("Alle sieben auf Standard", ix + 214, uy, 208, 28, KWT_MSTD, 1, false, 13);
++		if (kw.meldung_bis > cgi_Milliseconds())
++		{
++			NK_Passend(kw.meldung, ix, uy + 48, 13, w - 48, nk_gold);
++		}
++		else
++		{
++			NK_Text("Weisser Strich: 100 Prozent. Was du einstellst, bleibt gespeichert.", ix, uy + 48, 13, nk_matt);
++		}
++	}
++
++	void KW_ZeichneMachtLinks()
++	{
++		const float lw = 350, lx = 16, lh = 262, ly = NK.h - 16 - lh, kx = lx + 20, kb = lw - 40, d2 = (kb - 6) / 2;
++		NK_Kasten(lx, ly, lw, lh);
++		NK_Text("AUSPROBIEREN", kx, ly + 28, 15, nk_gold, OWT_TITEL);
++		float py = ly + 40;
++		KW_Knopf(va("%s, Stufe %d zeigen", owmt_kraft[kw.kraft].name, kw.mstufe + 1), kx, py, kb, 34, KWT_MLOS, 0, false, 15);
++		py += 40;
++		KW_Knopf("Drei Gegner hinstellen", kx, py, d2, 28, KWT_MGEGNER, 1, false, 13);
++		KW_Knopf("Gegner weg", kx + d2 + 6, py, d2, 28, KWT_MGEGNER, 0, false, 13);
++		py += 40;
++		static const char* const tempo[3] = { "normal", "halb", "viertel" };
++		static const char* const kamera[3] = { "hinten", "Seite", "vorn" };
++		NK_Text("Tempo", kx, py + 18, 13.5f, nk_grau);
++		for (int i = 0; i < 3; i++)
++		{
++			KW_Knopf(tempo[i], kx + 66 + static_cast<float>(i) * 82, py, 76, 26, KWT_ZEIT, i, i == kw.zeit, 13.5f);
++			KW_Knopf(kamera[i], kx + 66 + static_cast<float>(i) * 82, py + 31, 76, 26, KWT_KAMERA, i, i == kw.kamera, 13.5f);
++		}
++		NK_Text("Kamera", kx, py + 49, 13.5f, nk_grau);
++		py += 66;
++		KW_Knopf("Mit dieser Kraft echt kaempfen", kx, py, kb, 30, KWT_KLEIN, 1, false, 14.5f);
++		NK_Text("Geht auch, bevor du sie gelernt hast. Bis zur naechsten Karte.", kx, py + 47, 11.5f, nk_matt);
++	}
++
+ 	void KW_Zeichne()
+ 	{
+-		static const char* const seiten[4] = { "Parade", "Abprall", "Feder", "Hiebe" };
++		static const char* const seiten[5] = { "Parade", "Abprall", "Feder", "Hiebe", "Machtkraft" };
+ 		NK_Mass();
+ 		nk_mx = Com_Clamp(0, NK.w - 4, nk_mx);
+ 		kw_felder = 0;
+@@ -414,9 +581,23 @@ namespace
+ 			const bool auf = KW_Feld(x + w - 40, y + 12, 30, 30, KWT_ZU, 0);
+ 			NK_Text("X", x + w - 25, y + 34, 20, auf ? nk_gold : nk_grau, OWT_TITEL, 1);
+ 		}
+-		for (int i = 0; i < 4; i++)
++		for (int i = 0; i < 5; i++)
++		{
++			KW_Knopf(seiten[i], ix + static_cast<float>(i) * 85, y + 48, 81, 28, KWT_SEITE, i, i == kw.seite, 14);
++		}
++		const auto zeiger = []
+ 		{
+-			KW_Knopf(seiten[i], ix + static_cast<float>(i) * 107, y + 48, 101, 28, KWT_SEITE, i, i == kw.seite);
++			const vec4_t schwarz = { 0, 0, 0, 0.9f };
++			constexpr float g = 25;
++			NK_Bild("zeigerrand", nk_mx - g * 0.12f, nk_my - g * 0.03f, g, g, schwarz);
++			NK_Bild("zeiger", nk_mx - g * 0.12f, nk_my - g * 0.03f, g, g, nk_gold);
++		};
++		if (kw.seite == KW_MACHT)
++		{
++			KW_ZeichneMacht(ix, y, h, w);
++			KW_ZeichneMachtLinks();
++			zeiger();
++			return;
+ 		}
+ 		float ry = y + 88;
+ 		const float zeile = h > 720 ? 66.0f : 64.0f;
+@@ -487,10 +668,7 @@ namespace
+ 		py += 156;
+ 		NK_Passend(KW_Messung(), kx, py, 12.5f, kb, nk_grau);
+ 		KW_Knopf("Im echten Kampf probieren", kx, py + 10, kb, 30, KWT_KLEIN, 0, false, 14.5f);
+-		const vec4_t schwarz = { 0, 0, 0, 0.9f };
+-		constexpr float g = 25;
+-		NK_Bild("zeigerrand", nk_mx - g * 0.12f, nk_my - g * 0.03f, g, g, schwarz);
+-		NK_Bild("zeiger", nk_mx - g * 0.12f, nk_my - g * 0.03f, g, g, nk_gold);
++		zeiger();
+ 	}
+ }
+ 
+@@ -546,6 +724,7 @@ bool OWKW_Eingabe(gentity_t* pl, usercmd_t* ucmd, const int neu)
+ 		return false;
+ 	}
+ 	kw.hp = pl->health;
++	KW_Still(kw.seite == KW_MACHT);
+ 	if (kw.frisch)
+ 	{
+ 		kw.frisch = false;
+@@ -588,11 +767,15 @@ bool OWKW_Eingabe(gentity_t* pl, usercmd_t* ucmd, const int neu)
+ 			for (int i = kw_felder - 1; i >= 0; i--)
+ 			{
+ 				const nk_feld_t f = kw_feld[i];
+-				if (!NK_Drauf(f.x, f.y, f.w, f.h) || (kw.rad && f.tat != KWT_REGLER))
++				if (!NK_Drauf(f.x, f.y, f.w, f.h) || (kw.rad && f.tat != KWT_REGLER && f.tat != KWT_MREGLER))
+ 				{
+ 					continue;
+ 				}
+-				if (kw.rad)
++				if (kw.rad && f.tat == KWT_MREGLER)
++				{
++					KW_MachtSchritt(f.wert, static_cast<float>(kw.rad) * 5.0f);
++				}
++				else if (kw.rad)
+ 				{
+ 					MB2_WertSetzen(f.wert, MB2_WertMein(f.wert) + static_cast<float>(kw.rad) * mb2_werte[f.wert].schritt);
+ 				}
+@@ -671,7 +854,7 @@ bool OWKW_Zeichnen()
+ 	{
+ 		NK_Mass();
+ 		char t[160];
+-		Com_sprintf(t, sizeof t, "Werkstatt: %s", KW_Messung());
++		Com_sprintf(t, sizeof t, "Werkstatt: %s", owmt.test_stufe > 0 ? va("%s, Stufe %d zur Probe", owmt_kraft[kw.kraft].name, owmt.test_stufe) : KW_Messung());
+ 		const float b = Q_max(NK_Breite(t, 13.5f), 300.0f) + 32, x = (NK.w - b) * 0.5f, y = NK.h - 50;
+ 		NK_Kasten(x, y, b, 42, 8);
+ 		NK_Text(t, NK.w * 0.5f, y + 17, 13.5f, nk_weiss, OWT_TEXT, 1);
 diff --git a/code/game/ow_macht.h b/code/game/ow_macht.h
 new file mode 100644
-index 0000000..ffb466d
+index 0000000..84edfda
 --- /dev/null
 +++ b/code/game/ow_macht.h
-@@ -0,0 +1,90 @@
+@@ -0,0 +1,101 @@
 +// ow_macht.h : v2.8x NEUE MACHTKRAEFTE (Joel 30.12.: "komplett neue force abilities, 3 Stufen, coole Effekte und wow Elemente").
 +// Seven powers beside the ones of the engine. ps.forcePowersKnown is full (25 of 32 bits, and its size belongs to the engine), so they
 +// have own numbers from 100 on in showPowers, and their stage is a "wert" of the character (mk_WORT = 0..3).
@@ -2933,6 +3694,13 @@ index 0000000..ffb466d
 +	int test_stufe; // workshop: tries a stage he has not learned
 +	int gegner_bis; // a hit marker of the trial
 +	int lern_seit, lern_kraft, lern_stufe;
++	// the finisher at the end of a duel
++	int wahl; // the new power in the hand now, -1 = an old one
++	int fin_kand, fin_seit_kand; // whom he could finish, since when
++	int fin_seit, fin_wer, fin_kraft, fin_schlag;
++	vec3_t fin_ort;
++	bool ruhe; // the workshop window is open: the practice enemies stand still
++	int ueb[3], probe_bis; // practice enemies, end of a tried power
 +};
 +extern owmt_t owmt;
 +
@@ -2944,3 +3712,7 @@ index 0000000..ffb466d
 +float OWMT_WertProzent(int k, int w);
 +void OWMT_Taste(gentity_t* pl, int k, bool an); // every frame while a new power is selected
 +void OWMT_Lerne(int k, int stufe);
++void OWMT_Probe(int k, int stufe); // workshop: shows it, whatever he has learned
++void OWMT_Uebung(bool an); // workshop: three enemies to try it on
++void OWMT_Hud();
++void CG_OWMachtWaehlen(int k); // cg_main.cpp
