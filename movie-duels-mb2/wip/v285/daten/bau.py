@@ -22,7 +22,7 @@ for i,z in enumerate(open(W+'/lehre.txt').read().split('\n'),1):
     elif w=='ja': cur['ja'].append([x.strip() for x in r.lstrip('| ').split('|')])
     elif w=='schluss': cur['schluss']=r.lstrip('| ')
     else: raise SystemExit(f'lehre.txt {i}: {z}')
-q=["# Neue Machtkraefte: 21 Lehrstunden, erzeugt aus wip/v284/daten/lehre.txt"]; d=[]; g=[]; m=["# ---- Machtlehre: sieben neue Machtkraefte, je drei Lehrstunden"]
+q=["# Neue Machtkraefte: 21 Lehrstunden, erzeugt aus wip/v285/daten/lehre.txt"]; d=[]; g=[]; m=["# ---- Machtlehre: sieben neue Machtkraefte, je drei Lehrstunden"]
 STUFE=['Stufe 1','Stufe 2','Stufe 3']
 KR=dict(schrei='Der Machtschrei',sturm='Der Machtsturm',mahl='Der Mahlstrom',feld='Das Todesfeld',qual='Die Qual der Erinnerung',seuche='Die Machtseuche',medit='Die Kampfmeditation')
 KN={k:v.split(' ',1)[1] for k,v in KR.items()}

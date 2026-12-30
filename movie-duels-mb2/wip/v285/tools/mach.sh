@@ -1,5 +1,5 @@
 #!/bin/bash
-# Neue Machtkraefte: Vorgaenger A (Daten-pk3) + wip/v284 -> /tmp/pk und /tmp/neu.pk3, dann pruefen. SCHNELL=1: nur pk
+# Neue Machtkraefte: Vorgaenger A (Daten-pk3) + wip/v285 -> /tmp/pk und /tmp/neu.pk3, dann pruefen. SCHNELL=1: nur pk
 W=$(readlink -f $(dirname $0)/..); A=${A:-/mnt/project-files/spieldateien/zzz_OpenWorld-v2.80b.pk3}; H=/tmp/a84_$(basename $A .pk3)
 [ -d $H ] || { mkdir -p $H; (cd $H; unzip -q $A); }
 rm -rf /tmp/pk /tmp/paket82; cp -r $H /tmp/pk; mkdir -p /tmp/paket82/{openworld,shaders,gfx/ow_macht,sound/ow_macht}
