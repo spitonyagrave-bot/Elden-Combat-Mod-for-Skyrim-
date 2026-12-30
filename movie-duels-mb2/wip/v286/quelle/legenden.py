@@ -41,7 +41,7 @@ l(id='bossk', n='Bossk', kurz='Bossk', platz='Trandosha, Rat der Alten', aeren=[
   sab=['Bossk legt die Karten verdeckt hin und leckt sich die Zaehne.', 'Bossk atmet durch die Nase ein. Lange.', 'Bossk knurrt die oberste Karte an.'],
   dej=['Fressen die Figuren sich? Dann spiele ich.', 'Gebissen. Punkt.', 'Mein Stueck war krank.', 'Gewonnen. Ich nehme die Figur mit. Als Snack.', 'Verloren. Ich merke mir, wie du riechst, wenn du gewinnst.'])
 
-l(id='dengar', n='Dengar', kurz='Dengar', platz='Corellia, alte Rennstrecke', aeren=['alle'], gast=['hafen', 'narshaddaa', 'stadt'], t='ow_dengar|human_merc_key', pose='lehnt', art='wand', x=20,
+l(id='dengar', n='Dengar', kurz='Dengar', platz='Corellia, alte Rennstrecke', aeren=['alle'], gast=['hafen', 'narshaddaa', 'stadt'], t='ow_dengar|human_merc_key', pose='lean_wall_idle', art='wand', x=20,
   kern='will ein Ziel, nach dem er schlafen kann | fuerchtet den Schalter im Kopf | wuerde nie einen Partner liegen lassen',
   brief='redselig, zaeh, ehrlich muede | Dass ihn jemand abschaltet | Wer stehen bleibt, warme Mahlzeiten | Doktoren, Hochmut',
   ruf='He, Partner! Nicht erschrecken, der Verband ist Mode.', begeg='Partner! Du siehst aus wie jemand, der noch beide Haelften vom Kopf benutzt. Genau so einen such ich.',
