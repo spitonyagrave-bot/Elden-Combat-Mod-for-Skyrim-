@@ -1,0 +1,1 @@
+cd /home/user/elden-combat-mod-for-skyrim-/movie-duels-mb2/wip/v288-ragdoll/testspiel; python3 szenen.py; [ -n "$NB" ] || bash sync.sh; bash /tmp/vier.sh "$@"; cd /home/user/work; i=1; for s in "$@"; do montage $(ls r$i/home/MD/screenshots/*.jpg | head -${AN:-30}) -tile 6x -geometry 330x186+2+2 /tmp/t/x$i.jpg; i=$((i+1)); done

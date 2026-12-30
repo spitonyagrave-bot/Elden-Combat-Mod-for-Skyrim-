@@ -1,7 +1,7 @@
 #!/bin/bash
 # paket.sh DLL KARTEN: Paket v2.90 gegen v2.87: DLL, zzz_OpenWorld.pk3 (/tmp/neu.pk3 aus mach.sh), Coruscant und Weltall (KARTEN = Ziel von karten.py), LIESMICH, zwei .bat
 set -e
-DLL=$(readlink -f $1); K=$(readlink -f $2); for w in ow_weltall Morgenwind "Ziel: " "Selbst fliegen" "Kopfgeldjaeger" "KURS GESETZT" "Nachzuegler %d" ow_ragdoll_an ow_rd_gewicht quests_macht "Qual der Erinnerung" ow_galaxis KAMPF-WERKSTATT g_MB2W_Rueckweg quests_legenden crew_chronik crew_bucht openworld/druck.txt ow_schrein ow_cf; do grep -aq "$w" $DLL || { echo "DLL ist alt: $w fehlt"; exit 1; }; done
+DLL=$(readlink -f $1); K=$(readlink -f $2); for w in ow_rd_stehen ow_rd_schuss "Fall-Animation" ow_weltall Morgenwind "Ziel: " "Selbst fliegen" "Kopfgeldjaeger" "KURS GESETZT" "Nachzuegler %d" ow_ragdoll_an ow_rd_gewicht quests_macht "Qual der Erinnerung" ow_galaxis KAMPF-WERKSTATT g_MB2W_Rueckweg quests_legenden crew_chronik crew_bucht openworld/druck.txt ow_schrein ow_cf; do grep -aq "$w" $DLL || { echo "DLL ist alt: $w fehlt"; exit 1; }; done
 D=$(dirname $(readlink -f $0))/..; P=/mnt/project-files; N=OpenWorld-v2.90-Selbst-fliegen; S=$(mktemp -d); mkdir $S/$N
 cp $DLL $S/$N/MovieDuels-gamex86_64.dll; cp /tmp/neu.pk3 $S/$N/zzz_OpenWorld.pk3; cp $K/zzz_OpenWorld_Coruscant.pk3 $K/zzz_OpenWorld_Weltall.pk3 $S/$N/; sed 's/\r*$/\r/' $D/paket/LIESMICH.txt > $S/$N/LIESMICH.txt; cp $D/paket/*.bat $S/$N/
 python3 $D/../../tools/pow2check.py $S/$N

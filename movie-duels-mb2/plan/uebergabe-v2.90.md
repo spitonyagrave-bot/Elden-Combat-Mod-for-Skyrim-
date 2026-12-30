@@ -1,5 +1,5 @@
 # Übergabe v2.90 „Selbst fliegen“ (30.12.2026)
-Branch claude/project-thread-7i2kqd, enthält v2.82 bis v2.87b. v2.88 und v2.89 waren beim Packen noch nicht geliefert: wer danach liefert, mergt diesen Branch ein (eine DLL). Paket pakete/OpenWorld-v2.90-Selbst-fliegen.zip braucht nur v2.87. God-Prompts: kernloop, spec, level mit rockstar.
+Branch claude/project-thread-7i2kqd, enthält v2.82 bis v2.87b und v2.89 (Branch whnnf3, Code und Daten). v2.88 fehlt noch: wer danach liefert, mergt diesen Branch ein (eine DLL). Paket pakete/OpenWorld-v2.90-Selbst-fliegen.zip braucht nur v2.87. God-Prompts: kernloop, spec, level mit rockstar.
 
 ## Was es ist
 - **Kern**: ansehen, springen, landen. 10 Sekunden Flug, 1 Entscheidung (Funk), 1 Ankunft. Die Sternkarte bleibt der erste Weg.
