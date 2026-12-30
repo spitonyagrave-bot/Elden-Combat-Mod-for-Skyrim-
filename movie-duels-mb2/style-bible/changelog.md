@@ -5,3 +5,8 @@
 - 30.12.2026 Flug: keine Waffen, kein Tod. Grund: Joels Auftrag „ohne Luftkämpfe“. Ersatz für Gefahr: nah fliegen lädt den Antrieb.
 - 30.12.2026 Flug: Radar, Lebensanzeige und Fadenkreuz aus.
 - 30.12.2026 Tempel: weniger Zufallsleute, dafür feste Szenen. Grund: Projektregel „wenige NPCs pro Map“.
+- 30.12.2026 All: Farben wie über der Stadt. Gelb = Ziel, Blau = Freund, Rot = Gefahr. Kein Radar, der Rahmen steht am Ding selbst.
+- 30.12.2026 All: Anzeige von Schild und Hülle nur im Kampf. Grund: Ruhe beim Reisen.
+- 30.12.2026 All: kein Tod, der Schlepper holt dich. Grund: freiwilliger Weg darf nichts kosten.
+- 30.12.2026 All: Funk höchstens zwei kurze Sätze, nie zwei Stimmen zugleich.
+- 30.12.2026 Coruscant: Autopilot statt langer Anflug, sobald ein Auftrag läuft. Grund: Joel will mühelos reisen.
