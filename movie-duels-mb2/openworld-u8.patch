@@ -1890,7 +1890,7 @@ index 0000000..2fbc324
 +	return true;
 +}
 diff --git a/code/cgame/cg_ents.cpp b/code/cgame/cg_ents.cpp
-index 5f5abc1..fd4f4b6 100644
+index 5f5abc1..8a478fa 100644
 --- a/code/cgame/cg_ents.cpp
 +++ b/code/cgame/cg_ents.cpp
 @@ -139,6 +139,8 @@ FUNCTIONS CALLED EACH FRAME
@@ -1964,6 +1964,24 @@ index 5f5abc1..fd4f4b6 100644
  
  		// add missile sound
  		if (weapon->missileSound)
+@@ -2362,6 +2376,7 @@ void CG_DLightThink(const centity_t* cent)
+ 	}
+ }
+ 
++#include "../game/ow_ragdoll.h"
+ void CG_Limb(const centity_t* cent)
+ {
+ 	//first time we're drawn, remove us from the owner ent
+@@ -2449,7 +2464,8 @@ void CG_Limb(const centity_t* cent)
+ 			}
+ 			if (owner->client->NPC_class == CLASS_PROTOCOL
+ 				|| debug_subdivision->integer
+-				|| g_saberRealisticCombat->integer)
++				|| g_saberRealisticCombat->integer
++				|| OWRD_Tot(owner)) // v2.89: one cut does not close the others
+ 			{
+ 				//wait 100ms before allowing owner to be dismembered again
+ 				cent->gent->aimDebounceTime = cg.time + 100;
 diff --git a/code/cgame/cg_event.cpp b/code/cgame/cg_event.cpp
 index 9d4e537..892bb8f 100644
 --- a/code/cgame/cg_event.cpp
@@ -3254,10 +3272,49 @@ index 6b97b4d..f9c6c32 100644
  	"${SPDir}/game/G_Timer.cpp"
  	"${SPDir}/game/g_trigger.cpp"
 diff --git a/code/game/NPC.cpp b/code/game/NPC.cpp
-index b6edddc..27b2194 100644
+index b6edddc..d8c9a8e 100644
 --- a/code/game/NPC.cpp
 +++ b/code/game/NPC.cpp
-@@ -2225,6 +2225,17 @@ void NPC_Think(gentity_t* ent) //, int msec )
+@@ -164,6 +164,7 @@ qboolean NPC_IsAlive(const gentity_t* self, const gentity_t* npc)
+ 
+ extern void GM_Dying(gentity_t* self);
+ 
++#include "ow_ragdoll.h"
+ static void CorpsePhysics(gentity_t* self)
+ {
+ 	// run the bot through the server like it was a real client
+@@ -199,7 +200,7 @@ static void CorpsePhysics(gentity_t* self)
+ 		if (!debug_subdivision->integer && !g_saberRealisticCombat->integer)
+ 		{
+ 			//can't be dismembered once dead
+-			if (self->client->NPC_class != CLASS_PROTOCOL)
++			if (self->client->NPC_class != CLASS_PROTOCOL && !OWRD_Tot(self)) // v2.89: a ragdoll can always lose a limb
+ 			{
+ 				self->client->dismembered = true;
+ 			}
+@@ -339,10 +340,18 @@ void NPC_RemoveBody(gentity_t* ent)
+ 		}
+ 
+ 		//FIXME: don't ever inflate back up?
+-		ent->maxs[2] = ent->client->renderInfo.eyePoint[2] - ent->currentOrigin[2] + 4;
+-		if (ent->maxs[2] < -8)
++		if (!OWRD_Tot(ent)) // v2.89: OWRD_Kasten
+ 		{
+-			ent->maxs[2] = -8;
++			ent->maxs[2] = ent->client->renderInfo.eyePoint[2] - ent->currentOrigin[2] + 4;
++			if (ent->maxs[2] < -8)
++			{
++				ent->maxs[2] = -8;
++			}
++		}
++
++		if (OWRD_Bleibt(ent))
++		{
++			return; // v2.89 (Joel: "tote ragdoll verschwinden teilweise von der overworld")
+ 		}
+ 
+ 		if (ent->NPC->aiFlags & NPCAI_HEAL_ROSH)
+@@ -2225,6 +2234,17 @@ void NPC_Think(gentity_t* ent) //, int msec )
  		g_entities[0].nearAllies = ent->s.number;
  	}
  
@@ -3275,7 +3332,7 @@ index b6edddc..27b2194 100644
  	// see if NPC ai is frozen
  	if (debugNPCFreeze->integer || NPC->svFlags & SVF_ICARUS_FREEZE || ent->client->ps.
  		stasisTime > level.time)
-@@ -2481,8 +2492,11 @@ void NPC_InitGame()
+@@ -2481,8 +2501,11 @@ void NPC_InitGame()
  	G_ParseAnimFileSet("_humanoid"); //GET THIS CACHED NOW BEFORE CGAME STARTS
  }
  
@@ -3740,7 +3797,7 @@ index da8903b..e769b89 100644
  	}
  }
 diff --git a/code/game/g_active.cpp b/code/game/g_active.cpp
-index 7a7ef9b..1f156d2 100644
+index 7a7ef9b..5e75e09 100644
 --- a/code/game/g_active.cpp
 +++ b/code/game/g_active.cpp
 @@ -907,10 +907,11 @@ static void P_WorldEffects(gentity_t* ent)
@@ -3787,17 +3844,30 @@ index 7a7ef9b..1f156d2 100644
  		{
  			//no shooting while leaning
  			ucmd->buttons &= ~BUTTON_ATTACK;
-@@ -11247,7 +11255,9 @@ static void ClientThink_real(gentity_t* ent, usercmd_t* ucmd)
+@@ -11247,7 +11255,14 @@ static void ClientThink_real(gentity_t* ent, usercmd_t* ucmd)
  	VectorCopy(client->ps.origin, old_origin);
  
  	// perform a pmove
 +	OWRD_VorPmove(ent); // v2.83 ragdolls: the box follows the body
++	if (OWRD_Taumelt(ent)) // v2.88: he looks for his balance
++	{
++		pm.cmd.forwardmove = pm.cmd.rightmove = pm.cmd.upmove = 0;
++		if (!OWRD_Zielt(ent)) pm.cmd.buttons &= ~(BUTTON_ATTACK | BUTTON_ALT_ATTACK);
++	}
  	Pmove(&pm);
 +	OWRD_NachPmove(ent);
  	pm.gent = nullptr;
  
  	ProcessGenericCmd(ent, pm.cmd.generic_cmd);
-@@ -11726,6 +11736,17 @@ void ClientThink(const int clientNum, usercmd_t* ucmd)
+@@ -11297,6 +11312,7 @@ static void ClientThink_real(gentity_t* ent, usercmd_t* ucmd)
+ 	}
+ 
+ 	// link entity now, after any personal teleporters have been used
++	OWRD_Kasten(ent); // v2.89: a dead body, the box round all of it
+ 	gi.linkentity(ent);
+ 	ent->client->hiddenDist = 0;
+ 	if (!ent->client->noclip)
+@@ -11726,6 +11742,17 @@ void ClientThink(const int clientNum, usercmd_t* ucmd)
  	{
  		ucmd->buttons &= ~(BUTTON_ATTACK | BUTTON_ALT_ATTACK);
  	}
@@ -3926,10 +3996,51 @@ index 88dfa63..46ee019 100644
  	else if (Q_stricmp(cmd, "reload") == 0)
  	{
 diff --git a/code/game/g_combat.cpp b/code/game/g_combat.cpp
-index 2c2d5e2..04f6d7f 100644
+index 2c2d5e2..369faf1 100644
 --- a/code/game/g_combat.cpp
 +++ b/code/game/g_combat.cpp
-@@ -7968,6 +7968,7 @@ dflags		these flags are used to control how T_Damage works
+@@ -1201,6 +1201,7 @@ static qboolean G_JediInRoom(vec3_t from)
+ 
+ extern qboolean WP_SaberWearHiltHit(gentity_t* ent, const char* surfName, saberType_t saberType);
+ 
++#include "ow_ragdoll.h"
+ qboolean G_GetHitLocFromSurfName(gentity_t* ent, const char* surf_name, int* hit_loc, vec3_t point, vec3_t dir,
+ 	vec3_t blade_dir, const int mod, const saberType_t saber_type)
+ {
+@@ -1639,6 +1640,9 @@ qboolean G_GetHitLocFromSurfName(gentity_t* ent, const char* surf_name, int* hit
+ 					//no dismemberment possible with these, so no checks needed
+ 					break;
+ 				}
++				const float nah = OWRD_An() ? 441.0f : 256.0f; // v2.89: cuts came off too seldom, the angle was asked too strictly
++				if (OWRD_An()) aoa = Q_max(0.5f, aoa * 1.6f);
++				if (OWRD_Tot(ent)) aoa = 2; // a body on the floor: every cut through the joint counts
+ 				if (tag_name)
+ 				{
+ 					const int tag_bolt = gi.G2API_AddBolt(&ent->ghoul2[ent->playerModel], tag_name);
+@@ -1652,7 +1656,7 @@ qboolean G_GetHitLocFromSurfName(gentity_t* ent, const char* surf_name, int* hit
+ 							actual_time, nullptr, ent->s.modelScale);
+ 						gi.G2API_GiveMeVectorFromMatrix(bolt_matrix, ORIGIN, tag_org);
+ 						gi.G2API_GiveMeVectorFromMatrix(bolt_matrix, NEGATIVE_Y, tag_dir);
+-						if (DistanceSquared(point, tag_org) < 256)
++						if (DistanceSquared(point, tag_org) < nah)
+ 						{
+ 							//hit close
+ 							float dot = DotProduct(dir, tag_dir);
+@@ -2460,6 +2464,13 @@ static qboolean G_Dismember(gentity_t* ent, vec3_t point,
+ 			limb->s.pos.trBase[2] += limb->mins[2];
+ 			gi.trace(&trace, limb->s.pos.trBase, limb->mins, limb->maxs, limb->s.pos.trBase, limb->s.number,
+ 				limb->clipmask, static_cast<EG2_Collision>(0), 0);
++			for (int hoch = 6; trace.startsolid && hoch <= 24; hoch += 6) // v2.89: a body on the floor, the cut lies in it: higher up, towards his middle
++			{
++				for (int k = 0; k < 2; k++) limb->s.pos.trBase[k] += (ent->currentOrigin[k] - limb->s.pos.trBase[k]) * 0.2f;
++				limb->s.pos.trBase[2] = new_point[2] + hoch;
++				gi.trace(&trace, limb->s.pos.trBase, limb->mins, limb->maxs, limb->s.pos.trBase, limb->s.number,
++					limb->clipmask, static_cast<EG2_Collision>(0), 0);
++			}
+ 			if (trace.startsolid)
+ 			{
+ 				//stuck?  don't remove
+@@ -7968,6 +7979,7 @@ dflags		these flags are used to control how T_Damage works
  int G_PickPainAnim(const gentity_t* self, const vec3_t point, int hit_loc);
  extern void G_SetOnFire(gentity_t* self, gentity_t* attacker); // wp_saber.cpp (burning)
  
@@ -3937,7 +4048,7 @@ index 2c2d5e2..04f6d7f 100644
  void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const vec3_t dir, const vec3_t point, int damage, int dflags, int mod, int hit_loc)
  {
  	gclient_t* client = nullptr;
-@@ -7982,6 +7983,26 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const
+@@ -7982,6 +7994,26 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const
  	{
  		return; // targ is used unchecked below (targ->takedamage)
  	}
@@ -3964,7 +4075,7 @@ index 2c2d5e2..04f6d7f 100644
  
  	if (targ->client && targ->client->ps.repulseChargeStart && mod != MOD_TRIGGER_HURT && mod != MOD_SUICIDE
  		&& mod != MOD_CRUSH)
-@@ -8193,7 +8214,12 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const
+@@ -8193,7 +8225,12 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const
  		&& (!attacker || !attacker->client || attacker->client->NPC_class != CLASS_RANCOR))
  	{
  		// I guess always do 10 points of damage...feel free to tweak as needed
@@ -3978,7 +4089,7 @@ index 2c2d5e2..04f6d7f 100644
  		{
  			//ignore piddly little damage
  			damage = 0;
-@@ -8766,6 +8792,11 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const
+@@ -8766,6 +8803,11 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const
  	}
  
  	take = damage;
@@ -3990,7 +4101,7 @@ index 2c2d5e2..04f6d7f 100644
  
  	//FIXME: Do not use this method of difficulty changing
  	// Scale the amount of damage given to the player based on the skill setting
-@@ -9336,6 +9367,69 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const
+@@ -9336,6 +9378,69 @@ void G_Damage(gentity_t* targ, gentity_t* inflictor, gentity_t* attacker, const
  		G_SetOnFire(targ, attacker);
  	}
  
@@ -4225,10 +4336,10 @@ index e2aee05..5ea997f 100644
  
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..70d4e12
+index 0000000..9764734
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,13628 @@
+@@ -0,0 +1,13632 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -14502,6 +14613,10 @@ index 0000000..70d4e12
 +			G_SetWeapon(e, ow_gun_of[i]);
 +		}
 +		if (!OWES_Ist(i)) OW_StepAside(e, player);
++		if (ow_leaving[i] && e->health <= 0)
++		{
++			ow_leaving[i] = 0; // v2.89: died on his way out, he lies here now
++		}
 +		if (ow_leaving[i] && level.time > ow_leaving[i] &&
 +			(!OW_PlayerCanSee(player, e->currentOrigin) || level.time > ow_leaving[i] + 6000))
 +		{
@@ -86098,10 +86213,10 @@ index 0000000..6af6dca
 +}
 diff --git a/code/game/g_openworld_ragdoll.inc b/code/game/g_openworld_ragdoll.inc
 new file mode 100644
-index 0000000..91d589f
+index 0000000..84d6e4f
 --- /dev/null
 +++ b/code/game/g_openworld_ragdoll.inc
-@@ -0,0 +1,1774 @@
+@@ -0,0 +1,2892 @@
 +// g_openworld_ragdoll.inc : v2.83 LEBENDE RAGDOLLS, see ow_ragdoll.h. Included at the end of g_openworld.cpp.
 +//
 +// How it works
@@ -86118,12 +86233,15 @@ index 0000000..91d589f
 +#include "../cgame/cg_media.h"
 +#include "../cgame/cg_camera.h"
 +extern int OW_BesiegtEnt();
++extern bool OW_FigurGeschuetzt(const gentity_t* e);
 +extern Vehicle_t* G_IsRidingVehicle(const gentity_t* p_ent);
 +extern qboolean PM_LockedAnim(int anim);
 +extern qboolean PM_InKnockDown(const playerState_t* ps);
 +extern qboolean PM_InGetUp(const playerState_t* ps);
 +extern void SetClientViewAngle(gentity_t* ent, vec3_t angle);
 +extern bool in_camera;
++#define RD_EF_GRIFF (EF_FORCE_GRIPPED | EF_FORCE_GRASPED)
++extern qboolean PM_SaberInAttack(int move);
 +extern qboolean G_RagDollDisallowedClass(const class_t npc_class);
 +extern void G_SoundAtSpot(vec3_t org, int sound_index, qboolean broadcast);
 +
@@ -86146,6 +86264,7 @@ index 0000000..91d589f
 +	inline rd_v Kreuz(const rd_v& a, const rd_v& b) { return { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x }; }
 +	inline float Lang(const rd_v& a) { return sqrtf(Dot(a, a)); }
 +	inline rd_v Eins(const rd_v& a) { const float l = Lang(a); return l > 1e-6f ? a * (1.0f / l) : V(0, 0, 0); }
++	inline rd_v RD_Eben(const rd_v& a) { return { a.x, a.y, 0 }; }
 +	inline rd_v Hoechst(const rd_v& a, const float m) { const float l = Lang(a); return l > m ? a * (m / l) : a; }
 +
 +	inline rd_q Konj(const rd_q& q) { return { -q.x, -q.y, -q.z, q.w }; }
@@ -86221,10 +86340,10 @@ index 0000000..91d589f
 +		{ "rhumerus", RP_BRUST, 3.5f, -1, 5.0f, RJ_KUGEL, 45, 94, 85 },
 +		{ "rradius", RP_ROARM, 2.4f, -1, 4.5f, RJ_SCHARNIER, 0, 140, 0 },
 +		{ "rhand", RP_RUARM, 1.2f, 2.5f, 3.2f, RJ_KUGEL, 0, 55, 40 },
-+		{ "lfemurYZ", RP_BECKEN, 8.5f, -1, 6.0f, RJ_KUGEL, -42, 66, 32 },
++		{ "lfemurYZ", RP_BECKEN, 8.5f, -1, 6.0f, RJ_KUGEL, -38, 62, 32 },
 +		{ "ltibia", RP_LOBEIN, 4.5f, -1, 5.5f, RJ_SCHARNIER, 0, 138, 0 },
 +		{ "ltalus", RP_LUBEIN, 1.6f, 3.0f, 3.4f, RJ_KUGEL, 0, 32, 14 },
-+		{ "rfemurYZ", RP_BECKEN, 8.5f, -1, 6.0f, RJ_KUGEL, -42, 66, 32 },
++		{ "rfemurYZ", RP_BECKEN, 8.5f, -1, 6.0f, RJ_KUGEL, -38, 62, 32 },
 +		{ "rtibia", RP_ROBEIN, 4.5f, -1, 5.5f, RJ_SCHARNIER, 0, 138, 0 },
 +		{ "rtalus", RP_RUBEIN, 1.6f, 3.0f, 3.4f, RJ_KUGEL, 0, 32, 14 },
 +	};
@@ -86305,7 +86424,7 @@ index 0000000..91d589f
 +		rd_hand_t h[2]; // left, right
 +		int wunde_teil; rd_v wunde_ort; int wunde_seit;
 +		rd_v stoss; // from the game: whole body, speed
-+		struct { rd_v ort, v; int seit; } schlag[3]; // hits waiting for the picture
++		struct { rd_v ort, v; int seit; float st; } schlag[3]; // hits waiting for the picture
 +		int schlaege;
 +		rd_v zuletzt; // ps.velocity after the last Pmove
 +		bool zuletzt_da;
@@ -86314,18 +86433,66 @@ index 0000000..91d589f
 +		int aufprall; // last sound
 +		int gekegelt;
 +		float tempo; // speed of the hips
++		int benommen; // hard landing: so long no strength, no spring
++		float fall_v; // how fast down
++		int entfalten; // so long the hips open (RD_Entfalten)
 +		bool geladen; // dead since before the game was loaded: only lies there
 +		int schmerz_bis; // still has muscles after death
 +		rd_q heim[RD_BONES]; rd_v heim_becken;
 +		int hoch_seit;
++		// v2.88 staggering: hips over two feet (RD_Taumel). Places in the world, z of t_p and t_v is 0
++		bool t_will, t_an, t_fall;
++		int t_seit, t_ende, t_hieb, t_schlaff, t_schritt, t_dauer, t_bein, t_letzt, t_schritte, t_naechst, t_lahm[2], t_arm[2], halt_bis;
++		rd_v t_becken, t_p, t_v, t_a, t_fuss[2], t_von[2], t_zu[2], t_sohle[2], ent_lerp;
++		rd_q t_fq[2];
++		float t_tief, t_tiefv, t_dreh, t_drehv, t_runter, t_schmerz, t_schmerz_seite;
++		// lightning
++		int blitz_seit, blitz_bis, blitz_art, zuck_naechst, zuck_gross;
++		float blitz_streu, zuck;
++		rd_v blitz_weg;
++		// the grip carries a weight
++		rd_v griff_v, griff_weg;
++		int griff_t, griff_weg_t, griff_seit;
++		// v2.89 gripped near the floor: lies flat, limbs apart, is dragged by the chest
++		bool flach; int flach_seit, griff_rein; float flach_oben, flach_druck, flach_z, flach_liegt;
++		rd_v griff_ziel, griff_p, griff_hand, griff_blick; int griff_wer;
++		// v2.89 dead, but the legs still hold him: weight comes back bit by bit
++		int st_halt, st_weg, st_art; float st, st_max;
++		rd_v st_fuss[2]; bool st_steht[2]; rd_q st_pose[RP_ZAHL];
++		// v2.89 fall animation, now and then
++		int fall_seit; bool fall_an, fall_wahl;
++		float kasten_xy, kasten_z; // the box round a dead body, for blades
 +	};
 +	constexpr int RD_VIELE = 14;
 +	rd_t rd[RD_VIELE];
 +	int rd_marke = 0;
 +	double rd_us = 0; int rd_us_n = 0; // console "liste": how long a picture takes
-+	struct { int mod, zeit; } rd_letzt[MAX_GENTITIES]; // what hit him last
++	struct { int mod, zeit; rd_v weg; } rd_letzt[MAX_GENTITIES]; // what hit him last
++	struct rd_sterben_t { int ent, zeit; float yaw; rd_v ort; rd_q q[RD_BONES]; rd_v o[RD_BONES]; };
++	rd_sterben_t rd_sterben[6]; int rd_sterben_n = 0; // the pose in which the deadly hit met him, before any death animation
++	rd_v rd_vorher[MAX_GENTITIES]; // his speed before this frame, without the kick of a hit
++	struct { bool da, gross; rd_v mi, ma, kmi, kma, ort; } rd_kasten[MAX_GENTITIES]; // his own box, and the one round the whole body
++	struct { int seit, marke; } rd_kniet[MAX_GENTITIES]; // the hand is off: holds the arm, on his knees. The ragdoll waits
++	struct { int seit, zeit; } rd_griffruf[MAX_GENTITIES]; // the grip carries him
++	enum { RA_SONST, RA_SCHUSS, RA_KLINGE, RA_STROM };
++
++	int RD_ModArt(const int mod)
++	{
++		switch (mod)
++		{
++		case MOD_SABER: return RA_KLINGE;
++		case MOD_FORCE_LIGHTNING: case MOD_ELECTROCUTE: case MOD_LIGHTNING_STRIKE: case MOD_FORCE_DRAIN: return RA_STROM;
++		case MOD_BRYAR: case MOD_BRYAR_ALT: case MOD_BLASTER: case MOD_BLASTER_ALT: case MOD_CLONERIFLE: case MOD_CLONERIFLE_ALT: case MOD_REBELBLASTER: case MOD_REBELBLASTER_ALT:
++		case MOD_CLONECOMMANDO: case MOD_CLONECOMMANDO_ALT: case MOD_Z6_ROTARY_CANNON: case MOD_REBELRIFLE: case MOD_REBELRIFLE_ALT: case MOD_REY: case MOD_REY_ALT:
++		case MOD_CLONEPISTOL: case MOD_CLONEPISTOL_ALT: case MOD_JANGO: case MOD_JANGO_ALT: case MOD_BOBA: case MOD_BOBA_ALT: case MOD_DISRUPTOR: case MOD_SNIPER:
++		case MOD_BOWCASTER: case MOD_BOWCASTER_ALT: case MOD_REPEATER: case MOD_FLECHETTE: case MOD_SEEKER: case MOD_EMPLACED: case MOD_ENERGY: case MOD_HEADSHOT: case MOD_BODYSHOT:
++			return RA_SCHUSS;
++		default: return RA_SONST;
++		}
++	}
 +	int rd_takt_bild = -1;
 +	int rd_zeige = 0; // console: draw the parts
++	int rd_fallchance = 20; // percent
 +	cvar_t* rd_an = nullptr;
 +
 +	rd_t* RD_Von(const int n)
@@ -86477,7 +86644,7 @@ index 0000000..91d589f
 +		const rd_q ent = RD_Yaw(yaw);
 +		for (int i = 0; i < RD_BONES; i++)
 +		{
-+			if (r.bone_nr[i] >= 0 && (r.art != RM_TEIL || (i != RP_BECKEN && !(i < RP_ZAHL && r.k[i].fest)))) RD_SetzBone(g, r, i, bones[i], ent);
++			if (r.bone_nr[i] >= 0 && (r.art != RM_TEIL || r.t_an || (i != RP_BECKEN && !(i < RP_ZAHL && r.k[i].fest)))) RD_SetzBone(g, r, i, bones[i], ent);
 +		}
 +		g->mSkelFrameNum = 0;
 +		if (!wurzel) return;
@@ -86599,6 +86766,7 @@ index 0000000..91d589f
 +			neu.h[0] = r->h[0]; neu.h[1] = r->h[1]; neu.wunde_teil = r->wunde_teil; neu.wunde_ort = r->wunde_ort; neu.wunde_seit = r->wunde_seit;
 +			for (int i = 0; i < 3; i++) neu.schlag[i] = r->schlag[i];
 +			neu.schlaege = r->schlaege;
++			neu.blitz_seit = r->blitz_seit; neu.blitz_bis = r->blitz_bis; neu.blitz_art = r->blitz_art; neu.blitz_streu = r->blitz_streu; neu.blitz_weg = r->blitz_weg;
 +		}
 +		*r = neu;
 +		r->art = art;
@@ -86625,12 +86793,18 @@ index 0000000..91d589f
 +		return r;
 +	}
 +
++	void RD_Steht(gentity_t* e, rd_t& r, int ursache, const rd_v& fahrt); // below
++
 +	// first picture: the parts take over the pose that is on the screen
 +	bool RD_Start(gentity_t* e, rd_t& r, const float yaw, const vec3_t org)
 +	{
 +		rd_q q[RD_BONES];
 +		rd_v o[RD_BONES];
 +		if (!RD_Mess(e, r, yaw, org, q, o)) return false;
++		if (r.tot && !r.geladen) for (const rd_sterben_t& v : rd_sterben) if (v.ent == r.ent && level.time - v.zeit < 250 && level.time >= v.zeit)
++		{ // v2.89: from there, else he would jump into the first picture of the death animation
++			for (int i = 0; i < RD_BONES; i++) { q[i] = v.q[i]; o[i] = v.o[i] + V(org) - v.ort; }
++		}
 +		CGhoul2Info* g = RD_G2(e);
 +		vec3_t s;
 +		RD_Scale(e, s);
@@ -86638,16 +86812,12 @@ index 0000000..91d589f
 +		r.yaw = yaw;
 +		static const int naechst[RP_ZAHL] = { RP_BAUCH, RP_BRUST, -1, -1, RP_LUARM, RP_LHAND, -1, RP_RUARM, RP_RHAND, -1, RP_LUBEIN, RP_LFUSS, -1, RP_RUBEIN, RP_RFUSS, -1 };
 +		rd_v fahrt = V(e->client->ps.velocity);
-+		if (r.tot && level.time - rd_letzt[r.ent].zeit < 400)
-+		{ // a bolt or a blade lets him sack down where he stands, only blasts and the Force throw
-+			switch (rd_letzt[r.ent].mod)
-+			{
-+			case MOD_BRYAR: case MOD_BRYAR_ALT: case MOD_BLASTER: case MOD_BLASTER_ALT: case MOD_DISRUPTOR: case MOD_SNIPER: case MOD_REPEATER: case MOD_SABER: case MOD_ENERGY: case MOD_BOWCASTER: case MOD_BOWCASTER_ALT:
-+				fahrt = Hoechst(fahrt, 230) * 0.4f;
-+				fahrt.z = Q_min(fahrt.z, 20.0f);
-+				break;
-+			default: break;
-+			}
++		const int ursache = r.tot && level.time - rd_letzt[r.ent].zeit < 400 ? RD_ModArt(rd_letzt[r.ent].mod) : RA_SONST;
++		if (ursache == RA_SCHUSS || ursache == RA_KLINGE)
++		{ // v2.89 (Joel: "der npc fliegt fast weg wenn abgeschossen"): the kick of the shot stays out, he keeps the speed he had
++			fahrt = Hoechst(rd_vorher[r.ent], 260) * 0.7f;
++			fahrt.z = Com_Clamp(-400, 40, fahrt.z);
++			if (ursache == RA_SCHUSS) fahrt += RD_Eben(rd_letzt[r.ent].weg) * (26.0f * MB2_Wert(MW_RDSCHUSS) * 0.01f);
 +		}
 +		rd_q basis[RP_ZAHL];
 +		for (int i = 0; i < RP_ZAHL; i++) basis[i] = RD_AusMat(RD_Skel(g, rd_teil[i].bone)->BasePoseMat);
@@ -86679,6 +86849,7 @@ index 0000000..91d589f
 +				k.mitte = Norm(k.ruhe * Achse(V(0, 1, 0), DEG2RAD(t.vor)));
 +				k.ziel = k.ruhe;
 +			}
++			r.st_pose[i] = t.eltern >= 0 ? Konj(q[t.eltern]) * q[i] : q[i];
 +			k.fest = r.art == RM_TEIL && (i == RP_BECKEN || i >= RP_LOBEIN);
 +			if (k.fest) k.im = k.ii = 0;
 +		}
@@ -86696,7 +86867,48 @@ index 0000000..91d589f
 +		r.takt = Q_flrand(0, 6);
 +		r.frisch = false;
 +		if (r.tot && !r.geladen) r.schmerz_bis = RD_Zeit() + Q_irand(500, 1100);
++		if (r.tot && !r.geladen && r.art == RM_GANZ) RD_Steht(e, r, ursache, fahrt);
 +		return true;
++	}
++
++	// v2.89 (Joel: "das man mit einem lichtschwert hieb ungefaehr noch den gegner kurz stehen sieht und erst auf den boden faellt wenn das gewicht ihn dazu bewegt"):
++	// killed on his feet. For a moment the legs hold, then the knees give way and the weight comes back bit by bit
++	void RD_Steht(gentity_t* e, rd_t& r, const int ursache, const rd_v& fahrt)
++	{
++		const bool kniet = rd_kniet[r.ent].marke == -1; // comes out of the animation with the cut hand
++		rd_kniet[r.ent] = {};
++		const float wert = MB2_Wert(MW_RDSTEHEN) * 0.01f;
++		if (wert <= 0 || (ursache != RA_SCHUSS && ursache != RA_KLINGE && !kniet) || Lang(fahrt) > 240) return;
++		const float dauer = 0.55f + 0.45f * Com_Clamp(0, 1.5f, MB2_Wert(MW_RDMUSKEL) * 0.01f);
++		const rd_v rumpf = Eins(r.k[RP_KOPF].x - r.k[RP_BECKEN].x);
++		bool da = false;
++		for (int s = 0; s < 2; s++)
++		{
++			const int i = s ? RP_RFUSS : RP_LFUSS;
++			vec3_t a, z;
++			trace_t tr;
++			Aus(r.k[i].x + V(0, 0, 8 * r.gr), a);
++			Aus(r.k[i].x - V(0, 0, 12 * r.gr), z);
++			gi.trace(&tr, a, nullptr, nullptr, z, r.ent, CONTENTS_SOLID | CONTENTS_TERRAIN, G2_NOCOLLIDE, 0);
++			const bool ab = e->locationDamage[s ? HL_LEG_RT : HL_LEG_LT] >= Q3_INFINITE; // that leg is gone
++			r.st_steht[s] = !tr.startsolid && tr.fraction < 1 && tr.plane.normal[2] > 0.6f && !ab;
++			r.st_fuss[s] = r.k[i].x;
++			da = da || r.st_steht[s];
++		}
++		if (!da || (!kniet && (rumpf.z < 0.55f || r.k[RP_BECKEN].x.z - Q_min(r.k[RP_LFUSS].x.z, r.k[RP_RFUSS].x.z) < 14 * r.gr))) return;
++		const bool bein = e->locationDamage[HL_LEG_RT] >= Q3_INFINITE || e->locationDamage[HL_LEG_LT] >= Q3_INFINITE, kopf = e->locationDamage[HL_HEAD] >= Q3_INFINITE;
++		const int jetzt = RD_Zeit();
++		const int halt = kniet ? 0 : bein ? 60 : kopf ? Q_irand(420, 700) : ursache == RA_KLINGE ? Q_irand(260, 460) : Q_irand(110, 230);
++		const int weg = kniet ? 450 : bein ? 420 : ursache == RA_KLINGE ? Q_irand(750, 1050) : Q_irand(520, 760);
++		r.st_max = kniet ? 0.6f : bein ? 0.8f : 1.0f;
++		r.st = r.st_max;
++		r.st_halt = jetzt + static_cast<int>(static_cast<float>(halt) * dauer * wert);
++		r.st_weg = Q_max(1, static_cast<int>(static_cast<float>(weg) * dauer * Q_min(1.6f, wert)));
++		r.st_art = kniet ? 1 : Q_irand(0, 99) < 55 ? 0 : Q_irand(0, 1) ? 1 : 2; // onto the knees and forward, straight down, backward
++		const rd_v w = rd_letzt[r.ent].weg;
++		if (r.st_art == 2 && Dot(w, Dreh(r.k[RP_BECKEN].q, V(0, 0, -1))) > 0.2f) r.st_art = 0; // hit from behind: not backward
++		r.schmerz_bis = r.st_halt + r.st_weg;
++		if (rd_zeige) gi.Printf("[RD] %d steht noch: %d ms, dann %d ms sinken, art %d\n", r.ent, r.st_halt - jetzt, r.st_weg, r.st_art);
 +	}
 +
 +	// ---------------------------------------------------------------- solver
@@ -86781,11 +86993,12 @@ index 0000000..91d589f
 +	{
 +		float h, schwere;
 +		float muskel[RP_ZAHL]; // frequency per joint, 0 = limp
-+		float reib, zaeh;
++		float reib, zaeh, luft; // luft: arms and legs do not whirl
 +		rd_v hand_ziel[2]; float hand_kraft[2]; bool hand_da[2];
 +		rd_koerper_t* hand_wen[2]; rd_v hand_wo[2]; // other end, moving
-+		bool kopf; rd_v kopf_ziel;
++		bool kopf; rd_v kopf_ziel; float kopf_zug;
 +		bool wasser; float spiegel;
++		float stuetze; // 0..1: the legs still carry (v2.89)
 +		int spure; // step number
 +	};
 +
@@ -86798,7 +87011,13 @@ index 0000000..91d589f
 +			k.xa = k.x;
 +			k.qa = k.q;
 +			if (k.fest) continue;
-+			k.v.z -= u.schwere * h;
++			k.v.z -= u.schwere * (1 - u.stuetze) * h;
++			if (u.stuetze > 0 && i <= RP_KOPF)
++			{
++				const float f = 1 - 7.0f * u.stuetze * h;
++				k.v.x *= f; k.v.y *= f; k.v.z *= 1 - 4.0f * u.stuetze * h;
++				k.w = k.w * (1 - 6.0f * u.stuetze * h);
++			}
 +			if (u.wasser && k.x.z < u.spiegel)
 +			{
 +				k.v.z += u.schwere * 1.04f * h;
@@ -86852,8 +87071,14 @@ index 0000000..91d589f
 +		if (u.kopf)
 +		{
 +			rd_koerper_t& k = r.k[RP_BRUST];
-+			const rd_v a = k.x + Dreh(k.q, V(4.5f * r.gr, 0, 0));
-+			RD_Zieh(&k, a, nullptr, a, Hoechst(u.kopf_ziel - a, 6), 0.25f);
++			const rd_v a = k.x + Dreh(k.q, V(6.5f * r.gr, 0, 0)); // below the neck: everything else hangs on it
++			RD_Zieh(&k, a, nullptr, a, Hoechst(u.kopf_ziel - a, u.kopf_zug), 0.25f);
++		}
++		if (u.stuetze > 0) for (int s = 0; s < 2; s++) // the soles stay where they are
++		{
++			if (!r.st_steht[s]) continue;
++			rd_koerper_t& k = r.k[s ? RP_RFUSS : RP_LFUSS];
++			RD_Zieh(&k, k.x, nullptr, k.x, Hoechst(r.st_fuss[s] - k.x, 2 * r.gr), 0.4f * Q_min(1.0f, u.stuetze * 2));
 +		}
 +		for (const auto& pa : rd_paar) // itself
 +		{
@@ -86897,6 +87122,11 @@ index 0000000..91d589f
 +			k.w = Hoechst(V(d.x, d.y, d.z) * (2 * ih), 26);
 +			k.v = k.v * (1 - 0.15f * h);
 +			k.w = k.w * (1 - 0.8f * h);
++			if (u.luft > 0 && &k >= r.k + RP_LOARM)
++			{
++				k.w = k.w * (1 - u.luft * h);
++				k.v += (r.k[&k < r.k + RP_LOBEIN ? RP_BRUST : RP_BECKEN].v - k.v) * (u.luft * 0.3f * h);
++			}
 +		}
 +		for (int i = 1; i < RP_ZAHL; i++) // joints are not oiled
 +		{
@@ -86992,12 +87222,376 @@ index 0000000..91d589f
 +		}
 +	}
 +
++	// ---------------------------------------------------------------- staggering (v2.88, Joel: "taumelt er und probiert sich wieder zu balancieren")
++	// The hips are a pendulum on two feet that stand in the world. Where he would come to rest (place + speed / w) has to lie between the feet,
++	// else a foot goes there. Too far away, or too many steps: he falls. Hip and knee follow from the feet, the upper body stays loose physics.
++	// The numbers are near those of the behaviours for GTA 4 and Max Payne 3 (look ahead 0.2 s, loose for 0.4 s, limp leg for 0.4 s and more).
++	constexpr float RD_PENDEL = 3.1f;
++
++	rd_v RD_Flach(rd_v v) { v.z = 0; return v; }
++	bool RD_Boss(const gentity_t* e) { return e->NPC && e->NPC->aiFlags & NPCAI_BOSS_CHARACTER; }
++
++	float RD_Blitz(const rd_t& r) // 1 while it hits him, then it runs out
++	{
++		if (!r.blitz_bis) return 0;
++		const float t = static_cast<float>(RD_Zeit() - r.blitz_bis);
++		if (t <= 0) return 1;
++		const float lang = r.art == RM_TEIL ? 700.0f : r.tot ? 2000.0f : 2800.0f;
++		return t < lang ? (1 - t / lang) * 0.75f : 0;
++	}
++
++	bool RD_Grund(const rd_v& p, const int ent, const float hoch, const float tief, float* z)
++	{
++		vec3_t a, b;
++		trace_t tr;
++		Aus(p + V(0, 0, hoch), a);
++		Aus(p - V(0, 0, tief), b);
++		gi.trace(&tr, a, nullptr, nullptr, b, ent, RD_MASKE | CONTENTS_PLAYERCLIP | CONTENTS_MONSTERCLIP, G2_NOCOLLIDE, 0);
++		if (tr.startsolid || tr.fraction >= 1 || tr.plane.normal[2] < 0.6f) return false;
++		*z = tr.endpos[2];
++		return true;
++	}
++
++	// a hit moves the whole man. Where it lands decides how
++	void RD_Stolper(rd_t& r, gentity_t* e, const int teil, const rd_v& auf, const rd_v& richtung, float st)
++	{
++		const int jetzt = RD_Zeit();
++		rd_v d = Eins(RD_Flach(richtung));
++		if (Lang(d) < 0.5f) return;
++		if (RD_Boss(e)) st *= 0.5f;
++		if (e->client->ps.weapon == WP_SABER) st *= 0.6f;
++		if (jetzt - r.t_hieb < 120) st *= 0.5f; // two of one burst
++		r.t_hieb = jetzt;
++		r.t_will = true;
++		r.t_schlaff = jetzt;
++		r.t_ende = 0;
++		const rd_v rechts = Dreh(RD_Yaw(r.yaw), V(0, -1, 0));
++		int seite = 0; // 1 left, 2 right
++		if (teil >= RP_LOARM && teil <= RP_LHAND) seite = 1;
++		else if (teil >= RP_ROARM && teil <= RP_RHAND) seite = 2;
++		else if (teil == RP_BRUST)
++		{
++			const float q = Dot(Dreh(r.k[RP_BRUST].q, auf), rechts);
++			if (fabsf(q) > 3.4f * r.gr) seite = q < 0 ? 1 : 2;
++		}
++		if (teil >= RP_LOBEIN)
++		{ // the leg gives way: he sinks onto that side and catches himself with the other one
++			const int s = teil >= RP_ROBEIN;
++			r.t_lahm[s] = jetzt + Q_irand(1700, 2600);
++			r.t_v += d * (62.0f * st) + rechts * ((s ? 34.0f : -34.0f) * st);
++			r.t_tiefv += 75.0f * st * r.gr;
++			r.t_schmerz = 0.5f; r.t_schmerz_seite = s ? 0.5f : -0.5f;
++		}
++		else if (seite)
++		{ // the shoulder is torn back, the body turns with it
++			const float vorn = Dot(d, Dreh(RD_Yaw(r.yaw), V(1, 0, 0))); // from the front: vorn < 0
++			r.t_drehv += (seite == 1 ? -1.0f : 1.0f) * (vorn < 0 ? 1.0f : -1.0f) * 5.2f * st;
++			r.t_v += d * (78.0f * st) + rechts * ((seite == 2 ? -22.0f : 22.0f) * st);
++			r.t_schmerz = 0.45f; r.t_schmerz_seite = seite == 2 ? 0.8f : -0.8f;
++			r.t_arm[seite - 1] = jetzt + 1500;
++		}
++		else if (teil == RP_KOPF) { r.t_v += d * (120.0f * st); r.t_schmerz = 0.25f; r.t_schmerz_seite = 0; r.t_tiefv += 25 * st; }
++		else { r.t_v += d * ((teil == RP_BRUST ? 105.0f : 82.0f) * st); r.t_schmerz = teil == RP_BRUST ? 0.75f : 1.25f; r.t_schmerz_seite = 0; r.t_tiefv += 30 * st; }
++	}
++
++	void RD_AndererFaellt(gentity_t* e, const gentity_t* von, const rd_v& tempo); // below
++
++	rd_q RD_Rahmen(const rd_v& x, const rd_v& y) { return AusM({ x, y, Kreuz(x, y) }); }
++
++	// q, o: the animation. Changes hips and legs. false: he falls
++	bool RD_Taumel(rd_t& r, gentity_t* e, rd_q* q, rd_v* o, const float yaw, const float dt)
++	{
++		const int jetzt = RD_Zeit();
++		const float gr = r.gr, blitz = RD_Blitz(r);
++		const rd_v E = V(e->currentOrigin);
++		static const int bf[2] = { RP_LFUSS, RP_RFUSS }, bo[2] = { RP_LOBEIN, RP_ROBEIN };
++		const float fusshoch = 3.6f * gr;
++		CGhoul2Info* g = RD_G2(e);
++		if (!r.t_an)
++		{
++			r.t_an = true;
++			r.t_seit = jetzt;
++			r.t_p = RD_Flach(o[RP_BECKEN]);
++			r.t_v += RD_Flach(V(e->client->ps.velocity)) * 0.6f;
++			r.t_schritt = 0;
++			r.t_bein = -1;
++			r.t_schritte = 0;
++			for (int s = 0; s < 2; s++)
++			{
++				float z = E.z + e->mins[2];
++				RD_Grund(V(o[bf[s]].x, o[bf[s]].y, E.z + e->mins[2]), r.ent, 16, 20, &z);
++				r.t_fuss[s] = V(o[bf[s]].x, o[bf[s]].y, z + fusshoch);
++				r.t_fq[s] = q[bf[s]];
++				r.t_sohle[s] = DrehZ(RD_AusMat(RD_Skel(g, rd_teil[bf[s]].bone)->BasePoseMat), V(0, 0, 1));
++			}
++		}
++		r.t_a = RD_Flach(o[RP_BECKEN] - V(r.ent_lerp.x, r.ent_lerp.y, 0));
++		// a wall holds the box: he bumps into it
++		{
++			const rd_v ab = RD_Flach(E + r.t_a - r.t_p);
++			const float l = Lang(ab);
++			if (l > 10 * gr)
++			{
++				const rd_v n = ab * (1.0f / l);
++				r.t_p += n * (l - 10 * gr);
++				const float vn = Dot(r.t_v, n);
++				if (vn < 0) r.t_v -= n * (vn * 1.15f);
++			}
++		}
++		const rd_q qy = RD_Yaw(yaw);
++		const rd_v vorn = Dreh(qy, V(1, 0, 0)), rechts = Dreh(qy, V(0, -1, 0));
++		const float alt = static_cast<float>(jetzt - r.t_seit) * 0.001f;
++		const bool lahm[2] = { r.t_lahm[0] > jetzt, r.t_lahm[1] > jetzt };
++		const bool gehalten = r.halt_bis > jetzt;
++		// lightning: the longer it lasts, the less he stands
++		float weich = 0; // 0..1 how much strength is gone
++		if (blitz > 0.05f)
++		{
++			const float t = static_cast<float>(jetzt - r.blitz_seit) * 0.001f;
++			weich = Com_Clamp(0, 1, (t - (r.blitz_art ? 0.15f : 1.1f)) / (r.blitz_art ? 1.5f : 0.9f)) * (blitz >= 1 ? 1.0f : blitz);
++			if (RD_Boss(e)) weich *= 0.4f;
++			r.t_v += V(Q_flrand(-1, 1), Q_flrand(-1, 1), 0) * ((r.blitz_art ? 700.0f : 240.0f) * (0.3f + weich) * dt * sqrtf(0.016f / dt));
++			r.t_v += r.blitz_weg * (70 * weich * dt);
++			if (t > (r.blitz_art ? 1.5f : 2.2f) + 0.4f * r.blitz_streu && blitz >= 1 && !RD_Boss(e)) r.t_fall = true;
++		}
++		// ---- the pendulum
++		const bool schwebt = r.t_schritt != 0;
++		const rd_v mitte = RD_Flach(r.t_fuss[0] + r.t_fuss[1]) * 0.5f;
++		const rd_v stand = schwebt ? RD_Flach(r.t_fuss[1 - r.t_bein]) : mitte;
++		const rd_v d = r.t_p - stand;
++		const float w2 = RD_PENDEL * RD_PENDEL / gr;
++		float halt = (schwebt ? 90.0f : 250.0f) * (1 - 0.75f * weich) * (lahm[0] || lahm[1] ? 0.65f : 1.0f);
++		rd_v a = d * (w2 * (schwebt ? 0.6f : 0.25f)) + Hoechst((d * (schwebt ? 6.0f : 26.0f) + r.t_v * (schwebt ? 3.0f : 8.0f)) * -1.0f, halt);
++		r.t_v += a * dt;
++		r.t_v = Hoechst(r.t_v, 230);
++		r.t_p += r.t_v * dt;
++		const rd_v ruhe = r.t_p + r.t_v * (1.0f / RD_PENDEL * 0.8f); // there he would stop
++		// ---- feet
++		const auto platz = [&](const int s) { return rechts * ((s ? 5.6f : -5.6f) * gr) + vorn * ((s ? 1.5f : -1.5f) * gr); };
++		if (schwebt)
++		{
++			const int s = r.t_bein;
++			const float t = static_cast<float>(jetzt - r.t_schritt) / static_cast<float>(r.t_dauer);
++			if (t < 0.6f) // still in the air: aims again
++			{
++				const rd_v neu = ruhe + r.t_v * 0.08f + platz(s);
++				rd_v z = Hoechst(RD_Flach(neu) - r.t_p, 27 * gr) + r.t_p;
++				float hoch;
++				if (RD_Grund(V(z.x, z.y, E.z + e->mins[2]), r.ent, 18, 22, &hoch)) r.t_zu[s] = V(z.x, z.y, hoch + fusshoch);
++			}
++			if (t >= 1)
++			{
++				r.t_fuss[s] = r.t_zu[s];
++				r.t_schritt = 0;
++				r.t_letzt = s;
++				r.t_schritte++;
++				r.t_v = r.t_v * (weich > 0.4f ? 0.85f : 0.62f); // the step takes the swing out
++				r.t_tiefv += (lahm[s] ? 62.0f : 20.0f) * gr; // the weight comes onto it
++				vec3_t ton;
++				Aus(r.t_fuss[s], ton);
++				G_SoundAtSpot(ton, G_SoundIndex(va("sound/player/footsteps/boot%d.wav", Q_irand(1, 4))), qfalse);
++			}
++			else
++			{
++				const float b = t * t * (3 - 2 * t);
++				r.t_fuss[s] = r.t_von[s] + (r.t_zu[s] - r.t_von[s]) * b + V(0, 0, sinf(t * M_PI) * (lahm[s] ? 2.2f : 4.6f) * gr);
++			}
++		}
++		else
++		{
++			int s = -1;
++			const float weg = Lang(ruhe - mitte);
++			if (weg > (7.0f - 2.0f * weich) * gr)
++			{ // the one that is left behind
++				const rd_v rd_ = Eins(ruhe - mitte);
++				const float l0 = Dot(r.t_fuss[0], rd_), l1 = Dot(r.t_fuss[1], rd_);
++				s = l0 < l1 ? 0 : 1;
++				if (fabsf(l0 - l1) < 6 * gr) s = 1 - r.t_letzt;
++				const float quer = Dot(rd_, rechts); // sideways: first the foot on that side
++				if (fabsf(quer) > 0.75f && Lang(r.t_fuss[0] - r.t_fuss[1]) < 15 * gr) s = quer > 0 ? 1 : 0;
++			}
++			else
++			{
++				float schlecht = 8.5f * gr; // stands badly: another small step
++				for (int i = 0; i < 2; i++)
++				{
++					const float f = Lang(RD_Flach(r.t_fuss[i]) - (r.t_p + platz(i)));
++					if (f > schlecht) { schlecht = f; s = i; }
++				}
++				if (s >= 0 && jetzt - r.t_naechst < 0) s = -1;
++			}
++			if (s >= 0)
++			{
++				rd_v z = Hoechst(ruhe + r.t_v * 0.1f + platz(s) - r.t_p, 27 * gr) + r.t_p;
++				float hoch;
++				const rd_v unten = V(z.x, z.y, E.z + e->mins[2]);
++				if (!RD_Grund(unten, r.ent, 18, 26, &hoch))
++				{ // nothing there
++					if (OW_FigurGeschuetzt(e) || RD_Boss(e) || Lang(r.t_v) < 45)
++					{
++						r.t_v = r.t_v * -0.3f;
++						r.t_naechst = jetzt + 200;
++						s = -1;
++					}
++					else { r.t_fall = true; r.t_v = r.t_v * 1.25f; }
++				}
++				else
++				{
++					r.t_bein = s;
++					r.t_schritt = jetzt;
++					r.t_dauer = lahm[s] ? 210 : Lang(r.t_v) > 70 ? 235 : 300;
++					r.t_von[s] = r.t_fuss[s];
++					r.t_zu[s] = V(z.x, z.y, hoch + fusshoch);
++					r.t_naechst = jetzt + r.t_dauer + 120;
++				}
++			}
++		}
++		if (Lang(r.t_p - stand) > 31 * gr || (r.t_schritte > 9 && Lang(r.t_v) > 55) || (lahm[0] && lahm[1] && alt > 0.35f)) r.t_fall = !gehalten || Lang(r.t_p - stand) > 40 * gr;
++		if (e->client->ps.groundEntityNum == ENTITYNUM_NONE && e->client->ps.velocity[2] < -160) r.t_fall = true;
++		if (r.t_fall)
++		{
++			r.t_fall = false;
++			if (!RD_Boss(e) && !gehalten)
++			{
++				RD_AndererFaellt(e, nullptr, r.t_v * 0.35f);
++				if (r.art == RM_GANZ) return false;
++			}
++		}
++		// ---- height, turn, bend
++		{
++			float soll = (1.6f + Lang(r.t_v) * 0.02f + 15.0f * weich) * gr;
++			const int steht = schwebt ? 1 - r.t_bein : -1;
++			if (steht >= 0 && lahm[steht]) soll += 7.5f * gr;
++			else if (lahm[0] || lahm[1]) soll += 3.0f * gr;
++			if (blitz > 0.05f) soll += Q_flrand(-2.2f, 2.2f) * blitz * gr;
++			if (r.t_ende) soll = 0;
++			r.t_tiefv += ((soll - r.t_tief) * 95.0f - r.t_tiefv * 15.0f) * dt;
++			r.t_tief = Com_Clamp(-1.0f, 21.0f * gr, r.t_tief + r.t_tiefv * dt);
++			r.t_drehv += (-r.t_dreh * 34.0f - r.t_drehv * 8.0f) * dt;
++			r.t_dreh = Com_Clamp(-0.85f, 0.85f, r.t_dreh + r.t_drehv * dt);
++		}
++		const float hoch = Q_max(20.0f * gr, o[RP_BECKEN].z - (E.z + e->mins[2]));
++		const rd_v neig = Hoechst((r.t_p - (schwebt ? (stand + mitte) * 0.5f : mitte)) * (0.75f / hoch) - r.t_v * 0.0009f, 0.5f);
++		const rd_q dq = Achse(Eins(Kreuz(V(0, 0, 1), neig)), Lang(neig)) * Achse(V(0, 0, 1), r.t_dreh);
++		const rd_v alt_b = o[RP_BECKEN];
++		rd_v huefte[2];
++		for (int s = 0; s < 2; s++) huefte[s] = Dreh(dq, o[bo[s]] - alt_b);
++		rd_v b = V(r.t_p.x, r.t_p.y, alt_b.z - r.t_tief);
++		const float l1[2] = { r.k[RP_LOBEIN].lang, r.k[RP_ROBEIN].lang }, l2[2] = { r.k[RP_LUBEIN].lang, r.k[RP_RUBEIN].lang };
++		float runter = 0;
++		for (int s = 0; s < 2; s++) // the legs have to reach
++		{
++			const rd_v h = b + huefte[s] - r.t_fuss[s];
++			const float m = (l1[s] + l2[s]) * 0.985f, quer = h.x * h.x + h.y * h.y;
++			const float darf = quer < m * m ? sqrtf(m * m - quer) : 0;
++			runter = Q_max(runter, h.z - darf);
++		}
++		r.t_runter += (Q_min(runter, 15.0f * gr) - r.t_runter) * Q_min(1.0f, dt * 24);
++		b.z -= r.t_runter;
++		o[RP_BECKEN] = b;
++		q[RP_BECKEN] = dq * q[RP_BECKEN];
++		for (int s = 0; s < 2; s++)
++		{
++			const int i = bo[s];
++			const rd_v h = b + huefte[s];
++			rd_v z = r.t_fuss[s] - h;
++			float l = Lang(z);
++			const float m = (l1[s] + l2[s]) * 0.992f;
++			if (l > m) { z = z * (m / l); l = m; } // the heel comes up
++			const rd_v u = Eins(z), pol = Eins(Dreh(Achse(V(0, 0, 1), r.t_dreh * 0.6f), vorn + rechts * (s ? 0.22f : -0.22f)));
++			rd_v y = Eins(Kreuz(pol, u));
++			if (Lang(y) < 0.5f) y = rechts * -1.0f;
++			const rd_v knievor = Kreuz(u, y);
++			const float x = Com_Clamp(-l1[s], l1[s], (l1[s] * l1[s] - l2[s] * l2[s] + l * l) / Q_max(1.0f, 2 * l));
++			const rd_v knie = h + u * x + knievor * sqrtf(Q_max(0.0f, l1[s] * l1[s] - x * x)), fuss = h + z;
++			q[i] = RD_Rahmen(Eins(knie - h), y) * Konj(r.k[i + 1].ruhe);
++			q[i + 1] = RD_Rahmen(Eins(fuss - knie), y);
++			// the sole flat on the ground, tips a bit in the air
++			{
++				const rd_v auf = Dreh(q[i + 2], r.t_sohle[s]);
++				rd_v ax = Kreuz(auf, V(0, 0, 1));
++				const float si = Lang(ax);
++				rd_q flach = q[i + 2];
++				if (si > 1e-4f) flach = Achse(ax * (1.0f / si), atan2f(si, auf.z)) * flach;
++				const bool dieser = r.t_schritt && r.t_bein == s;
++				if (dieser) flach = Achse(rechts, -0.35f * sinf(static_cast<float>(jetzt - r.t_schritt) / static_cast<float>(r.t_dauer) * M_PI)) * flach;
++				if (dieser || alt < 0.2f) r.t_fq[s] = Misch(r.t_fq[s], flach, Q_min(1.0f, dt * 14)); // a standing foot does not turn on the spot
++				q[i + 2] = r.t_fq[s];
++			}
++			o[i] = h;
++			o[i + 1] = knie;
++			o[i + 2] = fuss;
++		}
++		// ---- steady again?
++		if (!r.t_ende && !r.t_schritt && alt > 0.55f && Lang(r.t_v) < 14 && Lang(ruhe - mitte) < 6 * gr && !lahm[0] && !lahm[1] && blitz <= 0 && !gehalten && jetzt - r.t_schlaff > 700
++			&& fabsf(r.t_dreh) < 0.12f) r.t_ende = jetzt;
++		return true;
++	}
++
++	// upper body while he staggers: bends over the wound, arms out for the balance
++	void RD_TaumelOben(rd_t& r, const float yaw)
++	{
++		const int jetzt = RD_Zeit();
++		const rd_q qy = RD_Yaw(yaw);
++		const rd_v rechts = Dreh(qy, V(0, -1, 0)), vorn = Dreh(qy, V(1, 0, 0));
++		const float t = static_cast<float>(jetzt - r.t_schlaff) * 0.001f;
++		// first torn along, after 0.2 s he bends, holds it, lets go within 1.5 s
++		const float schmerz = r.t_schmerz * (t < 0.12f ? 0 : t < 0.4f ? (t - 0.12f) / 0.28f : t < 0.9f ? 1 : Com_Clamp(0, 1, 1 - (t - 0.9f) / 1.5f));
++		const rd_v gegen = r.t_v * -0.0011f; // against the way he falls
++		const rd_v w = rechts * (-0.26f * schmerz) + vorn * (0.2f * schmerz * r.t_schmerz_seite) + Kreuz(V(0, 0, 1), gegen);
++		const auto biege = [&](const int i, const rd_v& um)
++		{
++			rd_koerper_t& k = r.k[i];
++			const float l = Lang(um);
++			if (l < 1e-4f) return;
++			const rd_q p = r.k[rd_teil[i].eltern].q;
++			k.ziel = Konj(p) * (Achse(um * (1.0f / l), l) * (p * k.ziel));
++		};
++		biege(RP_BAUCH, w);
++		biege(RP_BRUST, w * 0.9f);
++		biege(RP_KOPF, w * 0.35f);
++		const float arme = Com_Clamp(0, 1, Lang(r.t_v) / 85.0f) * Com_Clamp(0, 1, t * 5) * (r.t_ende ? 0 : 1);
++		if (arme > 0.02f)
++		{
++			const float s = sinf(static_cast<float>(jetzt) * 0.0085f);
++			if (r.h[0].art == RH_NICHTS && r.t_arm[0] < jetzt) biege(RP_LOARM, vorn * ((-0.72f - 0.2f * s) * arme * -1.0f) + rechts * (0.25f * s * arme));
++			if (r.h[1].art == RH_NICHTS && r.t_arm[1] < jetzt) biege(RP_ROARM, vorn * ((0.42f - 0.15f * s) * arme * -1.0f));
++		}
++	}
++
++	// electricity: every tenth of a second the other way, now and then a large one
++	void RD_Zucken(rd_t& r, const float st)
++	{
++		const int jetzt = RD_Zeit();
++		if (st <= 0.02f || jetzt < r.zuck_naechst) return;
++		const bool voll = st >= 1;
++		r.zuck_naechst = jetzt + (voll ? Q_irand(65, 120) : static_cast<int>(Q_flrand(90, 200) + (0.75f - st) * Q_flrand(250, 1100)));
++		r.zuck = -r.zuck;
++		if (!r.zuck) r.zuck = 1;
++		const bool gross = jetzt > r.zuck_gross;
++		if (gross) r.zuck_gross = jetzt + Q_irand(500, 1100);
++		const int nur = voll ? -1 : Q_irand(0, 4); // afterwards one limb at a time
++		const float m = (gross ? 1.7f : 1.0f) * (voll ? 1.0f : 0.5f + 0.7f * st);
++		for (int i = 1; i < RP_ZAHL; i++)
++		{
++			rd_koerper_t& k = r.k[i];
++			if (k.fest) continue;
++			const int glied = i <= RP_KOPF ? 0 : i <= RP_LHAND ? 1 : i <= RP_RHAND ? 2 : i <= RP_LFUSS ? 3 : 4;
++			if (nur >= 0 && glied != nur) continue;
++			const float w = i == RP_KOPF ? 5.0f : i < RP_KOPF ? 3.2f : i <= RP_RHAND ? 8.0f : 7.0f;
++			rd_v ax = Dreh(k.q, V(0, 1, 0)) * r.zuck + V(Q_flrand(-1, 1), Q_flrand(-1, 1), Q_flrand(-1, 1)) * 0.45f; // bend and stretch, some of it anywhere
++			if (glied == 2 || glied == 4) ax = ax * -1.0f;
++			k.w = Hoechst(k.w + ax * (w * m), 20);
++		}
++		r.schlaf = false;
++	}
++
 +	// ---------------------------------------------------------------- hands
 +	void RD_HandLos(rd_hand_t& h) { h.art = RH_NICHTS; h.naechste = RD_Zeit() + 350; }
 +
 +	// an edge in reach of this hand: top side of something with a long way down in front of it
 +	bool RD_Kante(const rd_t& r, const gentity_t* e, const rd_v& hand, const rd_v& schulter, const float arm, rd_v* ort)
-+	{
++	{ // in the grip the floor may be near: crates, railings, desks count too
 +		vec3_t a, z;
 +		trace_t tr;
 +		const rd_v b = r.k[RP_BECKEN].x;
@@ -87005,7 +87599,7 @@ index 0000000..91d589f
 +		VectorCopy(a, z);
 +		z[2] -= 88 * r.gr;
 +		gi.trace(&tr, a, nullptr, nullptr, z, e->s.number, RD_MASKE, G2_NOCOLLIDE, 0);
-+		if (tr.fraction < 1) return false; // the floor is near
++		if (tr.fraction < 1 && !r.griff) return false; // the floor is near
 +		rd_v v = r.k[RP_BRUST].v;
 +		v.z = 0;
 +		const float start = Lang(v) > 40 ? atan2f(v.y, v.x) : Q_flrand(0, 6.28f);
@@ -87039,8 +87633,6 @@ index 0000000..91d589f
 +		return beste < arm;
 +	}
 +
-+	void RD_AndererFaellt(gentity_t* e, const gentity_t* von, const rd_v& tempo); // below
-+
 +	void RD_Haende(rd_t& r, gentity_t* e)
 +	{
 +		const int jetzt = RD_Zeit();
@@ -87051,13 +87643,30 @@ index 0000000..91d589f
 +			const rd_v hand = r.k[s ? RP_RHAND : RP_LHAND].x;
 +			if (h.art == RH_KANTE)
 +			{
-+				if (!lebt || jetzt > h.bis || (jetzt - h.seit > 600 && Lang(h.ort - hand) > 30 * r.gr) || r.griff) RD_HandLos(h);
++				if (!lebt || jetzt > h.bis || (jetzt - h.seit > 600 && Lang(h.ort - hand) > (r.griff ? 13 : 30) * r.gr)) RD_HandLos(h);
 +			}
 +			else if (h.art == RH_ANDERER)
 +			{
-+				const rd_t* o = RD_Von(h.wer);
-+				if (!lebt || !o || o->marke != h.wer_marke || o->art != RM_GANZ || jetzt > h.bis || (jetzt - h.seit > 700 && jetzt - r.boden < 150 && r.tempo < 90)) RD_HandLos(h);
-+				else if (!o->frisch && Lang(RD_Punkt(*o, h.teil, h.ort) - hand) > 40 * r.gr) RD_HandLos(h);
++				rd_t* o = RD_Von(h.wer);
++				if (o && lebt && o->art == RM_TEIL && o->marke == h.wer_marke && !o->frisch && h.teil >= 0 && jetzt < h.bis)
++				{ // he still stands: staggers after the hand, and falls when it lifts him or tears too hard
++					const rd_v zug = hand - RD_Punkt(*o, h.teil, h.ort);
++					o->halt_bis = jetzt + 150;
++					o->t_will = true;
++					o->t_ende = 0;
++					o->t_v += RD_Flach(Hoechst(zug, 14)) * 0.55f;
++					if (jetzt - h.seit > 450 && (Lang(zug) > 13 * r.gr || r.k[RP_BECKEN].x.z - o->k[RP_BECKEN].x.z > 46 * r.gr || Lang(o->t_v) > 150))
++					{
++						o->halt_bis = 0;
++						RD_AndererFaellt(&g_entities[h.wer], e, Hoechst(zug, 10) * 5.0f + o->t_v * 0.3f);
++						o = RD_Von(h.wer);
++						if (o) h.wer_marke = o->marke; // keeps hold of him
++						h.bis = Q_max(h.bis, jetzt + 900);
++						if (rd_zeige) gi.Printf("[RD] %d zieht %d mit\n", r.ent, h.wer);
++					}
++				}
++				if (!lebt || !o || o->marke != h.wer_marke || (o->art != RM_GANZ && o->art != RM_TEIL) || jetzt > h.bis || (jetzt - h.seit > 700 && jetzt - r.boden < 150 && r.tempo < 90 && !r.griff)) RD_HandLos(h);
++				else if (!o->frisch && h.teil >= 0 && jetzt - h.seit > 400 && Lang(RD_Punkt(*o, h.teil, h.ort) - hand) > 40 * r.gr) RD_HandLos(h);
 +			}
 +			else if (h.art == RH_WUNDE || h.art == RH_HALS)
 +			{
@@ -87066,12 +87675,14 @@ index 0000000..91d589f
 +			if (r.art != RM_GANZ || !lebt || r.tot || jetzt < h.naechste || h.art == RH_KANTE || h.art == RH_ANDERER) continue;
 +			h.naechste = jetzt + 30;
 +			const bool luft = jetzt - r.boden > 120;
-+			if (!r.griff && r.k[RP_BECKEN].v.z < 60 && r.tempo < 700 && jetzt - r.seit > 120 && MB2_Wert(MW_RDGRIFF) > 0)
++			if (r.flach) continue; // v2.89 pressed to the floor
++			if (r.griff && (jetzt - r.griff_seit < 450 || r.h[1 - s].art == RH_KANTE || r.h[1 - s].art == RH_ANDERER)) continue; // the other hand stays at the throat
++			if ((r.griff || r.k[RP_BECKEN].v.z < 60) && r.tempo < 700 && jetzt - r.seit > 120 && MB2_Wert(MW_RDGRIFF) > 0)
 +			{
 +				rd_v k;
 +				const int oa = s ? RP_ROARM : RP_LOARM;
 +				const rd_v schulter = r.k[oa].x + Dreh(r.k[oa].q, r.k[oa].ob);
-+				float arm = (r.k[oa].lang + r.k[oa + 1].lang + 4 * r.gr) * 1.15f;
++				float arm = (r.k[oa].lang + r.k[oa + 1].lang + 4 * r.gr) * (r.griff ? 1.35f : 1.15f);
 +				const bool zweite = r.h[1 - s].art == RH_KANTE; // hangs on the other one: stretches and pulls himself nearer
 +				if (zweite) arm *= 1.5f;
 +				if (RD_Kante(r, e, hand, schulter, arm, &k) || RD_Kante(r, e, schulter, schulter, arm, &k))
@@ -87090,6 +87701,22 @@ index 0000000..91d589f
 +					gentity_t* o = &g_entities[i];
 +					if (o == e || !o->inuse || !o->client || !o->NPC || o->health <= 0 || DistanceSquared(o->currentOrigin, e->currentOrigin) > 100 * 100) continue;
 +					const rd_v d = V(o->currentOrigin) + V(0, 0, Com_Clamp(-20, 26, hand.z - o->currentOrigin[2])) - hand;
++					if (r.griff)
++					{ // reaches for whoever stands near: shoulder, collar, head
++						const int oa = s ? RP_ROARM : RP_LOARM;
++						const rd_v sch = r.k[oa].x + Dreh(r.k[oa].q, r.k[oa].ob);
++						const rd_v zu = V(o->currentOrigin) + V(0, 0, Com_Clamp(4, 30, sch.z - o->currentOrigin[2])) - sch;
++						if (Lang(zu) > 44 * r.gr || !RD_Darf(o)) continue;
++						const rd_t* da = RD_Von(i);
++						if (da && da->art == RM_HEIM) continue;
++						if (!da) da = RD_Neu(o, RM_TEIL);
++						if (!da) continue;
++						RD_Von(i)->t_will = true;
++						RD_Von(i)->halt_bis = jetzt + 400;
++						h = { RH_ANDERER, jetzt + Q_irand(2200, 4200), jetzt, -1, sch + Hoechst(zu, Q_max(8.0f, Lang(zu) - 8)), i, da->marke, 0 };
++						if (rd_zeige) gi.Printf("[RD] %d packt %d aus dem Griff\n", r.ent, i);
++						break;
++					}
 +					if (Lang(d) > 27 * r.gr) continue;
 +					RD_AndererFaellt(o, e, r.k[RP_BRUST].v * 0.55f);
 +					rd_t* or_ = RD_Von(i);
@@ -87103,7 +87730,50 @@ index 0000000..91d589f
 +	}
 +
 +	// ---------------------------------------------------------------- muscles
++	constexpr float RD_SPREIZ = 15.0f; // legs apart, degrees each
 +	rd_q RD_Y(const float grad) { return Achse(V(0, 1, 0), DEG2RAD(grad)); }
++
++	// v2.89 (Joel: "wie flach gedrueckt werden und alle gliedmasse schoen auseinander")
++	bool RD_Bauch(const rd_t& r);
++
++	// nobody comes to rest sitting with the head on his knees: the hips open until he tips over
++	void RD_Entfalten(rd_t& r, rd_umwelt_t& u, const float an)
++	{
++		const int jetzt = RD_Zeit();
++		const rd_v rumpf = Eins(r.k[RP_KOPF].x - r.k[RP_BECKEN].x);
++		const float l = Dot(rumpf, Eins(Dreh(r.k[RP_LOBEIN].q, V(1, 0, 0)))), re = Dot(rumpf, Eins(Dreh(r.k[RP_ROBEIN].q, V(1, 0, 0))));
++		if (jetzt >= r.entfalten && r.entfalten > jetzt - 400 && r.entfalten) return; // a pause, else he would sit balanced
++		if (jetzt >= r.entfalten || r.entfalten > jetzt + 5000)
++		{
++			if (Q_max(l, re) < -0.35f || Lang(r.k[RP_BECKEN].v) > 60 || Lang(r.k[RP_BRUST].v) > 90) return; // only at rest, it must not throw him
++			r.entfalten = jetzt + 1300;
++		}
++		if (Q_max(l, re) < -0.75f) return;
++		for (const int o : { RP_LOBEIN, RP_ROBEIN })
++		{
++			r.k[o].ziel = r.k[o].ruhe * RD_Y(-4);
++			u.muskel[o] = Q_max(u.muskel[o], an);
++		}
++		for (const int i : { RP_BAUCH, RP_BRUST }) { r.k[i].ziel = r.k[i].ruhe; u.muskel[i] = Q_max(u.muskel[i], an); }
++	}
++
++	void RD_Ausgebreitet(rd_t& r, rd_umwelt_t& u, const float an)
++	{
++		const float st = sinf(r.takt * 0.35f);
++		for (int s = 0; s < 2; s++)
++		{
++			const float v = s ? -1.0f : 1.0f;
++			const int a = s ? RP_ROARM : RP_LOARM, b = s ? RP_ROBEIN : RP_LOBEIN;
++			r.k[a].ziel = r.k[a].ruhe * RD_Y(4 + 5 * st * v);
++			r.k[a + 1].ziel = r.k[a + 1].ruhe * RD_Y(20 + 8 * v);
++			r.k[a + 2].ziel = r.k[a + 2].ruhe;
++			r.k[b].ziel = r.k[b].ruhe * RD_Y(-3 - 4 * v - 40 * (1 - r.flach_liegt)) * Achse(V(0, 0, 1), DEG2RAD(RD_SPREIZ * v));
++			r.k[b + 1].ziel = r.k[b + 1].ruhe * RD_Y(9 + 6 * v + 75 * (1 - r.flach_liegt));
++			r.k[b + 2].ziel = r.k[b + 2].ruhe;
++		}
++		for (const int i : { RP_BAUCH, RP_BRUST, RP_KOPF }) r.k[i].ziel = r.k[i].ruhe;
++		for (int i = 1; i < RP_ZAHL; i++) u.muskel[i] = i <= RP_BRUST ? an * 1.6f : an;
++	}
 +
 +	void RD_Muskeln(rd_t& r, gentity_t* e, rd_umwelt_t& u, const float dt)
 +	{
@@ -87113,21 +87783,51 @@ index 0000000..91d589f
 +		for (float& m : u.muskel) m = 0;
 +		if (r.art == RM_TEIL) // the wanted angles were set from the animation
 +		{
-+			for (int i = 1; i < RP_ZAHL; i++) u.muskel[i] = 15;
-+			for (const int i : { RP_LOARM, RP_LUARM, RP_LHAND }) if (r.h[0].art != RH_NICHTS) u.muskel[i] = 5;
-+			for (const int i : { RP_ROARM, RP_RUARM, RP_RHAND }) if (r.h[1].art != RH_NICHTS) u.muskel[i] = 5;
++			const float t = static_cast<float>(jetzt - r.t_schlaff) * 0.001f;
++			const float fest = 15 * (r.t_an && r.t_schlaff ? 0.3f + 0.7f * Com_Clamp(0, 1, t / 0.6f) : 1.0f); // loose after the hit, back within 0.4 s and a bit
++			for (int i = 1; i < RP_ZAHL; i++) u.muskel[i] = fest;
++			u.muskel[RP_KOPF] = Q_max(9.0f, fest);
++			for (const int i : { RP_LOARM, RP_LUARM, RP_LHAND }) if (r.h[0].art != RH_NICHTS) u.muskel[i] = 5; else if (r.t_arm[0] > jetzt) u.muskel[i] = Q_min(fest, 5.5f);
++			for (const int i : { RP_ROARM, RP_RUARM, RP_RHAND }) if (r.h[1].art != RH_NICHTS) u.muskel[i] = 5; else if (r.t_arm[1] > jetzt) u.muskel[i] = Q_min(fest, 7.5f);
 +			return;
 +		}
 +		if (r.tot || e->health <= 0)
 +		{ // the death animation holds the body for a moment, then the strength runs out
 +			const float rest = Com_Clamp(0, 1, static_cast<float>(r.schmerz_bis - jetzt) / 700.0f);
-+			for (int i = 1; i < RP_ZAHL; i++) u.muskel[i] = (1.5f + 9.0f * rest) * kraft;
-+			if (alt > 6 || r.geladen) for (float& m : u.muskel) m = 0;
++			const float bl = RD_Blitz(r);
++			for (int i = 1; i < RP_ZAHL; i++) u.muskel[i] = Q_max((1.5f + 9.0f * rest) * kraft, 6.0f * bl);
++			if (r.st > 0)
++			{ // the legs: first as they stood, then hips and knees fold. The upper body follows its death animation
++				const float zu = 1 - r.st / r.st_max, f = zu * zu * (3 - 2 * zu);
++				const float vorab = 0.35f * Com_Clamp(0, 1, 1 - static_cast<float>(r.st_halt - jetzt) / 420.0f), fo = Q_max(f, vorab); // the trunk goes before the knees
++				static const float knie[3] = { 78, 62, 48 }, huefte[3] = { 26, 44, 16 }, bauch[3] = { 16, 26, -20 };
++				for (int s = 0; s < 2; s++)
++				{
++					const int o = s ? RP_ROBEIN : RP_LOBEIN;
++					const float schief = s ? 0.8f : 1.0f; // never both the same
++					r.k[o].ziel = Misch(r.st_pose[o], r.k[o].ruhe * Achse(V(0, 1, 0), DEG2RAD(-huefte[r.st_art] * schief)), f);
++					r.k[o + 1].ziel = Misch(r.st_pose[o + 1], r.k[o + 1].ruhe * Achse(V(0, 1, 0), DEG2RAD(knie[r.st_art] * schief)), f);
++					r.k[o + 2].ziel = r.st_pose[o + 2];
++					u.muskel[o] = u.muskel[o + 1] = (17.0f - 9.0f * zu) * Q_max(0.7f, Q_min(kraft, 1.6f));
++					u.muskel[o + 2] = 6;
++				}
++				for (const int i : { RP_BAUCH, RP_BRUST })
++				{
++					r.k[i].ziel = Misch(r.k[i].ziel, r.k[i].ruhe * Achse(V(0, 1, 0), DEG2RAD(bauch[r.st_art] * 0.8f)), fo);
++					u.muskel[i] = Q_max(u.muskel[i], 15.0f - 9.0f * zu);
++				}
++				r.k[RP_KOPF].ziel = Misch(r.k[RP_KOPF].ziel, r.k[RP_KOPF].ruhe * Achse(V(0, 1, 0), DEG2RAD(r.st_art == 2 ? -20.0f : 34.0f)), fo);
++				u.muskel[RP_KOPF] = Q_max(3.0f, 10.0f - 8.0f * zu);
++				for (int i = RP_LOARM; i <= RP_RHAND; i++) u.muskel[i] = Q_max(2.0f, 9.0f - 8.0f * zu); // the arms go first
++			}
++			if (r.flach) RD_Ausgebreitet(r, u, 3.2f);
++			if (bl <= 0 && (alt > 6 || r.geladen)) for (float& m : u.muskel) m = 0;
++			if (!r.flach && r.st <= 0) RD_Entfalten(r, u, 11);
 +			return;
 +		}
 +		// alive
 +		for (int i = 1; i < RP_ZAHL; i++) r.k[i].ziel = r.k[i].ruhe;
-+		r.takt += dt * (r.griff ? 9.5f : 11.0f);
++		r.takt += dt * (r.griff ? 3.1f : 4.6f); // v2.88: a heavy body has slow limbs
 +		const bool luft = jetzt - r.boden > 100;
 +		const bool haengt = r.h[0].art == RH_KANTE || r.h[1].art == RH_KANTE;
 +		const auto arm = [&](const int s, const float vor, const float ell, const float dreh)
@@ -87143,15 +87843,19 @@ index 0000000..91d589f
 +			r.k[o + 1].ziel = r.k[o + 1].ruhe * RD_Y(knie);
 +		};
 +		float an = 6.5f * kraft;
++		if (r.flach) { RD_Ausgebreitet(r, u, 4.6f + 1.6f * Q_min(kraft, 2.0f)); return; }
++		if (r.fall_an) { for (int i = 1; i < RP_ZAHL; i++) { r.k[i].ziel = r.st_pose[i]; u.muskel[i] = 10; } return; } // OWRD_PoseGanz measures it
 +		if (r.griff || haengt)
-+		{ // hangs: legs look for a hold
-+			const float a = sinf(r.takt), b = sinf(r.takt + 2.6f);
-+			bein(0, 26 + 30 * a, 45 + 34 * b);
-+			bein(1, 26 - 30 * a, 45 - 34 * b);
++		{ // hangs by the neck: legs down, now and then a tired kick, less and less
++			const float seit = r.griff ? static_cast<float>(jetzt - r.griff_seit) * 0.001f : alt;
++			const float st = seit < 1.6f ? 1.0f : Q_max(0.28f, 1.0f - (seit - 1.6f) * 0.22f);
++			const float a = sinf(r.takt) * 0.7f + 0.3f * sinf(r.takt * 1.73f + 1), b = sinf(r.takt * 0.83f + 2.6f) * 0.7f + 0.3f * sinf(r.takt * 1.41f);
++			bein(0, 7 + 11 * a * st, 14 + (11 + 9 * b) * st);
++			bein(1, 4 - 10 * b * st, 11 + (10 - 9 * a) * st);
 +			arm(0, 80, 100, 0);
 +			arm(1, 80, 100, 0);
-+			an = 13.0f * kraft;
-+			for (int i = 1; i < RP_ZAHL; i++) u.muskel[i] = i >= RP_LOBEIN ? an : 5 * kraft;
++			an = 8.0f * kraft;
++			for (int i = 1; i < RP_ZAHL; i++) u.muskel[i] = i >= RP_LOBEIN ? an : 5.5f * kraft;
 +			if (haengt) for (int i = RP_LOARM; i <= RP_RHAND; i++) u.muskel[i] = 2.5f * kraft;
 +			return;
 +		}
@@ -87176,24 +87880,45 @@ index 0000000..91d589f
 +				an = 15 * kraft;
 +			}
 +			else
-+			{ // rows with everything he has
-+				const float s1 = sinf(r.takt), c1 = cosf(r.takt);
-+				arm(0, 60 + 62 * s1, 42 + 25 * c1, 25);
-+				arm(1, 60 - 62 * s1, 42 - 25 * c1, 25);
-+				bein(0, 22 + 38 * c1, 48 + 32 * s1);
-+				bein(1, 22 - 38 * c1, 48 - 32 * s1);
-+				an = (r.boden > r.seit ? 9.0f : 17.0f) * kraft; // after the first bounce he is dazed
++			{ // arms a little out, legs a little bent, searching for the balance. No rowing (Joel 30.12.)
++				const float s1 = sinf(r.takt), c1 = cosf(r.takt * 0.8f);
++				arm(0, 38 + 14 * s1, 42 + 8 * c1, 14);
++				arm(1, 34 - 13 * c1, 44 - 8 * s1, 14);
++				bein(0, 20 + 9 * c1, 34 + 8 * s1);
++				bein(1, 12 - 9 * s1, 28 - 8 * c1);
++				an = (r.boden > r.seit ? 6.0f : 9.0f) * kraft; // after the first bounce he is dazed
 +			}
++		}
++		else if (r.k[RP_BRUST].v.z < -70)
++		{ // goes down from standing: hands in front, chin away
++			const rd_v vorn = Dreh(r.k[RP_BRUST].q, V(0, 0, -1)), v = Eins(r.k[RP_BRUST].v);
++			const bool sieht = Dot(vorn, v) > 0;
++			arm(0, sieht ? 80 : 20, 30, 12);
++			arm(1, sieht ? 74 : 16, 36, 12);
++			bein(0, 30, 48);
++			bein(1, 22, 40);
++			r.k[RP_KOPF].ziel = r.k[RP_KOPF].ruhe * RD_Y(sieht ? -22.0f : 32.0f);
++			an = 9 * kraft;
 +		}
 +		else
 +		{ // on the ground: dazed, pulls the legs in
-+			bein(0, 28 + 8 * sinf(r.takt * 0.3f), 38);
-+			bein(1, 12, 20);
++			const bool bauch = RD_Bauch(r); // on the belly bent hips would lift him like a tent
++			bein(0, bauch ? 4.0f : 28 + 8 * sinf(r.takt * 0.3f), bauch ? 16.0f : 38.0f);
++			bein(1, bauch ? -2.0f : 12.0f, bauch ? 6.0f : 20.0f);
 +			arm(0, 40, 50, 0);
 +			arm(1, 34, 60, 0);
 +			an = 3.6f * kraft;
++			if (const float bl = RD_Blitz(r); bl > 0.02f)
++			{ // cramped
++				arm(0, 40, 50 + 50 * bl, 0);
++				arm(1, 40, 60 + 45 * bl, 0);
++				bein(0, 28 + 14 * bl, 38 + 20 * bl);
++				an += 7.0f * bl;
++			}
 +		}
++		if (jetzt < r.benommen) an *= 0.12f;
 +		for (int i = 1; i < RP_ZAHL; i++) u.muskel[i] = an;
++		if (!luft && jetzt >= r.benommen) RD_Entfalten(r, u, 15);
 +	}
 +
 +	// ---------------------------------------------------------------- one picture
@@ -87207,6 +87932,31 @@ index 0000000..91d589f
 +		return p[2];
 +	}
 +
++	// dragged over the floor: the hand of the Force goes along with a point at the chest, the rest trails behind and stays on the side it lies on
++	void RD_Flachdruck(rd_t& r, rd_umwelt_t& u, const float dt)
++	{
++		const rd_koerper_t& b = r.k[RP_BRUST];
++		const rd_v a = b.x + Dreh(b.q, V(6.5f * r.gr, 0, 0));
++		r.griff_p += r.griff_v * dt;
++		r.griff_p = a + Hoechst(r.griff_p - a, 12 * r.gr);
++		const float tief = a.z - r.flach_z; // still up: first he is brought down
++		r.griff_p.z = r.flach_z + Q_max(5.5f * r.gr, tief - 26.0f * dt / 0.1f * r.gr);
++		r.flach_liegt = Com_Clamp(0, 1, (34 * r.gr - tief) / (20 * r.gr));
++		u.kopf_ziel = r.griff_p;
++		u.kopf_zug = 0.8f;
++		float vorn = 0;
++		for (const int i : { RP_BECKEN, RP_BAUCH, RP_BRUST }) vorn += Dreh(r.k[i].q, V(0, 0, -1)).z;
++		if (!r.flach_oben || vorn * r.flach_oben < -1.6f) r.flach_oben = vorn >= 0 ? 1.0f : -1.0f;
++		const float ruhig = expf(-7.0f * dt);
++		for (const int i : { RP_BECKEN, RP_BAUCH, RP_BRUST })
++		{
++			rd_koerper_t& k = r.k[i];
++			const rd_v lang = Dreh(k.q, V(1, 0, 0)), quer = Kreuz(Dreh(k.q, V(0, 0, -1)), V(0, 0, r.flach_oben));
++			k.w = k.w * ruhig + lang * (Dot(lang, quer) * 60.0f * dt); // no rolling over
++			k.w += Kreuz(lang, Eins(V(lang.x, lang.y, 0))) * (45.0f * dt); // nor head over heels
++		}
++	}
++
 +	void RD_Rechne(rd_t& r, gentity_t* e, float dt)
 +	{
 +		const int jetzt = RD_Zeit();
@@ -87214,7 +87964,18 @@ index 0000000..91d589f
 +		rd_umwelt_t u = {};
 +		u.schwere = r.art == RM_TEIL ? 0 : (g_gravity ? g_gravity->value : 800) * MB2_Wert(MW_RDGEWICHT) * 0.01f;
 +		u.reib = 0.75f;
-+		u.zaeh = r.art == RM_TEIL ? 2.5f : 3.2f;
++		const bool fliegt = jetzt - r.boden > 100;
++		u.zaeh = r.art == RM_TEIL ? 2.5f : r.griff ? 9.0f : fliegt ? 6.5f : 3.6f;
++		u.luft = r.art == RM_TEIL ? 0 : r.griff ? 4.5f : fliegt ? 3.0f : 0.6f;
++		if (r.st > 0)
++		{
++			const float t = static_cast<float>(jetzt - r.st_halt) / static_cast<float>(r.st_weg);
++			r.st = t <= 0 ? r.st_max : t >= 1 ? 0 : r.st_max * (1 - powf(t, 1.35f));
++			if (r.griff) r.st = 0;
++			u.stuetze = r.st;
++			u.reib = 0.75f + 0.9f * r.st;
++		}
++		if (r.flach) { u.zaeh = 7.0f; u.luft = 1.5f; u.reib = 0.42f; u.schwere *= 1 + 0.8f * r.flach_druck; }
 +		const int n = Com_Clampi(2, 24, static_cast<int>(ceilf(dt * 300.0f)));
 +		u.h = dt / static_cast<float>(n);
 +
@@ -87222,11 +87983,13 @@ index 0000000..91d589f
 +		const float wucht = MB2_Wert(MW_RDWUCHT) * 0.01f;
 +		if (Lang(r.stoss) > 1)
 +		{
++			if (Lang(r.stoss) > 60) r.st = 0;
 +			for (int i = 0; i < RP_ZAHL; i++)
 +			{ // not like a board: chest and head first, the legs come after
 +				const float f = i == RP_BRUST || i == RP_KOPF ? 1.12f : i >= RP_LOBEIN ? 0.86f : 1.0f;
 +				if (!r.k[i].fest) r.k[i].v += r.stoss * (f * wucht);
 +			}
++			if (r.tot && Lang(r.k[RP_BECKEN].w) < 1) r.k[RP_BECKEN].w += Kreuz(V(0, 0, 1), Eins(r.stoss)) * 2.0f; // a body on the floor rolls over
 +			r.k[RP_BECKEN].w += V(Q_flrand(-2, 2), Q_flrand(-2, 2), Q_flrand(-2.5f, 2.5f));
 +			if (Lang(r.stoss) > 150) for (rd_hand_t& h : r.h) if (h.art == RH_KANTE) RD_HandLos(h);
 +			r.schlaf = false;
@@ -87241,12 +88004,13 @@ index 0000000..91d589f
 +			r.wunde_teil = t;
 +			r.wunde_ort = auf;
 +			r.wunde_seit = jetzt;
-+			if (MB2_Wert(MW_RDWUNDE) > 0 && (r.art == RM_TEIL || jetzt - r.seit < 900 || e->health > 0))
++			if (r.art == RM_TEIL) RD_Stolper(r, e, t, auf, r.schlag[i].v, r.schlag[i].st);
++			if (MB2_Wert(MW_RDWUNDE) > 0 && !r.flach && (r.art == RM_TEIL || jetzt - r.seit < 900 || e->health > 0))
 +			{ // a free hand goes there. Never the one of the same arm
 +				const bool links = t >= RP_LOARM && t <= RP_LHAND, rechts = t >= RP_ROARM && t <= RP_RHAND;
 +				int s = links ? 1 : rechts ? 0 : r.art == RM_TEIL ? 0 : Q_irand(0, 2) == 0;
 +				if (r.art == RM_TEIL && s == 1) s = -1; // standing: the right one keeps the weapon
-+				if (s >= 0 && !(t >= RP_LUBEIN && r.art == RM_TEIL) && t != RP_LFUSS && t != RP_RFUSS && r.h[s].art == RH_NICHTS)
++				if (s >= 0 && !((t == RP_LUBEIN || t == RP_RUBEIN) && r.art == RM_TEIL) && t != RP_LFUSS && t != RP_RFUSS && r.h[s].art == RH_NICHTS)
 +				{
 +					r.h[s] = { RH_WUNDE, jetzt + static_cast<int>(Q_irand(1300, 2100) * MB2_Wert(MW_RDWUNDE) * 0.01f), jetzt, t, auf, 0, 0, 0 };
 +					if (rd_zeige) gi.Printf("[RD] %d Hand %d auf die Wunde an %s\n", r.ent, s, rd_teil[t].bone);
@@ -87255,14 +88019,21 @@ index 0000000..91d589f
 +		}
 +		r.schlaege = 0;
 +
++		if (r.art == RM_TEIL && r.t_an) RD_TaumelOben(r, r.yaw);
++		RD_Zucken(r, RD_Blitz(r));
 +		RD_Haende(r, e);
++		if (r.art == RM_FREI) return;
 +		RD_Muskeln(r, e, u, dt);
 +		if (r.griff)
 +		{
-+			if (!r.tot) for (rd_hand_t& h : r.h) if (h.art != RH_HALS && h.art != RH_ANDERER) h = { RH_HALS, jetzt + 400, jetzt, RP_BRUST, V(0, 0, 0), 0, 0, 0 };
++			if (r.flach) for (rd_hand_t& h : r.h) RD_HandLos(h);
++			else if (!r.tot) for (rd_hand_t& h : r.h) if (h.art != RH_HALS && h.art != RH_ANDERER && h.art != RH_KANTE) h = { RH_HALS, jetzt + 400, jetzt, RP_BRUST, V(0, 0, 0), 0, 0, 0 };
 +			for (rd_hand_t& h : r.h) if (h.art == RH_HALS) h.bis = jetzt + 400;
 +			u.kopf = true;
-+			u.kopf_ziel = V(e->client->ps.origin) + V(0, 0, 27 * r.gr);
++			u.kopf_ziel = V(e->client->ps.origin) + V(0, 0, 29 * r.gr);
++			const float rein = Com_Clamp(0, 1, static_cast<float>(jetzt - Q_max(r.griff_seit, r.griff_rein)) / 700.0f);
++			u.kopf_zug = 0.35f + 5.0f * rein * rein; // lifted, not snatched
++			if (r.flach) RD_Flachdruck(r, u, dt);
 +		}
 +		for (int s = 0; s < 2; s++)
 +		{
@@ -87280,7 +88051,7 @@ index 0000000..91d589f
 +				if (h.teil < 0) { rd_v auf; h.teil = RD_Naechster(*o, h.ort, &auf); h.ort = auf; }
 +				u.hand_wen[s] = &o->k[h.teil];
 +				u.hand_wo[s] = h.ort;
-+				u.hand_kraft[s] = 50 + 120 * rein;
++				u.hand_kraft[s] = o->art == RM_TEIL ? 24 + 40 * rein : 50 + 120 * rein;
 +				o->schlaf = false;
 +			}
 +		}
@@ -87290,10 +88061,16 @@ index 0000000..91d589f
 +
 +		r.becken = r.k[RP_BECKEN].x + Dreh(r.k[RP_BECKEN].q, r.k[RP_BECKEN].ob);
 +		r.tempo = Lang(r.k[RP_BECKEN].v);
++		// v2.89: a hard landing knocks the wind out of him: he stays down instead of jumping up from his own stretched arms
++		if (r.griff || r.art != RM_GANZ) r.fall_v = 0;
++		else if (jetzt - r.boden < 60 && r.fall_v < -380) { r.benommen = jetzt + 800; r.fall_v = 0; }
++		else r.fall_v = Q_min(r.fall_v * 0.9f, r.k[RP_BECKEN].v.z);
++		if (jetzt < r.benommen) for (rd_koerper_t& k : r.k) k.v.z = Q_min(k.v.z, 90.0f);
 +		float schnell = 0;
 +		for (const rd_koerper_t& k : r.k) schnell = Q_max(schnell, Lang(k.v) + Lang(k.w) * 3);
 +		if (schnell > (r.tot ? 26.0f : 130.0f) || jetzt - r.boden > 200) r.ruhig = 0;
 +		else if (!r.ruhig) r.ruhig = jetzt;
++		if (r.st > 0) r.ruhig = 0;
 +		if (r.tot && r.ruhig && jetzt - r.ruhig > 700 && jetzt - r.seit > 1500) r.schlaf = true;
 +		if (r.tot && jetzt - r.seit > 9000 && r.tempo < 12 && jetzt - r.boden < 200) r.schlaf = true; // trembles in a corner: enough
 +	}
@@ -87387,6 +88164,32 @@ index 0000000..91d589f
 +	return rd_an->integer != 0;
 +}
 +
++// v2.89 (Joel 30.12. 18:01): the hand is off, he holds the arm and goes down on his knees. That animation plays until he tips over,
++// then the body takes over. true: not yet
++static bool RD_Kniet(gentity_t* ent)
++{
++	auto& w = rd_kniet[ent->s.number];
++	playerState_t& ps = ent->client->ps;
++	if (ps.legsAnim != BOTH_RIGHTHANDCHOPPEDOFF || ent->client->isRagging || w.marke == -1)
++	{
++		if (w.marke != -1) w = {};
++		return false;
++	}
++	if (!w.seit || level.time < w.seit) w = { level.time, 1 };
++	const int alt = level.time - w.seit;
++	const renderInfo_t& ri = ent->client->renderInfo;
++	const float gr = ent->s.modelScale[2] > 0 ? ent->s.modelScale[2] : 1;
++	const float kopf = (ri.headPoint[2] - (ent->currentOrigin[2] + ent->mins[2])) / gr;
++	const rd_v rumpf = Eins(V(ri.headPoint) - V(ri.torsoPoint));
++	if (alt < 400) { ps.velocity[0] *= 0.4f; ps.velocity[1] *= 0.4f; ps.velocity[2] = Q_min(ps.velocity[2], 0.0f); }
++	const bool kippt = alt > 500 && (kopf < 27 || rumpf.z < 0.35f);
++	if (alt < 7000 && !kippt && (alt < 500 || ps.legsAnimTimer > 120) && (alt < 400 ? ps.velocity[2] > -200 : ps.groundEntityNum != ENTITYNUM_NONE && VectorLength(ps.velocity) < 150) && !(ps.eFlags & RD_EF_GRIFF || ent->s.eFlags & RD_EF_GRIFF)
++		&& (alt < 300 || level.time - rd_letzt[ent->s.number].zeit > 120)) return true;
++	if (rd_zeige) gi.Printf("[RD] %d kniet nicht mehr nach %d ms, kopf %.0f neigung %.2f timer %d: Koerper\n", ent->s.number, alt, kopf, rumpf.z, ps.legsAnimTimer);
++	w.marke = -1; // RD_Steht reads it
++	return false;
++}
++
 +bool OWRD_Tod(gentity_t* ent)
 +{
 +	if (!OWRD_An() || !ent->client || ent->health > 0) return false;
@@ -87396,6 +88199,7 @@ index 0000000..91d589f
 +		if (!r->tot) { r->tot = true; r->schmerz_bis = RD_Zeit() + Q_irand(250, 700); }
 +		return true;
 +	}
++	if (RD_Kniet(ent)) return true;
 +	extern qboolean WP_SaberBodyNoCut(const gentity_t*);
 +	if (WP_SaberBodyNoCut(ent)) { if (r) RD_Ende(*r, true); return false; }
 +	if (ent->client->isRagging)
@@ -87463,7 +88267,13 @@ index 0000000..91d589f
 +	{
 +		const float dt = static_cast<float>(jetzt - r->bild) * 0.001f;
 +		r->bild = jetzt;
-+		if (r->tot && jetzt < r->schmerz_bis)
++		if (r->fall_an)
++		{ // v2.89 the fall animation is what the muscles want
++			RD_Los(e, *r);
++			rd_q q[RD_BONES];
++			if (RD_Mess(e, *r, r->yaw, ort, q, nullptr)) for (int i = 1; i < RP_ZAHL; i++) r->st_pose[i] = Konj(q[rd_teil[i].eltern]) * q[i];
++		}
++		if (r->tot && jetzt < r->schmerz_bis && !r->flach)
 +		{ // the death animation is what the muscles still want
 +			RD_Los(e, *r);
 +			rd_q q[RD_BONES];
@@ -87485,7 +88295,7 @@ index 0000000..91d589f
 +	RD_AlleBones(*r, b);
 +	RD_Zeig(e, *r, r->yaw, ort, b, r->becken, true);
 +	r->ent_ort = V(ort);
-+	if (rd_zeige > 2)
++	if (rd_zeige == 3)
 +	{
 +		rd_v m; vec3_t lo; VectorCopy(ort, lo);
 +		RD_Bolt(e, r->bolt[RP_BECKEN], r->yaw, lo, &m, nullptr);
@@ -87538,17 +88348,8 @@ index 0000000..91d589f
 +	if (jetzt > r->bild)
 +	{
 +		r->bild = jetzt;
-+		// the hips move with the animation, the upper body is carried along, so that walking does not tear at it
-+		const rd_v neu = o[RP_BECKEN] - Dreh(q[RP_BECKEN], r->k[RP_BECKEN].ob), schritt = neu - r->k[RP_BECKEN].x;
-+		const rd_q dreh = q[RP_BECKEN] * Konj(r->k[RP_BECKEN].q);
-+		for (int i = 0; i < RP_ZAHL; i++)
-+		{
-+			rd_koerper_t& k = r->k[i];
-+			if (k.fest) { k.q = k.qa = q[i]; k.x = k.xa = o[i] - Dreh(k.q, k.ob); k.v = k.w = V(0, 0, 0); continue; }
-+			k.x += schritt;
-+			k.q = Norm(dreh * k.q);
-+			k.x = neu + Dreh(dreh, k.x - neu);
-+		}
++		r->ent_lerp = V(ort);
++		// the wanted angles come from the animation
 +		for (int i = 1; i < RP_ZAHL; i++)
 +		{
 +			rd_koerper_t& k = r->k[i];
@@ -87559,33 +88360,337 @@ index 0000000..91d589f
 +			k.gp = DrehZ(q[p], g - (o[p] - Dreh(q[p], r->k[p].ob)));
 +		}
 +		for (int i = 0; i < RD_MIT; i++) r->mit[i] = Konj(q[rd_mit[i].a]) * q[RP_ZAHL + i];
++		rd_q qs[RD_BONES];
++		rd_v os[RD_BONES];
++		for (int i = 0; i < RD_BONES; i++) { qs[i] = q[i]; os[i] = o[i]; }
++		if (r->t_will || RD_Blitz(*r) > 0) { r->t_will = false; r->t_ende = 0; if (!r->t_an) r->t_an = false, RD_Taumel(*r, e, qs, os, yaw, dt); else if (!RD_Taumel(*r, e, qs, os, yaw, dt)) return; }
++		else if (r->t_an && !RD_Taumel(*r, e, qs, os, yaw, dt)) return; // he fell: OWRD_PoseGanz takes over from this pose
++		if (r->art != RM_TEIL) return;
++		// the hips move with the animation, the upper body is carried along, so that walking does not tear at it
++		const rd_v neu = os[RP_BECKEN] - Dreh(qs[RP_BECKEN], r->k[RP_BECKEN].ob), schritt = neu - r->k[RP_BECKEN].x;
++		const rd_q dreh = qs[RP_BECKEN] * Konj(r->k[RP_BECKEN].q);
++		for (int i = 0; i < RP_ZAHL; i++)
++		{
++			rd_koerper_t& k = r->k[i];
++			if (k.fest) { k.q = k.qa = qs[i]; k.x = k.xa = os[i] - Dreh(k.q, k.ob); k.v = k.w = V(0, 0, 0); continue; }
++			k.x += schritt;
++			k.q = Norm(dreh * k.q);
++			k.x = neu + Dreh(dreh, k.x - neu);
++		}
++		r->t_becken = os[RP_BECKEN];
 +		RD_Rechne(*r, e, dt);
++		if (r->art == RM_GANZ) return;
 +		if (r->art != RM_TEIL) { r->art = RM_FREI; return; }
 +	}
 +	const float alt = static_cast<float>(jetzt - Q_max(r->seit, r->wunde_seit));
 +	const float bis = r->h[0].art != RH_NICHTS || r->h[1].art != RH_NICHTS ? 1e9f : 700.0f;
 +	if (bis > 1e8f) r->seit = jetzt - 300; // the hand decides
-+	const float weich = Com_Clamp(0, 1, (bis - alt) / 300.0f);
++	float weich = Com_Clamp(0, 1, (bis - alt) / 300.0f);
++	if (r->t_an)
++	{ // stands again: slowly back into the animation
++		if (!r->t_ende) weich = 1;
++		else
++		{
++			weich = Com_Clamp(0, 1, 1 - static_cast<float>(jetzt - r->t_ende) / 380.0f);
++			weich = weich * weich * (3 - 2 * weich);
++			if (rd_zeige && weich <= 0) gi.Printf("[RD] %d hat sich gefangen, %d Schritte\n", r->ent, r->t_schritte);
++		}
++	}
 +	if (weich <= 0) { r->art = RM_FREI; return; }
 +	rd_q b[RD_BONES];
 +	RD_AlleBones(*r, b);
 +	for (int i = 0; i < RD_BONES; i++) b[i] = Misch(q[i], b[i], weich);
-+	RD_Zeig(e, *r, yaw, ort, b, o[RP_BECKEN], false);
++	RD_Zeig(e, *r, yaw, ort, b, r->t_an ? o[RP_BECKEN] + (r->t_becken - o[RP_BECKEN]) * weich : o[RP_BECKEN], r->t_an);
 +	if (rd_zeige > 1) RD_Zeichne(*r);
 +	(void)legs;
 +}
 +
++// a dead body without our numbers (loaded, or it had to make room): takes over again from the pose it lies in
++static rd_t* RD_Weck(gentity_t* e)
++{
++	if (!OWRD_An() || !e->client || e->health > 0) return nullptr;
++	rd_t* r = RD_Von(e->s.number);
++	if (!r)
++	{
++		CGhoul2Info* g = RD_G2(e);
++		const int nr = g && e->client->isRagging ? RD_Nummer(g, "pelvis") : -1;
++		const boneInfo_t* b = nr >= 0 ? RD_Eintrag(g, nr) : nullptr;
++		if (!b || !(b->flags & BONE_ANGLES_REPLACE) || b->flags & BONE_ANGLES_RAGDOLL) return nullptr; // the engine has it
++		r = RD_Neu(e, RM_GANZ);
++		if (!r) return nullptr;
++		r->tot = r->geladen = true;
++		if (rd_zeige) gi.Printf("[RD] %d liegt schon lange und wacht als Koerper auf\n", r->ent);
++	}
++	if (r->schlaf) r->bild = RD_Zeit();
++	r->schlaf = false;
++	r->ruhig = 0;
++	return r;
++}
++
++bool OWRD_Taumelt(const gentity_t* ent) // staggers: no walking, no shooting
++{
++	const rd_t* r = ent && ent->client ? RD_Von(ent->s.number) : nullptr;
++	return r && r->art == RM_TEIL && r->t_an && !r->t_ende;
++}
++
++bool OWRD_Zielt(const gentity_t* ent) // staggers, but could pull the trigger again
++{
++	const rd_t* r = ent && ent->client ? RD_Von(ent->s.number) : nullptr;
++	return !r || RD_Zeit() - r->t_schlaff > 650 && Lang(r->t_v) < 45 && RD_Blitz(*r) <= 0;
++}
++
++void OWRD_Griff(gentity_t* ent, const vec3_t weg, const gentity_t* wer) // the grip wants him there: he has a weight
++{
++	if (!OWRD_An() || !ent || !ent->client) return;
++	auto& ruf = rd_griffruf[ent->s.number];
++	if (level.time - ruf.zeit > 300 || level.time < ruf.zeit) ruf.seit = level.time;
++	ruf.zeit = level.time;
++	rd_t* r = ent->health > 0 ? RD_Von(ent->s.number) : RD_Weck(ent);
++	if (!r || r->art != RM_GANZ) return;
++	r->griff_weg = V(weg);
++	r->griff_weg_t = level.time;
++	r->griff_ziel = V(ent->client->renderInfo.headPoint) + V(weg);
++	r->griff_wer = wer && wer->client ? wer->s.number + 1 : 0;
++	if (wer && wer->client)
++	{
++		vec3_t w, f;
++		VectorCopy(wer->client->ps.viewangles, w);
++		AngleVectors(w, f, nullptr, nullptr);
++		r->griff_hand = V(wer->client->ps.origin) + V(0, 0, static_cast<float>(wer->client->ps.viewheight)); // the crosshair, not the hand
++		r->griff_blick = V(f);
++	}
++}
++
++// dead bodies near the crosshair, for the grip: their boxes are flat, nobody hits them
++gentity_t* OWRD_Leiche(const gentity_t* self, const float weit, gentity_t* sonst)
++{
++	if (!OWRD_An() || !self->client || self->s.number) return sonst;
++	vec3_t f;
++	AngleVectors(self->client->ps.viewangles, f, nullptr, nullptr);
++	const rd_v auge = V(self->client->renderInfo.eyePoint), blick = V(f);
++	const auto quer = [&](const rd_v& p, float* t)
++	{
++		const rd_v d = p - auge;
++		*t = Dot(d, blick);
++		return Lang(d - blick * *t);
++	};
++	gentity_t* best = nullptr;
++	float gut = 1e9f, t;
++	for (int i = 1; i < globals.num_entities; i++)
++	{
++		gentity_t* e = &g_entities[i];
++		if (!e->inuse || !e->client || e->health > 0 || e->s.eFlags & EF_NODRAW || !e->client->isRagging) continue;
++		const rd_t* r = RD_Von(i);
++		float q = quer(V(e->currentOrigin) + V(0, 0, -16), &t);
++		if (r && !r->frisch) for (const int k : { RP_BECKEN, RP_BRUST, RP_KOPF, RP_LUBEIN, RP_RUBEIN }) { float t2; const float q2 = quer(r->k[k].x, &t2); if (q2 < q) { q = q2; t = t2; } }
++		if (t < 8 || t > weit || q > 16 + t * 0.05f || q >= gut) continue;
++		vec3_t a, z;
++		trace_t tr;
++		Aus(auge, a);
++		Aus(r && !r->frisch ? r->k[RP_BRUST].x + V(0, 0, 3) : V(e->currentOrigin) + V(0, 0, -14), z);
++		gi.trace(&tr, a, nullptr, nullptr, z, self->s.number, RD_MASKE, G2_NOCOLLIDE, 0);
++		if (tr.fraction < 0.96f) continue;
++		gut = q;
++		best = e;
++	}
++	if (!best) return sonst;
++	if (sonst && sonst->client && sonst->health > 0)
++	{ // the living one, unless the look is really on the floor
++		const float q = quer(V(sonst->currentOrigin) + V(0, 0, 8), &t);
++		if (q < 26 + t * 0.03f || q < gut * 1.6f) return sonst;
++	}
++	return RD_Weck(best) ? best : sonst;
++}
++
++// v2.89: near the floor the grip presses and drags instead of holding him up. The old way pulled the chest to a place above a box that cannot
++// sink into the floor, and pushed the box after a head that lay beside it: that is what went round in circles
++static void RD_GriffBoden(rd_t& r, const gentity_t* e)
++{
++	if (r.frisch || level.time - r.griff_weg_t > 150) return;
++	const rd_koerper_t& b = r.k[RP_BRUST];
++	const rd_v brust = b.x + Dreh(b.q, V(6.5f * r.gr, 0, 0));
++	vec3_t a, z;
++	trace_t tr;
++	Aus(brust + V(0, 0, 3 * r.gr), a);
++	VectorCopy(a, z);
++	z[2] -= 110 * r.gr;
++	gi.trace(&tr, a, nullptr, nullptr, z, e->s.number, RD_MASKE, G2_NOCOLLIDE, 0);
++	const bool boden = !tr.startsolid && tr.fraction < 1 && tr.plane.normal[2] > 0.6f;
++	float hoch = boden ? r.griff_ziel.z - tr.endpos[2] : 999;
++	const float chest = brust.z - tr.endpos[2];
++	if (boden && r.griff_wer)
++	{ // where he looks counts, not how far away the body is: at the floor before or at him = down there, over him = up
++		const float ab = r.griff_hand.z - tr.endpos[2], jetzt = Lang(brust - r.griff_hand);
++		const float t = r.griff_blick.z < -0.03f && ab > 0 ? ab / -r.griff_blick.z : 9999.0f;
++		const float dort = ab + r.griff_blick.z * jetzt; // height of the look at his place
++		if (rd_zeige == 4 && level.time % 300 < 50) gi.Printf("[RD]g %d hand %.0f %.0f %.0f blick %.2f weit %.0f dort %.0f t %.0f brust %.0f flach %d v %.0f %.0f\n", level.time, r.griff_hand.x, r.griff_hand.y, ab, r.griff_blick.z, jetzt, dort, t, chest, r.flach, r.griff_v.x, r.griff_v.y);
++		if (t < 1.12f * jetzt || dort < (r.flach ? 42 : 24) * r.gr)
++		{
++			hoch = (t / Q_max(1.0f, jetzt) - 0.75f) * 25 * r.gr; // the steeper, the harder he is pressed
++			hoch = Q_min(hoch, 26 * r.gr);
++			r.griff_ziel = r.griff_hand + r.griff_blick * Com_Clamp(48, 420, t);
++		}
++		else hoch = 999;
++	}
++	if (!r.flach && boden && hoch < 27 * r.gr && chest < 95 * r.gr && level.time - r.griff_seit > 250)
++	{
++		r.flach = true;
++		r.flach_seit = level.time;
++		r.flach_oben = 0;
++		r.griff_p = brust;
++		r.griff_v = RD_Flach(b.v);
++		if (rd_zeige) gi.Printf("[RD] %d flach am Boden, Ziel %.0f ueber dem Boden\n", r.ent, hoch);
++	}
++	else if (r.flach && (!boden || hoch > 42 * r.gr))
++	{
++		r.flach = false;
++		r.griff_rein = level.time;
++		r.griff_v = r.k[RP_BECKEN].v;
++		if (rd_zeige) gi.Printf("[RD] %d wird vom Boden gehoben\n", r.ent);
++	}
++	if (!r.flach) return;
++	const float druck = Com_Clamp(0, 1, (12 * r.gr - hoch) / (40 * r.gr));
++	r.flach_druck += (druck - r.flach_druck) * 0.2f;
++	r.flach_z = tr.endpos[2];
++	// comes down onto the floor first, then he is pressed
++}
++
++// v2.89: the box of a dead body. The engine asks the box before it looks at the bones: a blade or a bolt through a leg outside of the
++// small box of the animation never hit anything, that is why limbs did not always come off
++void OWRD_Kasten(gentity_t* ent)
++{
++	if (!ent->client || !ent->s.number || ent->health > 0) return;
++	const rd_t* r = RD_Von(ent->s.number);
++	auto& b0 = rd_kasten[ent->s.number];
++	if (!r && b0.gross && ent->client->isRagging && Lang(V(ent->currentOrigin) - b0.ort) < 4) // had to make room, his bones keep the pose
++	{
++		Aus(b0.kmi, ent->mins);
++		Aus(b0.kma, ent->maxs);
++		ent->currentAngles[YAW] = ent->client->ps.legsYaw;
++		return;
++	}
++	if (!r || r->art != RM_GANZ || r->frisch) return;
++	if (ent->contents & CONTENTS_BODY) ent->contents = (ent->contents & ~CONTENTS_BODY) | CONTENTS_CORPSE; // nobody stumbles over a larger box
++	b0.da = b0.gross = true;
++	b0.mi = V(ent->mins);
++	b0.ma = V(ent->maxs);
++	b0.ort = V(ent->currentOrigin);
++	ent->client->ps.legsYaw = r->yaw; // the engine turns the bones by this
++	ent->currentAngles[YAW] = r->yaw;
++	ent->currentAngles[PITCH] = ent->currentAngles[ROLL] = 0;
++	if (rd_zeige == 9) return; // console: as it was, for comparing
++	rd_v mi = V(999, 999, 999), ma = V(-999, -999, -999);
++	const rd_v o = V(ent->currentOrigin);
++	for (const rd_koerper_t& k : r->k)
++	{
++		const rd_v a = k.x + Dreh(k.q, k.ob) - o, b = a + Dreh(k.q, V(k.lang, 0, 0));
++		for (const rd_v& p : { a, b })
++		{
++			mi.x = Q_min(mi.x, p.x); mi.y = Q_min(mi.y, p.y); mi.z = Q_min(mi.z, p.z);
++			ma.x = Q_max(ma.x, p.x); ma.y = Q_max(ma.y, p.y); ma.z = Q_max(ma.z, p.z);
++		}
++	}
++	const float rand = 6 * r->gr, weit = 62 * r->gr;
++	ent->mins[0] = Com_Clamp(-weit, ent->mins[0], mi.x - rand); ent->mins[1] = Com_Clamp(-weit, ent->mins[1], mi.y - rand);
++	ent->maxs[0] = Com_Clamp(ent->maxs[0], weit, ma.x + rand); ent->maxs[1] = Com_Clamp(ent->maxs[1], weit, ma.y + rand);
++	ent->mins[2] = Com_Clamp(-weit, ent->mins[2], mi.z - rand); ent->maxs[2] = Com_Clamp(-8, weit, ma.z + rand);
++	b0.kmi = V(ent->mins);
++	b0.kma = V(ent->maxs);
++}
++
++// dead bodies stay: at least a minute and a half, and as long as he is near or in sight. Only with very many the farthest one goes
++bool OWRD_Bleibt(const gentity_t* ent)
++{
++	if (!OWRD_Tot(ent) || !ent->NPC) return false;
++	extern qboolean InFOVFromPlayerView(const gentity_t*, int, int);
++	const gentity_t* pl = &g_entities[0];
++	const float d = Distance(pl->currentOrigin, ent->currentOrigin);
++	if (d < 700) return true;
++	if (d < 6000 && InFOVFromPlayerView(ent, 120, 100) && gi.inPVS(pl->currentOrigin, ent->currentOrigin)) return true;
++	int n = 0, weiter = 0;
++	for (int i = 1; i < globals.num_entities; i++)
++	{
++		const gentity_t* e = &g_entities[i];
++		if (e == ent || !e->inuse || !e->NPC || !OWRD_Tot(e)) continue;
++		n++;
++		if (Distance(pl->currentOrigin, e->currentOrigin) > d) weiter++;
++	}
++	if (n >= 24) return weiter > 0;
++	return level.time - ent->s.time < 90000;
++}
++
++bool OWRD_Tot(const gentity_t* ent) // dead, and a body of ours: lying there, or still going down
++{
++	if (!OWRD_An() || !ent || !ent->client || ent->health > 0) return false;
++	return ent->client->isRagging || rd_kniet[ent->s.number].seit || RD_Von(ent->s.number);
++}
++
 +void OWRD_VorPmove(gentity_t* ent)
 +{
++	if (auto& b = rd_kasten[ent->s.number]; b.da)
++	{ // v2.89: walks and falls with his own box
++		Aus(b.mi, ent->mins);
++		Aus(b.ma, ent->maxs);
++		b.da = false;
++		if (ent->health > 0) b.gross = false;
++	}
 +	rd_t* r = ent->client ? RD_Von(ent->s.number) : nullptr;
++	if (ent->client && ent->health <= 0 && VectorLengthSquared(ent->client->ps.velocity) > 30 * 30 && (!r || (r->schlaf && r->zuletzt_da && Lang(V(ent->client->ps.velocity) - r->zuletzt) > 25)))
++	{ // pushed or pulled while he lay there
++		r = RD_Weck(ent);
++		if (r && !r->zuletzt_da) { r->zuletzt = V(0, 0, 0); r->zuletzt_da = true; }
++	}
++	if (r && r->art == RM_TEIL && r->t_an && !r->t_ende && !r->frisch)
++	{ // the box follows the staggering hips
++		playerState_t& ps = ent->client->ps;
++		const rd_v v = Hoechst(r->t_v + RD_Flach(r->t_p - r->t_a - V(ps.origin)) * 12.0f, 330);
++		ps.velocity[0] = v.x;
++		ps.velocity[1] = v.y;
++		ps.pm_flags |= PMF_TIME_KNOCKBACK;
++		ps.pm_time = Q_max(ps.pm_time, 60);
++		return;
++	}
 +	if (!r || r->art != RM_GANZ) return;
 +	playerState_t& ps = ent->client->ps;
-+	if (r->zuletzt_da)
-+	{
-+		const rd_v d = V(ps.velocity) - r->zuletzt;
-+		if (!r->griff && Lang(d) > 20) r->stoss += Hoechst(d, 1400); // somebody pushed since the last frame
++	if (r->griff)
++	{ // a spring with a limit: he comes up slowly, swings through and hangs back
++		const float dt = Com_Clamp(0.001f, 0.1f, static_cast<float>(level.time - r->griff_t) * 0.001f);
++		r->griff_t = level.time;
++		constexpr float w = 5.4f;
++		const float schwer = sqrtf(Com_Clamp(50, 200, MB2_Wert(MW_RDGEWICHT)) * 0.01f);
++		rd_v a = level.time - r->griff_weg_t < 150 ? r->griff_weg * (w * w) - r->griff_v * (1.75f * w) : (V(ps.velocity) - r->griff_v) * 7.0f;
++		if (r->h[0].art == RH_KANTE || r->h[1].art == RH_KANTE) a = a * 0.45f - r->griff_v * 5.0f; // he holds on to something
++		else if (r->h[0].art == RH_ANDERER || r->h[1].art == RH_ANDERER) a = a * 0.7f - r->griff_v * 1.5f;
++		RD_GriffBoden(*r, ent);
++		if (r->flach)
++		{ // v2.89: only over the floor, and with the friction of a man
++			const rd_v f = level.time - r->griff_weg_t < 150 ? RD_Flach(r->griff_ziel - (r->k[RP_KOPF].x + Dreh(r->k[RP_KOPF].q, r->k[RP_KOPF].ob))) : V(0, 0, 0);
++			const float l = Lang(f);
++			rd_v soll = l > 5 * r->gr ? f * (Q_min(270.0f, (l - 5 * r->gr) * 4.2f) / l) : V(0, 0, 0);
++			r->griff_v = RD_Flach(r->griff_v) + Hoechst(soll - RD_Flach(r->griff_v), 900.0f / schwer * dt);
++		}
++		else
++		{
++		a = Hoechst(a, 1350.0f / schwer);
++		a.z = Com_Clamp(-1000, 620.0f / schwer, a.z);
++		r->griff_v = Hoechst(r->griff_v + a * dt, 560);
++		Aus(r->griff_v, ps.velocity);
++		ps.groundEntityNum = ENTITYNUM_NONE;
++		return;
++		}
 +	}
-+	if (r->frisch || r->griff) return; // gripped: the grip moves the figure, the body hangs on it
++	else r->flach = false;
++	if (r->zuletzt_da && !r->griff)
++	{
++		rd_v d = V(ps.velocity) - r->zuletzt;
++		if (r->tot && level.time - rd_letzt[r->ent].zeit < 150 && (RD_ModArt(rd_letzt[r->ent].mod) == RA_SCHUSS || RD_ModArt(rd_letzt[r->ent].mod) == RA_KLINGE))
++		{ // v2.89: a shot or a blade into a dead body only jerks it
++			d = Hoechst(d, 30);
++			d.z = Q_min(d.z, 10.0f);
++		}
++		if (Lang(d) > 20) { r->stoss += Hoechst(d, 1400); r->schlaf = false; r->ruhig = 0; } // somebody pushed since the last frame
++	}
++	if (r->frisch) return;
 +	if (r->schlaf) { return; }
 +	// the box goes where the hips are
 +	vec3_t a, z;
@@ -87629,16 +88734,59 @@ index 0000000..91d589f
 +
 +void OWRD_Treffer(gentity_t* targ, gentity_t* attacker, const vec3_t dir, const vec3_t point, const int damage, const int mod)
 +{
-+	if (!OWRD_An() || !targ || !targ->client || !targ->s.number || damage <= 0 || !dir || !point || VectorCompare(point, vec3_origin)) return;
-+	if (DistanceSquared(point, targ->currentOrigin) > 90 * 90) return;
-+	rd_letzt[targ->s.number] = { mod, level.time };
++	if (!OWRD_An() || !targ || !targ->client || !targ->s.number || damage <= 0 || !dir) return;
++	const bool strom = mod == MOD_FORCE_LIGHTNING || mod == MOD_ELECTROCUTE || mod == MOD_LIGHTNING_STRIKE;
++	if (!strom && (!point || VectorCompare(point, vec3_origin))) return;
++	if (!strom && DistanceSquared(point, targ->currentOrigin) > 90 * 90) return;
++	rd_letzt[targ->s.number] = { mod, level.time, Eins(V(dir)) };
 +	rd_t* r = RD_Von(targ->s.number);
++	if (strom)
++	{
++		if (targ->health <= 0) r = RD_Weck(targ);
++		else if (!r && targ->NPC && MB2_Wert(MW_RDTREFFER) > 0 && !(targ->client->ps.eFlags & RD_EF_GRIFF) && !PM_InKnockDown(&targ->client->ps)) r = RD_Neu(targ, RM_TEIL);
++		if (!r || r->art == RM_HEIM) return;
++		const int jetzt = RD_Zeit();
++		if (jetzt - r->blitz_bis > 900 || !r->blitz_bis)
++		{
++			r->blitz_seit = jetzt;
++			r->blitz_art = Q_irand(0, 99) < 60; // 1: loses the balance step by step, 0: stands cramped and jerks, then drops
++			r->blitz_streu = Q_flrand(0, 1);
++			r->blitz_weg = Eins(RD_Flach(V(dir)));
++		}
++		r->blitz_bis = Q_max(r->blitz_bis, jetzt + (mod == MOD_LIGHTNING_STRIKE ? 900 : 260));
++		return;
++	}
++	if (targ->health > 0 && targ->health <= damage && RD_Darf(targ) && !(r && r->art == RM_GANZ))
++	{
++		rd_sterben_t& v = rd_sterben[rd_sterben_n++ % 6];
++		v.ent = -1;
++		rd_t m = {};
++		CGhoul2Info* g = RD_G2(targ);
++		bool gut = true;
++		for (int i = 0; i < RD_BONES; i++)
++		{
++			m.bolt[i] = RD_Skel(g, RD_Name(i)) ? gi.G2API_AddBolt(g, RD_Name(i)) : -1;
++			if (m.bolt[i] < 0 && i < RP_ZAHL) gut = false;
++		}
++		const centity_t& c = cg_entities[targ->s.number];
++		vec3_t ort;
++		RD_Ort(&c, targ, ort);
++		v.yaw = c.pe.legs.yawAngle;
++		const rd_genau_t genau(targ);
++		if (gut && RD_Mess(targ, m, v.yaw, ort, v.q, v.o))
++		{
++			v.ent = targ->s.number;
++			v.zeit = level.time;
++			v.ort = V(ort);
++		}
++	}
 +	const bool klinge = mod == MOD_SABER || mod == MOD_FORCE_GRIP || mod == MOD_FORCE_LIGHTNING || mod == MOD_FORCE_DRAIN;
 +	if (!r)
 +	{
-+		if (klinge || !MB2_Wert(MW_RDTREFFER) || targ->client->ps.weapon == WP_SABER || !targ->NPC) return; // sword fighters have their own spring
++		if (klinge || !MB2_Wert(MW_RDTREFFER) || !targ->NPC) return; // blades have their own spring (mb2)
++		if (targ->client->ps.weapon == WP_SABER && (PM_SaberInAttack(targ->client->ps.saberMove) || targ->client->ps.saberLockTime > level.time)) return;
 +		const playerState_t& ps = targ->client->ps;
-+		if (PM_InKnockDown(&ps) || ps.eFlags & EF_FORCE_GRIPPED) return;
++		if (PM_InKnockDown(&ps) || ps.eFlags & RD_EF_GRIFF) return;
 +		r = RD_Neu(targ, RM_TEIL);
 +		if (!r) return;
 +	}
@@ -87647,10 +88795,12 @@ index 0000000..91d589f
 +	if (r->art == RM_TEIL && !r->frisch && targ->health > 0 && targ->health > damage && MB2_Wert(MW_RDTREFFER) > 0 && damage >= 12)
 +	{ // a leg gives way
 +		const int t = RD_Naechster(*r, V(point), nullptr);
-+		if (t >= RP_LOBEIN && Q_irand(0, 99) < 35) { RD_AndererFaellt(targ, attacker, d * 40.0f); r = RD_Von(targ->s.number); if (!r) return; }
++		const bool schon = t >= RP_LOBEIN && r->t_lahm[t >= RP_ROBEIN] > RD_Zeit(); // the same leg again
++		if (t >= RP_LOBEIN && !RD_Boss(targ) && Q_irand(0, 99) < (schon ? 55 : 8)) { RD_AndererFaellt(targ, attacker, d * 40.0f); r = RD_Von(targ->s.number); if (!r) return; }
 +	}
-+	const float k = Com_Clamp(r->art == RM_TEIL ? 14 : 6, 40, static_cast<float>(damage)) * (mod == MOD_SABER ? 14.0f : r->art == RM_TEIL ? 62.0f : 34.0f) * (r->art == RM_TEIL ? MB2_Wert(MW_RDTREFFER) * 0.01f : 1.6f);
-+	r->schlag[r->schlaege++] = { V(point), d * k, level.time };
++	const float k = Com_Clamp(r->art == RM_TEIL ? 14 : 6, 40, static_cast<float>(damage)) * (mod == MOD_SABER ? 14.0f : r->art == RM_TEIL ? 62.0f : 34.0f) * (r->art == RM_TEIL ? MB2_Wert(MW_RDTREFFER) * 0.01f : r->tot || targ->health <= 0 || targ->health <= damage ? 0.6f * MB2_Wert(MW_RDSCHUSS) * 0.01f : 1.6f); // v2.89: the deadly one no longer throws him
++	const float st = Com_Clamp(0.75f, 1.7f, 0.6f + static_cast<float>(damage) * 0.03f) * (mod == MOD_SABER ? 0.0f : 1.0f) * MB2_Wert(MW_RDTREFFER) * 0.01f;
++	r->schlag[r->schlaege++] = { V(point), d * k, level.time, st };
 +	(void)attacker;
 +}
 +
@@ -87679,8 +88829,12 @@ index 0000000..91d589f
 +	for (int k = 0; k < 3; k++)
 +	{
 +		const float z = rd_vor.ort[k] + rd_vor.seite[k] * quer + (k == 2 ? Q_min(58.0f, t * 70.0f) : 0);
-+		e->client->ps.velocity[k] = (z - e->currentOrigin[k]) * 8;
++		e->client->ps.velocity[k] = z - e->currentOrigin[k];
 +	}
++	vec3_t weg;
++	VectorCopy(e->client->ps.velocity, weg);
++	for (int k = 0; k < 3; k++) e->client->ps.velocity[k] *= 8;
++	OWRD_Griff(e, weg);
 +}
 +
 +const char* OWRD_Vorfuehren(const int was) // 1 push, 2 up, 3 all, 4 chest, 5 arm, 6 leg, 7 deadly, 8 grip. Answers what went wrong
@@ -87745,16 +88899,69 @@ index 0000000..91d589f
 +	return nullptr;
 +}
 +
++static void RD_GriffAn(rd_t& r, const gentity_t* e) // begin of a grip: starts with the speed he has
++{
++	if (!r.griff) { r.griff_seit = 0; return; }
++	if (r.griff_seit) return;
++	r.griff_seit = r.griff_t = level.time;
++	r.griff_v = r.frisch ? V(0, 0, 0) : Hoechst(r.k[RP_BECKEN].v, 200);
++	for (rd_hand_t& h : r.h) if (h.art == RH_KANTE || h.art == RH_ANDERER) h.bis = Q_min(h.bis, level.time + 900);
++	(void)e;
++}
++
++// v2.89 (Joel: "es gibt eine fall animation diese koennte man auch nutzen nur in 20% chances"): a long way down, and one in five falls like that.
++// The body stays physics, the muscles follow the animation. Ground or anything in the way ends it
++static void RD_Fallend(rd_t& r, gentity_t* e)
++{
++	const bool luft = RD_Zeit() - r.boden > 220 && RD_Zeit() - r.brust_an > 220 && r.k[RP_BECKEN].v.z < -110 && r.h[0].art != RH_KANTE && r.h[1].art != RH_KANTE;
++	if (!luft)
++	{
++		if (r.fall_an)
++		{
++			r.fall_an = false;
++			NPC_SetAnim(e, SETANIM_BOTH, BOTH_KNOCKDOWN1, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
++			if (rd_zeige) gi.Printf("[RD] %d Fall-Animation zu Ende\n", r.ent);
++		}
++		if (RD_Zeit() - r.boden < 200) r.fall_wahl = false;
++		return;
++	}
++	vec3_t a, z;
++	trace_t tr;
++	Aus(r.k[RP_BECKEN].x, a);
++	Aus(r.k[RP_BECKEN].x + RD_Flach(r.k[RP_BECKEN].v) * 0.3f - V(0, 0, 170 * r.gr), z);
++	if (!r.fall_wahl)
++	{
++		gi.trace(&tr, a, nullptr, nullptr, z, r.ent, RD_MASKE, G2_NOCOLLIDE, 0);
++		if (tr.fraction < 1) return;
++		r.fall_wahl = true;
++		if (Q_irand(0, 99) >= rd_fallchance) return;
++		r.fall_an = true;
++		NPC_SetAnim(e, SETANIM_BOTH, BOTH_FALLDEATH1INAIR, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
++		if (rd_zeige) gi.Printf("[RD] %d Fall-Animation\n", r.ent);
++	}
++	if (r.fall_an)
++	{ // belly down, like the animation
++		rd_koerper_t& k = r.k[RP_BRUST];
++		const rd_v vorn = Dreh(k.q, V(0, 0, -1));
++		k.w = k.w * 0.94f + Kreuz(vorn, V(0, 0, -1)) * 0.5f;
++	}
++}
++
 +void OWRD_Frame()
 +{
 +	static int letzte = 0;
-+	if (level.time < letzte - 500 || level.time < 200) OWRD_Neustart();
++	if (!letzte || level.time < letzte - 500 || level.time > letzte + 1000 || level.time < 200) OWRD_Neustart(); // v2.89: a loaded game begins with a fresh library, the time jumps to the saved one
 +	letzte = level.time;
 +	RD_VorGriff();
 +	if (!OWRD_An())
 +	{
 +		for (rd_t& r : rd) RD_Ende(r, true);
 +		return;
++	}
++	for (int i = 1; i < globals.num_entities; i++)
++	{
++		const gentity_t* e = &g_entities[i];
++		if (e->inuse && e->client && e->health > 0) { rd_vorher[i] = V(e->client->ps.velocity); if (rd_kniet[i].seit) rd_kniet[i] = {}; }
 +	}
 +	for (rd_t& r : rd)
 +	{
@@ -87766,8 +88973,9 @@ index 0000000..91d589f
 +		if (r.tot)
 +		{
 +			const gentity_t* pl = &g_entities[0];
-+			r.griff = e->client->ps.eFlags & EF_FORCE_GRIPPED || e->s.eFlags & EF_FORCE_GRIPPED
++			r.griff = e->client->ps.eFlags & RD_EF_GRIFF || e->s.eFlags & RD_EF_GRIFF
 +				|| (pl->client && pl->client->ps.forcePowersActive & 1 << FP_GRIP && pl->client->ps.forceGripEntityNum == r.ent);
++			RD_GriffAn(r, e);
 +			if (r.griff) { r.schlaf = false; r.ruhig = 0; }
 +			else RD_Kegeln(r, e);
 +			continue;
@@ -87779,13 +88987,24 @@ index 0000000..91d589f
 +			e->client->ps.legsAnimTimer = e->client->ps.torsoAnimTimer = 0;
 +			continue;
 +		}
-+		r.griff = (e->client->ps.eFlags & EF_FORCE_GRIPPED || e->s.eFlags & EF_FORCE_GRIPPED) != 0;
++		r.griff = (e->client->ps.eFlags & RD_EF_GRIFF || e->s.eFlags & RD_EF_GRIFF) != 0;
++		RD_GriffAn(r, e);
 +		RD_Kegeln(r, e);
-+		if (r.griff || r.frisch) continue;
++		if (r.griff || r.frisch) { r.fall_an = false; continue; }
++		RD_Fallend(r, e);
++		if (RD_Blitz(r) > 0.12f) { r.ruhig = 0; if (level.time - r.blitz_seit < 7000) continue; } // still jerks
 +		const bool haelt = r.h[0].art == RH_KANTE || r.h[1].art == RH_KANTE;
 +		const int alt = level.time - r.seit;
 +		if (!haelt && alt > 1100 && r.ruhig && level.time - r.ruhig > static_cast<int>(MB2_Wert(MW_RDLIEGEN))) RD_Aufstehen(r, e);
-+		else if (!haelt && alt > 5000 && r.tempo < 60 && level.time - r.boden < 300) RD_Aufstehen(r, e);
++		else if (!haelt && alt > 5000 && r.tempo < 60 && level.time - r.boden < 300)
++		{ // not at the top of a throw: there has to be floor under his hips
++			vec3_t a, z;
++			trace_t tr;
++			Aus(r.k[RP_BECKEN].x, a);
++			Aus(r.k[RP_BECKEN].x - V(0, 0, 26 * r.gr), z);
++			gi.trace(&tr, a, nullptr, nullptr, z, r.ent, RD_MASKE, G2_NOCOLLIDE, 0);
++			if (tr.fraction < 1 || tr.startsolid) RD_Aufstehen(r, e);
++		}
 +	}
 +	// who becomes one
 +	for (int i = 1; i < globals.num_entities; i++)
@@ -87796,7 +89015,7 @@ index 0000000..91d589f
 +		if (r && r->art == RM_GANZ) continue;
 +		const playerState_t& ps = e->client->ps;
 +		const float v = VectorLength(ps.velocity);
-+		const bool griff = (ps.eFlags & EF_FORCE_GRIPPED || e->s.eFlags & EF_FORCE_GRIPPED) && ps.groundEntityNum == ENTITYNUM_NONE;
++		const bool griff = (ps.eFlags & RD_EF_GRIFF || e->s.eFlags & RD_EF_GRIFF) && (ps.groundEntityNum == ENTITYNUM_NONE || (level.time - rd_griffruf[i].zeit < 150 && level.time - rd_griffruf[i].seit > 220));
 +		const bool wirft = PM_InKnockDown(&ps) && !PM_InGetUp(&ps) && (v > MB2_Wert(MW_RDAB) || (ps.groundEntityNum == ENTITYNUM_NONE && v > 60));
 +		if (!griff && !wirft) continue;
 +		if (r && r->art == RM_HEIM && !griff && v < 160) continue;
@@ -87804,6 +89023,7 @@ index 0000000..91d589f
 +		if (rd_t* n = RD_Neu(e, RM_GANZ))
 +		{
 +			n->griff = griff;
++			RD_GriffAn(*n, e);
 +			if (rd_zeige) gi.Printf("[RD] %d %s wird Ragdoll (%s, Tempo %.0f)\n", i, e->NPC_type, griff ? "Griff" : "Wurf", v);
 +		}
 +	}
@@ -87814,6 +89034,18 @@ index 0000000..91d589f
 +	for (rd_t& r : rd) r.art = RM_FREI;
 +	rd_vor.ent = 0;
 +	rd_geladen = level.time;
++	memset(rd_kniet, 0, sizeof rd_kniet);
++	for (auto& b : rd_kasten) b.da = b.gross = false;
++	for (int i = 1; i < globals.num_entities; i++)
++	{ // saved with the large box
++		gentity_t* e = &g_entities[i];
++		if (!e->inuse || !e->client || !e->NPC || e->health > 0 || !e->client->isRagging) continue;
++		const float s = e->s.modelScale[0] > 0 ? e->s.modelScale[0] : 1;
++		for (int k = 0; k < 2; k++) { e->mins[k] = Q_max(e->mins[k], -16 * s); e->maxs[k] = Q_min(e->maxs[k], 16 * s); }
++		e->mins[2] = Q_max(e->mins[2], -24.0f);
++		e->maxs[2] = Q_min(e->maxs[2], -8.0f);
++	}
++	for (rd_v& v : rd_vorher) v = V(0, 0, 0);
 +	// a loaded game: a living figure may have been saved in the middle of a fall. The dead keep their pose, it is saved with the bones
 +	for (int i = 1; i < globals.num_entities; i++)
 +	{
@@ -87821,7 +89053,7 @@ index 0000000..91d589f
 +		if (!e->inuse || !e->client || e->health <= 0) continue;
 +		if (CGhoul2Info* g = RD_G2(e))
 +		{
-+			for (boneInfo_t& b : g->mBlist)
++			for (boneInfo_t& b : g->mBlist) // NOLINT
 +			{
 +				if (b.boneNumber >= 0 && (b.flags & BONE_ANGLES_REPLACE || (b.boneNumber == 0 && b.flags & BONE_ANGLES_PREMULT))) b.flags &= ~BONE_ANGLES_TOTAL;
 +			}
@@ -87836,6 +89068,7 @@ index 0000000..91d589f
 +	const char* w = gi.argv(1);
 +	gentity_t* pl = &g_entities[0];
 +	if (!Q_stricmp(w, "an") || !Q_stricmp(w, "aus")) { OWRD_An(); gi.cvar_set("ow_ragdoll_an", !Q_stricmp(w, "an") ? "1" : "0"); return true; }
++	if (!Q_stricmp(w, "fallchance")) { rd_fallchance = atoi(gi.argv(2)); return true; }
 +	if (!Q_stricmp(w, "zeigen")) { rd_zeige = atoi(gi.argv(2)); return true; }
 +	if (!Q_stricmp(w, "liste"))
 +	{
@@ -123317,10 +124550,10 @@ index 0000000..fc8aa08
 +}
 diff --git a/code/game/g_openworld_werkstatt.inc b/code/game/g_openworld_werkstatt.inc
 new file mode 100644
-index 0000000..943ae74
+index 0000000..f6681e6
 --- /dev/null
 +++ b/code/game/g_openworld_werkstatt.inc
-@@ -0,0 +1,946 @@
+@@ -0,0 +1,950 @@
 +// g_openworld_werkstatt.inc : v2.80b KAMPF-WERKSTATT (Joel 30.12.: "ein Dev-Menue, damit ich einzelne Sachen anschauen und im Spiel
 +// feintunen kann"). Every number behind block, rebound and swing (mb2_werte.h) has a slider that works at once. The game goes on
 +// while the window is open, he sees himself from outside. Buttons show a hit without an enemy, slow motion and the camera help to look
@@ -123449,10 +124682,10 @@ index 0000000..943ae74
 +	// v2.83 page 6, the living ragdolls
 +	const kw_satz_t kw_ksatz[4] = {
 +		{ "Standard", "Menschen aus Fleisch: sie rudern, halten sich fest und stehen wieder auf.", {}, 0 },
-+		{ "Schlaff", "Puppen ohne Kraft, wie in alten Spielen.", { { MW_RDMUSKEL, 0 }, { MW_RDGRIFF, 0 }, { MW_RDWUNDE, 0 }, { MW_RDLIEGEN, 1400 } }, 4 },
++		{ "Schlaff", "Puppen ohne Kraft, wie in alten Spielen.", { { MW_RDMUSKEL, 0 }, { MW_RDGRIFF, 0 }, { MW_RDWUNDE, 0 }, { MW_RDLIEGEN, 2000 }, { MW_RDSTEHEN, 0 } }, 5 },
 +		{ "Entfesselt", "Die Macht wirft sie durch den Raum, sie klammern sich an alles.",
-+			{ { MW_RDWUCHT, 180 }, { MW_RDMUSKEL, 130 }, { MW_RDGRIFF, 180 }, { MW_RDTREFFER, 160 }, { MW_RDAB, 80 }, { MW_RDGEWICHT, 90 } }, 6 },
-+		{ "Schwer", "Truppen in Ruestung: sie fallen hart und fliegen nicht weit.", { { MW_RDGEWICHT, 130 }, { MW_RDWUCHT, 70 }, { MW_RDTREFFER, 60 }, { MW_RDAB, 170 }, { MW_RDLIEGEN, 1100 } }, 5 },
++			{ { MW_RDWUCHT, 200 }, { MW_RDMUSKEL, 200 }, { MW_RDGRIFF, 400 }, { MW_RDTREFFER, 280 }, { MW_RDAB, 90 }, { MW_RDGEWICHT, 100 } }, 6 },
++		{ "Schwer", "Truppen in Ruestung: sie fallen hart und fliegen nicht weit.", { { MW_RDGEWICHT, 200 }, { MW_RDWUCHT, 80 }, { MW_RDTREFFER, 120 }, { MW_RDAB, 320 }, { MW_RDLIEGEN, 2000 } }, 5 },
 +	};
 +
 +	void KW_KSatz(const int n)
@@ -123806,6 +125039,7 @@ index 0000000..943ae74
 +			m.spitze, m.spitze_ms, m.ruhe_ms);
 +	}
 +
++	const char* kw_satz_unten = nullptr;
 +	void KW_ZeichneRegler(const int i, const float x, const float y)
 +	{
 +		const mb2_wert_t& w = mb2_werte[i];
@@ -123825,7 +125059,8 @@ index 0000000..943ae74
 +		NK_Voll(bx, by + 3, t, 6, anders ? nk_gold : nk_grau);
 +		NK_Voll(bx + s - 1, by - 1, 2, 14, nk_weiss); // where the standard is
 +		NK_Voll(bx + t - 4, by - 2, 8, 16, auf ? nk_weiss : nk_gold);
-+		NK_Passend(w.satz, x, y + 54, 12.5f, 424, nk_grau);
++		if (w.seite != 5) NK_Passend(w.satz, x, y + 54, 12.5f, 424, nk_grau); // v2.89 the page of the body is full: one line below all of them
++		else if (kw.greif == i || (kw.greif < 0 && nk_mx > x - 8 && nk_mx < x + 432 && nk_my > y - 4 && nk_my < y + 42)) kw_satz_unten = w.satz;
 +	}
 +
 +	void KW_ZeichneMachtRegler(const int i, const float x, const float y)
@@ -123992,8 +125227,9 @@ index 0000000..943ae74
 +			return;
 +		}
 +		float ry = y + 88;
-+		const bool koerper = kw.seite == KW_KOERPER; // eight sliders: closer together
-+		const float zeile = koerper ? Q_min(64.0f, (h - 158 - 88 - 10) / 8) : h > 720 ? 66.0f : 64.0f;
++		const bool koerper = kw.seite == KW_KOERPER; // ten sliders: closer together
++		kw_satz_unten = nullptr;
++		const float zeile = koerper ? Q_min(56.0f, (h - 158 - 88 - 34) / 10) : h > 720 ? 66.0f : 64.0f;
 +		for (int i = 0; i < MW_ANZAHL; i++)
 +		{
 +			if (mb2_werte[i].seite == kw.seite)
@@ -124004,6 +125240,7 @@ index 0000000..943ae74
 +		}
 +		// ---- below: sets
 +		float uy = y + h - (koerper ? 158 : 190);
++		if (koerper) NK_Passend(kw_satz_unten ? kw_satz_unten : "Zeig auf einen Regler, dann steht hier, was er macht.", ix, uy - 16, 12.5f, 424, nk_grau);
 +		NK_Voll(ix, uy - 8, w - 48, 1, nk_duenn);
 +		NK_Text("ALLES AUF EINMAL", ix, uy + 10, 12.5f, nk_gold, OWT_TITEL);
 +		for (int i = 0; i < 4 && koerper; i++)
@@ -125541,10 +126778,10 @@ index 814bdfe..90ce92e 100644
  			&& ent->s.weapon != WP_STUN_BATON
 diff --git a/code/game/mb2_werte.h b/code/game/mb2_werte.h
 new file mode 100644
-index 0000000..e69fffc
+index 0000000..357af17
 --- /dev/null
 +++ b/code/game/mb2_werte.h
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,53 @@
 +// mb2_werte.h : v2.80b (Joel 30.12.: "ein Dev-Menue, damit ich einzelne Sachen anschauen und im Spiel feintunen kann"). The numbers behind
 +// block, rebound and swing in one table (wp_saber_mb2.cpp). The Kampf-Werkstatt (g_openworld_werkstatt.inc) shows and changes them.
 +#pragma once
@@ -125557,6 +126794,7 @@ index 0000000..e69fffc
 +	MW_MITGEHEN, MW_HIEBTEMPO, MW_BLEND, MW_PUFFER, // swings
 +	MW_RUECKWEG, // v2.83: rebound, at the end because the saved slots go by the order
 +	MW_RDGEWICHT, MW_RDMUSKEL, MW_RDWUCHT, MW_RDTREFFER, MW_RDWUNDE, MW_RDGRIFF, MW_RDAB, MW_RDLIEGEN, // v2.83 body (ow_ragdoll.h)
++	MW_RDSTEHEN, MW_RDSCHUSS, // v2.89 at the end, like above
 +	MW_ANZAHL
 +};
 +
@@ -125720,10 +126958,10 @@ index 0000000..d4abd72
 +void CG_OWMachtWaehlen(int k); // cg_main.cpp
 diff --git a/code/game/ow_ragdoll.h b/code/game/ow_ragdoll.h
 new file mode 100644
-index 0000000..de2ee9c
+index 0000000..50021e9
 --- /dev/null
 +++ b/code/game/ow_ragdoll.h
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,35 @@
 +// ow_ragdoll.h : v2.83 LEBENDE RAGDOLLS (Joel 30.12.: "Wie bauen wir ragdolls ein wie von the force unleashed?").
 +// Own body physics in the game DLL: 16 rigid parts per figure, joints with limits, muscles that follow the animation, hands that hold on.
 +// The old engine ragdoll (broadsword) only knows the dead; it stays as the fallback for figures without a full human skeleton.
@@ -125746,17 +126984,32 @@ index 0000000..de2ee9c
 +// ClientThink_real, around Pmove: the body box follows the ragdoll, pushes from outside go into it
 +void OWRD_VorPmove(gentity_s* ent);
 +void OWRD_NachPmove(gentity_s* ent);
++void OWRD_Kasten(gentity_s* ent); // v2.89 before linking: the box of a dead body goes round all of it, so that blades find the limbs
++bool OWRD_Bleibt(const gentity_s* ent); // v2.89 the corpse is not cleared away yet
++bool OWRD_Tot(const gentity_s* ent); // v2.89 dead with our body: stays in the world, can still lose limbs
 +
++bool OWRD_Taumelt(const gentity_s* ent); // v2.88 staggers on his feet: g_active takes the walking out
++bool OWRD_Zielt(const gentity_s* ent); // ... and the trigger, for the first moment
++void OWRD_Griff(gentity_s* ent, const vec3_t weg, const gentity_s* wer = nullptr); // force grip: this far to where he should hang
++gentity_s* OWRD_Leiche(const gentity_s* self, float weit, gentity_s* sonst); // dead body under the crosshair, else "sonst"
 +void OWRD_Treffer(gentity_s* targ, gentity_s* attacker, const vec3_t dir, const vec3_t point, int damage, int mod); // G_Damage
 +void OWRD_Frame(); // every game frame: who becomes a ragdoll
 +void OWRD_Neustart(); // new map, loaded game
 +bool OWRD_Konsole(); // console "ow_ragdoll"
 +const char* OWRD_Vorfuehren(int was); // workshop: show it on the practice enemies. nullptr = went well, else a sentence for the player
 diff --git a/code/game/wp_saber.cpp b/code/game/wp_saber.cpp
-index 8058d78..ceaf5d8 100644
+index 8058d78..0ce70a5 100644
 --- a/code/game/wp_saber.cpp
 +++ b/code/game/wp_saber.cpp
-@@ -295,6 +295,7 @@ extern int MB2_ParryMove(gentity_t* self, vec3_t hitloc, qboolean missile_block)
+@@ -36,6 +36,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
+ #include "b_local.h"
+ #include "g_functions.h"
+ #include "wp_saber.h"
++#include "ow_ragdoll.h"
+ #include "g_vehicles.h"
+ #include "../qcommon/tri_coll_test.h"
+ #include "../cgame/cg_local.h"
+@@ -295,6 +296,7 @@ extern int MB2_ParryMove(gentity_t* self, vec3_t hitloc, qboolean missile_block)
  extern int MB2_BodyHitDamage(const gentity_t* attacker, const gentity_t* victim, int damage, int* d_flags);
  extern void g_fatigue_bp_knockaway(gentity_t* blocker);
  void G_Beskar_Attack_Bounce(const gentity_t* self, gentity_t* other);
@@ -125764,7 +127017,7 @@ index 8058d78..ceaf5d8 100644
  extern qboolean Mandalorian_Character(const gentity_t* self);
  extern void jet_fly_stop(gentity_t* self);
  extern qboolean g_standard_humanoid(gentity_t* self);
-@@ -2968,7 +2969,7 @@ static qboolean WP_SaberApplyDamageJKA(gentity_t* ent, const float base_damage,
+@@ -2968,7 +2970,7 @@ static qboolean WP_SaberApplyDamageJKA(gentity_t* ent, const float base_damage,
  						//dflags |= DAMAGE_NO_HIT_LOC;
  					}
  
@@ -125773,7 +127026,7 @@ index 8058d78..ceaf5d8 100644
  					{
  						dflags |= DAMAGE_NO_DAMAGE;
  						G_Beskar_Attack_Bounce(ent, victim);
-@@ -3576,7 +3577,7 @@ static qboolean WP_SaberApplyDamageMD(gentity_t* ent, const float base_damage, c
+@@ -3576,7 +3578,7 @@ static qboolean WP_SaberApplyDamageMD(gentity_t* ent, const float base_damage, c
  						}
  					}
  
@@ -125782,7 +127035,7 @@ index 8058d78..ceaf5d8 100644
  					{
  						dflags |= DAMAGE_NO_DAMAGE;
  						G_Beskar_Attack_Bounce(ent, victim);
-@@ -14175,7 +14176,13 @@ void WP_SaberInFlightReflectCheck(gentity_t* self)
+@@ -14175,7 +14177,13 @@ void WP_SaberInFlightReflectCheck(gentity_t* self)
  				G_ReflectMissile_JKA(self, m, forward);
  
  			VectorNormalize2(m->s.pos.trDelta, fx_dir);
@@ -125797,7 +127050,7 @@ index 8058d78..ceaf5d8 100644
  		}
  	}
  }
-@@ -18814,6 +18821,10 @@ qboolean WP_SaberBlockNonRandom(gentity_t* self, vec3_t hitloc, const qboolean m
+@@ -18814,6 +18822,10 @@ qboolean WP_SaberBlockNonRandom(gentity_t* self, vec3_t hitloc, const qboolean m
  
  qboolean WP_SaberMBlockDirection(gentity_t* self, vec3_t hitloc, const qboolean missileBlock)
  {
@@ -125808,7 +127061,7 @@ index 8058d78..ceaf5d8 100644
  	vec3_t diff, fwdangles = { 0, 0, 0 }, right;
  	const qboolean in_front = InFront(hitloc, self->client->ps.origin, self->client->ps.viewangles, -0.7f);
  
-@@ -20951,6 +20962,10 @@ qboolean WP_SaberBlockBolt_MD(gentity_t* self, vec3_t hitloc, const qboolean mis
+@@ -20951,6 +20963,10 @@ qboolean WP_SaberBlockBolt_MD(gentity_t* self, vec3_t hitloc, const qboolean mis
  
  qboolean WP_SaberFatiguedParryDirection(gentity_t* self, vec3_t hitloc, const qboolean missileBlock)
  {
@@ -125819,7 +127072,7 @@ index 8058d78..ceaf5d8 100644
  	vec3_t diff, fwdangles = { 0, 0, 0 }, right;
  	const qboolean in_front = InFront(hitloc, self->client->ps.origin, self->client->ps.viewangles, -0.7f);
  
-@@ -32583,6 +32598,10 @@ static void ForceRepulseThrow(gentity_t* self, int charge_time, const qboolean b
+@@ -32583,6 +32599,10 @@ static void ForceRepulseThrow(gentity_t* self, int charge_time, const qboolean b
  
  	for (int x = 0; x < ent_count; x++)
  	{
@@ -125830,7 +127083,7 @@ index 8058d78..ceaf5d8 100644
  		if (push_target[x]->client)
  		{
  			//SIGH band-aid...
-@@ -34377,6 +34396,7 @@ void ForceTelepathy(gentity_t* self)
+@@ -34377,6 +34397,7 @@ void ForceTelepathy(gentity_t* self)
  
  void ForceAbsorb(gentity_t* self);
  
@@ -125838,7 +127091,15 @@ index 8058d78..ceaf5d8 100644
  void ForceGrip(gentity_t* self)
  {
  	trace_t tr;
-@@ -34634,7 +34654,7 @@ void ForceGrip(gentity_t* self)
+@@ -34496,6 +34517,7 @@ void ForceGrip(gentity_t* self)
+ 			}
+ 		}
+ 	}
++	traceEnt = OWRD_Leiche(self, FORCE_GRIP_DIST, traceEnt); // v2.88: the dead on the floor too
+ 	if (!traceEnt)
+ 	{
+ 		//okay, trace straight ahead and see what's there
+@@ -34634,7 +34656,7 @@ void ForceGrip(gentity_t* self)
  			return;
  		}
  
@@ -125847,7 +127108,7 @@ index 8058d78..ceaf5d8 100644
  		{
  		case CLASS_GALAKMECH: //cant grip him, he's in armor
  			G_AddVoiceEvent(traceEnt, Q_irand(EV_PUSHED1, EV_PUSHED3), Q_irand(3000, 5000));
-@@ -34794,7 +34814,7 @@ void ForceGrip(gentity_t* self)
+@@ -34794,7 +34816,7 @@ void ForceGrip(gentity_t* self)
  			jedi_jedi_master_high(traceEnt))
  		{
  			//if we pick up & carry, drop their weap
@@ -125856,7 +127117,7 @@ index 8058d78..ceaf5d8 100644
  				&& traceEnt->client->NPC_class != CLASS_ROCKETTROOPER
  				&& traceEnt->client->NPC_class != CLASS_VEHICLE
  				&& traceEnt->client->NPC_class != CLASS_HAZARD_TROOPER
-@@ -34907,6 +34927,23 @@ static qboolean ForceLightningCheck2Handed(const gentity_t* self)
+@@ -34907,6 +34929,23 @@ static qboolean ForceLightningCheck2Handed(const gentity_t* self)
  	return qfalse;
  }
  
@@ -125880,7 +127141,7 @@ index 8058d78..ceaf5d8 100644
  static void ForceLightningAnim(gentity_t* self)
  {
  	if (!self || !self->client)
-@@ -36503,6 +36540,8 @@ void ForceLightningStrike(gentity_t* self)
+@@ -36503,6 +36542,8 @@ void ForceLightningStrike(gentity_t* self)
  
  void ForceLightning(gentity_t* self)
  {
@@ -125889,7 +127150,7 @@ index 8058d78..ceaf5d8 100644
  	if (self->health <= 0)
  	{
  		return;
-@@ -36531,7 +36570,7 @@ void ForceLightning(gentity_t* self)
+@@ -36531,7 +36572,7 @@ void ForceLightning(gentity_t* self)
  			return;
  		}
  
@@ -125898,7 +127159,7 @@ index 8058d78..ceaf5d8 100644
  			(!PM_SaberInParry(self->client->ps.saberMove) ||
  				!(self->client->ps.userInt3 & 1 << FLAG_PREBLOCK)))
  		{
-@@ -36587,6 +36626,14 @@ void ForceLightning(gentity_t* self)
+@@ -36587,6 +36628,14 @@ void ForceLightning(gentity_t* self)
  			WP_ForcePowerStop(self, FP_LIGHTNING);
  		}
  	}
@@ -125913,7 +127174,7 @@ index 8058d78..ceaf5d8 100644
  	//Shoot lightning from hand
  	//make sure this plays and that you cannot press fire for about 1 second after this
  	if (self->client->ps.forcePowerLevel[FP_LIGHTNING] < FORCE_LEVEL_2)
-@@ -36647,6 +36694,11 @@ constexpr float LIGHTNING_KNOCKOVER_PLAYER = 300.0f;
+@@ -36647,6 +36696,11 @@ constexpr float LIGHTNING_KNOCKOVER_PLAYER = 300.0f;
  static void ForceLightningDamage(gentity_t* self, gentity_t* traceEnt, vec3_t dir, const float dist, const float dot,
  	vec3_t impact_point)
  {
@@ -125925,7 +127186,7 @@ index 8058d78..ceaf5d8 100644
  	qboolean lightning_blocked = qfalse;
  	qboolean is_class_guard = qfalse;
  
-@@ -37437,6 +37489,11 @@ static void ForceLightningDamage(gentity_t* self, gentity_t* traceEnt, vec3_t di
+@@ -37437,6 +37491,11 @@ static void ForceLightningDamage(gentity_t* self, gentity_t* traceEnt, vec3_t di
  
  static void ForceLightningDamage_AMD(gentity_t* self, gentity_t* traceEnt, vec3_t dir, const float dist, const float dot, vec3_t impact_point)
  {
@@ -125937,7 +127198,7 @@ index 8058d78..ceaf5d8 100644
  	if (!traceEnt)
  	{
  		return; // used unchecked below
-@@ -38514,6 +38571,11 @@ static void ForceLightningDamage_AMD(gentity_t* self, gentity_t* traceEnt, vec3_
+@@ -38514,6 +38573,11 @@ static void ForceLightningDamage_AMD(gentity_t* self, gentity_t* traceEnt, vec3_
  
  static void ForceLightningDamage_MD(gentity_t* self, gentity_t* traceEnt, vec3_t dir, const float dist, const float dot, vec3_t impact_point)
  {
@@ -125949,7 +127210,15 @@ index 8058d78..ceaf5d8 100644
  	qboolean lightning_blocked = qfalse;
  	qboolean is_class_guard = qfalse;
  
-@@ -42981,7 +43043,7 @@ void ForceGrasp(gentity_t* self)
+@@ -42851,6 +42915,7 @@ void ForceGrasp(gentity_t* self)
+ 			}
+ 		}
+ 	}
++	traceEnt = OWRD_Leiche(self, FORCE_GRIP_DIST, traceEnt); // v2.88: the dead on the floor too
+ 	if (!traceEnt)
+ 	{
+ 		//okay, trace straight ahead and see what's there
+@@ -42981,7 +43046,7 @@ void ForceGrasp(gentity_t* self)
  			return;
  		}
  
@@ -125958,7 +127227,7 @@ index 8058d78..ceaf5d8 100644
  		{
  		case CLASS_GALAKMECH: //cant grip him, he's in armor
  			G_AddVoiceEvent(traceEnt, Q_irand(EV_PUSHED1, EV_PUSHED3), Q_irand(3000, 5000));
-@@ -43136,7 +43198,7 @@ void ForceGrasp(gentity_t* self)
+@@ -43136,7 +43201,7 @@ void ForceGrasp(gentity_t* self)
  		if (self->client->ps.forcePowerLevel[FP_GRASP] > FORCE_LEVEL_2 || traceEnt->s.weapon == WP_SABER)
  		{
  			//if we pick up & carry, drop their weap
@@ -125967,7 +127236,45 @@ index 8058d78..ceaf5d8 100644
  				&& traceEnt->client->NPC_class != CLASS_ROCKETTROOPER
  				&& traceEnt->client->NPC_class != CLASS_VEHICLE
  				&& traceEnt->client->NPC_class != CLASS_HAZARD_TROOPER
-@@ -45582,7 +45644,7 @@ static void wp_force_power_run(gentity_t* self, forcePowers_t force_power, userc
+@@ -45254,6 +45319,7 @@ static void wp_force_power_run(gentity_t* self, forcePowers_t force_power, userc
+ 				return;
+ 			}
+ 			if (grip_ent->NPC
++				&& grip_ent->health > 0 // v2.88: the dead do not break free
+ 				&& grip_ent->client
+ 				&& grip_ent->client->ps.forcePowersKnown
+ 				&& (grip_ent->client->NPC_class == CLASS_REBORN || grip_ent->client->ps.weapon == WP_SABER &&
+@@ -45354,7 +45420,7 @@ static void wp_force_power_run(gentity_t* self, forcePowers_t force_power, userc
+ 					ENTITYNUM_NONE, MASK_FORCE_PUSH, static_cast<EG2_Collision>(0), 0);
+ 				if (grip_trace.startsolid
+ 					|| grip_trace.allsolid
+-					|| grip_trace.fraction < 1.0f)
++					|| grip_trace.fraction < (grip_ent->health > 0 && !OWRD_Hat(grip_ent) ? 1.0f : 0.9f)) // v2.88: a head lying on the floor
+ 				{
+ 					//no clear trace, drop them
+ 					WP_ForcePowerStop(self, FP_GRIP);
+@@ -45364,6 +45430,11 @@ static void wp_force_power_run(gentity_t* self, forcePowers_t force_power, userc
+ 			//now move them
+ 			if (grip_ent->client)
+ 			{
++				{ // v2.88 ragdolls: how far he still has to go, the weight is reckoned there
++					vec3_t weg;
++					VectorSubtract(grip_org, grip_ent_org, weg);
++					if (self->client->ps.forcePowerLevel[force_power] > FORCE_LEVEL_1) OWRD_Griff(grip_ent, weg, self);
++				}
+ 				if (self->client->ps.forcePowerLevel[FP_GRIP] > FORCE_LEVEL_1)
+ 				{
+ 					//level 1 just holds them
+@@ -45497,7 +45568,7 @@ static void wp_force_power_run(gentity_t* self, forcePowers_t force_power, userc
+ 							grip_dmg = floor(static_cast<float>(grip_dmg) / 1.5f);
+ 						}
+ 					}
+-					G_Damage(grip_ent, self, self, dir, grip_org, grip_dmg, DAMAGE_NO_ARMOR, MOD_CRUSH); //MOD_???
++					if (grip_ent->health > 0) G_Damage(grip_ent, self, self, dir, grip_org, grip_dmg, DAMAGE_NO_ARMOR, MOD_CRUSH); //MOD_???
+ 				}
+ 				if (grip_ent->s.number)
+ 				{
+@@ -45582,7 +45653,7 @@ static void wp_force_power_run(gentity_t* self, forcePowers_t force_power, userc
  				}
  			}
  
@@ -125976,7 +127283,7 @@ index 8058d78..ceaf5d8 100644
  			{
  				int anim = BOTH_CHOKE3; //left-handed choke
  
-@@ -45704,7 +45766,10 @@ static void wp_force_power_run(gentity_t* self, forcePowers_t force_power, userc
+@@ -45704,7 +45775,10 @@ static void wp_force_power_run(gentity_t* self, forcePowers_t force_power, userc
  			{
  				//holding it keeps it going
  				self->client->ps.forcePowerDuration[FP_LIGHTNING] = level.time + 500;
@@ -125988,7 +127295,45 @@ index 8058d78..ceaf5d8 100644
  			}
  		}
  		if (!WP_ForcePowerAvailable(self, force_power, 0))
-@@ -46952,8 +47017,9 @@ void WP_ForcePowersUpdate(gentity_t* self, usercmd_t* ucmd)
+@@ -46123,6 +46197,7 @@ static void wp_force_power_run(gentity_t* self, forcePowers_t force_power, userc
+ 				return;
+ 			}
+ 			if (grip_ent->NPC
++				&& grip_ent->health > 0 // v2.88: the dead do not break free
+ 				&& grip_ent->client
+ 				&& grip_ent->client->ps.forcePowersKnown
+ 				&& (grip_ent->client->NPC_class == CLASS_REBORN || grip_ent->client->ps.weapon == WP_SABER &&
+@@ -46226,7 +46301,7 @@ static void wp_force_power_run(gentity_t* self, forcePowers_t force_power, userc
+ 					ENTITYNUM_NONE, MASK_FORCE_PUSH, static_cast<EG2_Collision>(0), 0);
+ 				if (grip_trace.startsolid
+ 					|| grip_trace.allsolid
+-					|| grip_trace.fraction < 1.0f)
++					|| grip_trace.fraction < (grip_ent->health > 0 && !OWRD_Hat(grip_ent) ? 1.0f : 0.9f)) // v2.88: a head lying on the floor
+ 				{
+ 					//no clear trace, drop them
+ 					WP_ForcePowerStop(self, FP_GRASP);
+@@ -46236,6 +46311,11 @@ static void wp_force_power_run(gentity_t* self, forcePowers_t force_power, userc
+ 			//now move them
+ 			if (grip_ent->client)
+ 			{
++				{ // v2.88 ragdolls: how far he still has to go, the weight is reckoned there
++					vec3_t weg;
++					VectorSubtract(grip_org, grip_ent_org, weg);
++					if (self->client->ps.forcePowerLevel[force_power] > FORCE_LEVEL_1) OWRD_Griff(grip_ent, weg, self);
++				}
+ 				if (self->client->ps.forcePowerLevel[FP_GRASP] > FORCE_LEVEL_1)
+ 				{
+ 					//level 1 just holds them
+@@ -46354,7 +46434,7 @@ static void wp_force_power_run(gentity_t* self, forcePowers_t force_power, userc
+ 							grip_dmg = floor(static_cast<float>(grip_dmg) / 1.5f);
+ 						}
+ 					}
+-					G_Damage(grip_ent, self, self, dir, grip_org, grip_dmg, DAMAGE_NO_ARMOR, MOD_CRUSH); //MOD_???
++					if (grip_ent->health > 0) G_Damage(grip_ent, self, self, dir, grip_org, grip_dmg, DAMAGE_NO_ARMOR, MOD_CRUSH); //MOD_???
+ 				}
+ 				if (grip_ent->s.number)
+ 				{
+@@ -46952,8 +47032,9 @@ void WP_ForcePowersUpdate(gentity_t* self, usercmd_t* ucmd)
  	}
  
  	// Boba/Jango flamethrower logic
@@ -126000,7 +127345,7 @@ index 8058d78..ceaf5d8 100644
  			self->client->NPC_class == CLASS_JANGO ||
  			self->client->NPC_class == CLASS_JANGODUAL))
 diff --git a/code/game/wp_saber_mb2.cpp b/code/game/wp_saber_mb2.cpp
-index ee3e276..ffc8e15 100644
+index ee3e276..a385545 100644
 --- a/code/game/wp_saber_mb2.cpp
 +++ b/code/game/wp_saber_mb2.cpp
 @@ -31,6 +31,7 @@ Active when g_MB2Combat is 1 and the Advanced MD combat mode
@@ -126019,7 +127364,7 @@ index ee3e276..ffc8e15 100644
  
  
  // v21: MB2 tempo. Source: MB2 R20.1 forum post (hera, 2025-03-12, "take with a
-@@ -1257,6 +1257,127 @@ qboolean MB2_OwnsSwingSpeed(const gentity_t* gent, const int anim)
+@@ -1257,6 +1257,129 @@ qboolean MB2_OwnsSwingSpeed(const gentity_t* gent, const int anim)
  	return MB2_SaberAnimPhase(anim, &level) ? qtrue : qfalse;
  }
  
@@ -126049,14 +127394,16 @@ index ee3e276..ffc8e15 100644
 +	{ "g_MB2AnimBlend", 3, "Uebergang von Hieb zu Hieb", "Lang ist fliessend, kurz ist hart.", "ms", 0, 300, 10, 100, 100, 100, 1 },
 +	{ "g_MB2Puffer", 3, "Frueher Klick zaehlt", "So lange merkt sich das Spiel einen zu fruehen Angriff.", "ms", 0, 500, 25, 250, 250, 250, 1 },
 +	{ "g_MB2W_Rueckweg", 1, "Klinge schwingt zurueck", "Wie lange die geblockte Klinge zurueckschwingt, bevor sie stillsteht.", "ms", 50, 400, 10, 170, 120, 170, 1 },
-+	{ "ow_rd_gewicht", 5, "Gewicht", "Hoch faellt schwer und schnell, tief schwebt.", "%", 30, 200, 5, 100, 100, 100, 1 },
-+	{ "ow_rd_muskel", 5, "Muskelkraft", "0 ist schlaff wie eine Puppe. Hoch rudert und stemmt sich dagegen.", "%", 0, 250, 10, 100, 100, 100, 1 },
-+	{ "ow_rd_wucht", 5, "Wucht von Stoessen", "Wie weit Machtstoss, Explosion und Schuesse den Koerper werfen.", "%", 20, 300, 10, 100, 100, 100, 1 },
-+	{ "ow_rd_treffer", 5, "Zucken bei Treffern im Stehen", "Lebende werden getroffen, ohne umzufallen. 0 ist aus.", "%", 0, 300, 10, 100, 100, 100, 1 },
-+	{ "ow_rd_wunde", 5, "Hand auf der Wunde", "Wie lange sie sich die getroffene Stelle halten. 0 ist aus.", "%", 0, 400, 20, 100, 100, 100, 1 },
-+	{ "ow_rd_griff", 5, "Festhalten an Kanten und Leuten", "Wie lange die Haende halten. 0 ist aus.", "%", 0, 400, 20, 100, 100, 100, 1 },
-+	{ "ow_rd_ab", 5, "Umfallen ab Tempo", "Ab diesem Stoss wird ein Lebender zur Ragdoll.", "", 40, 400, 10, 120, 120, 120, 1 },
-+	{ "ow_rd_liegen", 5, "Liegen bleiben", "So lange bleibt er liegen, bevor er aufsteht.", "ms", 100, 4000, 100, 700, 700, 700, 1 },
++	{ "ow_rd_gewicht", 5, "Gewicht", "Hoch faellt schwer und schnell, tief schwebt.", "%", 30, 200, 5, 100, 160, 160, 1 },
++	{ "ow_rd_muskel", 5, "Muskelkraft", "0 ist schlaff wie eine Puppe. Hoch rudert und stemmt sich dagegen.", "%", 0, 250, 10, 100, 170, 170, 1 },
++	{ "ow_rd_wucht", 5, "Wucht von Stoessen", "Wie weit Machtstoss, Explosion und Schuesse den Koerper werfen.", "%", 20, 300, 10, 100, 120, 120, 1 },
++	{ "ow_rd_treffer", 5, "Zucken bei Treffern im Stehen", "Lebende werden getroffen, ohne umzufallen. 0 ist aus.", "%", 0, 300, 10, 100, 220, 220, 1 },
++	{ "ow_rd_wunde", 5, "Hand auf der Wunde", "Wie lange sie sich die getroffene Stelle halten. 0 ist aus.", "%", 0, 400, 20, 100, 220, 220, 1 },
++	{ "ow_rd_griff", 5, "Festhalten an Kanten und Leuten", "Wie lange die Haende halten. 0 ist aus.", "%", 0, 400, 20, 100, 340, 340, 1 },
++	{ "ow_rd_ab", 5, "Umfallen ab Tempo", "Ab diesem Stoss wird ein Lebender zur Ragdoll.", "", 40, 400, 10, 120, 240, 240, 1 },
++	{ "ow_rd_liegen", 5, "Liegen bleiben", "So lange bleibt er liegen, bevor er aufsteht.", "ms", 100, 4000, 100, 700, 1400, 1400, 1 }, // these eight are Joel's own numbers (30.12. 18:13)
++	{ "ow_rd_stehen", 5, "Stehen nach dem Tod", "So lange tragen ihn die Beine noch, dann sinkt er mit seinem Gewicht. 0 ist sofort.", "%", 0, 300, 10, 100, 100, 100, 1 },
++	{ "ow_rd_schuss", 5, "Rueckstoss toedlicher Schuesse", "Wie weit ein toedlicher Blaster-Treffer ihn nach hinten reisst.", "%", 0, 300, 10, 100, 100, 100, 1 },
 +};
 +static cvar_t* mb2_wert_cvar[MW_ANZAHL];
 +static bool mb2_vergleich = false;
@@ -126147,7 +127494,7 @@ index ee3e276..ffc8e15 100644
  float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, const int anim)
  {
  	(void)saber_anim_level;
-@@ -1264,10 +1385,7 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
+@@ -1264,10 +1387,7 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
  	{
  		return 1.0f;
  	}
@@ -126159,7 +127506,7 @@ index ee3e276..ffc8e15 100644
  	int level = 0;
  	const int phase = MB2_SaberAnimPhase(anim, &level);
  	if (MB2_ExactOn())
-@@ -1279,7 +1397,11 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
+@@ -1279,7 +1399,11 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
  			float fx = static_cast<float>(len) / static_cast<float>(want);
  			if (phase >= 1 && phase <= 4)
  			{
@@ -126172,7 +127519,7 @@ index ee3e276..ffc8e15 100644
  			}
  			return fx;
  		}
-@@ -1315,7 +1437,11 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
+@@ -1315,7 +1439,11 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
  		float f2 = len > 0 && want > 0 ? static_cast<float>(len) / static_cast<float>(want) : 1.0f;
  		if (phase != 5)
  		{
@@ -126185,7 +127532,7 @@ index ee3e276..ffc8e15 100644
  		}
  		return f2;
  	}
-@@ -1336,11 +1462,11 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
+@@ -1336,11 +1464,11 @@ float MB2_SwingSpeedFactor(const gentity_t* gent, const int saber_anim_level, co
  		{
  			bounce_speed = gi.cvar("g_MB2BounceSpeed", "2.5", CVAR_ARCHIVE);
  		}
@@ -126199,7 +127546,7 @@ index ee3e276..ffc8e15 100644
  	return f;
  }
  
-@@ -1548,8 +1674,13 @@ static int MB2_PBArcIndex(const gentity_t* viewer, const gentity_t* other)
+@@ -1548,8 +1676,13 @@ static int MB2_PBArcIndex(const gentity_t* viewer, const gentity_t* other)
  	return 0;
  }
  
@@ -126213,7 +127560,7 @@ index ee3e276..ffc8e15 100644
  	const int wt_before = blocker->client->ps.weaponTime;
  	WP_SaberMBlock(blocker, attacker, saber_num, blade_num, hit_loc);
  	// v35: Movie Duels' perfect-block parry (WP_SaberMBlockDirection) locks the blocker for a random
-@@ -1581,6 +1712,7 @@ static void MB2_PerfectBlockEffects(gentity_t* blocker, gentity_t* attacker, vec
+@@ -1581,6 +1714,7 @@ static void MB2_PerfectBlockEffects(gentity_t* blocker, gentity_t* attacker, vec
  		CGCam_BlockShakeSP(0.35f, 80);
  		mb2_hud_perfect_time = level.time;
  	}
@@ -126221,7 +127568,7 @@ index ee3e276..ffc8e15 100644
  	G_Sound(blocker, G_SoundIndex(va("sound/weapons/saber/saber_perfectblock%d.mp3", Q_irand(1, 3))));
  	MB2_MarkBlocked(blocker, attacker, saber_num, blade_num);
  }
-@@ -1589,7 +1721,7 @@ static void MB2_PerfectBlockEffects(gentity_t* blocker, gentity_t* attacker, vec
+@@ -1589,7 +1723,7 @@ static void MB2_PerfectBlockEffects(gentity_t* blocker, gentity_t* attacker, vec
  // guard is broken and the swing goes through to the body (MB2).
  static qboolean MB2_NormalBlock(gentity_t* blocker, gentity_t* attacker, vec3_t hit_loc, const int saber_num, const int blade_num, const float cost_mult = 1.0f)
  {
@@ -126230,7 +127577,7 @@ index ee3e276..ffc8e15 100644
  	if (cost < 1)
  	{
  		cost = 1;
-@@ -1604,6 +1736,7 @@ static qboolean MB2_NormalBlock(gentity_t* blocker, gentity_t* attacker, vec3_t
+@@ -1604,6 +1738,7 @@ static qboolean MB2_NormalBlock(gentity_t* blocker, gentity_t* attacker, vec3_t
  	}
  
  	PM_AddBlockFatigue(&blocker->client->ps, cost);
@@ -126238,7 +127585,7 @@ index ee3e276..ffc8e15 100644
  	if (blocker->client->ps.blockPoints <= BLOCK_POINTS_MAX / 2)
  	{
  		WP_SaberFatiguedParry(blocker, attacker, saber_num, blade_num, hit_loc);
-@@ -1612,6 +1745,7 @@ static qboolean MB2_NormalBlock(gentity_t* blocker, gentity_t* attacker, vec3_t
+@@ -1612,6 +1747,7 @@ static qboolean MB2_NormalBlock(gentity_t* blocker, gentity_t* attacker, vec3_t
  	{
  		WP_SaberParry(blocker, attacker, saber_num, blade_num);
  	}
@@ -126246,7 +127593,7 @@ index ee3e276..ffc8e15 100644
  	if (MB2_IsPlayer(blocker))
  	{
  		CGCam_BlockShakeSP(0.45f, 100);
-@@ -1787,8 +1921,17 @@ qboolean MB2_ResolveBlock(gentity_t* blocker, gentity_t* attacker, const int sab
+@@ -1787,8 +1923,17 @@ qboolean MB2_ResolveBlock(gentity_t* blocker, gentity_t* attacker, const int sab
  			const mb2Zone_t keys = MB2_KeyZone(blocker);
  			const qboolean keys_ok = keys.col == -incoming.col && keys.row == -incoming.row ? qtrue : qfalse;
  
@@ -126265,7 +127612,7 @@ index ee3e276..ffc8e15 100644
  				mb2_mblock_ready[blocker->s.number] = level.time + 200; // MB2 R20+: 200 ms
  				MB2_PerfectBlockEffects(blocker, attacker, hit_loc, saber_num, blade_num);
  				if (!MB2_SwingBlocking(attacker)) // v31: MB2 swing block = no disarm during your swing
-@@ -3382,17 +3525,13 @@ qboolean MB2_KickCancel(const playerState_t* ps)
+@@ -3382,17 +3527,13 @@ qboolean MB2_KickCancel(const playerState_t* ps)
  // g_MB2AnimBlend = blend ms for backwards anims of saber users, 0 = MD.
  int MB2_BackwardBlend(const gentity_t* gent, const int blend_time)
  {
@@ -126286,7 +127633,7 @@ index ee3e276..ffc8e15 100644
  }
  
  // v45 (Joel): menu row "MB2 Combo Smoothing" 100/200/300 ms. Every saber anim
-@@ -3400,14 +3539,44 @@ int MB2_BackwardBlend(const gentity_t* gent, const int blend_time)
+@@ -3400,14 +3541,44 @@ int MB2_BackwardBlend(const gentity_t* gent, const int blend_time)
  // keep a longer Movie Duels blend; backwards anims use exactly this value, see
  // MB2_BackwardBlend). Special moves with very long blends are left alone.
  extern qboolean PM_InSaberAnim(int anim_in);
@@ -126332,7 +127679,7 @@ index ee3e276..ffc8e15 100644
  	return want > blend_time ? want : blend_time;
  }
  
-@@ -3427,14 +3596,14 @@ extern qboolean PM_SaberInKnockaway(int move);
+@@ -3427,14 +3598,14 @@ extern qboolean PM_SaberInKnockaway(int move);
  extern qboolean PM_SaberInBrokenParry(int move);
  extern qboolean PM_InRoll(const playerState_t* ps);
  static cvar_t* mb2_parry_flow;
@@ -126349,7 +127696,7 @@ index ee3e276..ffc8e15 100644
  	}
  	return mb2_parry_flow->integer && MB2_Active() ? qtrue : qfalse;
  }
-@@ -3452,8 +3621,13 @@ int MB2_ParryMove(gentity_t* self, vec3_t hitloc, const qboolean missile_block)
+@@ -3452,8 +3623,13 @@ int MB2_ParryMove(gentity_t* self, vec3_t hitloc, const qboolean missile_block)
  	{
  		return -1;
  	}
@@ -126365,7 +127712,7 @@ index ee3e276..ffc8e15 100644
  		|| PM_InRoll(ps) || PM_InKnockDown(ps)
  		|| BG_InKnockDown(ps->legsAnim) || BG_InKnockDown(ps->torsoAnim)
  		|| PM_SaberInMassiveBounce(ps->torsoAnim) || PM_SaberInBashedAnim(ps->torsoAnim))
-@@ -3464,6 +3638,22 @@ int MB2_ParryMove(gentity_t* self, vec3_t hitloc, const qboolean missile_block)
+@@ -3464,6 +3640,22 @@ int MB2_ParryMove(gentity_t* self, vec3_t hitloc, const qboolean missile_block)
  	{
  		return -1; // block behind the back: keep Movie Duels
  	}
@@ -126388,7 +127735,7 @@ index ee3e276..ffc8e15 100644
  	vec3_t diff, fwdangles = { 0, 0, 0 }, right;
  	VectorSubtract(hitloc, self->client->renderInfo.eyePoint, diff);
  	diff[2] = 0;
-@@ -3482,6 +3672,8 @@ int MB2_ParryMove(gentity_t* self, vec3_t hitloc, const qboolean missile_block)
+@@ -3482,6 +3674,8 @@ int MB2_ParryMove(gentity_t* self, vec3_t hitloc, const qboolean missile_block)
  	{
  		blocked = rightdot >= 0.0f ? BLOCKED_LOWER_RIGHT : BLOCKED_LOWER_LEFT;
  	}
@@ -126397,7 +127744,7 @@ index ee3e276..ffc8e15 100644
  	ps->saberBlocked = blocked;
  	ps->saberBounceMove = LS_NONE;
  	ps->weaponTime = 0; // the parry move starts on the next move update
-@@ -3498,8 +3690,22 @@ void MB2_AfterBlock(playerState_t* ps, const int blocked_before)
+@@ -3498,8 +3692,22 @@ void MB2_AfterBlock(playerState_t* ps, const int blocked_before)
  	if (blocked_before >= BLOCKED_UPPER_RIGHT && blocked_before <= BLOCKED_TOP && PM_SaberInParry(ps->saberMove)
  		&& ps->saberMove != LS_PARRY_B)
  	{
@@ -126421,7 +127768,7 @@ index ee3e276..ffc8e15 100644
  	}
  }
  
-@@ -3899,6 +4105,388 @@ int MB2_SinglePoseMs(const gentity_t* gent, const int anim, const int dur_ms)
+@@ -3899,6 +4107,388 @@ int MB2_SinglePoseMs(const gentity_t* gent, const int anim, const int dur_ms)
  	{
  		return 0;
  	}

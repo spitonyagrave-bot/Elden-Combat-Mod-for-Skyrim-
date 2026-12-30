@@ -2,8 +2,10 @@
 # v2.88: v2.87b-Daten + wip/v288-fehler -> /tmp/pk, /tmp/neu.pk3, dann pruefen. NUR=1: ohne Pruefung
 W=$(readlink -f $(dirname $0)/..); export A=${A:-/mnt/project-files/spieldateien/zzz_OpenWorld-v2.87b.pk3}; H=/tmp/a88
 [ -d $H ] || { mkdir -p $H; (cd $H; unzip -q $A); }
-rm -rf /tmp/pk /tmp/paket82; cp -r $H /tmp/pk; mkdir -p /tmp/paket82/openworld
-python3 -I $W/tools/daten.py $H/openworld /tmp/paket82/openworld || exit 1
+# zuerst v2.89 (Ragdolls Runde 2) auf die v2.87b-Daten legen
+D=/tmp/a89; rm -rf $D; cp -r $H $D; mkdir -p /tmp/n89; python3 -I $W/../v288-ragdoll/runde2/bau89.py $H/openworld /tmp/n89 || exit 1; cp /tmp/n89/* $D/openworld/
+rm -rf /tmp/pk /tmp/paket82; cp -r $D /tmp/pk; mkdir -p /tmp/paket82/openworld
+python3 -I $W/tools/daten.py $D/openworld /tmp/paket82/openworld || exit 1
 cp -r $W/pk3/. /tmp/paket82/; cp -r /tmp/paket82/. /tmp/pk/
 python3 $W/../v282/tools/packen.py $A /tmp/neu.pk3 | tail -2
 [ -n "$NUR" ] && exit 0
