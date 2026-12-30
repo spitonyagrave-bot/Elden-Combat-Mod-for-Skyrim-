@@ -1,0 +1,38 @@
+# v2.83 Crew: wer dich an Bord holt, Krankenbucht, Chronik, Streit, zwei Duelle ohne dich. SPOILER. Gebaut von ../tools/crew.py
+# HOLT: id -> (Satz, Zusage, Absage). WUND: id -> (liegt da, nach Bacta, wenn du dich setzt)
+HOLT = {
+ 'bx': ('Ich habe Ihren Standort berechnet und bin die Strecke gelaufen. Zu Fuss. Es gibt dafuer schnellere Wege. Ich wollte den langen. Kommen Sie mit an Bord? Ich moechte etwas melden, wofuer es kein Formular gibt.', 'Gehen wir, BX.', 'Spaeter. Danke fuers Kommen.'),
+ 'jarek': ('Ganz zufaellig, ich schwoere. Ich ging spazieren, und da stehst du, vier Strassen vom Schiff weg, wo ich dich seit einer Stunde suche. Komm mit. Ich habe zwei Glaeser hingestellt, und eins davon guckt mich so an.', 'Zeig mir das Glas.', 'Heute Abend, Jarek.'),
+ 'schuss': ('Kommandant. Nichts Dringendes. Ich habe nur gemerkt, dass ich seit zwei Tagen mit der Wand rede, und die Wand hat angefangen, gute Argumente zu haben. Haetten Sie einen Moment? An Bord. Mit Tuer.', 'Natuerlich. Gehen wir.', 'Nachher, Schuss. Versprochen.'),
+ 'zamba': ('FREUND! Ich habe dich gefunden! Ich habe nur drei Leute gefragt und einen davon erschreckt! Komm aufs Schiff! Es ist nichts kaputt! Noch nicht! Ich will dir was erzaehlen, und wenn ich warte, erzaehle ich es dem Falschen!', 'Ich komme ja, ich komme!', 'Gleich, Zamba. Nichts anfassen.'),
+ 'nima': ('Da seid Ihr! Ich bin gerannt! Meister Ordan sagt, wenn einem etwas im Hals steckt, soll man nicht rennen. Aber es steckt da seit gestern, und wenn ich langsam gehe, rutscht es wieder runter! Kommt Ihr mit aufs Schiff?', 'Hol erst Luft. Dann gehen wir.', 'Ein bisschen spaeter, Nima.'),
+}
+WUND = {
+ 'bx': ('Beschaedigung: linkes Knie, rechtes Auge, Stolz. Zwei davon stehen im Handbuch. Ich liege hier, weil der Laute mir eine Decke gebracht hat. Ich friere nicht. Ich habe es ihm nicht gesagt.', 'Das ist fuer Organische. Es laeuft an mir herunter. Melde trotzdem: Verbesserung.', 'Im Krieg stellte man uns an die Wand, wenn wir defekt waren. Mit dem Gesicht dazu. Sie sitzen auf der anderen Seite. Das ist die bessere.'),
+ 'jarek': ('Nein, nein, lass. Halb so schlimm. Na gut, zwei Drittel. Erzaehl niemandem, dass ich gewimmert habe. Es war ein sehr maennliches Wimmern. Und Zamba hat mitgewimmert, aus Solidaritaet.', 'Oh, das ist gut. Das ist sehr gut. Heirate mich. Oder gib mir noch einen.', 'Weisst du, wer das letzte Mal so dasass? Dela. Sie hat auch nichts gesagt. Ihr koennt das beide sehr laut.'),
+ 'schuss': ('Dienstfaehig, Kommandant. Der Arm sieht das anders. Ich habe ihm erklaert, dass er nicht abstimmen darf. Morgen frueh stehe ich wieder. Er auch, notfalls einzeln.', 'Verstanden. Danke. Sagen Sie den anderen, es war nur ein Kratzer. Sie wissen es sowieso.', 'In der Kaserne blieb immer einer beim Verletzten sitzen. Man loste das aus. Ich habe oft geschummelt, um zu gewinnen.'),
+ 'zamba': ('Es war eine WUNDERBARE Explosion! Leider stand ich drin! Schau, die Augenbraue! Weg! Ich sehe jetzt halb ueberrascht aus! Aua. Nicht lachen. Doch, lach. Aua.', 'KALT! KALT KALT KALT! Oh. Schoen. Ist das brennbar? Ich frage nur.', 'Du musst nicht dasitzen. Na gut. Bleib. Wenn es still ist, zaehle ich naemlich. Und mit dir komme ich nur bis zwei.'),
+ 'nima': ('Es tut nur weh, wenn ich atme. Und wenn ich rede. Also eigentlich immer. War ich tapfer? Meister Ordan sagt, tapfer ist, wer danach weinen darf. Ich habe nur ganz kurz.', 'Es kitzelt! Es wird warm! Ich leuchte gleich, passt auf! Nein. Schade.', 'Unter der Treppe hat auch mal jemand neben mir gesessen. Eine Spinne. Ihr seid viel besser als die Spinne.'),
+}
+# STREIT: nr -> (a, b, start, antwort a, folge a, antwort b, folge b, antwort beide, folge beide)
+STREIT = {
+ 9: ('bossk', 'zamba', 'Bossk steht vor dem leeren Topf, Zamba hat Suppe im Bart. Bossk: Drei Tage. Er hat DREI TAGE gezogen. Zamba: Er hat gedampft! Ich dachte, er geht hoch! Ich habe uns alle GERETTET! Mit einem LOEFFEL!',
+     'Bossks Topf ist Bossks Topf.', 'Zamba stellt den Loeffel hin wie eine Waffe. Zamba: Ich war sehr tapfer. Es war sehr lecker. Bossk brummt, und in dem Brummen steckt beinahe ein Lachen.', 'Zamba dachte wirklich, er rettet uns.',
+     'Bossk schnuppert an Zamba. Lange. Bossk: Er luegt nicht. Er riecht nach echter Angst und nach Zwiebel. Gut. Er lebt. Diesmal.', 'Kocht doch einmal zusammen.',
+     'Zwei Stunden spaeter ist die Kombuese gesperrt, und aus dem Lueftungsgitter kommt Gelaechter in zwei Tonlagen. Niemand fragt, was es zu essen gibt. Alle nehmen nach.'),
+ 10: ('dengar', 'jarek', 'Dengar und Jarek stehen vor dem Pilotensitz. Dengar: Eine Runde! Nur eine! Ich bin Rennfahrer! Jarek: Du WARST Rennfahrer! Bis eine Wand anderer Meinung war! Dengar: Die Wand war parteiisch!',
+     'Lass ihn fliegen, Jarek. Eine Runde.', 'Dengar fliegt. Zehn Sekunden lang ist es das Schoenste, was dieses Schiff je getan hat. Dann nimmt er die Haende weg. Dengar: Reicht. Reicht, Partner. Ich wollte nur wissen, ob ich es noch kann.', 'Jarek ist der Pilot. Dabei bleibt es.',
+     'Dengar nickt und klopft zweimal auf die Lehne. Dengar: Hat recht. Schoener Sitz, uebrigens. Jarek sieht ihm nach und stellt spaeter einen zweiten Stuhl daneben.', 'Fliegt sie zu zweit.',
+     'Dengar an der Bremse, Jarek am Rest. Es rumpelt. Es wird geschrien. Es ist die beste Landung seit Wochen, und beide erzaehlen sie danach so, als haette der andere fast alles verdorben.'),
+ 11: ('ig88', 'bx', 'IG-88 und BX-41 stehen sich seit vier Stunden gegenueber. IG-88: Er laesst nachts die Luke unverriegelt. BX-41: Fuer die Katze des Hafens. IG-88: Eine Luke, durch die eine Katze passt, ist eine Luke. BX-41: Bestaetigt. Das ist ihr Zweck.',
+     'IG hat recht. Die Luke bleibt zu.', 'BX-41 verriegelt sie. Danach steht er zwei Stunden daneben. In der dritten Nacht findet er eine Schale auf der Rampe. Sie ist genau vermessen und bis zum Rand gefuellt. IG-88 bestreitet es.', 'BX hat recht. Die Katze darf herein.',
+     'IG-88 richtet einen Sensor auf die Luke. Er meldet jede Nacht: eine Katze, bewaffnet mit vier mal fuenf Krallen, eingestuft als Freund. Es ist die einzige Zeile in dieser Spalte.', 'Baut der Katze eine eigene Tuer.',
+     'Es wird die sicherste Katzentuer der Galaxis. Druckschleuse, Abtaster, Schaltflaeche in Pfotenhoehe. BX-41 hat sie gestrichen. IG-88 hat sie getestet. Niemand fragt, wie.'),
+ 12: ('lom', 'zuckuss', '4-LOM und Zuckuss trinken Tee und sind sehr hoeflich, also ist es ernst. 4-LOM: Ich errechne, dass wir links herum muessen. Zuckuss: Zuckuss hat uns rechts herum gesehen. 4-LOM: Sie hatten beim letzten Mal unrecht. Zuckuss: Er war beim letzten Mal ohnmaechtig.',
+     'Wir nehmen die Rechnung.', 'Links geht es gut. Zuckuss giesst nach und sagt nichts. 4-LOM: Einundfuenfzig zu neunundvierzig. Es haette auch anders sein koennen. Es ist das Netteste, was er heute zu jemandem gesagt hat.', 'Wir nehmen den Nebel.',
+     'Rechts geht es gut. 4-LOM traegt etwas in ein sehr kleines Heft ein. 4-LOM: Ich habe eine neue Variable eingefuehrt. Sie heisst Zuckuss. Ich kann sie nicht berechnen. Ich lasse sie stehen.', 'Und wenn ihr beide recht habt?',
+     'Beide stellen die Tassen ab. Zuckuss: Geradeaus? 4-LOM: Geradeaus. Dort liegt ein Mond, den keine Karte kennt, und er ist wunderschoen. Ihr bleibt eine Stunde. Niemand stiehlt ihn.'),
+}
+CHRONIK_ALT = ['bx', 'jarek', 'schuss', 'zamba', 'nima', 'ila', 'meister']
+CHRONIK_NEU = ['bossk', 'dengar', 'ig88', 'zuckuss', 'lom']
+NAMEN = dict(bx='BX-41', jarek='Jarek', schuss='Schuss', zamba='Zamba', nima='Nima', ila='Ila', meister='Ordan', bossk='Bossk', dengar='Dengar', ig88='IG-88', zuckuss='Zuckuss', lom='4-LOM')
