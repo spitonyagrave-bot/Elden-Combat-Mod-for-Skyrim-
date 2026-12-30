@@ -1,5 +1,5 @@
 # Übergabe v2.80 „Missionen“ (30.12.2026)
-Branch claude/project-thread-xzv9n2, enthält v2.79 mit allen Nachträgen (Sternkarten-Fix, Stimmen 4, Rüstungs-Korrektur). Mega-Notiz: M22, M23, M55, M61, M66, M74 bis M77, M92 bis M94, M96. Inhalte der Missionen stehen nur in der Spoiler-Datei auf dem Whiteboard.
+Branch claude/project-thread-xzv9n2, enthält v2.79b (Commit 01ccf6e: Rüstungs-Korrektur, Stimmen, Sternkarten-Fix). Mega-Notiz: M22, M23, M55, M61, M66, M74 bis M77, M92 bis M94, M96. Inhalte der Missionen stehen nur in der Spoiler-Datei auf dem Whiteboard.
 
 ## Was neu ist
 - **Druck-System** (`g_openworld_druck.inc`, Daten `openworld/druck.txt`, Kopf der Datei erklärt das Format). Ein „druck“ hängt an einem Ziel einer Quest und besteht aus Takten: sturm, vor, halten, sprengen, flucht, boss, retten, wahl. Höchstens 4 Gegner kämpfen gleichzeitig, sie kommen ausser Sicht, auch von hinten. Nach jedem Takt ein Kontrollpunkt. Wer fällt, beginnt nur diesen Takt neu, mit einem Viertel weniger Gegnern.
@@ -45,3 +45,17 @@ Schwache Mission
 - Lore: Elite Squad heisst Nummern und ein Klon als Ausbilder (Quelle 4). Deshalb tragen alle ES-Nummern.
 - Gegenstimme: Dauerdruck stumpft ab. Deshalb bleiben die guten Gespräche, aber erst nach dem Kampf und kürzer.
 - Technik: Eine Datei statt 96 Sonderfälle. Was nicht platzierbar ist, wird übersprungen statt endlos versucht.
+
+## Prüfstand (30.12.2026)
+- `mach.sh`: 96 Einsätze, 303 Takte, 0 Fehler. Texturen falsch 0, Balance 0 Befunde, WEGE 0 Fehler. check76 GESAMT 71: der bekannte Bestand plus sechs Szenen, die nur `druck.txt` ruft (gewollt).
+- Testspiel (nicht Joels Spiel): alle 36 Haupteinsätze und 10 von 60 der Unterwelt bis zum Ende, Karte ffa_bespin_city. Elite 1 und 4 dazu auf der echten Karte duel_rishi2. Rückfall nach einer Niederlage geprüft: gleicher Takt, weniger Gegner. Im Testspiel fehlen Joels Karten, darum liefen die übrigen Einsätze nicht auf ihren eigenen Karten. Gegner wurden per Testbefehl besiegt, die Schwierigkeit ist also nicht erspielt.
+- M94 (`OWLO_Dank`, lohn.inc): ab fünf Gesprächsseiten an Bord gibt es einmal je Person ein Teil. Gebaut, im Testspiel nicht eigens durchgespielt.
+
+## Fallen
+- Zwei Schalter, ein Name: `ow_regie` gehört zur Regie der Gegner. Klammertexte heissen `ow_klammern`.
+- Ladungen können an unerreichbaren Stellen stehen: `OWDR_DingNah` lässt auch den Platz davor gelten, nach 60 Sekunden ohne Fortschritt zieht das Ding um, ohne Platz entfällt es.
+- Die weisse Fläche in dunklen Takten auf Testbildern kommt von der fehlenden weissen Textur des Testspiels.
+
+## Paket
+`V=OpenWorld-v2.79-Ruestung wip/v282/tools/paket.sh DLL` baut pakete/OpenWorld-v2.80-Missionen.zip (77 MB, sieben Spieldateien, setzt v2.79b oder mindestens v2.74 voraus). Daten: spieldateien/zzz_OpenWorld-v2.80.pk3 und zzz_OpenWorld_Rishi.pk3 (Rechte bei Reepray, nicht ins Repo).
+Offen: Elite-Ideen A bis E aus der Spoiler-Datei, neue Texte haben noch keine Stimmen.
