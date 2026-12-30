@@ -181,6 +181,13 @@ def schacht(x, y):
             z = -2100 - j * 1000; b.dreh('t_ring', [(r, z - 60), (r - 130, z - 30), (r - 130, z + 30), (r, z + 60)][::1], 36, (600, 600)); b.dreh('l_' + ('bern', 'rot', 'blau')[j % 3], [(r - 133, z - 9), (r - 133, z + 9)][::-1], 36); b.dreh('l_' + ('bern', 'rot', 'blau')[j % 3], [(r - 134, z + 9), (r - 134, z - 9)], 36); b.licht((0, 0, z - 300), 1500, ((1, .6, .3), (1, .25, .15), (.4, .6, 1))[j % 3])
         b.quad('t_tiefe', (-r, -r, -8790), (r, -r, -8790), (r, r, -8790), (-r, r, -8790), (0, 0, .7, .7), fein=9999)
         for j in range(4): z = -8400 + 420 * j; b.quad('x_dunstwarm', (-r, -r, z), (r, -r, z), (r, r, z), (-r, r, z), (0, 0, 1.2, 1.2), fein=9999)
+        # v2.88 (Joel: "das 1313 schacht ding hat noch keine wand"): the inner wall is seen from inside only, so from the city the shaft was a glass tube.
+        # The outer wall stands on the edge of the clip brushes (1.12 r): storeys, a ledge with light between them, buttresses
+        A3 = eck(36, 1912, 0); H9 = [TIEF - 200, -4150, -3000, -1440]
+        for j in range(3): wandring(ART[(j * 2 + 1) % 5], A3, A3, H9[j], H9[j + 1], o=j * .3)
+        for j in (1, 2): b.dreh('t_ring', [(1912, H9[j] - 70), (2010, H9[j] - 30), (2010, H9[j] + 40), (1912, H9[j] + 80)], 36, (600, 600)); b.dreh('l_' + ('', 'bern', 'blau')[j], [(2013, H9[j] - 4), (2013, H9[j] + 14)], 36)
+        for i in range(12):
+            with b.an(0, 0, 0, 30 * i + 5): b.kasten('t_beton', 1900, -70, TIEF - 200, 2060, 70, -1470, 0, (512, 512)); b.kasten('l_bern', 2058, -5, -2700, 2064, 5, -1700, 0); b.box(1900, -70, TIEF - 200, 2060, 70, -1470, 'x_clip')
         for w in range(0, 360, 45):     # eight masts with lights around the rim, seen from far away
             with b.an(0, 0, 0, w + 20):
                 with b.an(r + 700, 0, 0): b.kasten('t_beton', -34, -34, -1100, 34, 34, -300, 0, (512, 512)); b.kasten('l_blau', -38, -38, -330, 38, 38, -290, 0); schein(0, 0, -280, 200, 'blau'); b.box(-34, -34, -1100, 34, 34, -300, 'x_clip')
@@ -228,7 +235,12 @@ b.gruppe = 'tiefe'; N9 = 15; q = 2 * S0 / N9
 for i in range(N9):
     for j in range(N9):
         x, y = -S0 + i * q, -S0 + j * q
-        if math.hypot(x + q / 2 - SCH[0], y + q / 2 - SCH[1]) < 1500: continue
+        if math.hypot(max(x - SCH[0], 0, SCH[0] - x - q), max(y - SCH[1], 0, SCH[1] - y - q)) < 1810:      # v2.88: cut round the shaft, before that a corner of the floor hung in it
+            for f in range(24):
+                yf = y + f * q / 24; dy = yf + q / 48 - SCH[1]; h9 = math.sqrt(max(0, 1805 ** 2 - dy * dy)); L9, R9 = SCH[0] - h9, SCH[0] + h9
+                for xa, xb in ((x, min(x + q, L9)), (max(x, R9), x + q)) if h9 else ((x, x + q),):
+                    if xb - xa > 1: b.quad('t_tiefe', (xa, yf, TIEF), (xb, yf, TIEF), (xb, yf + q / 24, TIEF), (xa, yf + q / 24, TIEF), (i * .5 + (xa - x) / q * .5, -(j + (f + 1) / 24) * .5, i * .5 + (xb - x) / q * .5, -(j + f / 24) * .5), fein=99999)
+            continue
         b.quad('t_tiefe', (x, y, TIEF), (x + q, y, TIEF), (x + q, y + q, TIEF), (x, y + q, TIEF), (i * .5, -j * .5 - .5, i * .5 + .5, -j * .5), fein=99999)
 for k, z in enumerate((-4700, -4100, -3400, -2600)):
     b.gruppe = 'dunst%d' % k

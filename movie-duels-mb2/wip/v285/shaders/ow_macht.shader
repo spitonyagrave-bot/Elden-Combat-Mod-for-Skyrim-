@@ -283,3 +283,15 @@ gfx/ow_macht/i_medit
 	}
 }
 
+gfx/ow_macht/i_tuta
+{
+	nopicmip
+	cull none
+	nomipmaps
+	{
+		clampmap gfx/ow_macht/i_tuta.tga
+		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		rgbGen vertex
+		alphaGen vertex
+	}
+}

@@ -119,4 +119,9 @@ def i_seuche(d, N):
 def i_medit(d, N):
     d.ellipse([222, 138, 290, 210], fill=255); d.polygon([(200, 330), (218, 222), (294, 222), (312, 330)], fill=255); d.polygon([(120, 372), (206, 312), (306, 312), (392, 372), (330, 392), (182, 392)], fill=255)
     for k in range(9): w = -math.pi + k * math.pi / 8; L(d, [pk(256, 118, w)[0:1] + (pk(256, 118, w)[1] - 40,), (pk(256, 160, w)[0], pk(256, 160, w)[1] - 40)], 11)
-for w, f, m in (('schrei', ROT, i_schrei), ('sturm', ROT, i_sturm), ('mahl', ROT, i_mahl), ('feld', ROT, i_feld), ('qual', ROT, i_qual), ('seuche', ROT, i_seuche), ('medit', BLAU, i_medit)): icon(w, f, m)
+def i_tuta(d, N):  # offene Hand, ein Blitz laeuft hinein und bleibt
+    d.rounded_rectangle([186, 236, 326, 388], 46, fill=255)
+    for x, o in ((186, 176), (222, 150), (258, 154), (294, 186)): d.rounded_rectangle([x, o, x + 31, 290], 15, fill=255)
+    d.line([(196, 340), (138, 268)], fill=255, width=34); d.ellipse([121, 251, 155, 285], fill=255); d.ellipse([222, 276, 290, 344], fill=0); d.ellipse([240, 294, 272, 326], fill=255)
+    for w in (-2.62, -1.57, -.52): L(d, [pk(266, 222, w), pk(266, 180, w + .10), pk(266, 184, w - .05), pk(266, 138, w)], 12)
+for w, f, m in (('schrei', ROT, i_schrei), ('sturm', ROT, i_sturm), ('mahl', ROT, i_mahl), ('feld', ROT, i_feld), ('qual', ROT, i_qual), ('seuche', ROT, i_seuche), ('medit', BLAU, i_medit), ('tuta', BLAU, i_tuta)): icon(w, f, m)

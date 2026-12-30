@@ -61,5 +61,5 @@ for w in set(re.findall(r'[;|]\s*(?:schueler )?mission ([a-z0-9]+)',dt)):
 ct=''.join(rd(p) for p in glob.glob(C+'g_openworld*'))
 for w in set(re.findall(r'ow_mission ([a-z0-9]+)',ct)):
     if w not in wort:print('Code nennt:',w)
-print('Missionen gesamt',len(wort),'(Grenze 512), in wege.txt',len(mis),'Quests',len(quests),'(Grenze 384)')
+print('Missionen gesamt',len(wort),'(Grenze 512), in wege.txt',len(mis),'Quests',len(quests),'(Grenze 448)')
 print('WEGE',F,'Fehler');sys.exit(F>0)
