@@ -32,7 +32,7 @@ Vier echte Figuren als Rüstung auf dem Twi'lek, gemischt und ganz, Satzwirkung 
 
 ## Nachtrag 30.12.: alle 37 Rüstungen mit Joels echten Figuren geprüft (für das Gesamt-Update, kein eigenes Paket)
 Geändert: `g_openworld_ruestteile.inc` (ganze Datei auch in `wip/v281/code/`), `wip/v281/openworld/ruestungen.txt`, neu `wip/v281/tools/slots.py`.
-- 14 Sätze boten Teile an, die ihre Figur gar nicht hat. Die Listen nennen jetzt nur noch vorhandene Teile, einige bekamen dafür Umhang, Mantel oder Jetpack (Verhandler, Ohne Furcht, Sith-Truppler, Bane mit Hut, Durge).
+- 21 Sätze nannten Teile, die ihre Figur gar nicht hat (das Spiel hat sie schon vorher ausgeblendet, die Balance rechnete sie aber mit). Die Listen nennen jetzt nur noch vorhandene Teile, einige bekamen dafür Umhang, Mantel oder Jetpack (Verhandler, Ohne Furcht, Sith-Truppler, Bane mit Hut, Durge).
 - Neue Zeile `flaeche KEY [aufgesetzt] name=slot name=aus` direkt unter dem `satz`. `aufgesetzt`: Malgus, Bane, Krayt, Grossinquisitor, Fennec sitzen auf dem eigenen Kopf statt ein fremdes Gesicht zu zeigen.
 - Lücken an Schulter, Hals und Hüfte: fehlt dem Teil der Anschluss, bleibt dort die eigene Kleidung sichtbar (`zu`, `hals`, `bund` in OWRT_Zeichnen).
 - Belegte Ursache "Vader zeigt immer Rumpf und Hüfte": Die Engine schneidet `_off` von den Namen ab, dadurch gibt es "hips" und "torso" doppelt und das Abschalten traf die leere Fläche. Jetzt über die Nummer (`OWRT_Schalten`). Gilt auch für Figuren des Spielers.
