@@ -28,7 +28,7 @@ def mando(mitte): return ('aresample=44100,highpass=f=220:p=2,acompressor=thresh
     f'equalizer=f={mitte}:t=q:w=1.1:g=5,equalizer=f=2600:t=q:w=1.4:g=3.5,equalizer=f=420:t=q:w=1.2:g=-3,aecho=0.85:0.8:5|8|11:0.32|0.24|0.16,lowpass=f=4600:p=2,lowpass=f=5200:p=2,aresample=22050,')
 # Diese Rollen hat Joel mit je eigener Stimme aufgenommen (25.12.2026): keine Tonhoehe mehr dazu. Ausnahme PURGE-2: auf die Stimme von PURGE-1 gezogen
 # (gemessen 173 gegen 158 Hz), Joel will nur EINE Purge-Stimme.
-EIGEN='ADEL ADMIRALIN ALTER ARBEITER BIB BOSSK BUERGER-F1 BUERGER-F2 GANOVE-1 GANOVE-3 ILA IMP-1 IMP-2 INQUISITOR-1 INQUISITOR-2 JAEGER-1 JEDI-F JEDI-M2 KLON MANDO-1 MANDO-2 MANDO-F MEISTER NIMA OFFIZIER PURGE-1 QUILL REBELL-2 SCHUSS SITH-1 WIRT ZAMBA'.split()
+EIGEN='ADEL ADMIRALIN ALTER ARBEITER BIB BOSSK BUERGER-F1 BUERGER-F2 BUERGER-M1 BUERGER-M2 BX GANOVE-1 GANOVE-2 GANOVE-3 HAENDLER ILA IMP-1 IMP-2 INQUISITOR-1 INQUISITOR-2 INQUISITORIN JAEGER-1 JAEGER-2 JAREK JEDI-F JEDI-M1 JEDI-M2 KLON MANDO-1 MANDO-2 MANDO-F MEISTER NEBENROLLE NIMA OFFIZIER OFFIZIERIN PURGE-1 PYKE QUILL REBELL-1 REBELL-2 SCHUSS SITH-1 SITH-2 SITH-F TECHNIK-1 TECHNIK-2 WIRT ZAMBA'.split()
 HOEHE={**{r:f for r,f in HOEHE.items() if r not in EIGEN},'PURGE-2':.913}
 def ton(f): return f'asetrate=22050*{f},aresample=22050,atempo={min(2,max(.5,(1+1/f)/2)):.3f},'   # tiefer oder hoeher, dabei etwas langsamer oder schneller
 F={'IMP-1':HELM,'IMP-2':HELM,'PURGE-1':purge('PURGE-1'),'PURGE-2':purge('PURGE-2'),'KLON':HELM,'MANDO-1':mando(900),'MANDO-2':mando(1000),'MANDO-F':mando(1250),'PYKE':MASKE,'INQUISITOR-1':MASKE,'INQUISITOR-2':MASKE,

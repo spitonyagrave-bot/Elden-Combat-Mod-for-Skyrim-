@@ -17,14 +17,15 @@ def pausen(x):
     p=[(a[1],b[0]) for a,b in zip(lauf,lauf[1:]) if b[0]-a[1]>=30]
     return [(a*F/SR,b*F/SR) for a,b in p],lauf[0][0]*F/SR,lauf[-1][1]*F/SR
 # Vorlaut-Fallen (Joel, 25.12.2026): manche geklonten Stimmen sprechen vor JEDEM Satz einen Laut mit. Kuerzeste und laengste Dauer in s.
-VORLAUT={'REBELL-2':(.08,.30),'IMP-2':(.08,.30),'ARBEITER':(.08,.30),'GANOVE-3':(.20,.60),'ZAMBA':(.20,.60)}
+VORLAUT={'REBELL-2':(.08,.30),'IMP-2':(.08,.30),'ARBEITER':(.08,.30),'GANOVE-3':(.20,.60),'ZAMBA':(.20,.60),'NEBENROLLE':(.08,.30)}
+OHNE_VORLAUT=['ZAMBA_K01','ZAMBA_D01']   # Aufnahmen vom 29.12. ohne den Laut, am Klangbild geprueft
 FEN=np.hanning(480); HZ=np.fft.rfftfreq(1024,1/SR); BAND=(HZ>250)&(HZ<6000)
 # Von Hand am Klangbild nachgeschaut: so viele s Rauschen haengen noch vor dem Satz.
-HAND={'GANOVE-1_006':1.42,'GANOVE-1_007':.33,'INQUISITOR-1_006':.90}
+HAND={'GANOVE-1_006':1.42,'GANOVE-1_007':.33,'INQUISITOR-1_006':.90,'JAEGER-2_3003':.42,'REBELL-2_3004':-.17}
 # Saetze, die in der Aufnahme fehlen (Block: Nummern), am Klangbild geprueft
-FEHLT={'SCHUSS_S01':[1]}
+FEHLT={'SCHUSS_S01':range(2,15)}   # Datei vom 29.12. enthaelt nur Satz 1, die vom 25.12. alle ausser 1
 # Aufnahmen mit durchgehendem Rauschen oder Brummen (gemessen 20 bis 27 dB unter der Stimme, sonst 40 bis 75)
-LAUT_RAUSCHT='ARBEITER GANOVE-1 GANOVE-3 IMP-2 JAEGER-1 MANDO-2 PURGE-2 REBELL-2 ZAMBA'.split()
+LAUT_RAUSCHT='ARBEITER GANOVE-1 GANOVE-3 IMP-2 JAEGER-1 MANDO-2 PURGE-2 REBELL-2 ZAMBA NEBENROLLE JAEGER-2 INQUISITOR-2 SCHUSS'.split()
 KNISTERT='MANDO-2 PURGE-2'.split()   # dazu Knistern und tiefes Rumpeln: Stimme nur zwischen 1,5 und 3,8 kHz suchen
 def entrauscht(x,s):
     """Grundrauschen und Brummen einer Block-Aufnahme leiser stellen. Vorbild ist das Rauschen in den ruhigsten Stellen der Aufnahme selbst."""
@@ -102,7 +103,7 @@ if __name__=='__main__':
             if s is None: print('NICHT GESCHNITTEN',f,w); continue
             rolle=r[0]['id'].rsplit('_',1)[0]; z=entrauscht(x,s) if rolle in LAUT_RAUSCHT else x; such=z if rolle in KNISTERT else x
             for (u,v),q in zip(s,r):
-                u,v,art=grenzen(such,u,v,q['text'],rolle); u+=HAND.get(q['id'],0); vor=.03 if art=='klebt' else .06
+                u,v,art=grenzen(such,u,v,q['text'],rolle+'*' if q['block'] in OHNE_VORLAUT else rolle); u+=HAND.get(q['id'],0); vor=.03 if art=='klebt' else .06
                 if art: weg.append((art,q['id'],q['text']))
                 c=z[max(0,int((u-vor)*SR)):int((v+RAND)*SR)].astype(float); n=int(.02*SR); c[:n]*=np.linspace(0,1,n); c[-n:]*=np.linspace(1,0,n); c=c.astype('<i2')
                 subprocess.run(['ffmpeg','-y','-v','error','-f','s16le','-ar',str(SR),'-ac','1','-i','-',f"{sys.argv[3]}/{q['id']}.wav"],input=c.tobytes(),check=True); gut+=1
