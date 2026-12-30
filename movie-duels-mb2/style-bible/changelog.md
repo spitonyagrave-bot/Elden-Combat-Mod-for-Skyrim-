@@ -10,3 +10,7 @@
 - 30.12.2026 All: kein Tod, der Schlepper holt dich. Grund: freiwilliger Weg darf nichts kosten.
 - 30.12.2026 All: Funk höchstens zwei kurze Sätze, nie zwei Stimmen zugleich.
 - 30.12.2026 Coruscant: Autopilot statt langer Anflug, sobald ein Auftrag läuft. Grund: Joel will mühelos reisen.
+- 30.12.2026 Begegnungen: Wer auf den Spieler zukommt, ruft zuerst und wartet dann. Weitergehen ist immer eine Antwort. Grund: Joels Lob für die Papierkontrolle, kein Zwang.
+- 30.12.2026 Begegnungen: alle paar Minuten höchstens eine, nie im Kampf, nie in einer Mission. Grund: „wenige NPCs pro Map“.
+- 30.12.2026 Hyperraum: volles Bild nur bei Kartenwahl auf dem Schiff, sonst nur Klang. Grund: Joel.
+- 30.12.2026 Schacht 1313: Aussenwand mit Stockwerken und Lichtkanten wie die Stadt, kein glatter Zylinder.

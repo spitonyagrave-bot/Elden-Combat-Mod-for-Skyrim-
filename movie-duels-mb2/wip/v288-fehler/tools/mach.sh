@@ -2,8 +2,8 @@
 # v2.88: v2.87b-Daten + wip/v288-fehler -> /tmp/pk, /tmp/neu.pk3, dann pruefen. NUR=1: ohne Pruefung
 W=$(readlink -f $(dirname $0)/..); export A=${A:-/mnt/project-files/spieldateien/zzz_OpenWorld-v2.87b.pk3}; H=/tmp/a88
 [ -d $H ] || { mkdir -p $H; (cd $H; unzip -q $A); }
-# zuerst v2.89 (Ragdolls Runde 2) auf die v2.87b-Daten legen
-D=/tmp/a89; rm -rf $D; cp -r $H $D; mkdir -p /tmp/n89; python3 -I $W/../v288-ragdoll/runde2/bau89.py $H/openworld /tmp/n89 || exit 1; cp /tmp/n89/* $D/openworld/
+# zuerst v2.89 (Ragdolls Runde 2) und v2.90 (Selbst fliegen) auf die v2.87b-Daten legen
+D=/tmp/a89; rm -rf $D; cp -r $H $D; mkdir -p /tmp/n89; python3 -I $W/../v288-ragdoll/runde2/bau89.py $H/openworld /tmp/n89 || exit 1; cp /tmp/n89/* $D/openworld/; rm -rf /tmp/n90; mkdir -p /tmp/n90; python3 -I $W/../v290-fliegen/tools/bau90.py $D/openworld /tmp/n90 $W/../v290-fliegen/quelle && cp /tmp/n90/* $D/openworld/ || exit 1
 rm -rf /tmp/pk /tmp/paket82; cp -r $D /tmp/pk; mkdir -p /tmp/paket82/openworld
 python3 -I $W/tools/daten.py $D/openworld /tmp/paket82/openworld || exit 1
 cp -r $W/pk3/. /tmp/paket82/; cp -r /tmp/paket82/. /tmp/pk/
