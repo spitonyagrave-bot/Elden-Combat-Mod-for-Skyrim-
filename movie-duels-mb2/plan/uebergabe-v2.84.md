@@ -1,5 +1,6 @@
 # Übergabe v2.84 "Parade wie in Movie Battles" (30.12.2026)
 Branch `claude/project-thread-amnbgs`, enthält v2.83 (Crew, 3y7cz5) und v2.82. Arbeitsordner `wip/v284-parade`.
+**Geliefert in v2.86** (fkhmve, `pakete/OpenWorld-v2.86-Reisen-und-Testfehler.zip`). Kein eigenes v2.84-Paket, es würde die neuere DLL überschreiben. Der zusammengeführte Stand lief nochmals im Testspiel: Parade, Rückprall und Umstellung der alten Werte in Ordnung.
 Joel: der Verteidiger zuckt nicht, pariert sauber, die Klinge des Gegners geht schön zurück, "nicht so ein Gehacke". Seine zwei Videos vom 30.12. sind die Vorlage.
 
 ## Gemessen im Video (60 Bilder je Sekunde, 7 Kontakte MB2, 4 Movie Duels)
