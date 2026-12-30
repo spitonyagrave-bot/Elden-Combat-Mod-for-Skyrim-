@@ -3890,7 +3890,7 @@ index 2c2d5e2..1b3660f 100644
  	{
  		if (!targ->client || !attacker->client)
 diff --git a/code/game/g_main.cpp b/code/game/g_main.cpp
-index a9fa1dd..6dfd1cd 100644
+index a9fa1dd..51d17a3 100644
 --- a/code/game/g_main.cpp
 +++ b/code/game/g_main.cpp
 @@ -1130,6 +1130,12 @@ static void InitGame(const char* mapname, const char* spawntarget, const int che
@@ -3923,7 +3923,7 @@ index a9fa1dd..6dfd1cd 100644
  qboolean G_RagDoll(gentity_t* ent, vec3_t forcedAngles)
  {
  	vec3_t    G2Angles;
-@@ -1946,6 +1955,11 @@ qboolean G_RagDoll(gentity_t* ent, vec3_t forcedAngles)
+@@ -1940,6 +1949,11 @@ qboolean G_RagDoll(gentity_t* ent, vec3_t forcedAngles)
  		return qfalse;
  	}
  
@@ -3932,9 +3932,9 @@ index a9fa1dd..6dfd1cd 100644
 +		return qtrue; // v2.83: our own body physics has it
 +	}
 +
- 	// ------------------------------------------------------------
- 	// Eligibility checks for entering ragdoll
- 	// ------------------------------------------------------------
+ 	// If Broadsword is off OR this NPC class is not allowed to ragdoll
+ 	if (!g_broadsword->integer || G_RagDollDisallowedClass(ent->client->NPC_class))
+ 	{
 @@ -2637,6 +2651,11 @@ void G_RunFrame(const int level_time)
  	level.framenum++;
  	level.previousTime = level.time;
@@ -81341,10 +81341,10 @@ index 0000000..6af6dca
 +}
 diff --git a/code/game/g_openworld_ragdoll.inc b/code/game/g_openworld_ragdoll.inc
 new file mode 100644
-index 0000000..f8c9d86
+index 0000000..91d589f
 --- /dev/null
 +++ b/code/game/g_openworld_ragdoll.inc
-@@ -0,0 +1,1745 @@
+@@ -0,0 +1,1774 @@
 +// g_openworld_ragdoll.inc : v2.83 LEBENDE RAGDOLLS, see ow_ragdoll.h. Included at the end of g_openworld.cpp.
 +//
 +// How it works
@@ -81355,6 +81355,7 @@ index 0000000..f8c9d86
 +// - The picture: BONE_ANGLES_REPLACE per bone (absolute turn in model space) and a shift on model_root. The engine is not touched.
 +// - Runs with the picture (CG_Player), the game only steers the body box after it (OWRD_VorPmove).
 +#include "ow_ragdoll.h"
++#include <chrono>
 +#include "mb2_werte.h"
 +#include "../cgame/cg_local.h"
 +#include "../cgame/cg_media.h"
@@ -81556,6 +81557,7 @@ index 0000000..f8c9d86
 +		int aufprall; // last sound
 +		int gekegelt;
 +		float tempo; // speed of the hips
++		bool geladen; // dead since before the game was loaded: only lies there
 +		int schmerz_bis; // still has muscles after death
 +		rd_q heim[RD_BONES]; rd_v heim_becken;
 +		int hoch_seit;
@@ -81563,6 +81565,7 @@ index 0000000..f8c9d86
 +	constexpr int RD_VIELE = 14;
 +	rd_t rd[RD_VIELE];
 +	int rd_marke = 0;
++	double rd_us = 0; int rd_us_n = 0; // console "liste": how long a picture takes
 +	struct { int mod, zeit; } rd_letzt[MAX_GENTITIES]; // what hit him last
 +	int rd_takt_bild = -1;
 +	int rd_zeige = 0; // console: draw the parts
@@ -81605,6 +81608,21 @@ index 0000000..f8c9d86
 +	rd_q RD_AusMat(const mdxaBone_t& m)
 +	{
 +		return AusM({ V(m.matrix[0][0], m.matrix[1][0], m.matrix[2][0]), V(m.matrix[0][1], m.matrix[1][1], m.matrix[2][1]), V(m.matrix[0][2], m.matrix[1][2], m.matrix[2][2]) });
++	}
++
++	int rd_geladen = -9999; // level.time of the last start
++
++	int RD_Nummer(const CGhoul2Info* g, const char* name)
++	{
++		const mdxaHeader_t* h = g->aHeader;
++		if (!h) return -1;
++		const byte* b = reinterpret_cast<const byte*>(h) + sizeof(mdxaHeader_t);
++		const mdxaSkelOffsets_t* o = reinterpret_cast<const mdxaSkelOffsets_t*>(b);
++		for (int i = 0; i < h->numBones; i++)
++		{
++			if (!Q_stricmp(reinterpret_cast<const mdxaSkel_t*>(b + o->offsets[i])->name, name)) return i;
++		}
++		return -1;
 +	}
 +
 +	const char* RD_Name(const int i) { return i < RP_ZAHL ? rd_teil[i].bone : rd_mit[i - RP_ZAHL].bone; }
@@ -81839,12 +81857,7 @@ index 0000000..f8c9d86
 +			const mdxaSkel_t* s = RD_Skel(g, RD_Name(i));
 +			r->bolt[i] = s ? gi.G2API_AddBolt(g, RD_Name(i)) : -1;
 +			r->bone_nr[i] = -1;
-+			if (s)
-+			{
-+				const byte* b = reinterpret_cast<const byte*>(g->aHeader) + sizeof(mdxaHeader_t);
-+				const mdxaSkelOffsets_t* o = reinterpret_cast<const mdxaSkelOffsets_t*>(b);
-+				for (int j = 0; j < g->aHeader->numBones; j++) if (reinterpret_cast<const mdxaSkel_t*>(b + o->offsets[j]) == s) r->bone_nr[i] = j;
-+			}
++			if (s) r->bone_nr[i] = RD_Nummer(g, RD_Name(i));
 +			if ((r->bolt[i] < 0 || r->bone_nr[i] < 0) && i < RP_ZAHL)
 +			{
 +				r->art = RM_FREI; // not a human
@@ -81925,7 +81938,7 @@ index 0000000..f8c9d86
 +		r.boden = r.brust_an = -9999;
 +		r.takt = Q_flrand(0, 6);
 +		r.frisch = false;
-+		if (r.tot) r.schmerz_bis = RD_Zeit() + Q_irand(500, 1100);
++		if (r.tot && !r.geladen) r.schmerz_bis = RD_Zeit() + Q_irand(500, 1100);
 +		return true;
 +	}
 +
@@ -82286,7 +82299,7 @@ index 0000000..f8c9d86
 +			else if (h.art == RH_ANDERER)
 +			{
 +				const rd_t* o = RD_Von(h.wer);
-+				if (!lebt || !o || o->marke != h.wer_marke || o->art != RM_GANZ || jetzt > h.bis) RD_HandLos(h);
++				if (!lebt || !o || o->marke != h.wer_marke || o->art != RM_GANZ || jetzt > h.bis || (jetzt - h.seit > 700 && jetzt - r.boden < 150 && r.tempo < 90)) RD_HandLos(h);
 +				else if (!o->frisch && Lang(RD_Punkt(*o, h.teil, h.ort) - hand) > 40 * r.gr) RD_HandLos(h);
 +			}
 +			else if (h.art == RH_WUNDE || h.art == RH_HALS)
@@ -82352,7 +82365,7 @@ index 0000000..f8c9d86
 +		{ // the death animation holds the body for a moment, then the strength runs out
 +			const float rest = Com_Clamp(0, 1, static_cast<float>(r.schmerz_bis - jetzt) / 700.0f);
 +			for (int i = 1; i < RP_ZAHL; i++) u.muskel[i] = (1.5f + 9.0f * rest) * kraft;
-+			if (alt > 6) for (float& m : u.muskel) m = 0;
++			if (alt > 6 || r.geladen) for (float& m : u.muskel) m = 0;
 +			return;
 +		}
 +		// alive
@@ -82522,7 +82535,7 @@ index 0000000..f8c9d86
 +		r.tempo = Lang(r.k[RP_BECKEN].v);
 +		float schnell = 0;
 +		for (const rd_koerper_t& k : r.k) schnell = Q_max(schnell, Lang(k.v) + Lang(k.w) * 3);
-+		if (schnell > (r.tot ? 26.0f : 60.0f) || jetzt - r.boden > 200) r.ruhig = 0;
++		if (schnell > (r.tot ? 26.0f : 130.0f) || jetzt - r.boden > 200) r.ruhig = 0;
 +		else if (!r.ruhig) r.ruhig = jetzt;
 +		if (r.tot && r.ruhig && jetzt - r.ruhig > 700 && jetzt - r.seit > 1500) r.schlaf = true;
 +		if (r.tot && jetzt - r.seit > 9000 && r.tempo < 12 && jetzt - r.boden < 200) r.schlaf = true; // trembles in a corner: enough
@@ -82628,7 +82641,18 @@ index 0000000..f8c9d86
 +	}
 +	extern qboolean WP_SaberBodyNoCut(const gentity_t*);
 +	if (WP_SaberBodyNoCut(ent)) { if (r) RD_Ende(*r, true); return false; }
-+	if (ent->client->isRagging) return false; // the engine has it, or it lies since an older picture
++	if (ent->client->isRagging)
++	{ // lies there since an older picture, with our bones: the engine must not start its own. Else it is the engine's
++		CGhoul2Info* g = RD_G2(ent);
++		const int nr = g ? RD_Nummer(g, "pelvis") : -1;
++		const boneInfo_t* b = nr >= 0 ? RD_Eintrag(g, nr) : nullptr;
++		if (!b || !(b->flags & BONE_ANGLES_REPLACE) || b->flags & BONE_ANGLES_RAGDOLL) return false;
++		if (rd_geladen > level.time - 1500)
++		{
++			if (rd_t* n = RD_Neu(ent, RM_GANZ)) n->tot = n->geladen = true;
++		}
++		return true;
++	}
 +	r = RD_Neu(ent, RM_GANZ);
 +	if (!r) return false;
 +	r->tot = true;
@@ -82688,7 +82712,10 @@ index 0000000..f8c9d86
 +			rd_q q[RD_BONES];
 +			if (RD_Mess(e, *r, r->yaw, ort, q, nullptr)) for (int i = 1; i < RP_ZAHL; i++) r->k[i].ziel = Konj(q[rd_teil[i].eltern]) * q[i];
 +		}
++		const auto t0 = std::chrono::steady_clock::now();
 +		RD_Rechne(*r, e, dt);
++		rd_us += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
++		rd_us_n++;
 +		if (r->art != RM_GANZ) // broken numbers
 +		{
 +			gi.Printf(S_COLOR_YELLOW"Ragdoll %d verworfen\n", r->ent);
@@ -83001,7 +83028,7 @@ index 0000000..f8c9d86
 +		const bool haelt = r.h[0].art == RH_KANTE || r.h[1].art == RH_KANTE;
 +		const int alt = level.time - r.seit;
 +		if (!haelt && alt > 1100 && r.ruhig && level.time - r.ruhig > static_cast<int>(MB2_Wert(MW_RDLIEGEN))) RD_Aufstehen(r, e);
-+		else if (!haelt && alt > 9000 && r.tempo < 60 && level.time - r.boden < 300) RD_Aufstehen(r, e);
++		else if (!haelt && alt > 5000 && r.tempo < 60 && level.time - r.boden < 300) RD_Aufstehen(r, e);
 +	}
 +	// who becomes one
 +	for (int i = 1; i < globals.num_entities; i++)
@@ -83029,6 +83056,7 @@ index 0000000..f8c9d86
 +{
 +	for (rd_t& r : rd) r.art = RM_FREI;
 +	rd_vor.ent = 0;
++	rd_geladen = level.time;
 +	// a loaded game: a living figure may have been saved in the middle of a fall. The dead keep their pose, it is saved with the bones
 +	for (int i = 1; i < globals.num_entities; i++)
 +	{
@@ -83054,6 +83082,7 @@ index 0000000..f8c9d86
 +	if (!Q_stricmp(w, "zeigen")) { rd_zeige = atoi(gi.argv(2)); return true; }
 +	if (!Q_stricmp(w, "liste"))
 +	{
++		if (rd_us_n) gi.Printf("[RD] im Schnitt %.0f us je Koerper und Bild\n", rd_us / rd_us_n);
 +		for (const rd_t& r : rd) if (r.art) gi.Printf("[RD] %d %s art %d tot %d schlaf %d griff %d tempo %.0f becken %.0f %.0f %.0f ent %.0f %.0f %.0f haende %d %d boden vor %d\n", r.ent, g_entities[r.ent].NPC_type, r.art, r.tot, r.schlaf, r.griff, r.tempo,
 +			r.becken.x, r.becken.y, r.becken.z, g_entities[r.ent].currentOrigin[0], g_entities[r.ent].currentOrigin[1], g_entities[r.ent].currentOrigin[2], r.h[0].art, r.h[1].art, RD_Zeit() - r.boden);
 +		return true;

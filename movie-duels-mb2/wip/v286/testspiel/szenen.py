@@ -16,3 +16,8 @@ sz('kante',P%(240,0,0)+'ow_rkam 230 12 125\now_tm ow_rd_a 100 0\nwait 60\n','ow_
 sz('ander',P%(-300,0,180)+'ow_rkam 260 10 90\now_tm ow_rd_c 300 5\now_tm ow_rd_b 240 0\now_tm ow_rd_a 90 0\nwait 60\n','ow_ragdoll wirf 400 200 1\n'+bild('a',25,8)+'ow_ragdoll liste\n'+bild('b',10,25))
 sz('kopf',P%(-300,0,180)+'ow_rkam 150 10 -60\now_tm ow_rd_d 150 0\nwait 60\n','ow_tleben 5\now_tschuss kopf 30\n'+bild('a',20,7)+bild('b',5,30))
 sz('treppe',P%(-500,150,90)+'ow_rkam 230 14 30\now_tm ow_rd_d 60 0\nwait 60\n','ow_ragdoll wirf 300 260\n'+bild('a',30,10))
+
+V=''.join('ow_tm ow_rd_%s %d %d\n'%('abcd'[i%4],150+40*(i%3),-50+i*9) for i in range(12))
+sz('viele',P%(-200,0,180)+'ow_rkam 330 18 30\n'+V+'wait 60\n','ow_ragdoll wirf 300 260 12\n'+bild('a',10,8)+'ow_ragdoll liste\n'+'ow_tleben 1\now_tschuss brust 30\n'+bild('b',8,30)+'ow_ragdoll liste\n')
+sz('laden',P%(-300,0,180)+'ow_rkam 170 10 90\now_tm ow_rd_b 150 12\nwait 30\now_tleben 1\now_tschuss brust 30\nwait 200\nscreenshot a0\now_tm ow_rd_a 120 0\nwait 30\now_ragdoll wirf 260 500\nwait 30\nscreenshot a1\nsave rdtest\nwait 30\nscreenshot a2\nwait 60\nload rdtest\nwait 100\now_rkam 170 10 90\nwait 5\nscreenshot b0\nwait 100\nscreenshot b1\nwait 100\nscreenshot b2\n','')
+sz('ich',P%(-300,0,180)+'wait 30\ngod\n','ow_tich\n'+bild('a',12,12))
