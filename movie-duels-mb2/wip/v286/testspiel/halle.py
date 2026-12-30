@@ -15,10 +15,10 @@ for i in range(8): box(-600+i*24,250,i*12,-600+i*24+24,600,i*12+12,'kante' if i%
 box(-408,250,0,-200,600,96,'wand')
 box(-120,-260,0,-56,-196,40,'kante'); box(-1000,-600,0,-900,-300,120,'wand')
 for w in((-1016,-616,-356,1016,-600,500),(-1016,600,-356,1016,616,500),(-1016,-600,-356,-1000,600,500),(1000,-600,-356,1016,600,500),(-1016,-616,-356,1016,616,-340),(-1016,-616,500,1016,616,516)): box(*w,'wand')
-s='{\n"classname" "worldspawn"\n"_ambient" "35"\n'+''.join(o)+'}\n'
+s='{\n"classname" "worldspawn"\n"_ambient" "110"\n'+''.join(o)+'}\n'
 def e(**k): return '{\n'+''.join('"%s" "%s"\n'%x for x in k.items())+'}\n'
 s+=e(classname='info_player_start',origin='-300 0 32',angle='0')
 for x in(-800,-300,100,550,850):
-    for y in(-350,250): s+=e(classname='light',origin='%d %d 420'%(x,y),light='520')
+    for y in(-350,250): s+=e(classname='light',origin='%d %d 420'%(x,y),light='800')
 s+=e(classname='light',origin='550 0 -100',light='260')
 open(B+'/maps/ow_test.map','w').write(s)

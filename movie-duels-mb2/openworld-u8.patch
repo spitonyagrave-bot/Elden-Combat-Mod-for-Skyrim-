@@ -81341,10 +81341,10 @@ index 0000000..6af6dca
 +}
 diff --git a/code/game/g_openworld_ragdoll.inc b/code/game/g_openworld_ragdoll.inc
 new file mode 100644
-index 0000000..86823a8
+index 0000000..f8c9d86
 --- /dev/null
 +++ b/code/game/g_openworld_ragdoll.inc
-@@ -0,0 +1,1566 @@
+@@ -0,0 +1,1745 @@
 +// g_openworld_ragdoll.inc : v2.83 LEBENDE RAGDOLLS, see ow_ragdoll.h. Included at the end of g_openworld.cpp.
 +//
 +// How it works
@@ -81457,10 +81457,10 @@ index 0000000..86823a8
 +		{ "lower_lumbar", RP_BECKEN, 10, 2.6f, 5.5f, RJ_KUGEL, 12, 26, 20 },
 +		{ "upper_lumbar", RP_BAUCH, 18, 6.5f, 6.5f, RJ_KUGEL, 12, 24, 20 },
 +		{ "cranium", RP_BRUST, 6, 3.5f, 4.5f, RJ_KUGEL, 5, 42, 55 },
-+		{ "lhumerus", RP_BRUST, 3.5f, -1, 5.0f, RJ_KUGEL, 45, 88, 60 },
++		{ "lhumerus", RP_BRUST, 3.5f, -1, 5.0f, RJ_KUGEL, 45, 94, 85 },
 +		{ "lradius", RP_LOARM, 2.4f, -1, 4.5f, RJ_SCHARNIER, 0, 140, 0 },
 +		{ "lhand", RP_LUARM, 1.2f, 2.5f, 3.2f, RJ_KUGEL, 0, 55, 40 },
-+		{ "rhumerus", RP_BRUST, 3.5f, -1, 5.0f, RJ_KUGEL, 45, 88, 60 },
++		{ "rhumerus", RP_BRUST, 3.5f, -1, 5.0f, RJ_KUGEL, 45, 94, 85 },
 +		{ "rradius", RP_ROARM, 2.4f, -1, 4.5f, RJ_SCHARNIER, 0, 140, 0 },
 +		{ "rhand", RP_RUARM, 1.2f, 2.5f, 3.2f, RJ_KUGEL, 0, 55, 40 },
 +		{ "lfemurYZ", RP_BECKEN, 8.5f, -1, 6.0f, RJ_KUGEL, -42, 66, 32 },
@@ -81563,6 +81563,7 @@ index 0000000..86823a8
 +	constexpr int RD_VIELE = 14;
 +	rd_t rd[RD_VIELE];
 +	int rd_marke = 0;
++	struct { int mod, zeit; } rd_letzt[MAX_GENTITIES]; // what hit him last
 +	int rd_takt_bild = -1;
 +	int rd_zeige = 0; // console: draw the parts
 +	cvar_t* rd_an = nullptr;
@@ -81622,6 +81623,24 @@ index 0000000..86823a8
 +		if (o) *o = V(m.matrix[0][3], m.matrix[1][3], m.matrix[2][3]);
 +		if (q) *q = RD_AusMat(m);
 +		return true;
++	}
++
++	// The engine hands out bones as they were drawn last (its smoothing keeps them). While we measure and set, that is off:
++	// then a bolt is the pose of this very picture.
++	struct rd_genau_t
++	{
++		cvar_t* c; float alt; CGhoul2Info* g;
++		explicit rd_genau_t(gentity_t* e) : c(gi.cvar("r_ghoul2animsmooth", "0.25", 0)), alt(c ? c->value : 0), g(RD_G2(e)) { if (c) c->value = 0; if (g) g->mSkelFrameNum = 0; }
++		~rd_genau_t() { if (c) c->value = alt; if (g) g->mSkelFrameNum = 0; }
++		rd_genau_t(const rd_genau_t&) = delete;
++		rd_genau_t& operator=(const rd_genau_t&) = delete;
++	};
++
++	// where the figure is really drawn (CG_Player lifts large ones)
++	void RD_Ort(const centity_t* cent, const gentity_t* e, vec3_t o)
++	{
++		VectorCopy(cent->lerpOrigin, o);
++		if (e->s.modelScale[2] > 0) o[2] += 24 * (e->s.modelScale[2] - 1);
 +	}
 +
 +	boneInfo_t* RD_Eintrag(CGhoul2Info* g, const int nr)
@@ -81696,7 +81715,7 @@ index 0000000..86823a8
 +			const rd_v f = DrehZ(ent, becken - o);
 +			if (Lang(f) > 0.02f)
 +			{
-+				r.schieb += V(f.x / s[0], f.y / s[1], f.z / s[2]);
++				r.schieb += V(f.y / s[1], -f.x / s[0], f.z / s[2]); // the engine turns its models by 90 degrees above the first bone
 +				RD_SetzWurzel(g, r.schieb);
 +			}
 +		}
@@ -81848,7 +81867,18 @@ index 0000000..86823a8
 +		r.gr = s[2];
 +		r.yaw = yaw;
 +		static const int naechst[RP_ZAHL] = { RP_BAUCH, RP_BRUST, -1, -1, RP_LUARM, RP_LHAND, -1, RP_RUARM, RP_RHAND, -1, RP_LUBEIN, RP_LFUSS, -1, RP_RUBEIN, RP_RFUSS, -1 };
-+		const rd_v fahrt = V(e->client->ps.velocity);
++		rd_v fahrt = V(e->client->ps.velocity);
++		if (r.tot && level.time - rd_letzt[r.ent].zeit < 400)
++		{ // a bolt or a blade lets him sack down where he stands, only blasts and the Force throw
++			switch (rd_letzt[r.ent].mod)
++			{
++			case MOD_BRYAR: case MOD_BRYAR_ALT: case MOD_BLASTER: case MOD_BLASTER_ALT: case MOD_DISRUPTOR: case MOD_SNIPER: case MOD_REPEATER: case MOD_SABER: case MOD_ENERGY: case MOD_BOWCASTER: case MOD_BOWCASTER_ALT:
++				fahrt = Hoechst(fahrt, 230) * 0.4f;
++				fahrt.z = Q_min(fahrt.z, 20.0f);
++				break;
++			default: break;
++			}
++		}
 +		rd_q basis[RP_ZAHL];
 +		for (int i = 0; i < RP_ZAHL; i++) basis[i] = RD_AusMat(RD_Skel(g, rd_teil[i].bone)->BasePoseMat);
 +		for (int i = 0; i < RP_ZAHL; i++)
@@ -82022,7 +82052,8 @@ index 0000000..86823a8
 +					const float w = u.muskel[i] * h;
 +					RD_Drehe(k, p, f, Q_min(0.5f, w * w));
 +				}
-+				RD_Grenze(k, p, rd_teil[i]);
++				const bool bewegt = r.art != RM_TEIL || (i >= RP_LOARM && i <= RP_LHAND && r.h[0].art != RH_NICHTS) || (i >= RP_ROARM && i <= RP_RHAND && r.h[1].art != RH_NICHTS);
++				if (bewegt) RD_Grenze(k, p, rd_teil[i]); // standing: the animation knows its own limits
 +				const rd_v a = k.x + Dreh(k.q, k.ge), b = p.x + Dreh(p.q, k.gp);
 +				RD_Zieh(&k, a, &p, b, b - a, 1.0f);
 +			}
@@ -82034,7 +82065,19 @@ index 0000000..86823a8
 +			const rd_v a = k.x + Dreh(k.q, V(1.2f * r.gr, 0, 0));
 +			const rd_v b = u.hand_wen[s] ? u.hand_wen[s]->x + Dreh(u.hand_wen[s]->q, u.hand_wo[s]) : u.hand_ziel[s];
 +			const float w = u.hand_kraft[s] * h;
-+			RD_Zieh(&k, a, u.hand_wen[s], b, Hoechst(b - a, 24 * r.gr), Q_min(1.0f, w * w));
++			rd_koerper_t* o = u.hand_wen[s];
++			const bool fremd = o && (o < r.k || o >= r.k + RP_ZAHL);
++			const rd_koerper_t vorher = fremd ? *o : rd_koerper_t{};
++			RD_Zieh(&k, a, o, b, Hoechst(b - a, 24 * r.gr), Q_min(1.0f, w * w));
++			if (fremd)
++			{ // another body has its own steps: he gets the same pull as speed, else the pair would drive itself along
++				rd_q d = o->q * Konj(vorher.q);
++				if (d.w < 0) d = { -d.x, -d.y, -d.z, -d.w };
++				o->v = Hoechst(vorher.v + (o->x - vorher.x) * (1.0f / h), 1500);
++				o->w = Hoechst(vorher.w + V(d.x, d.y, d.z) * (2.0f / h), 26);
++				o->x = vorher.x;
++				o->q = vorher.q;
++			}
 +		}
 +		if (u.kopf)
 +		{
@@ -82046,6 +82089,7 @@ index 0000000..86823a8
 +		{
 +			const int ta = rd_kugel[pa[0]].teil, tb = rd_kugel[pa[1]].teil;
 +			if (r.k[ta].fest && r.k[tb].fest) continue;
++			if (r.art == RM_TEIL && r.h[ta == RP_RHAND || ta == RP_RUARM ? 1 : 0].art == RH_NICHTS) continue; // the arm of the animation may touch the body
 +			const rd_v a = RD_Punkt(r, ta, r.kl[pa[0]]), b = RD_Punkt(r, tb, r.kl[pa[1]]);
 +			const float soll = (rd_kugel[pa[0]].r + rd_kugel[pa[1]].r) * r.gr * 0.85f;
 +			const rd_v d = a - b;
@@ -82182,7 +82226,7 @@ index 0000000..86823a8
 +	void RD_HandLos(rd_hand_t& h) { h.art = RH_NICHTS; h.naechste = RD_Zeit() + 350; }
 +
 +	// an edge in reach of this hand: top side of something with a long way down in front of it
-+	bool RD_Kante(const rd_t& r, const gentity_t* e, const rd_v& hand, rd_v* ort)
++	bool RD_Kante(const rd_t& r, const gentity_t* e, const rd_v& hand, const rd_v& schulter, const float arm, rd_v* ort)
 +	{
 +		vec3_t a, z;
 +		trace_t tr;
@@ -82202,9 +82246,9 @@ index 0000000..86823a8
 +			const rd_v d = V(cosf(w), sinf(w), 0);
 +			for (const float weit : { 9.0f, 20.0f })
 +			{
-+				Aus(hand + d * (weit * r.gr) + V(0, 0, 18 * r.gr), a);
++				Aus(hand + d * (weit * r.gr) + V(0, 0, 24 * r.gr), a);
 +				VectorCopy(a, z);
-+				z[2] -= 34 * r.gr;
++				z[2] -= 42 * r.gr;
 +				gi.trace(&tr, a, nullptr, nullptr, z, e->s.number, RD_MASKE, G2_NOCOLLIDE, 0);
 +				if (tr.startsolid || tr.fraction >= 1 || tr.plane.normal[2] < 0.7f) continue;
 +				const float oben = tr.endpos[2];
@@ -82217,12 +82261,12 @@ index 0000000..86823a8
 +				gi.trace(&t2, a2, nullptr, nullptr, z2, e->s.number, RD_MASKE, G2_NOCOLLIDE, 0);
 +				if (t2.startsolid || t2.fraction >= 1 || fabsf(t2.plane.normal[2]) > 0.4f) continue;
 +				const rd_v k = V(t2.endpos[0], t2.endpos[1], oben + 1) + d * 2.0f;
-+				const float l = Lang(k - hand);
++				const float l = Lang(k - schulter);
 +				if (l < beste) { beste = l; *ort = k; }
 +				break;
 +			}
 +		}
-+		return beste < 30 * r.gr;
++		return beste < arm;
 +	}
 +
 +	void RD_AndererFaellt(gentity_t* e, const gentity_t* von, const rd_v& tempo); // below
@@ -82237,7 +82281,7 @@ index 0000000..86823a8
 +			const rd_v hand = r.k[s ? RP_RHAND : RP_LHAND].x;
 +			if (h.art == RH_KANTE)
 +			{
-+				if (!lebt || jetzt > h.bis || Lang(h.ort - hand) > 34 * r.gr || r.griff) RD_HandLos(h);
++				if (!lebt || jetzt > h.bis || (jetzt - h.seit > 600 && Lang(h.ort - hand) > 30 * r.gr) || r.griff) RD_HandLos(h);
 +			}
 +			else if (h.art == RH_ANDERER)
 +			{
@@ -82250,12 +82294,17 @@ index 0000000..86823a8
 +				if (jetzt > h.bis || (r.tot && jetzt > r.schmerz_bis + 900)) RD_HandLos(h);
 +			}
 +			if (r.art != RM_GANZ || !lebt || r.tot || jetzt < h.naechste || h.art == RH_KANTE || h.art == RH_ANDERER) continue;
-+			h.naechste = jetzt + 60;
++			h.naechste = jetzt + 30;
 +			const bool luft = jetzt - r.boden > 120;
-+			if (luft && !r.griff && r.k[RP_BECKEN].v.z < 60 && MB2_Wert(MW_RDGRIFF) > 0)
++			if (!r.griff && r.k[RP_BECKEN].v.z < 60 && r.tempo < 700 && jetzt - r.seit > 120 && MB2_Wert(MW_RDGRIFF) > 0)
 +			{
 +				rd_v k;
-+				if (RD_Kante(r, e, hand, &k))
++				const int oa = s ? RP_ROARM : RP_LOARM;
++				const rd_v schulter = r.k[oa].x + Dreh(r.k[oa].q, r.k[oa].ob);
++				float arm = (r.k[oa].lang + r.k[oa + 1].lang + 4 * r.gr) * 1.15f;
++				const bool zweite = r.h[1 - s].art == RH_KANTE; // hangs on the other one: stretches and pulls himself nearer
++				if (zweite) arm *= 1.5f;
++				if (RD_Kante(r, e, hand, schulter, arm, &k) || RD_Kante(r, e, schulter, schulter, arm, &k))
 +				{
 +					const rd_hand_t& a = r.h[1 - s];
 +					h = { RH_KANTE, jetzt + static_cast<int>(Q_irand(2200, 4200) * MB2_Wert(MW_RDGRIFF) * 0.01f), jetzt, 0, k, 0, 0, 0 };
@@ -82331,7 +82380,7 @@ index 0000000..86823a8
 +			bein(1, 26 - 30 * a, 45 - 34 * b);
 +			arm(0, 80, 100, 0);
 +			arm(1, 80, 100, 0);
-+			an = 7.5f * kraft;
++			an = 13.0f * kraft;
 +			for (int i = 1; i < RP_ZAHL; i++) u.muskel[i] = i >= RP_LOBEIN ? an : 5 * kraft;
 +			if (haengt) for (int i = RP_LOARM; i <= RP_RHAND; i++) u.muskel[i] = 2.5f * kraft;
 +			return;
@@ -82354,7 +82403,7 @@ index 0000000..86823a8
 +				bein(0, 60, 80);
 +				bein(1, 52, 72);
 +				r.k[RP_KOPF].ziel = r.k[RP_KOPF].ruhe * RD_Y(sieht ? -25.0f : 35.0f); // the head away from it
-+				an = 10 * kraft;
++				an = 15 * kraft;
 +			}
 +			else
 +			{ // rows with everything he has
@@ -82363,7 +82412,7 @@ index 0000000..86823a8
 +				arm(1, 60 - 62 * s1, 42 - 25 * c1, 25);
 +				bein(0, 22 + 38 * c1, 48 + 32 * s1);
 +				bein(1, 22 - 38 * c1, 48 - 32 * s1);
-+				an = 7.5f * kraft;
++				an = (r.boden > r.seit ? 9.0f : 17.0f) * kraft; // after the first bounce he is dazed
 +			}
 +		}
 +		else
@@ -82418,7 +82467,7 @@ index 0000000..86823a8
 +		{
 +			rd_v auf;
 +			const int t = RD_Naechster(r, r.schlag[i].ort, &auf);
-+			RD_Hieb(r, t, r.schlag[i].ort, r.schlag[i].v * wucht);
++			RD_Hieb(r, t, r.schlag[i].ort, r.schlag[i].v * (wucht * Q_min(1.0f, rd_teil[t].masse / 9.0f))); // an arm is light, it must not whirl
 +			r.wunde_teil = t;
 +			r.wunde_ort = auf;
 +			r.wunde_seit = jetzt;
@@ -82495,6 +82544,18 @@ index 0000000..86823a8
 +	// ---------------------------------------------------------------- up again
 +	bool RD_Bauch(const rd_t& r) { return Dreh(r.k[RP_BECKEN].q, V(0, 0, -1)).z + Dreh(r.k[RP_BRUST].q, V(0, 0, -1)).z < 0; } // front looks down
 +
++	void RD_SetzYaw(gentity_t* e, const float yaw)
++	{
++		vec3_t w = { 0, AngleNormalize360(yaw), 0 };
++		SetClientViewAngle(e, w);
++		VectorCopy(w, e->client->ps.viewangles);
++		VectorCopy(w, e->currentAngles);
++		if (e->NPC) e->NPC->desiredYaw = e->NPC->lockedDesiredYaw = w[YAW];
++		centity_t& c = cg_entities[e->s.number];
++		c.pe.legs.yawAngle = c.pe.torso.yawAngle = w[YAW];
++		VectorCopy(w, c.lerpAngles);
++	}
++
 +	void RD_Aufstehen(rd_t& r, gentity_t* e)
 +	{
 +		const bool bauch = RD_Bauch(r);
@@ -82503,13 +82564,7 @@ index 0000000..86823a8
 +		if (!bauch) d = d * -1.0f; // on the back the feet show forward
 +		if (Lang(d) > 2 && e->NPC)
 +		{
-+			vec3_t w = { 0, RAD2DEG(atan2f(d.y, d.x)), 0 };
-+			SetClientViewAngle(e, w);
-+			VectorCopy(w, e->client->ps.viewangles);
-+			VectorCopy(w, e->currentAngles);
-+			e->NPC->desiredYaw = e->NPC->lockedDesiredYaw = w[YAW];
-+			cg_entities[r.ent].pe.legs.yawAngle = cg_entities[r.ent].pe.torso.yawAngle = w[YAW];
-+			VectorCopy(w, cg_entities[r.ent].lerpAngles);
++			RD_SetzYaw(e, RAD2DEG(atan2f(d.y, d.x)));
 +		}
 +		RD_AlleBones(r, r.heim);
 +		r.heim_becken = r.becken;
@@ -82518,7 +82573,7 @@ index 0000000..86823a8
 +		for (rd_hand_t& h : r.h) h.art = RH_NICHTS;
 +		VectorClear(e->client->ps.velocity);
 +		e->client->ps.legsAnimTimer = e->client->ps.torsoAnimTimer = 0;
-+		NPC_SetAnim(e, SETANIM_BOTH, bauch ? BOTH_GETUP3 : BOTH_GETUP1, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD);
++		NPC_SetAnim(e, SETANIM_BOTH, bauch ? BOTH_GETUP3 : BOTH_GETUP1, SETANIM_FLAG_OVERRIDE | SETANIM_FLAG_HOLD, 0);
 +		if (rd_zeige) gi.Printf("[RD] %d steht auf (%s)\n", r.ent, bauch ? "Bauch" : "Ruecken");
 +	}
 +
@@ -82605,9 +82660,12 @@ index 0000000..86823a8
 +		return false;
 +	}
 +	const int jetzt = RD_Zeit();
++	const rd_genau_t genau(e);
++	vec3_t ort;
++	RD_Ort(cent, e, ort);
 +	if (r->frisch)
 +	{
-+		if (!RD_Start(e, *r, cent->pe.legs.yawAngle, cent->lerpOrigin)) { r->art = RM_FREI; return false; }
++		if (!RD_Start(e, *r, cent->pe.legs.yawAngle, ort)) { r->art = RM_FREI; return false; }
 +		r->bild = jetzt;
 +	}
 +	vec3_t w = { 0, r->yaw, 0 };
@@ -82618,7 +82676,7 @@ index 0000000..86823a8
 +	e->client->renderInfo.legsYaw = r->yaw;
 +	if (r->schlaf)
 +	{
-+		if (Lang(V(cent->lerpOrigin) - r->ent_ort) < 0.3f) return true; // the bones keep the pose
++		if (Lang(V(ort) - r->ent_ort) < 0.3f && jetzt - r->ruhig > 6000) return true; // the bones keep the pose, once the death animation below has ended
 +	}
 +	else if (jetzt > r->bild)
 +	{
@@ -82628,7 +82686,7 @@ index 0000000..86823a8
 +		{ // the death animation is what the muscles still want
 +			RD_Los(e, *r);
 +			rd_q q[RD_BONES];
-+			if (RD_Mess(e, *r, r->yaw, cent->lerpOrigin, q, nullptr)) for (int i = 1; i < RP_ZAHL; i++) r->k[i].ziel = Konj(q[rd_teil[i].eltern]) * q[i];
++			if (RD_Mess(e, *r, r->yaw, ort, q, nullptr)) for (int i = 1; i < RP_ZAHL; i++) r->k[i].ziel = Konj(q[rd_teil[i].eltern]) * q[i];
 +		}
 +		RD_Rechne(*r, e, dt);
 +		if (r->art != RM_GANZ) // broken numbers
@@ -82641,9 +82699,15 @@ index 0000000..86823a8
 +	}
 +	rd_q b[RD_BONES];
 +	RD_AlleBones(*r, b);
-+	RD_Zeig(e, *r, r->yaw, cent->lerpOrigin, b, r->becken, true);
-+	r->ent_ort = V(cent->lerpOrigin);
-+	if (rd_zeige > 1) RD_Zeichne(*r);
++	RD_Zeig(e, *r, r->yaw, ort, b, r->becken, true);
++	r->ent_ort = V(ort);
++	if (rd_zeige > 2)
++	{
++		rd_v m; vec3_t lo; VectorCopy(ort, lo);
++		RD_Bolt(e, r->bolt[RP_BECKEN], r->yaw, lo, &m, nullptr);
++		gi.Printf("[RD]z t %d becken %.1f gemalt %.1f lerp %.1f cur %.1f ps %.1f schieb %.1f anim %d timer %d\n", jetzt, r->becken.z, m.z, lo[2], e->currentOrigin[2], e->client->ps.origin[2], r->schieb.z, e->client->ps.legsAnim, e->client->ps.legsAnimTimer);
++	}
++	if (rd_zeige == 2) RD_Zeichne(*r);
 +	return true;
 +}
 +
@@ -82657,22 +82721,31 @@ index 0000000..86823a8
 +	const float yaw = angles[YAW];
 +	rd_q q[RD_BONES];
 +	rd_v o[RD_BONES];
-+	if (!RD_Mess(e, *r, yaw, cent->lerpOrigin, q, o)) return;
++	const rd_genau_t genau(e);
++	vec3_t ort;
++	RD_Ort(cent, e, ort);
++	if (!RD_Mess(e, *r, yaw, ort, q, o)) return;
 +	if (r->art == RM_HEIM)
 +	{
-+		if (!r->heim_seit) r->heim_seit = jetzt;
++		if (!r->heim_seit)
++		{ // the animation lies its own way round: turn the figure until both heads show in one direction
++			r->heim_seit = jetzt;
++			rd_v a = o[RP_KOPF] - o[RP_BECKEN], b = (r->k[RP_KOPF].x + Dreh(r->k[RP_KOPF].q, r->k[RP_KOPF].ob)) - r->heim_becken;
++			a.z = b.z = 0;
++			if (Lang(a) > 8 && Lang(b) > 8) RD_SetzYaw(e, yaw + RAD2DEG(atan2f(b.y, b.x) - atan2f(a.y, a.x)));
++		}
 +		float t = static_cast<float>(jetzt - r->heim_seit) / 520.0f;
 +		if (t >= 1 || t < 0) { RD_Los(e, *r); r->art = RM_FREI; return; }
 +		t = t * t * (3 - 2 * t);
 +		rd_q b[RD_BONES];
 +		for (int i = 0; i < RD_BONES; i++) b[i] = Misch(r->heim[i], q[i], t);
-+		RD_Zeig(e, *r, yaw, cent->lerpOrigin, b, r->heim_becken + (o[RP_BECKEN] - r->heim_becken) * t, true);
++		RD_Zeig(e, *r, yaw, ort, b, r->heim_becken + (o[RP_BECKEN] - r->heim_becken) * t, true);
 +		return;
 +	}
 +	// hit reaction
 +	if (r->frisch)
 +	{
-+		if (!RD_Start(e, *r, yaw, cent->lerpOrigin)) { r->art = RM_FREI; return; }
++		if (!RD_Start(e, *r, yaw, ort)) { r->art = RM_FREI; return; }
 +		for (rd_koerper_t& k : r->k) k.v = V(0, 0, 0);
 +		r->bild = jetzt - 1;
 +	}
@@ -82697,6 +82770,7 @@ index 0000000..86823a8
 +			rd_koerper_t& k = r->k[i];
 +			const int p = rd_teil[i].eltern;
 +			k.ziel = Konj(q[p]) * q[i];
++			if (rd_teil[i].art == RJ_KUGEL) k.mitte = k.ziel; // room around the pose he has, it may be wider than ours
 +			const rd_v g = i == RP_KOPF ? o[RP_ZAHL + 3] : o[i];
 +			k.gp = DrehZ(q[p], g - (o[p] - Dreh(q[p], r->k[p].ob)));
 +		}
@@ -82712,7 +82786,7 @@ index 0000000..86823a8
 +	rd_q b[RD_BONES];
 +	RD_AlleBones(*r, b);
 +	for (int i = 0; i < RD_BONES; i++) b[i] = Misch(q[i], b[i], weich);
-+	RD_Zeig(e, *r, yaw, cent->lerpOrigin, b, o[RP_BECKEN], false);
++	RD_Zeig(e, *r, yaw, ort, b, o[RP_BECKEN], false);
 +	if (rd_zeige > 1) RD_Zeichne(*r);
 +	(void)legs;
 +}
@@ -82773,6 +82847,7 @@ index 0000000..86823a8
 +{
 +	if (!OWRD_An() || !targ || !targ->client || !targ->s.number || damage <= 0 || !dir || !point || VectorCompare(point, vec3_origin)) return;
 +	if (DistanceSquared(point, targ->currentOrigin) > 90 * 90) return;
++	rd_letzt[targ->s.number] = { mod, level.time };
 +	rd_t* r = RD_Von(targ->s.number);
 +	const bool klinge = mod == MOD_SABER || mod == MOD_FORCE_GRIP || mod == MOD_FORCE_LIGHTNING || mod == MOD_FORCE_DRAIN;
 +	if (!r)
@@ -82790,9 +82865,100 @@ index 0000000..86823a8
 +		const int t = RD_Naechster(*r, V(point), nullptr);
 +		if (t >= RP_LOBEIN && Q_irand(0, 99) < 35) { RD_AndererFaellt(targ, attacker, d * 40.0f); r = RD_Von(targ->s.number); if (!r) return; }
 +	}
-+	const float k = Com_Clamp(4, 40, static_cast<float>(damage)) * (mod == MOD_SABER ? 14.0f : 34.0f) * (r->art == RM_TEIL ? MB2_Wert(MW_RDTREFFER) * 0.01f : 1.6f);
++	const float k = Com_Clamp(r->art == RM_TEIL ? 14 : 6, 40, static_cast<float>(damage)) * (mod == MOD_SABER ? 14.0f : r->art == RM_TEIL ? 62.0f : 34.0f) * (r->art == RM_TEIL ? MB2_Wert(MW_RDTREFFER) * 0.01f : 1.6f);
 +	r->schlag[r->schlaege++] = { V(point), d * k, level.time };
 +	(void)attacker;
++}
++
++// ---- workshop, page "Koerper": show it on the practice enemies (OWMT_Uebung)
++static struct { int ent, seit; vec3_t ort, seite; } rd_vor = {};
++
++static void RD_VorGriff() // holds one of them in the air for four seconds and swings him, like the Force
++{
++	if (!rd_vor.ent) return;
++	gentity_t* e = &g_entities[rd_vor.ent];
++	const float t = static_cast<float>(level.time - rd_vor.seit) * 0.001f;
++	if (!e->inuse || !e->client || t < 0 || t > 4.2f)
++	{
++		if (e->inuse && e->client)
++		{
++			e->client->ps.eFlags &= ~EF_FORCE_GRIPPED;
++			e->s.eFlags &= ~EF_FORCE_GRIPPED;
++			if (rd_t* r = RD_Von(rd_vor.ent)) r->stoss += V(rd_vor.seite) * 260.0f + V(0, 0, 120);
++		}
++		rd_vor.ent = 0;
++		return;
++	}
++	e->client->ps.eFlags |= EF_FORCE_GRIPPED;
++	e->client->ps.groundEntityNum = ENTITYNUM_NONE;
++	const float quer = t > 1.6f ? 70.0f * sinf((t - 1.6f) * 2.6f) : 0;
++	for (int k = 0; k < 3; k++)
++	{
++		const float z = rd_vor.ort[k] + rd_vor.seite[k] * quer + (k == 2 ? Q_min(58.0f, t * 70.0f) : 0);
++		e->client->ps.velocity[k] = (z - e->currentOrigin[k]) * 8;
++	}
++}
++
++const char* OWRD_Vorfuehren(const int was) // 1 push, 2 up, 3 all, 4 chest, 5 arm, 6 leg, 7 deadly, 8 grip. Answers what went wrong
++{
++	gentity_t* pl = &g_entities[0];
++	if (!OWRD_An()) return "Die Koerperphysik ist aus.";
++	gentity_t* best = nullptr;
++	float weit = 900;
++	vec3_t f;
++	AngleVectors(pl->client->ps.viewangles, f, nullptr, nullptr);
++	f[2] = 0;
++	VectorNormalize(f);
++	bool einer = false;
++	for (int i = 1; i < globals.num_entities; i++)
++	{
++		gentity_t* e = &g_entities[i];
++		if (!e->inuse || !e->client || !e->NPC || e->health <= 0 || !e->targetname || Q_stricmp(e->targetname, "ow_mt_uebung")) continue;
++		einer = true;
++		if (was == 3)
++		{
++			vec3_t d;
++			VectorSubtract(e->currentOrigin, pl->currentOrigin, d);
++			d[2] = 0;
++			VectorNormalize(d);
++			RD_AndererFaellt(e, pl, V(d) * 430.0f + V(0, 0, 240));
++			continue;
++		}
++		if (OWRD_Hat(e) && was != 7) continue; // lies already
++		const float d = Distance(e->currentOrigin, pl->currentOrigin);
++		if (d < weit) { weit = d; best = e; }
++	}
++	if (was == 3 && einer) return nullptr;
++	if (!best) return einer ? "Warte, bis einer wieder steht." : "Zuerst Gegner hinstellen.";
++	if (was == 1) RD_AndererFaellt(best, pl, V(f) * 340.0f + V(0, 0, 200));
++	else if (was == 2) RD_AndererFaellt(best, pl, V(f) * 90.0f + V(0, 0, 560));
++	else if (was == 8)
++	{
++		if (rd_vor.ent) return "Einer haengt schon in der Luft.";
++		rd_vor.ent = best->s.number;
++		rd_vor.seit = level.time;
++		VectorCopy(best->currentOrigin, rd_vor.ort);
++		VectorSet(rd_vor.seite, -f[1], f[0], 0);
++	}
++	else
++	{
++		const renderInfo_t& r = best->client->renderInfo;
++		vec3_t p, d;
++		VectorCopy(was == 5 ? r.handRPoint : r.torsoPoint, p);
++		if (was == 6)
++		{
++			vec3_t re;
++			AngleVectors(best->client->ps.viewangles, nullptr, re, nullptr);
++			VectorMA(best->currentOrigin, 5, re, p);
++			p[2] -= 8;
++		}
++		VectorSubtract(p, pl->currentOrigin, d);
++		d[2] = 0;
++		VectorNormalize(d);
++		VectorMA(p, -4, d, p);
++		G_Damage(best, pl, pl, d, p, was == 7 ? best->health + 5 : 12, was == 7 ? DAMAGE_NO_ARMOR : 0, MOD_BLASTER);
++	}
++	return nullptr;
 +}
 +
 +void OWRD_Frame()
@@ -82800,6 +82966,7 @@ index 0000000..86823a8
 +	static int letzte = 0;
 +	if (level.time < letzte - 500 || level.time < 200) OWRD_Neustart();
 +	letzte = level.time;
++	RD_VorGriff();
 +	if (!OWRD_An())
 +	{
 +		for (rd_t& r : rd) RD_Ende(r, true);
@@ -82861,6 +83028,7 @@ index 0000000..86823a8
 +void OWRD_Neustart()
 +{
 +	for (rd_t& r : rd) r.art = RM_FREI;
++	rd_vor.ent = 0;
 +	// a loaded game: a living figure may have been saved in the middle of a fall. The dead keep their pose, it is saved with the bones
 +	for (int i = 1; i < globals.num_entities; i++)
 +	{
@@ -82898,12 +83066,23 @@ index 0000000..86823a8
 +		f[2] = 0;
 +		VectorNormalize(f);
 +		int n = 0;
-+		for (int i = 1; i < globals.num_entities && n < 6; i++)
++		const int viele = gi.argc() > 4 ? atoi(gi.argv(4)) : 6;
++		static byte dran[MAX_GENTITIES];
++		memset(dran, 0, sizeof dran);
++		for (; n < viele; n++) // the nearest first
 +		{
-+			gentity_t* e = &g_entities[i];
-+			if (!e->inuse || !e->client || !e->NPC || e->health <= 0 || Distance(e->currentOrigin, pl->currentOrigin) > 500 || !InFOV(e, pl, 60, 90)) continue;
-+			RD_AndererFaellt(e, pl, V(f) * v + V(0, 0, hoch));
-+			n++;
++			gentity_t* best = nullptr;
++			float weit = 500;
++			for (int i = 1; i < globals.num_entities; i++)
++			{
++				gentity_t* e = &g_entities[i];
++				if (dran[i] || !e->inuse || !e->client || !e->NPC || e->health <= 0 || !InFOV(e, pl, 60, 90)) continue;
++				const float d = Distance(e->currentOrigin, pl->currentOrigin);
++				if (d < weit) { weit = d; best = e; }
++			}
++			if (!best) break;
++			dran[best->s.number] = 1;
++			RD_AndererFaellt(best, pl, V(f) * v + V(0, 0, hoch));
 +		}
 +		if (!n) gi.Printf("Niemand vor dir.\n");
 +		return true;
@@ -116058,10 +116237,10 @@ index 0000000..fc8aa08
 +}
 diff --git a/code/game/g_openworld_werkstatt.inc b/code/game/g_openworld_werkstatt.inc
 new file mode 100644
-index 0000000..0cad70a
+index 0000000..5e73a50
 --- /dev/null
 +++ b/code/game/g_openworld_werkstatt.inc
-@@ -0,0 +1,864 @@
+@@ -0,0 +1,936 @@
 +// g_openworld_werkstatt.inc : v2.80b KAMPF-WERKSTATT (Joel 30.12.: "ein Dev-Menue, damit ich einzelne Sachen anschauen und im Spiel
 +// feintunen kann"). Every number behind block, rebound and swing (mb2_werte.h) has a slider that works at once. The game goes on
 +// while the window is open, he sees himself from outside. Buttons show a hit without an enemy, slow motion and the camera help to look
@@ -116069,6 +116248,7 @@ index 0000000..0cad70a
 +// Way in: star map, Optionen, "Kampf-Werkstatt", or Holonetz, Kampfgefuehl.
 +
 +#include "mb2_werte.h"
++#include "ow_ragdoll.h"
 +
 +extern qboolean PM_SaberInAttack(int move);
 +extern void G_SetWeapon(gentity_t* self, int wp);
@@ -116076,7 +116256,7 @@ index 0000000..0cad70a
 +namespace
 +{
 +	enum kw_tat_t { KWT_NICHTS, KWT_ZU, KWT_KLEIN, KWT_SEITE, KWT_REGLER, KWT_MINUS, KWT_PLUS, KWT_EINZEL, KWT_VERGLEICH, KWT_SATZ, KWT_ZURUECK, KWT_LADEN, KWT_MERKEN,
-+		KWT_BLOCK, KWT_HIEB, KWT_KOMBO, KWT_SCHLEIFE, KWT_ZEIT, KWT_KAMERA,
++		KWT_BLOCK, KWT_HIEB, KWT_KOMBO, KWT_SCHLEIFE, KWT_ZEIT, KWT_KAMERA, KWT_KSATZ, KWT_KVOR,
 +		KWT_MKRAFT, KWT_MSTUFE, KWT_MREGLER, KWT_MMINUS, KWT_MPLUS, KWT_MEINZEL, KWT_MLOS, KWT_MGEGNER, KWT_MSTD }; // page 5: the new powers
 +
 +	struct kw_satz_t // a whole set. Only what differs from the standard
@@ -116171,7 +116351,7 @@ index 0000000..0cad70a
 +	void KW_Satz(const int n)
 +	{
 +		KW_Merke();
-+		for (int i = 0; i < MW_ANZAHL; i++)
++		for (int i = 0; i < MW_ANZAHL && mb2_werte[i].seite < 5; i++) // the body has its own sets
 +		{
 +			MB2_WertSetzen(i, kw_satz[n].n < 0 ? mb2_werte[i].v278 : mb2_werte[i].standard);
 +		}
@@ -116181,6 +116361,30 @@ index 0000000..0cad70a
 +		}
 +		MB2_VergleichSetzen(false);
 +		KW_Sag(kw_satz[n].text);
++	}
++
++	// v2.83 page 6, the living ragdolls
++	const kw_satz_t kw_ksatz[4] = {
++		{ "Standard", "Menschen aus Fleisch: sie rudern, halten sich fest und stehen wieder auf.", {}, 0 },
++		{ "Schlaff", "Puppen ohne Kraft, wie in alten Spielen.", { { MW_RDMUSKEL, 0 }, { MW_RDGRIFF, 0 }, { MW_RDWUNDE, 0 }, { MW_RDLIEGEN, 1400 } }, 4 },
++		{ "Entfesselt", "Die Macht wirft sie durch den Raum, sie klammern sich an alles.",
++			{ { MW_RDWUCHT, 180 }, { MW_RDMUSKEL, 130 }, { MW_RDGRIFF, 180 }, { MW_RDTREFFER, 160 }, { MW_RDAB, 80 }, { MW_RDGEWICHT, 90 } }, 6 },
++		{ "Schwer", "Truppen in Ruestung: sie fallen hart und fliegen nicht weit.", { { MW_RDGEWICHT, 130 }, { MW_RDWUCHT, 70 }, { MW_RDTREFFER, 60 }, { MW_RDAB, 170 }, { MW_RDLIEGEN, 1100 } }, 5 },
++	};
++
++	void KW_KSatz(const int n)
++	{
++		KW_Merke();
++		for (int i = 0; i < MW_ANZAHL; i++)
++		{
++			if (mb2_werte[i].seite == 5) MB2_WertSetzen(i, mb2_werte[i].standard);
++		}
++		for (int k = 0; k < kw_ksatz[n].n; k++)
++		{
++			MB2_WertSetzen(kw_ksatz[n].anders[k].i, kw_ksatz[n].anders[k].w);
++		}
++		MB2_VergleichSetzen(false);
++		KW_Sag(kw_ksatz[n].text);
 +	}
 +
 +	cvar_t* KW_Platz(const int n)
@@ -116330,7 +116534,7 @@ index 0000000..0cad70a
 +	}
 +
 +	// ------------------------------------------------------------------ clicks
-+	constexpr int KW_MACHT = 4; // the page
++	constexpr int KW_MACHT = 4, KW_KOERPER = 5; // the pages
 +	void KW_MachtSchritt(const int w, const float um) { OWMT_WertSetzen(kw.kraft, w, Com_Clamp(20.0f, 300.0f, OWMT_WertProzent(kw.kraft, w) + um)); }
 +
 +	void KW_MachtTu(const nk_feld_t& f)
@@ -116423,6 +116627,10 @@ index 0000000..0cad70a
 +			return;
 +		case KWT_VERGLEICH: MB2_VergleichSetzen(!MB2_VergleichAn()); return;
 +		case KWT_SATZ: KW_Satz(f.wert); return;
++		case KWT_KSATZ: KW_KSatz(f.wert); return;
++		case KWT_KVOR:
++			if (const char* t = OWRD_Vorfuehren(f.wert)) KW_Sag(t);
++			return;
 +		case KWT_ZURUECK:
 +			if (kw.vorher_da)
 +			{
@@ -116631,9 +116839,45 @@ index 0000000..0cad70a
 +		NK_Text("Geht auch, bevor du sie gelernt hast. Bis zur naechsten Karte.", kx, py + 47, 11.5f, nk_matt);
 +	}
 +
++	void KW_ZeichneKoerperLinks() // page 6: what the bodies can do
++	{
++		const float lw = 350, lx = 16, lh = 372, ly = NK.h - 16 - lh, kx = lx + 20, kb = lw - 40, d3 = (kb - 12) / 3, d2 = (kb - 6) / 2;
++		NK_Kasten(lx, ly, lw, lh);
++		NK_Text("AUSPROBIEREN", kx, ly + 28, 15, nk_gold, OWT_TITEL);
++		float py = ly + 40;
++		KW_Knopf("Drei Gegner hinstellen", kx, py, d2, 28, KWT_MGEGNER, 1, false, 13);
++		KW_Knopf("Gegner weg", kx + d2 + 6, py, d2, 28, KWT_MGEGNER, 0, false, 13);
++		py += 42;
++		NK_Text("WERFEN", kx, py + 8, 12.5f, nk_gold, OWT_TITEL);
++		py += 16;
++		KW_Knopf("Umstossen", kx, py, d3, 28, KWT_KVOR, 1, false, 13);
++		KW_Knopf("Hoch", kx + d3 + 6, py, d3, 28, KWT_KVOR, 2, false, 13);
++		KW_Knopf("Alle weg", kx + 2 * (d3 + 6), py, d3, 28, KWT_KVOR, 3, false, 13);
++		py += 33;
++		KW_Knopf("Mit der Macht hochheben und schwenken", kx, py, kb, 30, KWT_KVOR, 8, false, 14);
++		py += 44;
++		NK_Text("TREFFEN", kx, py + 8, 12.5f, nk_gold, OWT_TITEL);
++		py += 16;
++		KW_Knopf("Brust", kx, py, d3, 28, KWT_KVOR, 4, false, 13);
++		KW_Knopf("Arm", kx + d3 + 6, py, d3, 28, KWT_KVOR, 5, false, 13);
++		KW_Knopf("Bein", kx + 2 * (d3 + 6), py, d3, 28, KWT_KVOR, 6, false, 13);
++		py += 33;
++		KW_Knopf("Toedlicher Schuss", kx, py, kb, 28, KWT_KVOR, 7, false, 13.5f);
++		py += 40;
++		static const char* const tempo[3] = { "normal", "halb", "viertel" };
++		static const char* const kamera[3] = { "hinten", "Seite", "vorn" };
++		NK_Text("Tempo", kx, py + 18, 13.5f, nk_grau);
++		for (int i = 0; i < 3; i++)
++		{
++			KW_Knopf(tempo[i], kx + 66 + static_cast<float>(i) * 82, py, 76, 26, KWT_ZEIT, i, i == kw.zeit, 13.5f);
++			KW_Knopf(kamera[i], kx + 66 + static_cast<float>(i) * 82, py + 31, 76, 26, KWT_KAMERA, i, i == kw.kamera, 13.5f);
++		}
++		NK_Text("Kamera", kx, py + 49, 13.5f, nk_grau);
++	}
++
 +	void KW_Zeichne()
 +	{
-+		static const char* const seiten[5] = { "Parade", "Abprall", "Feder", "Hiebe", "Machtkraft" };
++		static const char* const seiten[6] = { "Parade", "Abprall", "Feder", "Hiebe", "Kraefte", "Koerper" };
 +		NK_Mass();
 +		nk_mx = Com_Clamp(0, NK.w - 4, nk_mx);
 +		kw_felder = 0;
@@ -116645,9 +116889,9 @@ index 0000000..0cad70a
 +			const bool auf = KW_Feld(x + w - 40, y + 12, 30, 30, KWT_ZU, 0);
 +			NK_Text("X", x + w - 25, y + 34, 20, auf ? nk_gold : nk_grau, OWT_TITEL, 1);
 +		}
-+		for (int i = 0; i < 5; i++)
++		for (int i = 0; i < 6; i++)
 +		{
-+			KW_Knopf(seiten[i], ix + static_cast<float>(i) * 85, y + 48, 81, 28, KWT_SEITE, i, i == kw.seite, 14);
++			KW_Knopf(seiten[i], ix + static_cast<float>(i) * 71, y + 48, 67, 28, KWT_SEITE, i, i == kw.seite, 13.5f);
 +		}
 +		const auto zeiger = []
 +		{
@@ -116664,7 +116908,8 @@ index 0000000..0cad70a
 +			return;
 +		}
 +		float ry = y + 88;
-+		const float zeile = h > 720 ? 66.0f : 64.0f;
++		const bool koerper = kw.seite == KW_KOERPER; // eight sliders: closer together
++		const float zeile = koerper ? Q_min(64.0f, (h - 158 - 88 - 10) / 8) : h > 720 ? 66.0f : 64.0f;
 +		for (int i = 0; i < MW_ANZAHL; i++)
 +		{
 +			if (mb2_werte[i].seite == kw.seite)
@@ -116679,7 +116924,7 @@ index 0000000..0cad70a
 +		NK_Text("ALLES AUF EINMAL", ix, uy + 10, 12.5f, nk_gold, OWT_TITEL);
 +		for (int i = 0; i < 4; i++)
 +		{
-+			KW_Knopf(kw_satz[i].name, ix + static_cast<float>(i) * 107, uy + 18, 101, 28, KWT_SATZ, i, false, 14);
++			KW_Knopf(koerper ? kw_ksatz[i].name : kw_satz[i].name, ix + static_cast<float>(i) * 107, uy + 18, 101, 28, koerper ? KWT_KSATZ : KWT_SATZ, i, false, 14);
 +		}
 +		uy += 52;
 +		KW_Knopf(MB2_VergleichAn() ? "Du siehst: STANDARD (Klick: deine)" : "Du siehst: DEINE (Klick: Standard)", ix, uy, 208, 28, KWT_VERGLEICH, 0, MB2_VergleichAn(), 13);
@@ -116699,6 +116944,12 @@ index 0000000..0cad70a
 +		else
 +		{
 +			NK_Text("Weisser Strich: Standard. Was du einstellst, bleibt gespeichert.", ix, uy, 13, nk_matt);
++		}
++		if (koerper)
++		{
++			KW_ZeichneKoerperLinks();
++			zeiger();
++			return;
 +		}
 +		// ---- left: show it
 +		const float lw = 350, lx = 16, lh = 474, ly = NK.h - 16 - lh, kx = lx + 20, kb = lw - 40;
@@ -116788,7 +117039,7 @@ index 0000000..0cad70a
 +		return false;
 +	}
 +	kw.hp = pl->health;
-+	KW_Still(kw.seite == KW_MACHT);
++	KW_Still(kw.seite >= KW_MACHT);
 +	if (kw.frisch)
 +	{
 +		kw.frisch = false;
@@ -118344,10 +118595,10 @@ index 0000000..84edfda
 +void CG_OWMachtWaehlen(int k); // cg_main.cpp
 diff --git a/code/game/ow_ragdoll.h b/code/game/ow_ragdoll.h
 new file mode 100644
-index 0000000..4cf788e
+index 0000000..de2ee9c
 --- /dev/null
 +++ b/code/game/ow_ragdoll.h
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,28 @@
 +// ow_ragdoll.h : v2.83 LEBENDE RAGDOLLS (Joel 30.12.: "Wie bauen wir ragdolls ein wie von the force unleashed?").
 +// Own body physics in the game DLL: 16 rigid parts per figure, joints with limits, muscles that follow the animation, hands that hold on.
 +// The old engine ragdoll (broadsword) only knows the dead; it stays as the fallback for figures without a full human skeleton.
@@ -118375,6 +118626,7 @@ index 0000000..4cf788e
 +void OWRD_Frame(); // every game frame: who becomes a ragdoll
 +void OWRD_Neustart(); // new map, loaded game
 +bool OWRD_Konsole(); // console "ow_ragdoll"
++const char* OWRD_Vorfuehren(int was); // workshop: show it on the practice enemies. nullptr = went well, else a sentence for the player
 diff --git a/code/game/wp_saber.cpp b/code/game/wp_saber.cpp
 index 8058d78..581b255 100644
 --- a/code/game/wp_saber.cpp
