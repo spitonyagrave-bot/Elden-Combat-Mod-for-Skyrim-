@@ -9236,8 +9236,8 @@
 +void OWCF_Gleiter(const vec3_t um, int zeit, float weit, std::vector<cf_gleiter_t>& aus);
 +void OWCF_RingRichtung(const std::vector<cf_v3>& r, int i, vec3_t n);
 --- a/code/game/g_openworld_coruscant_hud.inc	1970-01-01 00:00:00.000000000 +0000
-+++ b/code/game/g_openworld_coruscant_hud.inc	2026-12-31 15:30:06.563685539 +0000
-@@ -0,0 +1,509 @@
++++ b/code/game/g_openworld_coruscant_hud.inc	2026-12-31 20:53:49.613304923 +0000
+@@ -0,0 +1,512 @@
 +// ======================================================================
 +// v2.83 UEBER DEN DAECHERN, the picture: ship, traffic, rings, camera, a little text. Included by g_openworld_dialog.cpp
 +// The speed is told by the lens, the trail and the traffic, not by a number. Text only when it is needed.
@@ -9443,7 +9443,10 @@
 +	}
 +	static qhandle_t jaeger = 0, gl[4], ring, sendung, schweif;
 +	static sfxHandle_t s_jaeger, s_schub, s_gleiter;
-+	{ // every frame: a look into a table, and right after every map change
++	static char ton_karte[64] = "";
++	if (Q_stricmp(ton_karte, cgs.mapname)) // once per map, not every frame
++	{
++		Q_strncpyz(ton_karte, cgs.mapname, sizeof ton_karte);
 +		jaeger = cgi_R_RegisterModel("models/ow/jaeger/delta.md3");
 +		for (int i = 0; i < 4; i++) gl[i] = cgi_R_RegisterModel(va("models/ow/jaeger/gleiter%d.md3", i));
 +		ring = cgi_R_RegisterModel("models/ow/jaeger/ring.md3");
@@ -11218,7 +11221,7 @@
 +	return true;
 +}
 --- a/code/game/g_openworld.cpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/code/game/g_openworld.cpp	2026-12-31 18:19:55.797667421 +0000
++++ b/code/game/g_openworld.cpp	2026-12-31 20:53:14.842505983 +0000
 @@ -0,0 +1,13737 @@
 +/*
 +===========================================================================
@@ -21782,14 +21785,14 @@
 +	}
 +
 +	// NPCs far away and out of sight make room for new ones near the player.
-+	// v2.92b: the sight traces for that run four times a second, not in every frame.
++	// v2.92f: not four times a second. Freeing and spawning again loads the model and stops the sound, in a 1-2-3-4 beat.
 +	{
 +		static int fern_wann = 0;
 +		int far_one = -1;
 +		float far_dist = 4200.0f;
 +		if (level.time >= fern_wann)
 +		{
-+			fern_wann = level.time + 250;
++			fern_wann = level.time + 2000;
 +			for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
 +			{
 +				const gentity_t* e = &g_entities[i];
@@ -27095,8 +27098,8 @@
 +	OWWB_Zeiger();
 +}
 --- a/code/game/g_openworld_dialog.cpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/code/game/g_openworld_dialog.cpp	2026-12-31 18:24:19.924587465 +0000
-@@ -0,0 +1,5455 @@
++++ b/code/game/g_openworld_dialog.cpp	2026-12-31 20:53:13.694542966 +0000
+@@ -0,0 +1,5462 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -29622,6 +29625,12 @@
 +		}
 +		trace_t tr;
 +		gi.trace(&tr, eye, nullptr, nullptr, end, player->s.number, MASK_SHOT, static_cast<EG2_Collision>(0), 0);
++		if (tr.entityNum > 0 && tr.entityNum < ENTITYNUM_WORLD && g_entities[tr.entityNum].classname
++			&& !Q_stricmp(g_entities[tr.entityNum].classname, "ow_taxi_schild"))
++		{
++			// the holo sign is no person: talk to the taxi droid beside it
++			tr.entityNum = ENTITYNUM_NONE;
++		}
 +		if (tr.entityNum <= 0 || tr.entityNum >= ENTITYNUM_WORLD || !g_entities[tr.entityNum].client)
 +		{
 +			// v2.45 (Joel 16.12.: Vell lag besiegt am Boden und liess sich nicht ansprechen): a figure that lies or
@@ -32548,7 +32557,8 @@
 +		const gentity_t* e = &g_entities[n];
 +		da = e->health > 0 && e->enemy != pl && e->client->playerTeam != TEAM_ENEMY && !pl->enemy &&
 +			(OW_NpcRoleName(n) || OWW_DialogName(n) || OWES_DialogName(n) || OWCR_DialogName(n) || OWSch_DialogName(n));
-+		da = da || OWUE_DialogName(n) || OWWB_DialogName(n) || OWBE_DialogName(n) || OWRB_DialogName(n) || OWMP_DialogName(n) || OWX_DialogName(n);
++		da = da || OWUE_DialogName(n) || OWWB_DialogName(n) || OWBE_DialogName(n) || OWRB_DialogName(n) || OWMP_DialogName(n) || OWX_DialogName(n)
++			|| OWTX_DialogName(n) || OWMK_DialogName(n);
 +	}
 +	return da;
 +}
@@ -53923,8 +53933,8 @@
 +	return t[0] && Q_stricmp(t, level.mapname) && OWDN_KarteDa(t) ? t : "";
 +}
 --- a/code/game/g_openworld_holo.inc	1970-01-01 00:00:00.000000000 +0000
-+++ b/code/game/g_openworld_holo.inc	2026-12-31 15:30:06.563685539 +0000
-@@ -0,0 +1,872 @@
++++ b/code/game/g_openworld_holo.inc	2026-12-31 20:53:10.422647023 +0000
+@@ -0,0 +1,876 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: Prototyp Runde 10 (15.12.2026), included at the end of g_openworld_dialog.cpp
@@ -54357,7 +54367,11 @@
 +	}
 +	// v2.62b (Joel: the child on Ilum closes at once): the figures of tombs and trials are no citizens, so the check
 +	// "is he one of ours" shut every talk with them in the next frame
-+	return npc >= 0 && (OWMP_Figur(npc) || OWX_Figur(npc) || npc == ow_holo_ent || (ow_erg_state == 2 && npc == ow_erg_ent));
++	extern const char* OWTX_DialogName(int ent); // v2.92a
++	extern const char* OWMK_DialogName(int ent); // v2.92c
++	// v2.92f: taxi and market are no citizens. Without this the talk opened and shut again in the next frame.
++	return npc >= 0 && (OWMP_Figur(npc) || OWX_Figur(npc) || npc == ow_holo_ent || (ow_erg_state == 2 && npc == ow_erg_ent)
++		|| OWTX_DialogName(npc) || OWMK_DialogName(npc));
 +}
 +
 +// a new dialogue screen: its spoken line and how long it is, sound/ow_stimme/<dialog>_<knoten>.mp3
@@ -70945,8 +70959,8 @@
 +	return OWMT_TutaFang(hand, 3, 1, von);
 +}
 --- a/code/game/g_openworld_markt.inc	1970-01-01 00:00:00.000000000 +0000
-+++ b/code/game/g_openworld_markt.inc	2026-12-31 15:44:02.344495742 +0000
-@@ -0,0 +1,444 @@
++++ b/code/game/g_openworld_markt.inc	2026-12-31 20:53:26.294125401 +0000
+@@ -0,0 +1,465 @@
 +// ======================================================================
 +// v2.92c Markt und Nachtleben. Included at the end of g_openworld.cpp after g_openworld_taxi.inc.
 +//
@@ -71039,6 +71053,8 @@
 +		return true;
 +	}
 +
++	bool OWMK_DateiDa(const char* s);
++
 +	void OWMK_Ding(const vec3_t ort, const float yaw)
 +	{
 +		static const char* const modelle[] = {
@@ -71050,7 +71066,7 @@
 +		const char* pfad = nullptr;
 +		for (const char* m : modelle)
 +		{
-+			if (gi.FS_ReadFile(m, nullptr) > 0)
++			if (OWMK_DateiDa(m))
 +			{
 +				pfad = m;
 +				break;
@@ -71249,6 +71265,25 @@
 +		owmk_mitte_da = true;
 +	}
 +
++	bool OWMK_DateiDa(const char* s)
++	{
++		// FS_ReadFile stops the sound mixer. Ask once, with a plain open.
++		static std::map<std::string, bool> schon;
++		const auto alt = schon.find(s);
++		if (alt != schon.end())
++		{
++			return alt->second;
++		}
++		fileHandle_t f = 0;
++		const int len = gi.FS_FOpenFile(s, &f, FS_READ);
++		if (f)
++		{
++			gi.FS_FCloseFile(f);
++		}
++		schon[s] = len > 0;
++		return len > 0;
++	}
++
 +	const char* OWMK_Klang()
 +	{
 +		static const char* const kandidaten[] = {
@@ -71259,7 +71294,7 @@
 +		};
 +		for (const char* s : kandidaten)
 +		{
-+			if (gi.FS_ReadFile(s, nullptr) > 0)
++			if (OWMK_DateiDa(s))
 +			{
 +				return s;
 +			}
@@ -71386,7 +71421,7 @@
 +		"sound/chars/r5d2/misc/r5talk2.wav",
 +	};
 +	const char* s = kurz[(level.time / 1000) % 3];
-+	if (gi.FS_ReadFile(s, nullptr) > 0 && owmk_loop >= 0 && g_entities[owmk_loop].inuse)
++	if (OWMK_DateiDa(s) && owmk_loop >= 0 && g_entities[owmk_loop].inuse)
 +	{
 +		G_Sound(&g_entities[owmk_loop], G_SoundIndex(s));
 +	}
@@ -112470,8 +112505,8 @@
 +}
 +
 --- a/code/game/g_openworld_taxi.inc	1970-01-01 00:00:00.000000000 +0000
-+++ b/code/game/g_openworld_taxi.inc	2026-12-31 17:52:18.984505242 +0000
-@@ -0,0 +1,521 @@
++++ b/code/game/g_openworld_taxi.inc	2026-12-31 20:53:27.842072571 +0000
+@@ -0,0 +1,550 @@
 +// ======================================================================
 +// v2.92a Taxi auf dem Planeten. Included at the end of g_openworld.cpp after g_openworld_tueren.inc.
 +//
@@ -112551,7 +112586,25 @@
 +
 +	bool OWTX_KarteDa(const char* karte)
 +	{
-+		return karte && karte[0] && gi.FS_ReadFile(va("maps/%s.bsp", karte), nullptr) > 0;
++		// FS_ReadFile of a whole map stops the sound. A plain open, remembered for this run.
++		static std::map<std::string, bool> schon;
++		if (!karte || !karte[0])
++		{
++			return false;
++		}
++		const auto alt = schon.find(karte);
++		if (alt != schon.end())
++		{
++			return alt->second;
++		}
++		fileHandle_t f = 0;
++		const int len = gi.FS_FOpenFile(va("maps/%s.bsp", karte), &f, FS_READ);
++		if (f)
++		{
++			gi.FS_FCloseFile(f);
++		}
++		schon[karte] = len > 0;
++		return len > 0;
 +	}
 +
 +	bool OWTX_PlanetKarte(const char* karte)
@@ -112666,6 +112719,8 @@
 +		}
 +		npc->fullName = G_NewString("Taxidroide");
 +		npc->targetname = G_NewString("ow_taxi");
++		npc->contents = CONTENTS_BODY;
++		gi.linkentity(npc);
 +		if (npc->NPC)
 +		{
 +			npc->NPC->behaviorState = BS_CINEMATIC;
@@ -112806,6 +112861,15 @@
 +			if (e->NPC)
 +			{
 +				e->NPC->behaviorState = BS_CINEMATIC;
++			}
++			if (!e->targetname || Q_stricmp(e->targetname, "ow_taxi"))
++			{
++				e->targetname = G_NewString("ow_taxi");
++			}
++			if (e->contents != CONTENTS_BODY)
++			{
++				e->contents = CONTENTS_BODY;
++				gi.linkentity(e);
 +			}
 +		}
 +	}
@@ -120369,8 +120433,8 @@
 +void OWWA_Planeten(std::vector<ww_planet_t>& aus);                       // g_openworld_weltall_hud.inc, out of the data of the star map
 +void OWWA_Orte(const char* planet, const char* ziel, std::vector<ww_ort_t>& aus);
 --- a/code/game/g_openworld_weltall_hud.inc	1970-01-01 00:00:00.000000000 +0000
-+++ b/code/game/g_openworld_weltall_hud.inc	2026-12-31 15:30:06.575685470 +0000
-@@ -0,0 +1,752 @@
++++ b/code/game/g_openworld_weltall_hud.inc	2026-12-31 20:53:29.658010222 +0000
+@@ -0,0 +1,764 @@
 +// ======================================================================
 +// v2.90 DIE STERNENKARTE ZUM SELBERFLIEGEN, the picture: ship, worlds, fighters, bolts, cockpit, radio. Included by g_openworld_dialog.cpp
 +// after g_openworld_coruscant_hud.inc. The eye stands at the middle of the empty map, everything is placed around it.
@@ -120621,7 +120685,13 @@
 +		w[ROLL] = cg.refdefViewAngles[ROLL] + 0.3f * AngleSubtract(wwb_w[ROLL], cg.refdefViewAngles[ROLL]);
 +		WWH_Modell("kanzel", org, w, 0.5f, RF_DEPTHHACK);
 +	}
-+	cgi_S_AddLoopingSound(0, org, still, cgi_S_RegisterSound(wwb_schub > 0.3f || wwb.reise > 3.0f ? "sound/vehicles/tie-bomber/loop.wav" : "sound/vehicles/x-wing/loop.wav"));
++	static sfxHandle_t ww_flug = 0, ww_schub_ton = 0;
++	if (!ww_flug)
++	{
++		ww_flug = cgi_S_RegisterSound("sound/vehicles/x-wing/loop.wav");
++		ww_schub_ton = cgi_S_RegisterSound("sound/vehicles/tie-bomber/loop.wav");
++	}
++	cgi_S_AddLoopingSound(0, org, still, wwb_schub > 0.3f || wwb.reise > 3.0f ? ww_schub_ton : ww_flug);
 +
 +	if (wwb.hyper) // stars become lines, lines become the tunnel
 +	{
@@ -120837,7 +120907,13 @@
 +			WWH_Licht("welle", p, d.r * s / d.skala * fmodf(t * 0.45f, 1.0f) * 1.2f, h * 0.7f, h * 0.1f, h * 0.05f);
 +		}
 +	}
-+	if (naechster) cgi_S_AddLoopingSound(1, np, still, cgi_S_RegisterSound(!strcmp(naechster->modell, "tie") || !strcmp(naechster->modell, "pirat") ? "sound/vehicles/tie/loop.wav" : "sound/vehicles/x-wing/loop.wav"));
++	static sfxHandle_t ww_tie = 0, ww_jaeger = 0;
++	if (!ww_tie)
++	{
++		ww_tie = cgi_S_RegisterSound("sound/vehicles/tie/loop.wav");
++		ww_jaeger = cgi_S_RegisterSound("sound/vehicles/x-wing/loop.wav");
++	}
++	if (naechster) cgi_S_AddLoopingSound(1, np, still, !strcmp(naechster->modell, "tie") || !strcmp(naechster->modell, "pirat") ? ww_tie : ww_jaeger);
 +	// ---- bolts and explosions
 +	for (const ww_schuss_bild_t& s : wwb.schuss)
 +	{
