@@ -4341,10 +4341,10 @@ index e2aee05..5ea997f 100644
  
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..f735637
+index 0000000..feec71e
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,13646 @@
+@@ -0,0 +1,13677 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -4371,6 +4371,8 @@ index 0000000..f735637
 +#include "g_functions.h"
 +#include "wp_saber.h"
 +#include <ctime>
++#include <map>
++#include <string>
 +
 +extern gentity_t* NPC_Spawn_Do(gentity_t* ent, qboolean fullSpawnNow);
 +extern void NPC_PrecacheByClassName(const char* type);
@@ -13175,12 +13177,26 @@ index 0000000..f735637
 +	COM_EndParseSession();
 +	const auto da = [](const char* datei)
 +	{
++		// Opening a file stalls the sound in this engine. The same skin is asked again and again.
++		static std::map<std::string, bool> schon;
++		static char karte[64] = "";
++		if (Q_stricmp(karte, level.mapname))
++		{
++			Q_strncpyz(karte, level.mapname, sizeof karte);
++			schon.clear();
++		}
++		const auto alt = schon.find(datei);
++		if (alt != schon.end())
++		{
++			return alt->second;
++		}
 +		fileHandle_t f = 0;
 +		gi.FS_FOpenFile(datei, &f, FS_READ);
 +		if (f)
 +		{
 +			gi.FS_FCloseFile(f);
 +		}
++		schon[datei] = f != 0;
 +		return f != 0;
 +	};
 +	if (!modell[0] || !da(va("models/players/%s/model.glm", modell)))
@@ -13209,6 +13225,18 @@ index 0000000..f735637
 +
 +static bool OW_NpcExists(const char* name)
 +{
++	static std::map<std::string, bool> schon;
++	static char karte[64] = "";
++	if (Q_stricmp(karte, level.mapname))
++	{
++		Q_strncpyz(karte, level.mapname, sizeof karte);
++		schon.clear();
++	}
++	const auto alt = schon.find(name);
++	if (alt != schon.end())
++	{
++		return alt->second;
++	}
 +	const char* p = NPCParms;
 +	COM_BeginParseSession();
 +	while (p)
@@ -13221,11 +13249,14 @@ index 0000000..f735637
 +		if (!Q_stricmp(token, name))
 +		{
 +			COM_EndParseSession();
-+			return Q_stricmpn(name, "ow_z_", 5) != 0 || OW_ZivilDa(p);
++			const bool da = Q_stricmpn(name, "ow_z_", 5) != 0 || OW_ZivilDa(p);
++			schon[name] = da;
++			return da;
 +		}
 +		SkipBracedSection(&p);
 +	}
 +	COM_EndParseSession();
++	schon[name] = false;
 +	return false;
 +}
 +
@@ -45051,10 +45082,10 @@ index 0000000..e79a74a
 +int OWQ_SternkartenZiele(nk_ziel_t* out, int max);
 diff --git a/code/game/g_openworld_galaxis.inc b/code/game/g_openworld_galaxis.inc
 new file mode 100644
-index 0000000..1f5ebcd
+index 0000000..1ccfd63
 --- /dev/null
 +++ b/code/game/g_openworld_galaxis.inc
-@@ -0,0 +1,1731 @@
+@@ -0,0 +1,1772 @@
 +// ======================================================================
 +// Neue Sternkarte (Joel 23.12.2026: "gestreched", "die fonts wie die dialog box. die boxen wie die dialog box",
 +// "Quest objective zu sehen", "uebersichtlicher und mit nummern", "routings von funktionen").
@@ -45072,6 +45103,8 @@ index 0000000..1f5ebcd
 +// ======================================================================
 +#include "g_openworld_galaxis.h"
 +#include "g_openworld_galaxis_daten.inc"
++#include <map>
++#include <string>
 +
 +void OWSK_Jetzt(); // g_openworld_galaxis_welt.inc
 +int OWSK_HakenZahl();
@@ -45164,12 +45197,49 @@ index 0000000..1f5ebcd
 +		CG_FillRect(x * NK.kx, y * NK.ky, w * NK.kx, h * NK.ky, c);
 +	}
 +
++	qhandle_t NK_Shader(const char* name)
++	{
++		static std::map<std::string, qhandle_t> schon;
++		const auto alt = schon.find(name);
++		if (alt != schon.end())
++		{
++			return alt->second;
++		}
++		const qhandle_t h = cgi_R_RegisterShaderNoMip(va("gfx/ow/nk/%s", name));
++		schon[name] = h;
++		return h;
++	}
++
 +	void NK_Bild(const char* name, const float x, const float y, const float w, const float h, const vec4_t c, const float s1 = 0, const float t1 = 0,
 +		const float s2 = 1, const float t2 = 1)
 +	{
 +		cgi_R_SetColor(c);
-+		cgi_R_DrawStretchPic(x * NK.kx, y * NK.ky, w * NK.kx, h * NK.ky, s1, t1, s2, t2, cgi_R_RegisterShaderNoMip(va("gfx/ow/nk/%s", name)));
++		cgi_R_DrawStretchPic(x * NK.kx, y * NK.ky, w * NK.kx, h * NK.ky, s1, t1, s2, t2, NK_Shader(name));
 +		cgi_R_SetColor(nullptr);
++	}
++
++	void NK_Vorladen() // pictures and map files, before the key is pressed
++	{
++		static bool fertig = false;
++		if (fertig)
++		{
++			return;
++		}
++		fertig = true;
++		NK_Shader("galaxie");
++		NK_Shader("ringe");
++		NK_Shader("schein");
++		NK_Shader("ecke");
++		NK_Shader("eckl");
++		NK_Shader("verlauf");
++		NK_Shader("zeiger");
++		NK_Shader("zeigerrand");
++		NK_Shader("schrift");
++		NK_Shader("schatten");
++		for (int p = 0; p < NK_PLANETEN; p++)
++		{
++			NK_Shader(va("p_%s", nk_planet[p].key));
++		}
 +	}
 +
 +	void NK_Mitte(const char* name, const float x, const float y, const float g, const vec4_t c)
@@ -46740,6 +46810,8 @@ index 0000000..1f5ebcd
 +		{
 +			NK_Zeit(false); // a loaded game, a new map: never leave the world standing
 +		}
++		NK_Vorhanden();
++		NK_Vorladen();
 +		return false;
 +	}
 +	NK_Mass();
@@ -110339,10 +110411,10 @@ index 0000000..8df57b9
 +}
 diff --git a/code/game/g_openworld_stimme.inc b/code/game/g_openworld_stimme.inc
 new file mode 100644
-index 0000000..00ca7ad
+index 0000000..6241e2d
 --- /dev/null
 +++ b/code/game/g_openworld_stimme.inc
-@@ -0,0 +1,796 @@
+@@ -0,0 +1,804 @@
 +// ======================================================================
 +// v2.74b VOICES (Joel 25.12.: "Ila hat einen Gedanken von einem Mann", "der Purge Trooper teilt sich Gedanken mit einem anderen")
 +//
@@ -110598,13 +110670,21 @@ index 0000000..00ca7ad
 +
 +	int OWST_Laenge(const char* path) // ms, 0 = no such file. Our files are 64 kbit/s, so the size tells
 +	{
++		static std::map<std::string, int> schon;
++		const auto alt = schon.find(path);
++		if (alt != schon.end())
++		{
++			return alt->second;
++		}
 +		fileHandle_t f = 0;
 +		const int len = gi.FS_FOpenFile(path, &f, FS_READ);
 +		if (f)
 +		{
 +			gi.FS_FCloseFile(f);
 +		}
-+		return len > 0 ? len / 8 : 0;
++		const int ms = len > 0 ? len / 8 : 0;
++		schon[path] = ms;
++		return ms;
 +	}
 +
 +	owst_laute_t& OWST_Laute(const char* ordner)
@@ -123467,10 +123547,10 @@ index 0000000..644287c
 +}
 diff --git a/code/game/g_openworld_weltall_hud.inc b/code/game/g_openworld_weltall_hud.inc
 new file mode 100644
-index 0000000..9ed72fd
+index 0000000..cf3b10f
 --- /dev/null
 +++ b/code/game/g_openworld_weltall_hud.inc
-@@ -0,0 +1,710 @@
+@@ -0,0 +1,752 @@
 +// ======================================================================
 +// v2.90 DIE STERNENKARTE ZUM SELBERFLIEGEN, the picture: ship, worlds, fighters, bolts, cockpit, radio. Included by g_openworld_dialog.cpp
 +// after g_openworld_coruscant_hud.inc. The eye stands at the middle of the empty map, everything is placed around it.
@@ -123764,8 +123844,50 @@ index 0000000..9ed72fd
 +	}
 +	// ---- worlds. A near world hides what is behind it
 +	const std::vector<ww_planet_t>& pl = *wwb.planeten;
++	// One push for every world: the front of the nearest world stays behind the ships,
++	// and a farther world is always drawn farther away. Without that the limb of a near
++	// world sits behind a far world, and the far world shows through the edge.
++	float ww_schub = 0.0f;
 +	for (size_t i = 0; i < pl.size(); i++)
 +	{
++		if (!pl[i].modell.empty())
++		{
++			continue;
++		}
++		vec3_t d;
++		for (int k = 0; k < 3; k++) d[k] = static_cast<float>(pl[i].p[k] - wwb_s[k]) - wwb_auge[k];
++		const float weit = VectorNormalize(d);
++		if (weit > pl[i].r * 1.02f)
++		{
++			const float noetig = 23000.0f / Q_max(0.05f, 1.0f - pl[i].r / weit);
++			ww_schub = Q_max(ww_schub, noetig - weit);
++		}
++	}
++	int ww_folge[64];
++	float ww_weit[64];
++	const int ww_n = Q_min(static_cast<int>(pl.size()), 64);
++	for (int i = 0; i < ww_n; i++)
++	{
++		vec3_t d;
++		for (int k = 0; k < 3; k++) d[k] = static_cast<float>(pl[i].p[k] - wwb_s[k]) - wwb_auge[k];
++		ww_folge[i] = i;
++		ww_weit[i] = VectorLength(d);
++	}
++	for (int a = 0; a < ww_n; a++)
++	{
++		for (int b = a + 1; b < ww_n; b++)
++		{
++			if (ww_weit[ww_folge[b]] > ww_weit[ww_folge[a]])
++			{
++				const int tausch = ww_folge[a];
++				ww_folge[a] = ww_folge[b];
++				ww_folge[b] = tausch;
++			}
++		}
++	}
++	for (int fi = 0; fi < ww_n; fi++)
++	{
++		const size_t i = static_cast<size_t>(ww_folge[fi]);
 +		const ww_planet_t& q = pl[i];
 +		vec3_t d;
 +		for (int k = 0; k < 3; k++) d[k] = static_cast<float>(q.p[k] - wwb_s[k]) - wwb_auge[k];
@@ -123802,10 +123924,10 @@ index 0000000..9ed72fd
 +			continue;
 +		}
 +		vec3_t p;
-+		// a world he is close to is set far back, so its front stays behind the ships that fight before it
-+		const float schale = Com_Clamp(WWH_SCHALE, WWH_RAND, 23000.0f / Q_max(0.05f, 1.0f - q.r / weit)), klein = WWH_SCHALE / schale;
++		// same push for every world, so the nearer sphere stays in front all the way to its edge
++		const float schale = Q_max(WWH_SCHALE, weit + ww_schub), klein = WWH_SCHALE / schale;
 +		VectorMA(org, schale, d, p);
-+		const float gr = schale * q.r / weit;
++		const float gr = schale * q.r / Q_max(1.0f, weit);
 +		if (q.key != "todesstern" && q.key != "malachor") WWH_Licht("hof", p, gr * 1.25f, q.farbe[0] * 0.55f, q.farbe[1] * 0.55f, q.farbe[2] * 0.55f);
 +		const vec3_t w = { 0, t * 0.35f + static_cast<float>(i) * 57.0f, 14.0f };
 +		if (gr > 60.0f) WWH_Modell(va("ball_%s", q.key.c_str()), p, w, gr / 240.0f);
