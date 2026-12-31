@@ -4341,10 +4341,10 @@ index e2aee05..5ea997f 100644
  
 diff --git a/code/game/g_openworld.cpp b/code/game/g_openworld.cpp
 new file mode 100644
-index 0000000..d8408c1
+index 0000000..f735637
 --- /dev/null
 +++ b/code/game/g_openworld.cpp
-@@ -0,0 +1,13633 @@
+@@ -0,0 +1,13646 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -4673,6 +4673,7 @@ index 0000000..d8408c1
 +void OWLA_MapInit(); // v2.65 shops, services, things (g_openworld_laden.inc)
 +void OWWB_MapInit(); // v2.67 the workbench (g_openworld_werkbank.inc)
 +void OWWB_Frame(gentity_t* pl);
++void OWWB_AvatarWiederherstellen(); // v2.91c
 +int OWWB_NpcSeite(const char* npc);
 +bool OWWB_Getarnt(int seite); // v2.69 the costume convinces this side
 +bool OWWB_KostuemFuer(int seite, const char* woher);
@@ -14294,6 +14295,13 @@ index 0000000..d8408c1
 +	}
 +	if (ow_aktiv && ow_aktiv->integer)
 +	{
++		if (level.time > 1500) // v2.91c: dialogues and voices before the first talk
++		{
++			extern void OW_DialogVorladen();
++			extern void OWST_Vorladen();
++			OW_DialogVorladen();
++			OWST_Vorladen();
++		}
 +		OWQ_Frame(); // quest goals "ort" (works on every map)
 +		OW_Entklemmen(&g_entities[0]); // v2.64c
 +		{
@@ -15315,6 +15323,11 @@ index 0000000..d8408c1
 +	if (!Q_stricmp(cmd, "ow_zweitschwert"))
 +	{
 +		OWZS_Befehl(gi.argc() > 1 ? gi.argv(1) : ""); // v2.78 the second lightsaber
++		return true;
++	}
++	if (!Q_stricmp(cmd, "ow_avatar")) // v2.91c star map, Options
++	{
++		OWWB_AvatarWiederherstellen();
 +		return true;
 +	}
 +	if (!Q_stricmp(cmd, "ow_haken"))
@@ -18201,10 +18214,10 @@ index 0000000..c07210d
 +void OWLO_QuestFertig(const char* quest, int ende);
 diff --git a/code/game/g_openworld_auftrag.inc b/code/game/g_openworld_auftrag.inc
 new file mode 100644
-index 0000000..a74beb6
+index 0000000..6b3067f
 --- /dev/null
 +++ b/code/game/g_openworld_auftrag.inc
-@@ -0,0 +1,520 @@
+@@ -0,0 +1,521 @@
 +// ======================================================================
 +// v2.77 AUFTRAGSBUCH and OPTIONEN: two pages of the star map (Joel 29.12.: "ich ueberblicke nicht mehr was kampagne ist",
 +// "bei jedem missions klick eine infobox: wo, was braucht es, belohnung, zu welcher geschichte").
@@ -18688,6 +18701,7 @@ index 0000000..a74beb6
 +		{ "", "Werkbank", "Schwert, Blaster, Ausruestung.", NKT_WERKBANK, "" },
 +		{ "", "Zweites Lichtschwert", "Eine andere Klingenart mitnehmen und im Kampf wechseln.", NKT_KNOTEN, "m_zweit" },
 +		{ "", "Mein Leben", "Rang, Tagespunkte, dein Alltag.", NKT_KNOTEN, "leben" },
++		{ "", "Avatar wiederherstellen", "Figur, Haut und Ruestung neu setzen.", NKT_BEFEHL, "ow_avatar" },
 +		{ "HIER", "Laeden und Dienste", "Wer hier etwas anbietet, mit Markierung.", NKT_KNOTEN, "lahier" },
 +		{ "", "Warten", "Zeit vergehen lassen.", NKT_KNOTEN, "warten" },
 +		{ "", "Einrichten", "Szenen, Posen, Cockpit, Garderobe.", NKT_KNOTEN, "m_werk" },
@@ -18707,7 +18721,7 @@ index 0000000..a74beb6
 +	NK_Text("OPTIONEN", x + 24, y + 38, 25, nk_weiss, OWT_TITEL);
 +	const float b = NK_Breite("Zur Karte", 15.5f, OWT_HALB) + 24;
 +	NK_Knopf("Zur Karte", x + w - 24 - b, y + 18, 30, 15.5f, NKT_ZU, 0, "", false, true);
-+	const float sw = (w - 48 - 60) / 4, zh = (h - 96 - 18) / 5 < 104 ? (h - 96 - 18) / 5 : 104;
++	const float sw = (w - 48 - 60) / 4, zh = (h - 96 - 18) / 6 < 104 ? (h - 96 - 18) / 6 : 104;
 +	int spalte = -1, zeile = 0;
 +	for (const auto& e : o)
 +	{
@@ -27331,10 +27345,10 @@ index 0000000..e0d9d5e
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..234b032
+index 0000000..9f0050f
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
-@@ -0,0 +1,5250 @@
+@@ -0,0 +1,5311 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -27700,6 +27714,10 @@ index 0000000..234b032
 +	owd_answer_t owd_answers[OWD_MAX_ANSWERS];
 +	int owd_num_answers = 0;
 +	bool owd_loaded = false;
++	// v2.91c: the extra dialogue files are read once and kept, so opening a talk does not touch the disk again
++	char* owd_zusatz_buf[5] = {};
++	bool owd_zusatz_da[5] = {};
++	bool owd_zusatz_gelesen = false;
 +	// v2.34: answers of the screen "sp_liste" are made when it opens (the informant's list of known figures)
 +	constexpr int OWD_SP_RES = 48;
 +	int owd_sp_first = -1;
@@ -27918,16 +27936,9 @@ index 0000000..234b032
 +		}
 +	}
 +
-+	// calls fn(line) for every line of a dialogue file that is no comment; false = no such file
 +	template <typename F>
-+	bool OWD_Datei(const char* datei, F fn)
++	void OWD_Puffer(const char* buf, F fn)
 +	{
-+		char* buf = nullptr;
-+		const long len = gi.FS_ReadFile(datei, reinterpret_cast<void**>(&buf));
-+		if (len <= 0 || !buf)
-+		{
-+			return false;
-+		}
 +		const char* p = buf;
 +		while (*p)
 +		{
@@ -27948,6 +27959,19 @@ index 0000000..234b032
 +				fn(line);
 +			}
 +		}
++	}
++
++	// calls fn(line) for every line of a dialogue file that is no comment; false = no such file
++	template <typename F>
++	bool OWD_Datei(const char* datei, F fn)
++	{
++		char* buf = nullptr;
++		const long len = gi.FS_ReadFile(datei, reinterpret_cast<void**>(&buf));
++		if (len <= 0 || !buf)
++		{
++			return false;
++		}
++		OWD_Puffer(buf, fn);
 +		gi.FS_FreeFile(buf);
 +		return true;
 +	}
@@ -27984,15 +28008,56 @@ index 0000000..234b032
 +	constexpr const char* OWD_NARSH = "openworld/dialoge_narshaddaa.txt"; // v2.68 Nar Shaddaa (own pk3)
 +	constexpr const char* OWD_TRAKT = "openworld/dialoge_trakt.txt"; // v2.70d Trakt Sieben (own pk3)
 +
++	void OWD_ZusatzFrei()
++	{
++		for (int i = 0; i < 5; i++)
++		{
++			if (owd_zusatz_buf[i])
++			{
++				gi.FS_FreeFile(owd_zusatz_buf[i]);
++			}
++			owd_zusatz_buf[i] = nullptr;
++			owd_zusatz_da[i] = false;
++		}
++		owd_zusatz_gelesen = false;
++	}
++
++	void OWD_ZusatzLaden()
++	{
++		if (owd_zusatz_gelesen)
++		{
++			return;
++		}
++		owd_zusatz_gelesen = true;
++		const char* datei[5] = { OWD_STERN, OWD_OSSUS, OWD_NARSH, OWD_TRAKT, OWD_ZWEITE };
++		for (int i = 0; i < 5; i++)
++		{
++			const long len = gi.FS_ReadFile(datei[i], reinterpret_cast<void**>(&owd_zusatz_buf[i]));
++			owd_zusatz_da[i] = len > 0 && owd_zusatz_buf[i];
++			if (!owd_zusatz_da[i])
++			{
++				owd_zusatz_buf[i] = nullptr;
++			}
++		}
++	}
++
 +	// all files with "einfuegen" lines, one after the other
 +	template <typename F>
 +	bool OWD_Zusatz(F fn)
 +	{
-+		const bool a = OWD_Datei(OWD_STERN, fn); // first, so that its line stands on top of the menu
-+		const bool b = OWD_Datei(OWD_OSSUS, fn);
-+		const bool c = OWD_Datei(OWD_NARSH, fn);
-+		const bool d = OWD_Datei(OWD_TRAKT, fn);
-+		return OWD_Datei(OWD_ZWEITE, fn) || a || b || c || d;
++		OWD_ZusatzLaden();
++		// first the packs, so that their line stands on top of the menu; dialoge_dienste.txt last, as before
++		const int reihe[5] = { 0, 1, 2, 3, 4 };
++		bool da = false;
++		for (const int i : reihe)
++		{
++			if (owd_zusatz_da[i])
++			{
++				OWD_Puffer(owd_zusatz_buf[i], fn);
++				da = true;
++			}
++		}
++		return da;
 +	}
 +
 +	void OWD_Einfuegen()
@@ -31598,9 +31663,19 @@ index 0000000..234b032
 +	owd_active = false;
 +	owd_npc = -1;
 +	owd_loaded = false;
++	OWD_ZusatzFrei();
 +	owd_closed_time = 0;
 +	owd_journal = false;
 +	memset(owd_used_count, 0, sizeof owd_used_count);
++}
++
++// v2.91c: read the dialogues and the voice list before the first talk, not on the click
++void OW_DialogVorladen()
++{
++	if (!owd_loaded)
++	{
++		OWD_Load();
++	}
 +}
 +
 +void OWJ_Reiter(const int tab)
@@ -110264,10 +110339,10 @@ index 0000000..8df57b9
 +}
 diff --git a/code/game/g_openworld_stimme.inc b/code/game/g_openworld_stimme.inc
 new file mode 100644
-index 0000000..a291f8e
+index 0000000..00ca7ad
 --- /dev/null
 +++ b/code/game/g_openworld_stimme.inc
-@@ -0,0 +1,788 @@
+@@ -0,0 +1,796 @@
 +// ======================================================================
 +// v2.74b VOICES (Joel 25.12.: "Ila hat einen Gedanken von einem Mann", "der Purge Trooper teilt sich Gedanken mit einem anderen")
 +//
@@ -110680,6 +110755,14 @@ index 0000000..a291f8e
 +}
 +
 +int owst_bis = 0; // the last voice is over then
++
++void OWST_Vorladen() // v2.91c: the list of recordings, before the first talk
++{
++	if (!owst_gelesen)
++	{
++		OWST_Lesen();
++	}
++}
 +
 +// is there a recording that fits him? Aliens always have a sound, that is not meant here
 +bool OWST_Hat(const int n, const char* text)
@@ -124100,10 +124183,10 @@ index 0000000..9ed72fd
 +}
 diff --git a/code/game/g_openworld_werkbank.inc b/code/game/g_openworld_werkbank.inc
 new file mode 100644
-index 0000000..962379f
+index 0000000..06ba634
 --- /dev/null
 +++ b/code/game/g_openworld_werkbank.inc
-@@ -0,0 +1,3988 @@
+@@ -0,0 +1,4012 @@
 +// ======================================================================
 +// v2.67 KLINGE UND ERBE, part 1: the workbench, the crate and the character window (Joel's model: SWTOR).
 +// Included by g_openworld_dialog.cpp behind the HUD. Data: openworld/werkbank.txt
@@ -124115,7 +124198,8 @@ index 0000000..962379f
 +// - "blaupausen": hilts of the lost legends can only be built. Everything else is loot, a gift or a find.
 +// v2.69: page 2 has a fifth slot, the costume (g_openworld_kostuem.inc).
 +// Saved numbers: wb_ART_KEY (1 = in the crate, 2 = in use), wb_b_KEY (blueprint), wb_x_KEY (this sword of a known figure is taken).
-+// Dialogue: "werkbank WORT ...", "braucht werkbank WORT". Console: ow_werkbank
++// Dialogue: "werkbank WORT ...", "braucht werkbank WORT". Console: ow_werkbank, ow_avatar
++// v2.91c: the figure is restored only when the player asks (star map, Options). No periodic check.
 +// ======================================================================
 +
 +void OWWB_Oeffnen(int seite, bool bank);
@@ -127208,7 +127292,18 @@ index 0000000..962379f
 +
 +	bool OWFH_HautDa(const char* modell, const char* s)
 +	{
-+		return s[0] && gi.FS_ReadFile(va("models/players/%s/%s.skin", modell, s), nullptr) > 0;
++		// FS_FOpenFile, not FS_ReadFile: reading a file stops the sound mixer
++		fileHandle_t f = 0;
++		if (!s[0])
++		{
++			return false;
++		}
++		const int len = gi.FS_FOpenFile(va("models/players/%s/%s.skin", modell, s), &f, FS_READ);
++		if (f)
++		{
++			gi.FS_FCloseFile(f);
++		}
++		return len > 0;
 +	}
 +
 +	bool OWFH_Gut(const owfh_t& f)
@@ -127324,76 +127419,91 @@ index 0000000..962379f
 +		return hat_notfalls;
 +	}
 +
-+	// true = the figure is broken or being rebuilt: nothing of it may be noted now
-+	bool OWWB_FigurHeilen()
++	void OWFH_MerkenGut(const owfh_t& f)
 +	{
-+		static int ruhe_bis = 0;
-+		if (ruhe_bis > level.time + 10000)
++		char t[256], alt[256];
++		Com_sprintf(t, sizeof t, "%s %s %s %s %s %s %s", f.modell, f.kopf, f.oben, f.unten, f.r, f.g, f.b);
++		gi.cvar("ow_figur_gut", "", CVAR_ARCHIVE);
++		gi.Cvar_VariableStringBuffer("ow_figur_gut", alt, sizeof alt);
++		if (Q_stricmp(alt, t))
 +		{
-+			ruhe_bis = 0; // another map
++			gi.cvar_set("ow_figur_gut", t);
 +		}
-+		if (level.time < ruhe_bis)
-+		{
-+			return true;
-+		}
-+		owfh_t f;
-+		OWFH_Jetzt(f);
-+		if (!f.modell[0])
-+		{
-+			return false;
-+		}
-+		// "model_default" three times is a whole model, that is fine
-+		if (OWFH_Gut(f))
-+		{
-+			if (OWWB_EigenerHeld())
-+			{
-+				char t[256];
-+				Com_sprintf(t, sizeof t, "%s %s %s %s %s %s %s", f.modell, f.kopf, f.oben, f.unten, f.r, f.g, f.b);
-+				gi.cvar("ow_figur_gut", "", CVAR_ARCHIVE);
-+				gi.cvar_set("ow_figur_gut", t);
-+			}
-+			return false;
-+		}
-+		owfh_t g;
-+		if (!OWFH_Suche(g))
-+		{
-+			ruhe_bis = level.time + 8000; // nothing to take it from: do not read all files all the time
-+			return true;
-+		}
++	}
++
++	void OWFH_Anlegen(const owfh_t& g)
++	{
 +		const int wer = OWFH_Wer(g);
++		owfh_t n = g;
 +		for (const int a : { WB_OBEN, WB_BEINE }) // the clothes this figure wore last
 +		{
 +			const char* k = OWWB_AusHash(a, OWS_GetWert(OWWB_TragenWort(wer, a)));
 +			if (const char* t = Q_stristr(k, a == WB_OBEN ? "torso_" : "lower_"))
 +			{
-+				if (OWFH_HautDa(g.modell, t))
++				if (OWFH_HautDa(n.modell, t))
 +				{
-+					Q_strncpyz(a == WB_OBEN ? g.oben : g.unten, t, sizeof g.oben);
++					Q_strncpyz(a == WB_OBEN ? n.oben : n.unten, t, sizeof n.oben);
 +				}
 +			}
 +		}
-+		gi.cvar_set("g_char_model", g.modell);
-+		gi.cvar_set("g_char_skin_head", g.kopf);
-+		gi.cvar_set("g_char_skin_torso", g.oben);
-+		gi.cvar_set("g_char_skin_legs", g.unten);
-+		gi.cvar_set("g_char_color_red", g.r[0] ? g.r : "255");
-+		gi.cvar_set("g_char_color_green", g.g[0] ? g.g : "255");
-+		gi.cvar_set("g_char_color_blue", g.b[0] ? g.b : "255");
-+		OWFH_Stimme(g.modell);
-+		ruhe_bis = level.time + 3000;
++		gi.cvar_set("g_char_model", n.modell);
++		gi.cvar_set("g_char_skin_head", n.kopf);
++		gi.cvar_set("g_char_skin_torso", n.oben);
++		gi.cvar_set("g_char_skin_legs", n.unten);
++		gi.cvar_set("g_char_color_red", n.r[0] ? n.r : "255");
++		gi.cvar_set("g_char_color_green", n.g[0] ? n.g : "255");
++		gi.cvar_set("g_char_color_blue", n.b[0] ? n.b : "255");
++		OWFH_Stimme(n.modell);
++		OWFH_MerkenGut(n);
++	}
++
++	void OWFH_KoerperNeu()
++	{
 +		char sp[64];
 +		gi.Cvar_VariableStringBuffer("ow_spieler", sp, sizeof sp);
-+		if (!Q_stricmp(sp, "player"))
++		if (!Q_stricmp(sp, "player") || !sp[0])
 +		{
++			if (!sp[0])
++			{
++				gi.cvar_set("ow_spieler", "player");
++			}
++			OW_FigurWechsel(); // model, skin, then the own equipment and armour
++		}
++		else
++		{
++			gi.SendConsoleCommand(va("playermodel %s\n", sp));
 +			OW_FigurWechsel();
 +		}
-+		else if (!sp[0])
-+		{
-+			gi.SendConsoleCommand("playermodel player\n");
-+		}
-+		OW_Holonetz("^2CHARAKTER:^7 Deine Figur war ohne Texturen. Ich habe sie wiederhergestellt.");
-+		return true;
 +	}
++}
++
++// v2.91c: star map, Options, "Avatar wiederherstellen". Model, skin, clothes, armour and equipment come back.
++void OWWB_AvatarWiederherstellen()
++{
++	owfh_t f, g;
++	OWFH_Jetzt(f);
++	const bool gut = OWFH_Gut(f);
++	if (gut && OWWB_EigenerHeld())
++	{
++		OWFH_MerkenGut(f);
++		OWFH_KoerperNeu();
++		OW_Holonetz("^2CHARAKTER:^7 Figur, Kleidung und Ruestung sind wieder angelegt.");
++		return;
++	}
++	if (OWFH_Suche(g))
++	{
++		OWFH_Anlegen(g);
++		OWFH_KoerperNeu();
++		OW_Holonetz("^2CHARAKTER:^7 Deine Figur ist wiederhergestellt.");
++		return;
++	}
++	if (gut)
++	{
++		OWFH_KoerperNeu();
++		OW_Holonetz("^2CHARAKTER:^7 Figur, Kleidung und Ruestung sind wieder angelegt.");
++		return;
++	}
++	OW_Holonetz("^3CHARAKTER:^7 Ich finde keine ganze Figur zum Wiederherstellen.");
 +}
 +
 +void OWWB_MapInit()
@@ -127419,10 +127529,7 @@ index 0000000..962379f
 +		owwb_naechst = level.time + 700;
 +		if (level.time > 3000)
 +		{
-+			if (!OWWB_FigurHeilen())
-+			{
-+				OWWB_FigurMerken();
-+			}
++			OWWB_FigurMerken();
 +			if (!owwb_offen)
 +			{
 +				char k[48];
