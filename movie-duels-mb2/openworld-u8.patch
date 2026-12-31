@@ -11218,8 +11218,8 @@
 +	return true;
 +}
 --- a/code/game/g_openworld.cpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/code/game/g_openworld.cpp	2026-12-31 15:32:30.406669662 +0000
-@@ -0,0 +1,13685 @@
++++ b/code/game/g_openworld.cpp	2026-12-31 15:39:04.430907779 +0000
+@@ -0,0 +1,13731 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -19891,13 +19891,28 @@
 +	ow_next_geste[n] = level.time + Q_irand(5000, 12000);
 +	if ((ow_role_of[n] == OW_BUERGER || ow_role_of[n] == OW_GRUPPE) && OW_ZucktVorDir(n))
 +	{
-+		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		// v2.92b: the list of people in a fight is built once, not once for every civilian
++		static int kampf_wann = 0;
++		static int kaempfer[48];
++		static int nkampf = 0;
++		if (kampf_wann != level.time)
 +		{
-+			gentity_t* o = &g_entities[i];
-+			// v2.86: only while there really is a fight. An old grudge kept them down for minutes
-+			if (o->inuse && o->client && o->health > 0 && o->enemy && o->enemy->inuse && o->enemy->health > 0 && o->client->ps.weapon > WP_MELEE &&
-+				Distance(o->currentOrigin, e->currentOrigin) < 700.0f && o->enemy != e && !OW_DialogOffen() &&
-+				Distance(o->currentOrigin, o->enemy->currentOrigin) < 1100.0f && G_ClearLOS(o, o->enemy))
++			kampf_wann = level.time;
++			nkampf = 0;
++			for (int i = MAX_CLIENTS; i < globals.num_entities && nkampf < 48; i++)
++			{
++				gentity_t* o = &g_entities[i];
++				if (o->inuse && o->client && o->health > 0 && o->enemy && o->enemy->inuse && o->enemy->health > 0 && o->client->ps.weapon > WP_MELEE &&
++					!OW_DialogOffen() && Distance(o->currentOrigin, o->enemy->currentOrigin) < 1100.0f && G_ClearLOS(o, o->enemy))
++				{
++					kaempfer[nkampf++] = i;
++				}
++			}
++		}
++		for (int k = 0; k < nkampf; k++)
++		{
++			gentity_t* o = &g_entities[kaempfer[k]];
++			if (o->enemy != e && Distance(o->currentOrigin, e->currentOrigin) < 700.0f)
 +			{
 +				if (!e->enemy)
 +				{
@@ -21761,23 +21776,29 @@
 +		d++;
 +	}
 +
-+	// NPCs far away and out of sight make room for new ones near the player
++	// NPCs far away and out of sight make room for new ones near the player.
++	// v2.92b: the sight traces for that run four times a second, not in every frame.
 +	{
++		static int fern_wann = 0;
 +		int far_one = -1;
 +		float far_dist = 4200.0f;
-+		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		if (level.time >= fern_wann)
 +		{
-+			const gentity_t* e = &g_entities[i];
-+			if (!OW_IsOurs(e) || e->health <= 0 || ow_ort_of[i] >= 0 || ow_fix_of[i] >= 0 || ow_leaving[i] || e->enemy ||
-+				ow_kadett[i] || owl_mine[i] || OWES_Ist(i) || owwa_id[i])
++			fern_wann = level.time + 250;
++			for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
 +			{
-+				continue;
-+			}
-+			const float d = Distance(e->currentOrigin, player->currentOrigin);
-+			if (d > far_dist && !OW_PlayerCanSee(player, e->currentOrigin))
-+			{
-+				far_dist = d;
-+				far_one = i;
++				const gentity_t* e = &g_entities[i];
++				if (!OW_IsOurs(e) || e->health <= 0 || ow_ort_of[i] >= 0 || ow_fix_of[i] >= 0 || ow_leaving[i] || e->enemy ||
++					ow_kadett[i] || owl_mine[i] || OWES_Ist(i) || owwa_id[i])
++				{
++					continue;
++				}
++				const float d = Distance(e->currentOrigin, player->currentOrigin);
++				if (d > far_dist && !OW_PlayerCanSee(player, e->currentOrigin))
++				{
++					far_dist = d;
++					far_one = i;
++				}
 +			}
 +		}
 +		if (far_one >= 0)
@@ -22307,6 +22328,31 @@
 +// For the dialogue system (g_openworld_dialog.cpp)
 +// ----------------------------------------------------------------------
 +// role name of one of our living NPCs ("buerger", "wache", "gegner", "trupp", "gruppe"), nullptr if not ours
++// v2.92b: a calm civilian far from the player, or out of sight, does not need a full think twenty times a second.
++// The count of people stays the same. Fighters, companions and anyone close keep the normal rate.
++int OW_NpcDenkPause(const gentity_t* ent)
++{
++	if (!ent || !OW_IsOurs(ent) || ent->health <= 0 || ent->enemy || ow_begl_slot[ent->s.number] || ow_kadett[ent->s.number])
++	{
++		return 0;
++	}
++	const gentity_t* pl = &g_entities[0];
++	if (!pl->client)
++	{
++		return 0;
++	}
++	const float d = Distance(ent->currentOrigin, pl->currentOrigin);
++	if (d < 900.0f)
++	{
++		return 0;
++	}
++	if (d < 1800.0f && OW_PlayerCanSee(pl, ent->currentOrigin))
++	{
++		return 0;
++	}
++	return d > 2400.0f ? 250 : 150;
++}
++
 +const char* OW_NpcRoleName(const int entnum)
 +{
 +	if (entnum < MAX_CLIENTS || entnum >= MAX_GENTITIES)
@@ -130582,7 +130628,7 @@
  	// Must be in use
  	if (!enemy->inuse)
 --- a/code/game/NPC.cpp	2026-12-31 15:33:16.242287531 +0000
-+++ b/code/game/NPC.cpp	2026-12-31 15:30:06.559685563 +0000
++++ b/code/game/NPC.cpp	2026-12-31 15:38:58.618968354 +0000
 @@ -164,6 +164,7 @@
  
  extern void GM_Dying(gentity_t* self);
@@ -130622,7 +130668,22 @@
  		}
  
  		if (ent->NPC->aiFlags & NPCAI_HEAL_ROSH)
-@@ -2225,6 +2234,17 @@
+@@ -2211,6 +2220,14 @@
+ 	vec3_t old_move_dir;
+ 
+ 	ent->nextthink = level.time + FRAMETIME / 2;
++	{
++		extern int OW_NpcDenkPause(const gentity_t* ent); // v2.92b g_openworld.cpp
++		const int pause = OW_NpcDenkPause(ent);
++		if (pause > 0)
++		{
++			ent->nextthink = level.time + pause;
++		}
++	}
+ 
+ 	SetNPCGlobals(ent);
+ 
+@@ -2225,6 +2242,17 @@
  		g_entities[0].nearAllies = ent->s.number;
  	}
  
@@ -130640,7 +130701,7 @@
  	// see if NPC ai is frozen
  	if (debugNPCFreeze->integer || NPC->svFlags & SVF_ICARUS_FREEZE || ent->client->ps.
  		stasisTime > level.time)
-@@ -2481,8 +2501,11 @@
+@@ -2481,8 +2509,11 @@
  	G_ParseAnimFileSet("_humanoid"); //GET THIS CACHED NOW BEFORE CGAME STARTS
  }
  
