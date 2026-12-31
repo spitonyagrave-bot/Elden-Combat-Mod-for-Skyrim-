@@ -18,6 +18,7 @@ knoten m_zweit
 text $zweitschwert
 antwort ende | [Merken] Das Schwert in meiner Hand kommt als zweites mit | zweitschwert merken
 antwort ende | [Wechseln] Das andere in die Hand nehmen | zweitschwert wechseln
+antwort ende | [Ablegen] Das zweite zurücklegen, ich führe nur eins | zweitschwert ablegen
 antwort m_optionen | Zurueck.
 '''
 s=s.rstrip('\n')+'\n'+''.join(P+x+'\n' for x in neu.strip().split('\n'))

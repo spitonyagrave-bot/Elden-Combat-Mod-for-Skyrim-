@@ -27331,7 +27331,7 @@ index 0000000..e0d9d5e
 +}
 diff --git a/code/game/g_openworld_dialog.cpp b/code/game/g_openworld_dialog.cpp
 new file mode 100644
-index 0000000..a4448c9
+index 0000000..234b032
 --- /dev/null
 +++ b/code/game/g_openworld_dialog.cpp
 @@ -0,0 +1,5250 @@
@@ -28885,7 +28885,7 @@ index 0000000..a4448c9
 +			}
 +			else if (!Q_stricmp(w1, "zweitschwert"))
 +			{
-+				OWZS_Befehl(!Q_stricmp(w2, "merken") ? "merken" : ""); // v2.78
++				OWZS_Befehl(w2); // v2.78
 +			}
 +			else if (!Q_stricmp(w1, "ansicht"))
 +			{
@@ -106705,10 +106705,10 @@ index 0000000..f58219d
 +}
 diff --git a/code/game/g_openworld_schwert.inc b/code/game/g_openworld_schwert.inc
 new file mode 100644
-index 0000000..77fb5d9
+index 0000000..8b29fb0
 --- /dev/null
 +++ b/code/game/g_openworld_schwert.inc
-@@ -0,0 +1,314 @@
+@@ -0,0 +1,325 @@
 +// v2.78 (Joel M45): "zwei stance system cool wo man eine zweite lichtschwert art mitnehmen kann ... nicht basic ... mit bedacht
 +// und echtem usecase". A second lightsaber on the way: another hilt, other blades, its own stance. "ow_zweitschwert merken"
 +// keeps the one in the hand as the second, "ow_zweitschwert" changes over. What it is good for: a staff or two blades against
@@ -106949,6 +106949,17 @@ index 0000000..77fb5d9
 +		return;
 +	}
 +	playerState_t& ps = pl->client->ps;
++	if (!Q_stricmp(wort, "ablegen"))
++	{
++		OWZS_Weg(); // v2.91b (Joel 31.12.): the second one can be put back
++		if (ps.dualSabers)
++		{
++			WP_RemoveSaber(pl, 1);
++			gi.cvar_set("g_saber2", "");
++		}
++		OW_Holonetz("^3ZWEITES LICHTSCHWERT:^7 Abgelegt. Du fuehrst wieder nur eines.");
++		return;
++	}
 +	if (naechst > level.time + 5000 || schlag_ab > level.time + 20000)
 +	{
 +		naechst = schlag_ab = 0; // another map
@@ -124089,10 +124100,10 @@ index 0000000..9ed72fd
 +}
 diff --git a/code/game/g_openworld_werkbank.inc b/code/game/g_openworld_werkbank.inc
 new file mode 100644
-index 0000000..fc8aa08
+index 0000000..962379f
 --- /dev/null
 +++ b/code/game/g_openworld_werkbank.inc
-@@ -0,0 +1,3784 @@
+@@ -0,0 +1,3988 @@
 +// ======================================================================
 +// v2.67 KLINGE UND ERBE, part 1: the workbench, the crate and the character window (Joel's model: SWTOR).
 +// Included by g_openworld_dialog.cpp behind the HUD. Data: openworld/werkbank.txt
@@ -127184,6 +127195,207 @@ index 0000000..fc8aa08
 +	}
 +}
 +
++// v2.91b (Joel 31.12.: "ein textureloser rebell"): the menu of Movie Duels can write a figure from its character list into
++// g_char_model while the skin fields stay empty. Such a body has no textures. The own figure comes back from what was
++// remembered of it, or from the places of the characters (openworld/helden).
++void OW_FigurWechsel(); // g_openworld.cpp
++namespace
++{
++	struct owfh_t
++	{
++		char modell[48], kopf[48], oben[48], unten[48], r[16], g[16], b[16];
++	};
++
++	bool OWFH_HautDa(const char* modell, const char* s)
++	{
++		return s[0] && gi.FS_ReadFile(va("models/players/%s/%s.skin", modell, s), nullptr) > 0;
++	}
++
++	bool OWFH_Gut(const owfh_t& f)
++	{
++		return f.modell[0] && OWFH_HautDa(f.modell, f.kopf) && OWFH_HautDa(f.modell, f.oben) && OWFH_HautDa(f.modell, f.unten);
++	}
++
++	int OWFH_Wer(const owfh_t& f) // the same number OWWB_FigurMerken uses
++	{
++		return static_cast<int>(OWWB_Hash(va("%s/%s", f.modell, f.kopf)) & 0xfffff) | 1;
++	}
++
++	bool OWFH_Bekannt(const owfh_t& f) // has the running life ever seen this figure?
++	{
++		return OWS_GetWert(OWWB_TragenWort(OWFH_Wer(f), WB_OBEN)) != 0;
++	}
++
++	void OWFH_Jetzt(owfh_t& f)
++	{
++		memset(&f, 0, sizeof f);
++		const char* namen[] = { "g_char_model", "g_char_skin_head", "g_char_skin_torso", "g_char_skin_legs", "g_char_color_red", "g_char_color_green", "g_char_color_blue" };
++		char* ziel[] = { f.modell, f.kopf, f.oben, f.unten, f.r, f.g, f.b };
++		const int lang[] = { 48, 48, 48, 48, 16, 16, 16 };
++		for (int i = 0; i < 7; i++)
++		{
++			gi.Cvar_VariableStringBuffer(namen[i], ziel[i], lang[i]);
++		}
++	}
++
++	bool OWFH_AusDatei(const char* datei, owfh_t& f)
++	{
++		memset(&f, 0, sizeof f);
++		char* buf = nullptr;
++		if (gi.FS_ReadFile(datei, reinterpret_cast<void**>(&buf)) <= 0 || !buf)
++		{
++			return false;
++		}
++		const char* namen[] = { "cvar g_char_model ", "cvar g_char_skin_head ", "cvar g_char_skin_torso ", "cvar g_char_skin_legs ",
++			"cvar g_char_color_red ", "cvar g_char_color_green ", "cvar g_char_color_blue " };
++		char* ziel[] = { f.modell, f.kopf, f.oben, f.unten, f.r, f.g, f.b };
++		const int lang[] = { 48, 48, 48, 48, 16, 16, 16 };
++		for (int i = 0; i < 7; i++)
++		{
++			if (const char* p = strstr(buf, namen[i]))
++			{
++				p += strlen(namen[i]);
++				int n = 0;
++				while (p[n] && p[n] != '\r' && p[n] != '\n' && p[n] != ' ' && n < lang[i] - 1)
++				{
++					ziel[i][n] = p[n];
++					n++;
++				}
++			}
++		}
++		gi.FS_FreeFile(buf);
++		return OWFH_Gut(f);
++	}
++
++	void OWFH_Stimme(const char* modell) // voice and sex of the model, as the menu sets them
++	{
++		char* buf = nullptr;
++		if (gi.FS_ReadFile(va("models/players/%s/sounds.cfg", modell), reinterpret_cast<void**>(&buf)) <= 0 || !buf)
++		{
++			return;
++		}
++		bool frau = false;
++		char t[64];
++		Q_strncpyz(t, buf, sizeof t);
++		gi.FS_FreeFile(buf);
++		for (int i = static_cast<int>(strlen(t)) - 1; i >= 0 && t[i] != '\n'; i--)
++		{
++			if (t[i] == 'f')
++			{
++				frau = true;
++				t[i] = 0;
++			}
++		}
++		t[strcspn(t, "\r\n")] = 0;
++		gi.cvar_set("snd", t);
++		gi.cvar_set("sex", frau ? "f" : "m");
++	}
++
++	bool OWFH_Suche(owfh_t& best)
++	{
++		owfh_t f, notfalls;
++		bool hat_notfalls = false;
++		const char* p = gi.cvar("ow_figur_gut", "", CVAR_ARCHIVE)->string;
++		memset(&f, 0, sizeof f);
++		if (sscanf(p, "%47s %47s %47s %47s %15s %15s %15s", f.modell, f.kopf, f.oben, f.unten, f.r, f.g, f.b) >= 4 && OWFH_Gut(f))
++		{
++			if (OWFH_Bekannt(f))
++			{
++				best = f;
++				return true;
++			}
++			notfalls = f;
++			hat_notfalls = true;
++		}
++		for (int i = 0; i <= 12 * 4; i++)
++		{
++			const int n = i ? (i - 1) / 4 + 1 : 0, alt = i ? (i - 1) % 4 : 0;
++			const char* datei = !n ? "openworld/helden/letzter.txt" : alt ? va("openworld/helden/held%d_alt%d.txt", n, alt) : va("openworld/helden/held%d.txt", n);
++			if (OWFH_AusDatei(datei, f) && OWFH_Bekannt(f))
++			{
++				best = f;
++				return true;
++			}
++		}
++		if (hat_notfalls)
++		{
++			best = notfalls;
++		}
++		return hat_notfalls;
++	}
++
++	// true = the figure is broken or being rebuilt: nothing of it may be noted now
++	bool OWWB_FigurHeilen()
++	{
++		static int ruhe_bis = 0;
++		if (ruhe_bis > level.time + 10000)
++		{
++			ruhe_bis = 0; // another map
++		}
++		if (level.time < ruhe_bis)
++		{
++			return true;
++		}
++		owfh_t f;
++		OWFH_Jetzt(f);
++		if (!f.modell[0])
++		{
++			return false;
++		}
++		// "model_default" three times is a whole model, that is fine
++		if (OWFH_Gut(f))
++		{
++			if (OWWB_EigenerHeld())
++			{
++				char t[256];
++				Com_sprintf(t, sizeof t, "%s %s %s %s %s %s %s", f.modell, f.kopf, f.oben, f.unten, f.r, f.g, f.b);
++				gi.cvar("ow_figur_gut", "", CVAR_ARCHIVE);
++				gi.cvar_set("ow_figur_gut", t);
++			}
++			return false;
++		}
++		owfh_t g;
++		if (!OWFH_Suche(g))
++		{
++			ruhe_bis = level.time + 8000; // nothing to take it from: do not read all files all the time
++			return true;
++		}
++		const int wer = OWFH_Wer(g);
++		for (const int a : { WB_OBEN, WB_BEINE }) // the clothes this figure wore last
++		{
++			const char* k = OWWB_AusHash(a, OWS_GetWert(OWWB_TragenWort(wer, a)));
++			if (const char* t = Q_stristr(k, a == WB_OBEN ? "torso_" : "lower_"))
++			{
++				if (OWFH_HautDa(g.modell, t))
++				{
++					Q_strncpyz(a == WB_OBEN ? g.oben : g.unten, t, sizeof g.oben);
++				}
++			}
++		}
++		gi.cvar_set("g_char_model", g.modell);
++		gi.cvar_set("g_char_skin_head", g.kopf);
++		gi.cvar_set("g_char_skin_torso", g.oben);
++		gi.cvar_set("g_char_skin_legs", g.unten);
++		gi.cvar_set("g_char_color_red", g.r[0] ? g.r : "255");
++		gi.cvar_set("g_char_color_green", g.g[0] ? g.g : "255");
++		gi.cvar_set("g_char_color_blue", g.b[0] ? g.b : "255");
++		OWFH_Stimme(g.modell);
++		ruhe_bis = level.time + 3000;
++		char sp[64];
++		gi.Cvar_VariableStringBuffer("ow_spieler", sp, sizeof sp);
++		if (!Q_stricmp(sp, "player"))
++		{
++			OW_FigurWechsel();
++		}
++		else if (!sp[0])
++		{
++			gi.SendConsoleCommand("playermodel player\n");
++		}
++		OW_Holonetz("^2CHARAKTER:^7 Deine Figur war ohne Texturen. Ich habe sie wiederhergestellt.");
++		return true;
++	}
++}
++
 +void OWWB_MapInit()
 +{
 +	OWWB_Zu();
@@ -127207,7 +127419,10 @@ index 0000000..fc8aa08
 +		owwb_naechst = level.time + 700;
 +		if (level.time > 3000)
 +		{
-+			OWWB_FigurMerken();
++			if (!OWWB_FigurHeilen())
++			{
++				OWWB_FigurMerken();
++			}
 +			if (!owwb_offen)
 +			{
 +				char k[48];
