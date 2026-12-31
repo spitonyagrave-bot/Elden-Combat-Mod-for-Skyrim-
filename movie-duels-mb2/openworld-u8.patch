@@ -11218,8 +11218,8 @@
 +	return true;
 +}
 --- a/code/game/g_openworld.cpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/code/game/g_openworld.cpp	2026-12-31 15:39:04.430907779 +0000
-@@ -0,0 +1,13731 @@
++++ b/code/game/g_openworld.cpp	2026-12-31 15:43:55.236463301 +0000
+@@ -0,0 +1,13736 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: living cities (phase 2, v1)
@@ -11535,6 +11535,8 @@
 +void OWCF_Frame(gentity_t* pl);
 +void OWTU_MapInit(); // v2.75t g_openworld_tueren.inc: maps joined by doors
 +void OWTX_MapInit(); // v2.92a taxi stands on a planet
++void OWMK_MapInit(); // v2.92c market and nightlife
++void OWMK_Frame(gentity_t* pl);
 +void OWTX_Frame(gentity_t* pl);
 +bool OWTX_Konsole(const char* cmd);
 +bool OWTX_Stern(const char* karte);
@@ -19242,6 +19244,7 @@
 +		return;
 +	}
 +	OWTX_MapInit(); // v2.92a: also on maps without a population list
++	OWMK_MapInit(); // v2.92c
 +
 +	// only maps with their own list get life (duel maps stay as they are)
 +	ow_num_orte = 0;
@@ -21313,6 +21316,7 @@
 +			OWP_Frame(&g_entities[0]); // v2.50 clock, dark side reactions, visions
 +		}
 +		OWTX_Frame(&g_entities[0]); // v2.92a taxi stands, also after a ride
++		OWMK_Frame(&g_entities[0]); // v2.92c market and nightlife
 +		OWPU_Frame(); // v2.75
 +		OWSL_Frame(&g_entities[0]); // v2.69 the brain of the guards (self-throttled)
 +		OWF_Frame(); // v2.49 hyperspace jump, new hero
@@ -24928,6 +24932,7 @@
 +#include "g_openworld_wege.inc" // v2.70c Was kommt zuerst, was danach: Kampagnen, Nebenmissionen, Einstieg je Fraktion
 +#include "g_openworld_tueren.inc" // v2.75t Verbundene Orte: mehrere Karten, Tueren dazwischen
 +#include "g_openworld_taxi.inc" // v2.92a Taxi: von Karte zu Karte auf demselben Planeten
++#include "g_openworld_markt.inc" // v2.92c Markt und Nachtleben
 +#include "g_openworld_sitz.inc" // v2.81 Hinsetzen: Sessel und Schneidersitz
 +#include "g_openworld_coruscant.inc" // v2.83 Ueber den Daechern: freier Flug
 +#include "g_openworld_weltall.inc" // v2.90 die Sternenkarte zum Selberfliegen
@@ -27089,8 +27094,8 @@
 +	OWWB_Zeiger();
 +}
 --- a/code/game/g_openworld_dialog.cpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/code/game/g_openworld_dialog.cpp	2026-12-31 15:32:21.366742265 +0000
-@@ -0,0 +1,5360 @@
++++ b/code/game/g_openworld_dialog.cpp	2026-12-31 15:43:58.292477415 +0000
+@@ -0,0 +1,5378 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -27173,6 +27178,7 @@
 +extern const char* OWTX_DialogName(int ent); // v2.92a
 +extern void OWTX_Befehl(const char* karte);
 +extern int OWTX_Liste(char tx[][160], char cm[][64], int max);
++extern const char* OWMK_DialogName(int ent); // v2.92c
 +extern void OWGA_Befehl(const char* w, const char* a, int npc);
 +extern int OWKU_Check(const char* w); // v2.72 g_openworld_separatisten.inc
 +extern void OWKU_Befehl(const char* w, const char* a, int npc);
@@ -27946,7 +27952,19 @@
 +				"antwort ende | Nicht jetzt.\n"
 +				"knoten taxi_ziele\n"
 +				"text Die anderen Orte auf diesem Planeten:\n"
-+				"antwort start | Zurueck.\n";
++				"antwort start | Zurueck.\n"
++				"dialog markt_haendler\n"
++				"knoten start\n"
++				"text Haendler: Der Stand ist offen. Kaufen, verkaufen, oder nur fragen.\n"
++				"antwort kauf | Ein Medpac, 40 Credits. | braucht credits 40; credits -40; item medpac\n"
++				"antwort verkauf | Ich verkaufe ein Medpac fuer 15 Credits. | braucht item medpac; nimm medpac; credits 15\n"
++				"antwort ende | Nur umsehen.\n"
++				"dialog markt_gast\n"
++				"knoten start\n"
++				"zufall Hier ist immer jemand, der etwas sucht.\n"
++				"zufall Der Stand da drueben ist billiger. Sag nicht, dass ich das gesagt habe.\n"
++				"zufall Setz dich. Die Nacht ist noch lang.\n"
++				"antwort ende | Gut.\n";
 +			OWD_Puffer(taxi, [](char* line) { OWD_Zeile(line); });
 +		}
 +		owd_sp_first = -1;
@@ -29673,6 +29691,11 @@
 +			if (gefolge && npc->health > 0)
 +			{
 +				return OW_DialogStartMit(tr.entityNum, gefolge);
++			}
++			const char* markt = OWMK_DialogName(tr.entityNum); // v2.92c
++			if (markt && npc->health > 0)
++			{
++				return OW_DialogStartMit(tr.entityNum, markt);
 +			}
 +			const char* taxi = OWTX_DialogName(tr.entityNum); // v2.92a
 +			if (taxi && npc->health > 0)
@@ -70823,6 +70846,453 @@
 +	}
 +	owmt.tuta_blitz_um = level.time + 100;
 +	return OWMT_TutaFang(hand, 3, 1, von);
++}
+--- a/code/game/g_openworld_markt.inc	1970-01-01 00:00:00.000000000 +0000
++++ b/code/game/g_openworld_markt.inc	2026-12-31 15:44:02.344495742 +0000
+@@ -0,0 +1,444 @@
++// ======================================================================
++// v2.92c Markt und Nachtleben. Included at the end of g_openworld.cpp after g_openworld_taxi.inc.
++//
++// The maps are not in this repository, so nothing is baked into a BSP. After the walk net exists, the game finds
++// the largest open place and puts a market there: stalls, merchants who buy and sell, people to talk to, and
++// market noise from sounds the game already has. The same happens on other city maps whose large open place is
++// still almost empty. On Heights Nightlife the upper level beside a stair gets tables with groups of two, three
++// and four, and a droid shop in front of them.
++// Off: ow_markt 0.
++// ======================================================================
++
++extern gentity_t* NPC_Spawn_Do(gentity_t* ent, qboolean fullSpawnNow);
++
++namespace
++{
++	constexpr int OWMK_MAX = 16;
++	struct owmk_t
++	{
++		int ent;
++		vec3_t pos;
++	};
++	owmk_t owmk[OWMK_MAX];
++	int owmk_n = 0;
++	bool owmk_gebaut = false;
++	int owmk_ton = 0;
++	vec3_t owmk_mitte;
++	bool owmk_mitte_da = false;
++	int owmk_loop = -1;
++
++	bool OWMK_Stadt(const char* k)
++	{
++		static const char* const karten[] = {
++			"spice", "bacrana", "duel_coruscantcity", "CoruscantStreets", "2010_16", "2010_16a", "dex_club",
++			"ffa_bespin_city", "FFA_New_bespin", "tatooine_rpg", "duel_mos_espa", "mos_eisley_trap_v1",
++			"tatooine_nights_v2", "jedhacity", "duel_jedhacity", "bridgestreet_tcl", "rpg_yalara_2_5", "Taris_RP"
++		};
++		for (const char* s : karten)
++		{
++			if (!Q_stricmp(s, k))
++			{
++				return true;
++			}
++		}
++		return false;
++	}
++
++	int OWMK_LeuteNah(const vec3_t p, const float r)
++	{
++		int n = 0;
++		for (int i = MAX_CLIENTS; i < globals.num_entities; i++)
++		{
++			const gentity_t* e = &g_entities[i];
++			if (e->inuse && e->client && e->health > 0 && Distance(e->currentOrigin, p) < r)
++			{
++				n++;
++			}
++		}
++		return n;
++	}
++
++	bool OWMK_Platz(vec3_t aus, float& guete)
++	{
++		int best = -1, best_n = 0;
++		for (int s = 0; s < ow_num_spots; s++)
++		{
++			if (ow_spot_open[s] < 6)
++			{
++				continue;
++			}
++			int n = 0;
++			for (int t = 0; t < ow_num_spots; t++)
++			{
++				if (ow_spot_open[t] >= 5 && Distance(ow_spots[s], ow_spots[t]) < 520.0f)
++				{
++					n++;
++				}
++			}
++			if (n > best_n)
++			{
++				best_n = n;
++				best = s;
++			}
++		}
++		if (best < 0 || best_n < 10)
++		{
++			return false;
++		}
++		VectorCopy(ow_spots[best], aus);
++		guete = static_cast<float>(best_n);
++		return true;
++	}
++
++	void OWMK_Ding(const vec3_t ort, const float yaw)
++	{
++		static const char* const modelle[] = {
++			"models/map_objects/imperial/crate.md3",
++			"models/map_objects/factory/catw_crate.md3",
++			"models/map_objects/cairn/container.md3",
++			"models/map_objects/yavin/light.md3",
++		};
++		const char* pfad = nullptr;
++		for (const char* m : modelle)
++		{
++			if (gi.FS_ReadFile(m, nullptr) > 0)
++			{
++				pfad = m;
++				break;
++			}
++		}
++		if (!pfad)
++		{
++			return;
++		}
++		gentity_t* e = G_Spawn();
++		if (!e)
++		{
++			return;
++		}
++		e->classname = G_NewString("ow_markt_stand");
++		e->s.eType = ET_GENERAL;
++		e->s.modelindex = G_ModelIndex(pfad);
++		e->svFlags |= SVF_BROADCAST;
++		VectorSet(e->mins, -28, -28, 0);
++		VectorSet(e->maxs, 28, 28, 36);
++		e->contents = CONTENTS_SOLID;
++		vec3_t hin;
++		VectorCopy(ort, hin);
++		hin[2] += 1.0f;
++		const vec3_t ang = { 0, yaw, 0 };
++		G_SetOrigin(e, hin);
++		G_SetAngles(e, ang);
++		gi.linkentity(e);
++	}
++
++	int OWMK_Figur(const char* typen, const char* tag, const char* name, const vec3_t ort, const float yaw)
++	{
++		if (owmk_n >= OWMK_MAX)
++		{
++			return -1;
++		}
++		char liste[128];
++		Q_strncpyz(liste, typen, sizeof liste);
++		const char* typ = nullptr;
++		for (char* t = strtok(liste, "|"); t; t = strtok(nullptr, "|"))
++		{
++			if (OW_NpcExists(t))
++			{
++				typ = t;
++				break;
++			}
++		}
++		if (!typ)
++		{
++			return -1;
++		}
++		vec3_t fl;
++		VectorCopy(ort, fl);
++		fl[2] += 16.0f;
++		if (!OW_DropToFloor(fl, fl))
++		{
++			return -1;
++		}
++		gentity_t* sp = G_Spawn();
++		if (!sp)
++		{
++			return -1;
++		}
++		G_SetOrigin(sp, fl);
++		VectorCopy(fl, sp->s.origin);
++		sp->s.angles[YAW] = yaw;
++		sp->NPC_type = G_NewString(typ);
++		sp->NPC_targetname = G_NewString(tag);
++		sp->count = 1;
++		sp->wait = 500;
++		sp->NPC_overrideTeam = TEAM_NEUTRAL;
++		gentity_t* npc = NPC_Spawn_Do(sp, qtrue);
++		if (!npc)
++		{
++			if (sp->inuse)
++			{
++				G_FreeEntity(sp);
++			}
++			return -1;
++		}
++		npc->fullName = G_NewString(name);
++		npc->targetname = G_NewString(tag);
++		if (npc->NPC)
++		{
++			npc->NPC->behaviorState = BS_CINEMATIC;
++			npc->NPC->defaultBehavior = BS_CINEMATIC;
++		}
++		if (npc->client)
++		{
++			npc->client->playerTeam = TEAM_NEUTRAL;
++			npc->client->enemyTeam = TEAM_FREE;
++		}
++		owmk[owmk_n].ent = npc->s.number;
++		VectorCopy(fl, owmk[owmk_n].pos);
++		owmk_n++;
++		return npc->s.number;
++	}
++
++	void OWMK_Stand(const vec3_t mitte, const float winkel, const float radius, const char* typ, const char* name, const bool laden)
++	{
++		vec3_t p = {
++			mitte[0] + radius * static_cast<float>(cos(DEG2RAD(winkel))),
++			mitte[1] + radius * static_cast<float>(sin(DEG2RAD(winkel))),
++			mitte[2] + 16.0f
++		};
++		if (!OW_DropToFloor(p, p))
++		{
++			return;
++		}
++		OWMK_Ding(p, winkel + 180.0f);
++		vec3_t f = {
++			p[0] - 52.0f * static_cast<float>(cos(DEG2RAD(winkel))),
++			p[1] - 52.0f * static_cast<float>(sin(DEG2RAD(winkel))),
++			p[2] + 8.0f
++		};
++		OWMK_Figur(typ, laden ? "ow_markt" : "ow_markt_gast", name, f, winkel);
++	}
++
++	void OWMK_Markt(const vec3_t mitte, const int staende)
++	{
++		static const char* const haendler[] = {
++			"Merchant|ow_z_kauffrau_f1", "ow_z_adel_m1|ImpWorker", "Ugnaught|Gran", "Rodian2|Gran2", "ow_z_dock_m1|ImpWorker", "protocol|R2D2"
++		};
++		static const char* const namen[] = { "Haendlerin", "Haendler", "Stand", "Gewuerzstand", "Teile", "Droiden" };
++		for (int i = 0; i < staende; i++)
++		{
++			OWMK_Stand(mitte, static_cast<float>(i * (360 / staende)), 150.0f, haendler[i % 6], namen[i % 6], true);
++		}
++		// a few people stand at the stalls, like a market, instead of an empty floor
++		OWMK_Figur("Merchant|ImpWorker", "ow_markt_gast", "Kaeufer", mitte, 0);
++		VectorCopy(mitte, owmk_mitte);
++		owmk_mitte_da = true;
++	}
++
++	void OWMK_Nacht()
++	{
++		// upper level: spots clearly above the common floor, next to a lower spot (the stair)
++		float sum = 0;
++		int n = 0;
++		for (int s = 0; s < ow_num_spots; s++)
++		{
++			sum += ow_spots[s][2];
++			n++;
++		}
++		if (n < 8)
++		{
++			return;
++		}
++		const float boden = sum / static_cast<float>(n);
++		int treppe = -1;
++		float best = 1e9f;
++		for (int s = 0; s < ow_num_spots; s++)
++		{
++			if (ow_spots[s][2] < boden + 70.0f || ow_spot_open[s] < 4)
++			{
++				continue;
++			}
++			for (int t = 0; t < ow_num_spots; t++)
++			{
++				if (ow_spots[t][2] > boden + 30.0f)
++				{
++					continue;
++				}
++				const float d = Distance(ow_spots[s], ow_spots[t]);
++				if (d < best && d < 280.0f)
++				{
++					best = d;
++					treppe = s;
++				}
++			}
++		}
++		if (treppe < 0)
++		{
++			return;
++		}
++		const float* o = ow_spots[treppe];
++		const int gruppen[] = { 2, 3, 4 };
++		for (int g = 0; g < 3; g++)
++		{
++			vec3_t tisch = { o[0] + 90.0f * g, o[1] + 70.0f, o[2] + 16.0f };
++			if (!OW_DropToFloor(tisch, tisch))
++			{
++				continue;
++			}
++			OWMK_Ding(tisch, 0);
++			for (int k = 0; k < gruppen[g]; k++)
++			{
++				const float a = static_cast<float>(k * (360 / gruppen[g]));
++				vec3_t p = { tisch[0] + 48.0f * static_cast<float>(cos(DEG2RAD(a))), tisch[1] + 48.0f * static_cast<float>(sin(DEG2RAD(a))), tisch[2] + 8.0f };
++				OWMK_Figur("Merchant|ImpWorker|Gran", "ow_markt_gast", "Gast", p, a + 180.0f);
++			}
++		}
++		vec3_t laden = { o[0], o[1] - 140.0f, o[2] - 40.0f };
++		OWMK_Figur("protocol|R2D2|R5D2", "ow_markt", "Droidenladen", laden, 90);
++		VectorCopy(o, owmk_mitte);
++		owmk_mitte_da = true;
++	}
++
++	const char* OWMK_Klang()
++	{
++		static const char* const kandidaten[] = {
++			"sound/ambience/narshadda/crowd.wav",
++			"sound/ambience/city/crowd.wav",
++			"sound/chars/r2d2/misc/r2d2talk01.wav",
++			"sound/chars/gonk/misc/gonktalk1.wav",
++		};
++		for (const char* s : kandidaten)
++		{
++			if (gi.FS_ReadFile(s, nullptr) > 0)
++			{
++				return s;
++			}
++		}
++		return nullptr;
++	}
++
++	void OWMK_TonAn()
++	{
++		const char* k = OWMK_Klang();
++		if (!k || !owmk_mitte_da)
++		{
++			return;
++		}
++		gentity_t* e = G_Spawn();
++		if (!e)
++		{
++			return;
++		}
++		e->classname = G_NewString("ow_markt_ton");
++		e->s.eType = ET_GENERAL;
++		e->svFlags |= SVF_BROADCAST;
++		e->s.loopSound = G_SoundIndex(k);
++		G_SetOrigin(e, owmk_mitte);
++		gi.linkentity(e);
++		owmk_loop = e->s.number;
++	}
++
++	void OWMK_Bauen()
++	{
++		if (owmk_gebaut)
++		{
++			return;
++		}
++		owmk_gebaut = true;
++		if (!gi.cvar("ow_markt", "1", CVAR_ARCHIVE)->integer || !OWMK_Stadt(level.mapname) || ow_num_spots < 8)
++		{
++			return;
++		}
++		if (!Q_stricmp(level.mapname, "bacrana"))
++		{
++			OWMK_Nacht();
++		}
++		vec3_t mitte;
++		float guete = 0;
++		if (OWMK_Platz(mitte, guete))
++		{
++			const bool heights = !Q_stricmp(level.mapname, "spice");
++			const bool leer = OWMK_LeuteNah(mitte, 420.0f) <= 3;
++			if (heights || leer)
++			{
++				OWMK_Markt(mitte, heights ? 6 : 4);
++			}
++		}
++		OWMK_TonAn();
++		gi.Printf("[Markt] %s: %d Leute am Markt\n", level.mapname, owmk_n);
++	}
++}
++
++const char* OWMK_DialogName(const int ent)
++{
++	if (ent < MAX_CLIENTS || ent >= MAX_GENTITIES)
++	{
++		return nullptr;
++	}
++	const gentity_t* e = &g_entities[ent];
++	if (!e->inuse || !e->targetname)
++	{
++		return nullptr;
++	}
++	if (!Q_stricmp(e->targetname, "ow_markt"))
++	{
++		return "markt_haendler";
++	}
++	if (!Q_stricmp(e->targetname, "ow_markt_gast"))
++	{
++		return "markt_gast";
++	}
++	return nullptr;
++}
++
++void OWMK_MapInit()
++{
++	owmk_n = 0;
++	owmk_gebaut = false;
++	owmk_ton = 0;
++	owmk_mitte_da = false;
++	owmk_loop = -1;
++	gi.cvar("ow_markt", "1", CVAR_ARCHIVE);
++}
++
++void OWMK_Frame(gentity_t* pl)
++{
++	if (!pl || !pl->client)
++	{
++		return;
++	}
++	if (!owmk_gebaut && level.time - ow_level_start > 700)
++	{
++		OWMK_Bauen();
++	}
++	if (!owmk_mitte_da || level.time < owmk_ton)
++	{
++		return;
++	}
++	owmk_ton = level.time + Q_irand(3500, 7000);
++	if (Distance(pl->currentOrigin, owmk_mitte) > 1400.0f)
++	{
++		return;
++	}
++	// chatter and a short laugh from the people at the market, using the game's own voices
++	for (int i = 0; i < owmk_n; i++)
++	{
++		gentity_t* e = &g_entities[owmk[i].ent];
++		if (e->inuse && e->client && e->health > 0 && (i == (level.time / 1000) % (owmk_n ? owmk_n : 1)))
++		{
++			G_AddVoiceEvent(e, Q_irand(EV_TAUNT1, EV_TAUNT3), 2000);
++			break;
++		}
++	}
++	static const char* const kurz[] = {
++		"sound/chars/r2d2/misc/r2d2talk02.wav",
++		"sound/chars/gonk/misc/gonktalk2.wav",
++		"sound/chars/r5d2/misc/r5talk2.wav",
++	};
++	const char* s = kurz[(level.time / 1000) % 3];
++	if (gi.FS_ReadFile(s, nullptr) > 0 && owmk_loop >= 0 && g_entities[owmk_loop].inuse)
++	{
++		G_Sound(&g_entities[owmk_loop], G_SoundIndex(s));
++	}
 +}
 --- a/code/game/g_openworld_meister.inc	1970-01-01 00:00:00.000000000 +0000
 +++ b/code/game/g_openworld_meister.inc	2026-12-31 15:30:06.567685516 +0000
