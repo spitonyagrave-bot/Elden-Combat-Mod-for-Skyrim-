@@ -27098,8 +27098,8 @@
 +	OWWB_Zeiger();
 +}
 --- a/code/game/g_openworld_dialog.cpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/code/game/g_openworld_dialog.cpp	2026-12-31 20:53:13.694542966 +0000
-@@ -0,0 +1,5462 @@
++++ b/code/game/g_openworld_dialog.cpp	2027-01-01 01:09:42.905635310 +0000
+@@ -0,0 +1,5521 @@
 +/*
 +===========================================================================
 +Open-World mod for Movie Duels SP: dialogues (phase 4, v1)
@@ -27482,6 +27482,8 @@
 +	int owd_mt_first = -1;
 +	int owd_mt_start = -1; // the line on the first screen of the ship droid
 +	int owd_mt_node = -1;
++	int owd_mt_stufe = -1;
++	int owd_mt_wahl = 0;
 +	int owd_mt_dialog = -1;
 +
 +	// the open conversation
@@ -27991,8 +27993,9 @@
 +		owd_mt_first = -1;
 +		owd_mt_start = -1;
 +		owd_mt_node = -1;
++		owd_mt_stufe = -1;
 +		owd_mt_dialog = -1;
-+		if (owd_num_answers + OWD_MT_RES + 1 <= OWD_MAX_ANSWERS && owd_num_nodes < OWD_MAX_NODES)
++		if (owd_num_answers + OWD_MT_RES + 1 <= OWD_MAX_ANSWERS && owd_num_nodes + 1 < OWD_MAX_NODES)
 +		{
 +			owd_mt_start = owd_num_answers++;
 +			memset(&owd_answers[owd_mt_start], 0, sizeof owd_answers[0]);
@@ -28005,9 +28008,16 @@
 +			owd_node_t& mn = owd_nodes[owd_mt_node];
 +			memset(&mn, 0, sizeof mn);
 +			Q_strncpyz(mn.name, "machttest", sizeof mn.name);
-+			Q_strncpyz(mn.text, "Testmenue. Jede Kraft wird auf Stufe 3 gesetzt und liegt danach im Rad. Das ist kein Lehrer. Mit ow_machttest 0 verschwindet dieses Menue.", sizeof mn.text);
++			Q_strncpyz(mn.text, "Testmenue. Eine Kraft waehlen, dann Stufe 1, 2 oder 3. Zuruecksetzen nimmt sie wieder weg. Das ist kein Lehrer. Mit ow_machttest 0 verschwindet dieses Menue.", sizeof mn.text);
 +			mn.first_answer = owd_mt_first;
 +			mn.num_answers = 0;
++			owd_mt_stufe = owd_num_nodes++;
++			owd_node_t& ms = owd_nodes[owd_mt_stufe];
++			memset(&ms, 0, sizeof ms);
++			Q_strncpyz(ms.name, "machtstufe", sizeof ms.name);
++			Q_strncpyz(ms.text, "Welche Stufe? Zuruecksetzen macht die Kraft wieder ungelernt.", sizeof ms.text);
++			ms.first_answer = owd_mt_first;
++			ms.num_answers = 0;
 +			for (int i = 0; i < owd_num_dialogs; i++)
 +			{
 +				if (Q_stristr(owd_dialogs[i].roles, "astromech"))
@@ -28105,6 +28115,10 @@
 +		if (dialog == owd_mt_dialog && owd_mt_node >= 0 && !Q_stricmp(name, "machttest"))
 +		{
 +			return owd_mt_node; // v2.92e: the test screen is not inside the dialogue's own node range
++		}
++		if (dialog == owd_mt_dialog && owd_mt_stufe >= 0 && !Q_stricmp(name, "machtstufe"))
++		{
++			return owd_mt_stufe;
 +		}
 +		return -1;
 +	}
@@ -28774,6 +28788,24 @@
 +			{
 +				OWMT_Lerne(OWMT_Nr(w2), atoi(w3));
 +			}
++			else if (!Q_stricmp(w1, "machttestwahl"))
++			{
++				owd_mt_wahl = Q_max(0, Q_min(MK_ANZAHL - 1, atoi(w2)));
++			}
++			else if (!Q_stricmp(w1, "machttest")) // v2.92g: test menu, Stufe 0 nimmt die Kraft wieder weg
++			{
++				if (!Q_stricmp(w2, "alle"))
++				{
++					for (int k = 0; k < MK_ANZAHL; k++)
++					{
++						OWMT_TestSetzen(k, atoi(w3));
++					}
++				}
++				else
++				{
++					OWMT_TestSetzen(OWMT_Nr(w2), atoi(w3));
++				}
++			}
 +			else if (!Q_stricmp(w1, "kampfwerkstatt"))
 +			{
 +				gi.SendConsoleCommand("ow_werkstatt\n"); // v2.80b, when this page is closed
@@ -29403,28 +29435,55 @@
 +		}
 +		if (node == owd_mt_node && owd_mt_first >= 0)
 +		{
-+			// v2.92e: one line per new power, then all of them, then back
-+			static const char* const wort[MK_ANZAHL] = { "schrei", "sturm", "mahl", "feld", "qual", "seuche", "medit", "tuta" };
 +			int n = 0;
 +			for (int k = 0; k < MK_ANZAHL && n < OWD_MT_RES - 2; k++)
 +			{
 +				owd_answer_t& a = owd_answers[owd_mt_first + n++];
 +				memset(&a, 0, sizeof a);
-+				Q_strncpyz(a.target, "machttest", sizeof a.target);
-+				Q_strncpyz(a.text, va("[Test] %s freischalten", owmt_kraft[k].name), sizeof a.text);
-+				Q_strncpyz(a.cmds, va("macht %s 3", wort[k]), sizeof a.cmds);
++				Q_strncpyz(a.target, "machtstufe", sizeof a.target);
++				Q_strncpyz(a.text, va("[Test] %s", owmt_kraft[k].name), sizeof a.text);
++				Q_strncpyz(a.cmds, va("machttestwahl %d", k), sizeof a.cmds);
 +			}
 +			{
 +				owd_answer_t& a = owd_answers[owd_mt_first + n++];
 +				memset(&a, 0, sizeof a);
 +				Q_strncpyz(a.target, "machttest", sizeof a.target);
-+				Q_strncpyz(a.text, "[Test] Alle freischalten", sizeof a.text);
-+				Q_strncpyz(a.cmds, "macht schrei 3; macht sturm 3; macht mahl 3; macht feld 3; macht qual 3; macht seuche 3; macht medit 3; macht tuta 3", sizeof a.cmds);
++				Q_strncpyz(a.text, "[Test] Alle zuruecksetzen", sizeof a.text);
++				Q_strncpyz(a.cmds, "machttest alle 0", sizeof a.cmds);
 +			}
 +			{
 +				owd_answer_t& a = owd_answers[owd_mt_first + n++];
 +				memset(&a, 0, sizeof a);
 +				Q_strncpyz(a.target, "start", sizeof a.target);
++				Q_strncpyz(a.text, "Zurueck.", sizeof a.text);
++			}
++			owd_nodes[node].first_answer = owd_mt_first;
++			owd_nodes[node].num_answers = n;
++		}
++		if (node == owd_mt_stufe && owd_mt_first >= 0)
++		{
++			static const char* const wort[MK_ANZAHL] = { "schrei", "sturm", "mahl", "feld", "qual", "seuche", "medit", "tuta" };
++			const int k = Q_max(0, Q_min(MK_ANZAHL - 1, owd_mt_wahl));
++			int n = 0;
++			for (int s = 1; s <= 3; s++)
++			{
++				owd_answer_t& a = owd_answers[owd_mt_first + n++];
++				memset(&a, 0, sizeof a);
++				Q_strncpyz(a.target, "machtstufe", sizeof a.target);
++				Q_strncpyz(a.text, va("[Test] %s, Stufe %d", owmt_kraft[k].name, s), sizeof a.text);
++				Q_strncpyz(a.cmds, va("machttest %s %d", wort[k], s), sizeof a.cmds);
++			}
++			{
++				owd_answer_t& a = owd_answers[owd_mt_first + n++];
++				memset(&a, 0, sizeof a);
++				Q_strncpyz(a.target, "machtstufe", sizeof a.target);
++				Q_strncpyz(a.text, "[Test] Zuruecksetzen", sizeof a.text);
++				Q_strncpyz(a.cmds, va("machttest %s 0", wort[k]), sizeof a.cmds);
++			}
++			{
++				owd_answer_t& a = owd_answers[owd_mt_first + n++];
++				memset(&a, 0, sizeof a);
++				Q_strncpyz(a.target, "machttest", sizeof a.target);
 +				Q_strncpyz(a.text, "Zurueck.", sizeof a.text);
 +			}
 +			owd_nodes[node].first_answer = owd_mt_first;
@@ -68759,8 +68818,8 @@
 +	return n && (owmt.lahm[n] > cg.time || owmt.getragen[n]);
 +}
 --- a/code/game/g_openworld_macht.inc	1970-01-01 00:00:00.000000000 +0000
-+++ b/code/game/g_openworld_macht.inc	2026-12-31 18:19:55.185686191 +0000
-@@ -0,0 +1,2197 @@
++++ b/code/game/g_openworld_macht.inc	2027-01-01 01:09:33.810486984 +0000
+@@ -0,0 +1,2213 @@
 +// g_openworld_macht.inc : NEUE MACHTKRAEFTE, the logic (see ow_macht.h). Included at the end of g_openworld.cpp.
 +//
 +//   Machtschrei          a breath, then the front runs outward: 1 stagger, 2 panic, 3 paralysed and the weapons fall
@@ -70863,9 +70922,25 @@
 +	return damage;
 +}
 +
-+void OWMT_Lerne(const int k, const int stufe)
++void OWMT_TestSetzen(const int k, const int stufe)
 +{
 +	if (k < 0 || k >= MK_ANZAHL)
++	{
++		return;
++	}
++	const int s = Q_max(0, Q_min(3, stufe));
++	OWS_PutWert(OWMT_Key(k), s);
++	if (s <= 0)
++	{
++		OW_Holonetz(va("^3%s:^7 wieder nicht gelernt.", owmt_kraft[k].name));
++		return;
++	}
++	OWMT_Lerne(k, s);
++}
++
++void OWMT_Lerne(const int k, const int stufe)
++{
++	if (k < 0 || k >= MK_ANZAHL || stufe < 1)
 +	{
 +		return;
 +	}
@@ -131457,8 +131532,8 @@
  		Boba_FlyStop(self);
  	}
 --- a/code/game/ow_macht.h	1970-01-01 00:00:00.000000000 +0000
-+++ b/code/game/ow_macht.h	2026-12-31 15:30:06.579685446 +0000
-@@ -0,0 +1,115 @@
++++ b/code/game/ow_macht.h	2027-01-01 01:09:32.430589602 +0000
+@@ -0,0 +1,116 @@
 +// ow_macht.h : v2.8x NEUE MACHTKRAEFTE (Joel 30.12.: "komplett neue force abilities, 3 Stufen, coole Effekte und wow Elemente").
 +// Eight powers (v2.88: Tutaminis) beside the ones of the engine. ps.forcePowersKnown is full (25 of 32 bits, and its size belongs to the engine), so they
 +// have own numbers from 100 on in showPowers, and their stage is a "wert" of the character (mk_WORT = 0..3).
@@ -131570,6 +131645,7 @@
 +float OWMT_WertProzent(int k, int w);
 +void OWMT_Taste(gentity_t* pl, int k, bool an); // every frame while a new power is selected
 +void OWMT_Lerne(int k, int stufe);
++void OWMT_TestSetzen(int k, int stufe); // v2.92g: test menu may also lower or clear a power
 +void OWMT_Probe(int k, int stufe); // workshop: shows it, whatever he has learned
 +void OWMT_Uebung(bool an); // workshop: three enemies to try it on
 +void OWMT_Hud();
